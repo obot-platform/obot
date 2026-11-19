@@ -63,3 +63,25 @@ func TestNewLLMProxyRequestSetsAnthropicVersion(t *testing.T) {
 		t.Fatalf("anthropic-version = %q, want %q", got, anthropicVersion)
 	}
 }
+
+func TestNewLLMProxyRequestWithAPIKeySendsOnlyTheKey(t *testing.T) {
+	req, err := NewLLMProxyRequestWithAPIKey(t.Context(), "https://obot.example", ResolvedModel{
+		ID:       "m1default",
+		Target:   "gpt-test",
+		Provider: "llm-gateway-model-provider",
+		Dialect:  llmtypes.DialectOpenAIResponses,
+		APIPath:  "/v1/responses",
+	}, []byte(`{"model":"gpt-test","stream":true}`), "ok1-7-42-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := req.URL.String(), "https://obot.example/api/llm-proxy/v1/responses"; got != want {
+		t.Fatalf("URL = %q, want %q", got, want)
+	}
+	if got := req.Header.Get("Authorization"); got != "Bearer ok1-7-42-secret" {
+		t.Fatalf("Authorization = %q", got)
+	}
+	if got := req.Header.Get("Cookie"); got != "" {
+		t.Fatalf("Cookie = %q, want none", got)
+	}
+}
