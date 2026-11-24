@@ -14,12 +14,42 @@
 
 An air-gapped installation can't reach Obot's services, GitHub, or `ghcr.io`. Before this change:
 
+- An operator had to find and set each outbound setting: turn off product analytics, update checks, and the MCP
+  Tester model proxy, and point both default catalogs at mirrors before first startup. The system MCP catalog is
+  small, versioned with Obot, and needed for features such as filters, but an operator had to mirror its Git
+  repository just to get it.
 - An installation couldn't be licensed. Obot validates a Keygen license key with `https://license.obot.ai` at startup,
   daily, and when a key is added, and a key can't carry its entitlements with it: Keygen only returns them from the
   validation call. Keygen can check a license out as a license file instead: the license, its entitlements, and an
   expiry, signed with the account's Ed25519 key.
 
 ## Decision
+
+### Air-gap mode
+
+**One switch.** `OBOT_SERVER_AIRGAP=true` marks an installation as air-gapped. At startup, before anything reads the
+settings, [`applyAirgap`](../pkg/services/config.go) rewrites them:
+
+- Obot never contacts Obot's services. Product analytics, update checks, and the MCP Tester model proxy are off,
+  overriding `OBOT_SERVER_PRODUCT_ANALYTICS_MODE`, `OBOT_SERVER_DISABLE_UPDATE_CHECK`, and
+  `OBOT_SERVER_MODEL_PROXY_URL`.
+- Obot never contacts the license service. License keys and Community registration are refused, a stored license key
+  isn't used, and only a license file licenses the installation. Obot doesn't start with a license key configured.
+- The default MCP catalog doesn't include Obot's catalog on GitHub. Admins bring their own, with
+  `OBOT_SERVER_DEFAULT_MCPCATALOG_PATH` or in the UI.
+- The default system MCP catalog is the copy the image ships at `/system-mcp-catalog`, unless
+  `OBOT_SERVER_DEFAULT_SYSTEM_MCPCATALOG_PATH` points somewhere other than Obot's repository on GitHub.
+
+**For new installations.** Air-gap mode is set before first startup. The default catalogs are created once, then, so
+the catalog changes apply to an installation that starts air-gapped.
+
+**System catalog in the image.** The image build clones Obot's system MCP catalog into `/system-mcp-catalog`, and the
+build fails if it can't. CI resolves the catalog's branch to one commit and builds every platform from it, and the
+release's image list reads the same commit. Catalog sync already reads a catalog from a local directory, and the API
+already accepts the configured default path as a source, so an air-gapped installation's system catalog is an ordinary
+local source and needs no code of its own.
+
+### Offline license files
 
 **A license file licenses an air-gapped installation without any network call.** An administrator uploads the file
 on the License page, sends it to `PUT /api/license` as `licenseFile`, or configures its contents with
@@ -51,6 +81,19 @@ configured with it, or a license file in the license key setting.
 
 ## Rationale
 
+### Air-gap mode
+
+- **Rewriting settings at startup** keeps every downstream consumer unchanged: they see the same values an operator
+  could have set by hand.
+- **Files in the image, not embedded in the binary.** A local directory is a source the catalog code already
+  supports, and a fixed path in the image is the same on every replica and across upgrades. Embedding the catalog in
+  the binary would cover release binaries too, but needs a build step to fetch it, a package to hold it, a source
+  only the system catalog understands, and a release job to share one copy between builds.
+- **Not shipping the MCP catalog** keeps a large, fast-moving catalog of mostly internet-dependent servers out of the
+  release. An air-gapped operator chooses what to offer.
+
+### Offline license files
+
 - **Keygen license files rather than our own format.** Obot's licenses already live in Keygen, and check-out produces
   the signed file with no new issuing service.
 - **The public key is embedded.** Someone who can change configuration or the database still can't make Obot trust
@@ -69,6 +112,15 @@ configured with it, or a license file in the license key setting.
   unlicensed. A configured file does the same, so a damaged copy or a rotated key can't take the server down.
 
 ## Consequences
+
+### Air-gap mode
+
+- An air-gapped installation's system catalog changes only with an Obot upgrade.
+- A release binary run outside the image has no `/system-mcp-catalog`. An air-gapped installation that runs one
+  points `OBOT_SERVER_DEFAULT_SYSTEM_MCPCATALOG_PATH` at its own copy.
+- Model price downloads, the skill repository, and MDM assets still have their own settings.
+
+### Offline license files
 
 - Expiry and entitlements change only with a new file.
 - The system clock is trusted, so a clock set back extends a file's life.
@@ -90,6 +142,8 @@ configured with it, or a license file in the license key setting.
 
 ## References
 
+- [Server configuration](../pkg/services/config.go), the [image build](../Dockerfile), and
+  [catalog sync](../pkg/controller/handlers/mcpcatalog/mcpcatalog.go)
 - [License provider](../pkg/license/provider.go), [license file verifier](../pkg/license/licensefile.go), and
   [license API](../pkg/api/handlers/license.go)
 - [Keygen license files](https://keygen.sh/docs/api/cryptography/#cryptographic-lic-format) and
