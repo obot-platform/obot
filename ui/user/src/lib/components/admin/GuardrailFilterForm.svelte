@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { MCP_FILTERS_FIELD_IDS, PAGE_TRANSITION_DURATION } from '$lib/constants';
 	import { parseErrorContent } from '$lib/errors';
+	import { FormValidation } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
 	import { createAgentLookup } from '$lib/runes/agentLookup.svelte';
@@ -32,25 +33,27 @@
 	import { resolve } from '$lib/url';
 	import Select from '../Select.svelte';
 	import Toggle from '../Toggle.svelte';
+	import FieldError from '../form/FieldError.svelte';
+	import RequiredMark from '../form/RequiredMark.svelte';
+	import RelationListField from '../form/fields/RelationListField.svelte';
 	import NewGuardrailDialog from '../guardrails/NewGuardrailDialog.svelte';
-	import IconButton from '../primitives/IconButton.svelte';
-	import Table from '../table/Table.svelte';
 	import SearchUsers from './SearchUsers.svelte';
 	import SelectorsAndResourcesFormSegment from './SelectorsAndResourcesFormSegment.svelte';
-	import { Plus, Trash2, TriangleAlert } from '@lucide/svelte';
-	import { onMount, untrack, type Snippet } from 'svelte';
+	import SubjectName from './SubjectName.svelte';
+	import { Plus, TriangleAlert } from '@lucide/svelte';
+	import { onMount, untrack } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { twMerge } from 'tailwind-merge';
 
 	interface Props {
-		topContent?: Snippet;
 		filter?: MCPFilterInput;
 		onCreate?: (filter?: MCPFilter) => void;
 		onUpdate?: (filter?: MCPFilter) => void;
+		onCancel?: () => void;
 		readonly?: boolean;
 	}
 
-	let { topContent, filter: initialFilter, onCreate, onUpdate, readonly }: Props = $props();
+	let { filter: initialFilter, onCreate, onUpdate, onCancel, readonly }: Props = $props();
 
 	const duration = PAGE_TRANSITION_DURATION;
 	const CONDITION_EXAMPLE = 'mcp_server == "github" && mcp_tool.startsWith("create_")';
@@ -142,7 +145,6 @@
 
 	let saving = $state(false);
 	let saveError = $state('');
-	let showValidation = $state(false);
 	let conditionError = $state('');
 	let validatingCondition = $state(false);
 
@@ -207,14 +209,38 @@
 		})
 	);
 
-	let nameError = $derived(showValidation && !filter.name.trim());
-	let guardrailsError = $derived(showValidation && filter.guardrailIDs.length === 0);
-	let samplingRateError = $derived(
-		showValidation &&
-			(!Number.isFinite(Number(filter.samplingRate)) ||
-				Number(filter.samplingRate) < 1 ||
-				Number(filter.samplingRate) > 100)
+	const validation = new FormValidation<'name' | 'guardrails' | 'samplingRate' | 'condition'>(
+		() => {
+			const samplingRate = Number(filter.samplingRate);
+			return {
+				...(!filter.name.trim() && { name: m.core_value_required({ field: m.core_name() }) }),
+				...(filter.guardrailIDs.length === 0 && {
+					guardrails: m.core_select_at_least_one({ type: m.core_noun_guardrail() })
+				}),
+				...((!Number.isFinite(samplingRate) || samplingRate < 1 || samplingRate > 100) && {
+					samplingRate: m.guardrails_filter_sampling_rate_invalid()
+				}),
+				...(conditionError && { condition: conditionError })
+			};
+		}
 	);
+
+	function handleCancel() {
+		if (onCancel) {
+			onCancel();
+		} else if (initialFilterId) {
+			onUpdate?.(undefined);
+		} else {
+			onCreate?.(undefined);
+		}
+	}
+
+	async function conditionSettled() {
+		const deadline = Date.now() + 5000;
+		while (validatingCondition && Date.now() < deadline) {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+	}
 
 	function toggleGuardrail(id: string, checked: boolean) {
 		filter.guardrailIDs = checked
@@ -259,24 +285,18 @@
 	}
 
 	async function handleSave() {
-		const samplingRate = Number(filter.samplingRate);
-		if (
-			!filter.name.trim() ||
-			filter.guardrailIDs.length === 0 ||
-			!Number.isFinite(samplingRate) ||
-			samplingRate < 1 ||
-			samplingRate > 100
-		) {
-			showValidation = true;
-			return;
-		}
-		if (conditionError || validatingCondition) {
-			return;
-		}
-
+		if (saving) return;
 		saving = true;
 		saveError = '';
 		try {
+			await conditionSettled();
+			if (validatingCondition) {
+				conditionError = m.guardrails_condition_still_validating();
+				await validation.check();
+				return;
+			}
+			if (!(await validation.check())) return;
+
 			const manifest = buildManifest();
 			if (initialFilterId) {
 				const result = await AdminService.updateMCPFilter(initialFilterId, manifest);
@@ -294,14 +314,12 @@
 </script>
 
 <div
+	{@attach validation.attach}
 	class="flex h-full w-full flex-col gap-4"
 	out:fly={{ x: 100, duration }}
 	in:fly={{ x: 100, delay: duration }}
 >
 	<div class="flex grow flex-col gap-4" out:fly={{ x: -100, duration }} in:fly={{ x: -100 }}>
-		{#if topContent}
-			{@render topContent()}
-		{/if}
 		{#if !initialFilterId}
 			<h1 class="text-2xl font-semibold">{m.guardrails_filter_create_title()}</h1>
 		{/if}
@@ -312,21 +330,23 @@
 		>
 			<div class="flex flex-col gap-6">
 				<div class="flex flex-col gap-2">
-					<label for="filter-name" class="flex-1 text-sm font-light capitalize"
-						>{m.core_name()}</label
+					<label
+						for="filter-name"
+						class="flex-1 text-sm font-light capitalize"
+						class:error={validation.has('name')}
+						>{m.core_name()}
+						<RequiredMark invalid={validation.has('name')} /></label
 					>
 					<div class="flex grow flex-col gap-0.5">
 						<input
-							id="filter-name"
 							bind:value={filter.name}
-							class="text-input-filled dark:bg-base-100 mt-0.5 {nameError
-								? 'border-error focus:border-error focus:ring-error'
-								: ''}"
+							class="text-input-filled dark:bg-base-100 mt-0.5"
+							class:error={validation.has('name')}
+							{...validation.attrs('name', 'filter-name')}
+							aria-required="true"
 							disabled={readonly}
 						/>
-						{#if nameError}
-							<p class="text-xs text-error">{m.mcps_name_required()}</p>
-						{/if}
+						<FieldError id="filter-name" message={validation.message('name')} />
 					</div>
 				</div>
 				<div class="flex flex-col gap-1">
@@ -346,8 +366,12 @@
 			<div class="flex flex-col gap-2">
 				<div class="flex items-start justify-between gap-4">
 					<div class="flex flex-col gap-1">
-						<span id="guardrail-list-label" class="text-sm font-light"
-							>{m.guardrails_filter_guardrails()}</span
+						<span
+							id="guardrail-list-label"
+							class="text-sm font-light"
+							class:text-error={validation.has('guardrails')}
+							>{m.guardrails_filter_guardrails()}
+							<RequiredMark invalid={validation.has('guardrails')} /></span
 						>
 						<p class="text-muted-content text-xs">
 							{m.guardrails_filter_guardrails_description()}
@@ -374,8 +398,10 @@
 					aria-labelledby="guardrail-list-label"
 					class={twMerge(
 						'bg-base-200 dark:bg-base-100 rounded-lg p-3 shadow-inner',
-						guardrailsError && 'border-error border'
+						validation.has('guardrails') && 'ring-error ring-1'
 					)}
+					data-invalid={validation.has('guardrails') ? '' : undefined}
+					aria-describedby={validation.has('guardrails') ? 'guardrail-list-error' : undefined}
 				>
 					{#if guardrailsLoading}
 						<Loading class="size-4" />
@@ -431,9 +457,7 @@
 						</p>
 					{/if}
 				</div>
-				{#if guardrailsError}
-					<p class="text-xs text-error">{m.guardrails_filter_guardrails_required()}</p>
-				{/if}
+				<FieldError id="guardrail-list" message={validation.message('guardrails')} />
 			</div>
 
 			<div class="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -470,22 +494,24 @@
 					<p class="text-muted-content text-xs">{m.guardrails_filter_direction_description()}</p>
 				</div>
 				<div class="flex flex-col gap-2">
-					<label for="guardrail-sampling-rate" class="text-sm font-light"
+					<label
+						for="guardrail-sampling-rate"
+						class="text-sm font-light"
+						class:error={validation.has('samplingRate')}
 						>{m.guardrails_filter_sampling_rate()}</label
 					>
 					<input
-						id="guardrail-sampling-rate"
 						type="number"
 						min="1"
 						max="100"
 						bind:value={filter.samplingRate}
-						class="text-input-filled dark:bg-base-100 {samplingRateError
-							? 'border-error focus:border-error focus:ring-error'
-							: ''}"
+						class="text-input-filled dark:bg-base-100"
+						class:error={validation.has('samplingRate')}
+						{...validation.attrs('samplingRate', 'guardrail-sampling-rate')}
 						disabled={readonly}
 					/>
-					{#if samplingRateError}
-						<p class="text-xs text-error">{m.guardrails_filter_sampling_rate_invalid()}</p>
+					{#if validation.has('samplingRate')}
+						<FieldError id="guardrail-sampling-rate" message={validation.message('samplingRate')} />
 					{:else}
 						<p class="text-muted-content text-xs">
 							{m.guardrails_filter_sampling_rate_description()}
@@ -538,44 +564,30 @@
 			</div>
 		</div>
 
-		<div class="flex flex-col gap-2">
-			<div class="mb-2 flex md:flex-row flex-col md:items-center items-start gap-4 justify-between">
-				<div class="flex flex-col gap-1">
-					<h2 class="text-lg font-semibold">{m.core_users_groups_and_agents()}</h2>
-					<p class="text-muted-content text-sm">
-						{m.guardrails_filter_subjects_description()}
-					</p>
+		<RelationListField
+			rows={subjectRows}
+			label={m.core_users_groups_and_agents()}
+			description={m.guardrails_filter_subjects_description()}
+			addLabel={m.core_add_user_group()}
+			emptyMessage={m.guardrails_filter_subjects_empty()}
+			removeLabel={m.guardrails_filter_remove_subject()}
+			{readonly}
+			onAdd={() => searchUsersDialog?.open()}
+			onRemove={(row) =>
+				(subjects = subjects.filter((subject) => resolveSubjectPickerById(subject) !== row.id))}
+		>
+			{#snippet item(row)}
+				<div class="flex min-w-0 flex-col">
+					<SubjectName
+						class="truncate text-sm font-light"
+						name={row.displayName}
+						disabled={row.disabled}
+						agent={row.agent}
+					/>
+					<span class="text-muted-content truncate text-xs">{row.type}</span>
 				</div>
-				{#if !readonly}
-					<button
-						class="btn btn-primary flex items-center gap-1 text-sm"
-						onclick={() => searchUsersDialog?.open()}
-					>
-						<Plus class="size-4" />
-						{m.core_add_user_group()}
-					</button>
-				{/if}
-			</div>
-			<Table
-				data={subjectRows}
-				fields={['displayName', 'type']}
-				headers={[{ property: 'displayName', title: m.core_name() }]}
-				noDataMessage={m.guardrails_filter_subjects_empty()}
-			>
-				{#snippet actions(row)}
-					{#if !readonly}
-						<IconButton
-							variant="danger"
-							tooltip={{ text: m.guardrails_filter_remove_subject() }}
-							onclick={() =>
-								(subjects = subjects.filter((s) => resolveSubjectPickerById(s) !== row.id))}
-						>
-							<Trash2 class="size-4" />
-						</IconButton>
-					{/if}
-				{/snippet}
-			</Table>
-		</div>
+			{/snippet}
+		</RelationListField>
 
 		<div class="flex flex-col gap-2">
 			<div class="flex flex-col gap-1">
@@ -594,15 +606,14 @@
 				<textarea
 					id="guardrail-condition"
 					aria-label={m.guardrails_filter_condition()}
-					class="text-input-filled dark:bg-base-100 min-h-20 font-mono text-sm {conditionError
-						? 'border-error focus:border-error focus:ring-error'
-						: ''}"
+					class="text-input-filled dark:bg-base-100 min-h-20 font-mono text-sm"
+					class:error={!!conditionError}
+					aria-invalid={conditionError ? 'true' : undefined}
+					aria-describedby={conditionError ? 'guardrail-condition-error' : undefined}
 					placeholder={CONDITION_EXAMPLE}
 					bind:value={filter.condition}
 					disabled={readonly}></textarea>
-				{#if conditionError}
-					<p class="text-xs text-error" role="alert">{conditionError}</p>
-				{/if}
+				<FieldError id="guardrail-condition" message={conditionError} />
 				<div class="text-muted-content grid grid-cols-1 gap-x-4 gap-y-1 text-xs md:grid-cols-2">
 					{#each conditionVariables as v (v.name)}
 						<span><code class="text-base-content">{v.name}</code> — {v.description}</span>
@@ -645,22 +656,13 @@
 					{/if}
 				</div>
 				<div class="flex gap-2">
-					<button
-						class="btn btn-secondary"
-						onclick={() => {
-							if (initialFilterId) {
-								onUpdate?.(undefined);
-							} else {
-								onCreate?.(undefined);
-							}
-						}}
-					>
+					<button class="btn btn-secondary" onclick={handleCancel}>
 						{m.common_cancel()}
 					</button>
 					<button
 						id={MCP_FILTERS_FIELD_IDS.saveBtn}
 						class="btn btn-primary text-sm"
-						disabled={saving || validatingCondition || !!conditionError}
+						disabled={saving}
 						onclick={handleSave}
 					>
 						{#if saving}

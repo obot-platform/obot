@@ -81,6 +81,10 @@ export const handlers = [
 	http.get('/api/mcp-audit-logs', () =>
 		HttpResponse.json({ items: [], total: 0, offset: 0, limit: 50 })
 	),
+	http.get('/api/llm-audit-logs', () =>
+		HttpResponse.json({ items: [], total: 0, offset: 0, limit: 50 })
+	),
+	http.get('/api/mcp-tunnels', () => HttpResponse.json({ items: [] })),
 	http.get('/api/mcp-servers', () =>
 		HttpResponse.json({ items: data.listSingleOrRemoteMcpServersResponse })
 	),
@@ -94,6 +98,7 @@ export const handlers = [
 	http.get('/api/llm-gateway/settings', () =>
 		HttpResponse.json({ subscriptionPassthrough: false })
 	),
+	http.get('/api/llm-gateway/budgets', () => HttpResponse.json({ items: [] })),
 	http.get('/api/llm-gateway/guardrails', () => HttpResponse.json({ items: [] })),
 	http.get('/api/llm-gateway/guardrails/providers', () => HttpResponse.json({ items: [] })),
 	http.get('/api/model-access-policies', () => HttpResponse.json({ items: [] })),
@@ -115,6 +120,7 @@ export const handlers = [
 	),
 	http.get('/api/groups', () => HttpResponse.json({ items: [] })),
 	http.get('/api/agents', () => HttpResponse.json({ items: [] })),
+	http.get('/api/group-role-assignments', () => HttpResponse.json({ items: [] })),
 	http.get('/api/version', () => HttpResponse.json(data.getVersionResponse)),
 	http.get('/api/workspaces/all-entries', () =>
 		HttpResponse.json({ items: data.listAllUserWorkspaceCatalogEntriesResponse })

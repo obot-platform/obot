@@ -115,7 +115,6 @@
 	"platform_license_notice_contact_support": "지원팀에 문의",
 	"platform_license_notice_contact_us_upgrade": "Obot Enterprise로 업그레이드하려면 문의하세요",
 	"platform_license_notice_deconfigure_auth_note": "{name}(으)로 로그인한 사용자는 접근 가능한 다른 제공자를 통해 로그인해야 합니다.",
-	"platform_license_notice_deconfigure_model_note": "이 모델 제공자의 구성을 해제하면 {name}이(가) 제공하는 모델에 액세스할 수 없게 됩니다.",
 	"platform_license_notice_deconfigure_named": "{name} 구성 해제",
 	"platform_license_notice_dismiss_banner": "커뮤니티 가입 배너 닫기",
 	"platform_license_notice_dismiss_user_limit_banner": "사용자 한도 배너 닫기",

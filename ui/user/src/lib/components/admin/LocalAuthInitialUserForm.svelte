@@ -1,7 +1,9 @@
 <script lang="ts">
-	import SensitiveInput from '$lib/components/SensitiveInput.svelte';
+	import Form from '$lib/components/form/Form.svelte';
+	import { defineForm, stringField } from '$lib/components/form/defineForm';
 	import { LOCAL_AUTH_MIN_PASSWORD_LENGTH } from '$lib/constants';
 	import { parseErrorContent } from '$lib/errors';
+	import type { FormValidation } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
 	import { AdminService, type AuthProvider } from '$lib/services';
@@ -16,6 +18,7 @@
 	const INITIAL_PASSWORD_ID = 'initial-user-password';
 	const INITIAL_PASSWORD_CONFIRM_ID = 'initial-user-password-confirm';
 	const INITIAL_USER_ERROR_ID = 'local-auth-initial-user-error';
+	const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
 
 	interface Props {
 		provider?: AuthProvider;
@@ -29,13 +32,14 @@
 	const { provider, readonly, onConfigure, onCreated, onSubmitOwner, additionalActions }: Props =
 		$props();
 
+	type InitialUserDraft = { email: string; password: string; confirm: string };
+
 	let configuring = $state(false);
 	let configError = $state<string>();
 	let saving = $state(false);
-	let initialEmail = $state('');
-	let initialPassword = $state('');
-	let initialPasswordConfirm = $state('');
+	let draft = $state<InitialUserDraft>({ email: '', password: '', confirm: '' });
 	let initialUserError = $state<string>();
+	let created = false;
 	let userCount = $state(0);
 	let configurePromise: Promise<boolean> | undefined;
 
@@ -67,44 +71,118 @@
 		return configurePromise;
 	}
 
+	const SERVER_ERROR_FIELDS = ['email', 'password', 'confirm'] as const;
+	let formValidation: FormValidation<string> | undefined;
+
+	function serverErrorId() {
+		return initialUserError ? INITIAL_USER_ERROR_ID : undefined;
+	}
+
+	function clearServerError() {
+		initialUserError = undefined;
+		for (const key of SERVER_ERROR_FIELDS) formValidation?.setExternal(key);
+	}
+
+	const layout = defineForm<InitialUserDraft>([
+		stringField('email', {
+			label: () => m.common_email(),
+			required: true,
+			domId: INITIAL_EMAIL_ID,
+			inputType: 'email',
+			autocomplete: 'email',
+			autocapitalize: 'none',
+			autocorrect: 'off',
+			spellcheck: false,
+			onInput: clearServerError,
+			describedBy: serverErrorId,
+			validate: (email) => {
+				const value = email.trim();
+				if (!value) return m.core_value_required({ field: m.common_email() });
+				if (!EMAIL_PATTERN.test(value)) {
+					return m.identity_access_auth_providers_local_auth_email_invalid();
+				}
+			}
+		}),
+		stringField('password', {
+			label: () => m.common_password(),
+			required: true,
+			sensitive: true,
+			domId: INITIAL_PASSWORD_ID,
+			autocomplete: 'new-password',
+			minlength: LOCAL_AUTH_MIN_PASSWORD_LENGTH,
+			data1pIgnore: false,
+			hint: () =>
+				m.identity_access_auth_providers_local_auth_initial_user_password_min_required({
+					min: LOCAL_AUTH_MIN_PASSWORD_LENGTH
+				}),
+			onInput: clearServerError,
+			describedBy: serverErrorId,
+			validate: (password) => {
+				if (!password) return m.core_value_required({ field: m.common_password() });
+				if (password.length < LOCAL_AUTH_MIN_PASSWORD_LENGTH) {
+					return m.identity_access_auth_providers_local_auth_password_min({
+						min: LOCAL_AUTH_MIN_PASSWORD_LENGTH
+					});
+				}
+			}
+		}),
+		stringField('confirm', {
+			label: () => m.identity_access_auth_providers_local_auth_initial_user_confirm_password(),
+			required: true,
+			sensitive: true,
+			domId: INITIAL_PASSWORD_CONFIRM_ID,
+			autocomplete: 'new-password',
+			minlength: LOCAL_AUTH_MIN_PASSWORD_LENGTH,
+			data1pIgnore: false,
+			onInput: clearServerError,
+			describedBy: serverErrorId,
+			validate: (confirm, root) => {
+				if (!confirm)
+					return m.core_value_required({
+						field: m.identity_access_auth_providers_local_auth_initial_user_confirm_password()
+					});
+				if (root.password !== confirm) {
+					return m.identity_access_auth_providers_local_auth_initial_user_passwords_mismatch();
+				}
+			}
+		})
+	]);
+
 	function errorMessage(err: unknown, fallback: string) {
 		if (!(err instanceof Error)) return fallback;
 		return parseErrorContent(err).message || fallback;
 	}
 
-	async function handleCreateInitialUser(e: SubmitEvent) {
-		e.preventDefault();
+	async function handleCreateInitialUser(validation: FormValidation<string>) {
+		formValidation = validation;
+		try {
+			await createInitialUser();
+		} finally {
+			for (const key of SERVER_ERROR_FIELDS) {
+				validation.setExternal(key, initialUserError && !created ? true : undefined);
+			}
+		}
+	}
+
+	async function createInitialUser() {
 		if (readonly || saving) {
 			if (readonly) onCreated?.(userCount);
 			return;
 		}
 
-		const email = initialEmail.trim();
-		if (!email || !initialPassword || !initialPasswordConfirm) {
-			initialUserError = m.identity_access_auth_providers_local_auth_fill_email_password();
-			return;
-		}
-		if (initialPassword.length < LOCAL_AUTH_MIN_PASSWORD_LENGTH) {
-			initialUserError = m.identity_access_auth_providers_local_auth_password_min({
-				min: LOCAL_AUTH_MIN_PASSWORD_LENGTH
-			});
-			return;
-		}
-		if (initialPassword !== initialPasswordConfirm) {
-			initialUserError =
-				m.identity_access_auth_providers_local_auth_initial_user_passwords_mismatch();
-			return;
-		}
+		const email = draft.email.trim();
+		initialUserError = undefined;
 
 		saving = true;
 		initialUserError = undefined;
+		created = false;
 		try {
 			if (!(await ensureConfigured())) {
 				saving = false;
 				return;
 			}
 
-			initialUserError = await (onSubmitOwner ?? createUser)(email, initialPassword);
+			initialUserError = await (onSubmitOwner ?? createUser)(email, draft.password);
 		} catch (err) {
 			initialUserError = errorMessage(
 				err,
@@ -117,6 +195,7 @@
 
 	async function createUser(email: string, password: string): Promise<string | undefined> {
 		await AdminService.createLocalAuthUser(email, password, false);
+		created = true;
 
 		let error: string | undefined;
 		try {
@@ -162,92 +241,44 @@
 	</div>
 </div>
 
-<form class="flex flex-col gap-4" onsubmit={handleCreateInitialUser}>
-	{#if configError}
-		<div class="notification-error flex items-center gap-2" role="alert">
-			<CircleAlert class="text-error size-5 shrink-0" />
-			<p class="text-sm font-light">{configError}</p>
+<Form
+	data={draft}
+	{layout}
+	{saving}
+	checkOnSubmit={() => !readonly}
+	onSave={handleCreateInitialUser}
+>
+	{#snippet body(fields)}
+		{#if configError}
+			<div class="notification-error flex items-center gap-2" role="alert">
+				<CircleAlert class="text-error size-5 shrink-0" />
+				<p class="text-sm font-light">{configError}</p>
+			</div>
+		{/if}
+		{@render fields()}
+		<p
+			id={INITIAL_USER_ERROR_ID}
+			class="text-error min-h-4 text-xs font-light"
+			role={initialUserError ? 'alert' : undefined}
+			aria-hidden={initialUserError ? undefined : true}
+		>
+			{initialUserError ?? ''}
+		</p>
+	{/snippet}
+	{#snippet footer(_validation)}
+		<div class="flex justify-between">
+			<div>
+				{#if additionalActions}
+					{@render additionalActions?.()}
+				{/if}
+			</div>
+			<button class="btn btn-primary" type="submit" disabled={saving || configuring}>
+				{#if saving}
+					<Loading class="size-4" />
+				{:else}
+					{m.core_continue()}
+				{/if}
+			</button>
 		</div>
-	{/if}
-
-	<label class="flex flex-col gap-1 text-sm font-light" for={INITIAL_EMAIL_ID}>
-		{m.common_email()}
-		<input
-			id={INITIAL_EMAIL_ID}
-			class="text-input-filled"
-			type="email"
-			bind:value={
-				() => initialEmail,
-				(v) => {
-					initialEmail = v;
-					initialUserError = undefined;
-				}
-			}
-			autocomplete="email"
-			required
-			disabled={saving}
-			aria-invalid={initialUserError ? 'true' : undefined}
-			aria-describedby={initialUserError ? INITIAL_USER_ERROR_ID : undefined}
-			class:error={!!initialUserError}
-		/>
-	</label>
-
-	<label class="flex flex-col gap-1 text-sm font-light" for={INITIAL_PASSWORD_ID}>
-		{m.common_password()}
-		<SensitiveInput
-			name={INITIAL_PASSWORD_ID}
-			bind:value={initialPassword}
-			autocomplete="new-password"
-			minlength={LOCAL_AUTH_MIN_PASSWORD_LENGTH}
-			oninput={() => (initialUserError = undefined)}
-			required
-			disabled={saving}
-			error={!!initialUserError}
-			data1pIgnore={false}
-		/>
-		<span class="text-muted-content min-h-4 pt-0.5 text-xs">
-			{m.identity_access_auth_providers_local_auth_initial_user_password_min_required({
-				min: LOCAL_AUTH_MIN_PASSWORD_LENGTH
-			})}
-		</span>
-	</label>
-
-	<label class="flex flex-col gap-1 text-sm font-light" for={INITIAL_PASSWORD_CONFIRM_ID}>
-		{m.identity_access_auth_providers_local_auth_initial_user_confirm_password()}
-		<SensitiveInput
-			name={INITIAL_PASSWORD_CONFIRM_ID}
-			bind:value={initialPasswordConfirm}
-			autocomplete="new-password"
-			minlength={LOCAL_AUTH_MIN_PASSWORD_LENGTH}
-			oninput={() => (initialUserError = undefined)}
-			required
-			disabled={saving}
-			error={!!initialUserError}
-			data1pIgnore={false}
-		/>
-	</label>
-
-	<p
-		id={INITIAL_USER_ERROR_ID}
-		class="text-error min-h-4 text-xs font-light"
-		role={initialUserError ? 'alert' : undefined}
-		aria-hidden={initialUserError ? undefined : true}
-	>
-		{initialUserError ?? ''}
-	</p>
-
-	<div class="flex justify-between">
-		<div>
-			{#if additionalActions}
-				{@render additionalActions?.()}
-			{/if}
-		</div>
-		<button class="btn btn-primary" type="submit" disabled={saving || configuring}>
-			{#if saving}
-				<Loading class="size-4" />
-			{:else}
-				{m.core_continue()}
-			{/if}
-		</button>
-	</div>
-</form>
+	{/snippet}
+</Form>

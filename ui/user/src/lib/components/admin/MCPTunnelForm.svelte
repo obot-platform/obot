@@ -1,25 +1,53 @@
 <script lang="ts">
+	import { FORM_PARENT_ROUTES } from '$lib/constants';
 	import { m } from '$lib/i18n';
-	import Loading from '$lib/icons/Loading.svelte';
-	import { AdminService, type MCPTunnel, type MCPTunnelManifest } from '$lib/services';
-	import { Plus, RefreshCw, Trash2 } from '@lucide/svelte';
+	import {
+		AdminService,
+		type MCPTunnel,
+		type MCPTunnelManifest,
+		type TunnelConnection
+	} from '$lib/services';
+	import { goto } from '$lib/url';
+	import Form from '../form/Form.svelte';
+	import {
+		defineForm,
+		group,
+		header,
+		slot,
+		stringField,
+		stringListField
+	} from '../form/defineForm';
+	import MCPTunnelConnectionStatus from './MCPTunnelConnectionStatus.svelte';
+	import { RefreshCw } from '@lucide/svelte';
 	import { untrack } from 'svelte';
-	import { twMerge } from 'tailwind-merge';
 
 	interface Props {
+		onCancel?: () => void;
 		onCreate?: (tunnel: MCPTunnel) => void;
 		onDelete?: () => void;
 		onRotateSecret?: () => void;
 		onUpdate?: (tunnel: MCPTunnel) => void;
 		readonly?: boolean;
 		tunnel?: MCPTunnel;
+		connection?: TunnelConnection;
+		connectionsKnown?: boolean;
 	}
 
 	type MCPTunnelFormManifest = Omit<MCPTunnelManifest, 'allowedURLs'> & {
 		allowedURLs: string[];
 	};
 
-	let { onCreate, onDelete, onRotateSecret, onUpdate, readonly, tunnel }: Props = $props();
+	let {
+		onCancel,
+		onCreate,
+		onDelete,
+		onRotateSecret,
+		onUpdate,
+		readonly,
+		tunnel,
+		connection,
+		connectionsKnown
+	}: Props = $props();
 
 	let manifest = $state<MCPTunnelFormManifest>(
 		untrack(() => ({
@@ -29,23 +57,6 @@
 		}))
 	);
 	let saving = $state(false);
-	let showErrors = $state(false);
-
-	let initialManifest = $derived(
-		JSON.stringify({
-			allowedURLs: tunnel?.manifest.allowedURLs ?? [],
-			description: tunnel?.manifest.description ?? '',
-			displayName: tunnel?.manifest.displayName ?? ''
-		})
-	);
-	let currentManifest = $derived(
-		JSON.stringify({
-			allowedURLs: manifest.allowedURLs,
-			description: manifest.description ?? '',
-			displayName: manifest.displayName ?? ''
-		})
-	);
-	let hasChanges = $derived(initialManifest !== currentManifest);
 
 	function allowedURLValidation(value: string): string {
 		const candidate = value.trim();
@@ -64,12 +75,47 @@
 		return '';
 	}
 
-	let displayNameError = $derived(
-		showErrors && !manifest.displayName.trim() ? m.mcps_tunnels_display_name_required() : ''
-	);
-	let allowedURLErrors = $derived(
-		manifest.allowedURLs.map((value) => (showErrors ? allowedURLValidation(value) : ''))
-	);
+	const layout = defineForm<MCPTunnelFormManifest>([
+		header({
+			title: () => tunnel?.manifest?.displayName ?? '',
+			when: () => !!tunnel?.id,
+			onDelete: () => onDelete?.(),
+			deleteLabel: () => m.mcps_tunnels_delete_tunnel(),
+			deleteDisabled: () => saving
+		}),
+		slot({ id: 'connection', when: () => !!tunnel && connectionsKnown !== undefined }),
+		group({
+			children: [
+				stringField('displayName', {
+					label: () => m.mcps_tunnels_display_name(),
+					required: true,
+					domId: 'mcp-tunnel-display-name'
+				}),
+				stringField('description', {
+					label: () => m.core_description(),
+					multiline: true,
+					domId: 'mcp-tunnel-description',
+					inputClass: 'min-h-28 resize-y',
+					placeholder: () => m.mcps_tunnels_description_placeholder()
+				}),
+				stringListField('allowedURLs', {
+					label: () => m.mcps_tunnels_allowed_urls(),
+					errorKey: 'allowedURL',
+					domId: 'mcp-tunnel-allowed-url',
+					addLabel: () => m.mcps_tunnels_allowed_url(),
+					removeLabel: (index) => m.mcps_tunnels_delete_allowed_url({ n: index + 1 }),
+					placeholder: () => m.mcps_tunnels_allowed_url_placeholder(),
+					validateItem: (value) => allowedURLValidation(value) || undefined
+				})
+			]
+		}),
+		slot({ id: 'credentials', when: () => !!tunnel })
+	]);
+
+	function cancel() {
+		if (onCancel) onCancel();
+		else goto(FORM_PARENT_ROUTES.tunnels);
+	}
 
 	function normalizedManifest(): MCPTunnelManifest {
 		return {
@@ -81,14 +127,6 @@
 
 	async function save() {
 		if (readonly) return;
-		showErrors = true;
-
-		if (
-			!manifest.displayName.trim() ||
-			manifest.allowedURLs.some((value) => allowedURLValidation(value))
-		) {
-			return;
-		}
 
 		saving = true;
 		try {
@@ -101,7 +139,6 @@
 				description: saved.manifest.description ?? '',
 				displayName: saved.manifest.displayName
 			};
-			showErrors = false;
 
 			if (tunnel) {
 				onUpdate?.(saved);
@@ -114,164 +151,61 @@
 	}
 </script>
 
-<form
-	class="flex flex-col gap-6"
-	onsubmit={(event) => {
-		event.preventDefault();
-		save();
-	}}
+<Form
+	data={manifest}
+	{layout}
+	{readonly}
+	{saving}
+	onSave={save}
+	animate={!tunnel?.id}
+	onCancel={cancel}
+	saveLabel={tunnel ? m.core_save_changes() : m.mcps_tunnels_create_tunnel()}
 >
-	<div
-		class="dark:bg-base-200 dark:border-base-400 bg-base-100 flex flex-col gap-6 rounded-lg border border-transparent p-4 shadow-sm"
-	>
-		<div class="flex flex-col gap-2">
-			<label for="mcp-tunnel-display-name" class="text-sm font-light">
-				{m.mcps_tunnels_display_name()}
-				{#if !readonly}
-					<span class="text-error" aria-hidden="true">*</span>
-				{/if}
-			</label>
-			<input
-				id="mcp-tunnel-display-name"
-				class={twMerge('text-input-filled dark:bg-base-100', displayNameError && 'error')}
-				bind:value={manifest.displayName}
-				disabled={readonly}
-				aria-invalid={displayNameError ? 'true' : undefined}
-				aria-describedby={displayNameError ? 'mcp-tunnel-display-name-error' : undefined}
-				oninput={() => {
-					showErrors = false;
-				}}
-			/>
-			{#if displayNameError}
-				<p id="mcp-tunnel-display-name-error" class="text-error text-xs" role="alert">
-					{displayNameError}
-				</p>
-			{/if}
-		</div>
-
-		<div class="flex flex-col gap-2">
-			<label for="mcp-tunnel-description" class="text-sm font-light">{m.core_description()}</label>
-			<textarea
-				id="mcp-tunnel-description"
-				class="text-input-filled dark:bg-base-100 min-h-28 resize-y"
-				bind:value={manifest.description}
-				disabled={readonly}
-				placeholder={m.mcps_tunnels_description_placeholder()}></textarea>
-		</div>
-
-		<div class="flex flex-col gap-3">
-			<div class="flex flex-col gap-1">
-				<span class="text-sm font-light">{m.mcps_tunnels_allowed_urls()}</span>
-				<p class="text-muted-content text-xs font-light">
-					{m.mcps_tunnels_allowed_urls_hint_prefix()}
-					<code>*</code>
-					{m.mcps_tunnels_allowed_urls_hint_middle()}
-					<code>*</code>
-					{m.mcps_tunnels_allowed_urls_hint_suffix()}
-				</p>
-			</div>
-
-			{#each manifest.allowedURLs as _, index (index)}
-				<div class="flex items-start gap-2">
-					<div class="flex grow flex-col gap-1">
-						<input
-							id={`mcp-tunnel-allowed-url-${index}`}
-							class={twMerge(
-								'text-input-filled dark:bg-base-100',
-								allowedURLErrors[index] && 'error'
-							)}
-							bind:value={manifest.allowedURLs[index]}
-							disabled={readonly}
-							placeholder={m.mcps_tunnels_allowed_url_placeholder()}
-							aria-invalid={allowedURLErrors[index] ? 'true' : undefined}
-							oninput={() => {
-								showErrors = false;
-							}}
-						/>
-						{#if allowedURLErrors[index]}
-							<p class="text-error text-xs" role="alert">{allowedURLErrors[index]}</p>
-						{/if}
-					</div>
-					{#if !readonly}
-						<button
-							type="button"
-							class="btn btn-square btn-secondary"
-							aria-label={m.mcps_tunnels_delete_allowed_url({ n: index + 1 })}
-							onclick={() => {
-								manifest.allowedURLs.splice(index, 1);
-							}}
-						>
-							<Trash2 class="size-4" />
-						</button>
-					{/if}
-				</div>
-			{/each}
-
-			{#if !readonly}
-				<button
-					type="button"
-					class="btn btn-secondary btn-sm flex w-fit items-center gap-1"
-					onclick={() => {
-						manifest.allowedURLs.push('');
-					}}
-				>
-					<Plus class="size-4" />
-					{m.mcps_tunnels_allowed_url()}
-				</button>
-			{/if}
-		</div>
-	</div>
-
-	{#if tunnel}
-		<div
-			class="dark:bg-base-200 dark:border-base-400 bg-base-100 flex flex-col gap-4 rounded-lg border border-transparent p-4 shadow-sm"
-		>
-			<h2 class="text-sm font-semibold">{m.mcps_tunnels_credentials()}</h2>
-			<div class="grid gap-4 md:grid-cols-2">
-				<div class="flex min-w-0 flex-col gap-1">
-					<span class="text-muted-content text-xs">{m.mcps_tunnels_tunnel_id()}</span>
-					<code class="truncate text-sm" title={tunnel.id}>{tunnel.id}</code>
-				</div>
-				<div class="flex min-w-0 flex-col gap-1">
-					<span class="text-muted-content text-xs">{m.mcps_tunnels_secret_preview()}</span>
-					<code class="truncate text-sm" title={tunnel.token}>{tunnel.token}</code>
-				</div>
-			</div>
+	{#snippet fieldHint(name)}
+		{#if name === 'allowedURLs'}
 			<p class="text-muted-content text-xs font-light">
-				{m.mcps_tunnels_secret_shown_once()}
+				{m.mcps_tunnels_allowed_urls_hint_prefix()}
+				<code>*</code>
+				{m.mcps_tunnels_allowed_urls_hint_middle()}
+				<code>*</code>
+				{m.mcps_tunnels_allowed_urls_hint_suffix()}
 			</p>
-		</div>
-	{/if}
-
-	{#if !readonly}
-		<div class="flex flex-wrap items-center justify-between gap-3">
-			<div class="flex flex-wrap gap-2">
-				{#if tunnel}
-					<button
-						type="button"
-						class="btn btn-secondary flex items-center gap-1"
-						onclick={onRotateSecret}
-					>
-						<RefreshCw class="size-4" />
-						{m.mcps_tunnels_rotate_secret()}
-					</button>
-					<button type="button" class="btn btn-error flex items-center gap-1" onclick={onDelete}>
-						<Trash2 class="size-4" />
-						{m.core_delete()}
-					</button>
-				{/if}
-			</div>
-
-			<button
-				type="submit"
-				class="btn btn-primary flex items-center gap-1"
-				disabled={saving || !hasChanges}
+		{/if}
+	{/snippet}
+	{#snippet slot(id)}
+		{#if id === 'connection'}
+			<MCPTunnelConnectionStatus {connection} known={connectionsKnown} detailed />
+		{:else if id === 'credentials' && tunnel}
+			<div
+				class="dark:bg-base-200 dark:border-base-400 bg-base-100 flex flex-col gap-4 rounded-lg border border-transparent p-4 shadow-sm"
 			>
-				{#if saving}
-					<Loading class="size-4" />
-				{/if}
-				{tunnel ? m.core_save_changes() : m.mcps_tunnels_create_tunnel()}
+				<h2 class="text-sm font-semibold">{m.mcps_tunnels_credentials()}</h2>
+				<div class="grid gap-4 md:grid-cols-2">
+					<div class="flex min-w-0 flex-col gap-1">
+						<span class="text-muted-content text-xs">{m.mcps_tunnels_tunnel_id()}</span>
+						<code class="truncate text-sm" title={tunnel.id}>{tunnel.id}</code>
+					</div>
+					<div class="flex min-w-0 flex-col gap-1">
+						<span class="text-muted-content text-xs">{m.mcps_tunnels_secret_preview()}</span>
+						<code class="truncate text-sm" title={tunnel.token}>{tunnel.token}</code>
+					</div>
+				</div>
+				<p class="text-muted-content text-xs font-light">
+					{m.mcps_tunnels_secret_shown_once()}
+				</p>
+			</div>
+		{/if}
+	{/snippet}
+	{#snippet actions(_validation)}
+		{#if tunnel}
+			<button
+				type="button"
+				class="btn btn-secondary flex items-center gap-1"
+				onclick={onRotateSecret}
+			>
+				<RefreshCw class="size-4" />
+				{m.mcps_tunnels_rotate_secret()}
 			</button>
-		</div>
-	{/if}
-</form>
+		{/if}
+	{/snippet}
+</Form>

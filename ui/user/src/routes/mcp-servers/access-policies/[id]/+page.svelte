@@ -1,22 +1,29 @@
 <script lang="ts">
 	import Layout from '$lib/components/Layout.svelte';
 	import AccessControlRuleForm from '$lib/components/admin/AccessControlRuleForm.svelte';
-	import { MCP_PUBLISHER_ALL_OPTION, PAGE_TRANSITION_DURATION } from '$lib/constants';
+	import { MCP_PUBLISHER_ALL_OPTION } from '$lib/constants';
 	import {
 		fetchMcpServerAndEntries,
 		getPoweruserWorkspace,
 		initMcpServerAndEntries
 	} from '$lib/context/poweruserWorkspace.svelte';
+	import { formOutcome } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
-	import { mcpServersAndEntries, profile } from '$lib/stores/index.js';
-	import { goto } from '$lib/url';
+	import type { AccessControlRule } from '$lib/services';
+	import { mcpServersAndEntries, notifications, profile } from '$lib/stores';
 	import { onMount, untrack } from 'svelte';
-	import { fly } from 'svelte/transition';
 
 	let { data } = $props();
-	const { accessControlRule, workspaceId } = $derived(data);
-	const duration = PAGE_TRANSITION_DURATION;
+	let accessControlRule = $derived(data.accessControlRule);
+	const workspaceId = $derived(data.workspaceId);
 	const isAdmin = $derived(profile.current.hasAdminAccess?.());
+
+	function onUpdate(rule: AccessControlRule) {
+		if (rule.id === accessControlRule?.id) {
+			accessControlRule = rule;
+		}
+		notifications.add(formOutcome(rule.displayName, rule.id).updated, 'success');
+	}
 
 	if (!untrack(() => profile.current.hasAdminAccess?.())) {
 		initMcpServerAndEntries();
@@ -32,30 +39,26 @@
 </script>
 
 <Layout {title} showBackButton>
-	<div class="h-full w-full" in:fly={{ x: 100, duration }} out:fly={{ x: -100, duration }}>
-		{#if isAdmin}
-			<AccessControlRuleForm
-				{accessControlRule}
-				onUpdate={() => {
-					goto('/mcp-servers?view=access-policies');
-				}}
-				mcpEntriesContextFn={() => mcpServersAndEntries.current}
-				readonly={profile.current.isAdminReadonly?.()}
-			/>
-		{:else}
-			<AccessControlRuleForm
-				{accessControlRule}
-				onUpdate={() => {
-					goto('/mcp-servers?view=access-policies');
-				}}
-				entity="workspace"
-				id={workspaceId}
-				mcpEntriesContextFn={getPoweruserWorkspace}
-				all={MCP_PUBLISHER_ALL_OPTION}
-				readonly={profile.current.isAdminReadonly?.()}
-			/>
-		{/if}
-	</div>
+	{#if isAdmin}
+		<AccessControlRuleForm
+			{accessControlRule}
+			{onUpdate}
+			mcpEntriesContextFn={() => mcpServersAndEntries.current}
+			readonly={profile.current.isAdminReadonly?.()}
+			animate
+		/>
+	{:else}
+		<AccessControlRuleForm
+			{accessControlRule}
+			{onUpdate}
+			entity="workspace"
+			id={workspaceId}
+			mcpEntriesContextFn={getPoweruserWorkspace}
+			all={MCP_PUBLISHER_ALL_OPTION}
+			readonly={profile.current.isAdminReadonly?.()}
+			animate
+		/>
+	{/if}
 </Layout>
 
 <svelte:head>

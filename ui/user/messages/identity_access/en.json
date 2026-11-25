@@ -247,7 +247,6 @@
 	"identity_access_col_role": "Role",
 	"identity_access_create_agent_identity": "Create Agent",
 	"identity_access_create_api_key": "Create API Key",
-	"identity_access_current_access_all_hosted_agents": "All hosted agents",
 	"identity_access_current_access_all_mcp_servers": "All MCP servers",
 	"identity_access_current_access_all_models": "All models",
 	"identity_access_current_access_all_skills": "All skills",
@@ -262,7 +261,6 @@
 	"identity_access_current_access_no_mcp_in_registry": "No MCP servers are granted through this registry.",
 	"identity_access_current_access_no_policies_group": "No policies currently apply to this group.",
 	"identity_access_current_access_no_policies_user": "No policies currently apply to this user.",
-	"identity_access_current_access_noun_hosted_agents": "hosted agents",
 	"identity_access_current_access_noun_mcp_servers": "MCP servers",
 	"identity_access_current_access_noun_models": "models",
 	"identity_access_current_access_noun_resources": "resources",
@@ -672,5 +670,6 @@
 	"identity_access_delegation_setup_disconnect_msg": "Disconnect your account for {name}?",
 	"identity_access_delegation_setup_disconnect_note": "The agent will ask you to connect it again when it needs it.",
 	"identity_access_delegation_setup_oauth_denied": "The account connection was denied.",
-	"identity_access_delegation_setup_oauth_failed": "Connecting the account failed. Try again."
+	"identity_access_delegation_setup_oauth_failed": "Connecting the account failed. Try again.",
+	"identity_access_auth_providers_local_auth_email_invalid": "Enter a valid email address, such as name@example.com."
 }

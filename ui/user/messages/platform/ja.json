@@ -115,7 +115,6 @@
 	"platform_license_notice_contact_support": "サポートに問い合わせる",
 	"platform_license_notice_contact_us_upgrade": "Obot Enterprise へのアップグレードについてお問い合わせください",
 	"platform_license_notice_deconfigure_auth_note": "{name} でログインしているユーザーは、利用可能な別のプロバイダーでサインインする必要があります。",
-	"platform_license_notice_deconfigure_model_note": "このモデルプロバイダーの設定を解除すると、{name} が提供するモデルにアクセスできなくなります。",
 	"platform_license_notice_deconfigure_named": "{name} の設定を解除",
 	"platform_license_notice_dismiss_banner": "コミュニティ登録バナーを閉じる",
 	"platform_license_notice_dismiss_user_limit_banner": "ユーザー数上限のバナーを閉じる",

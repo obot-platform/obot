@@ -203,7 +203,7 @@
 						>
 							<input
 								type="checkbox"
-								bind:checked={agentAuthScope[capability.key]}
+								checked={agentAuthScope[capability.key]}
 								class={twMerge(
 									'checkbox checkbox-xs rounded-sm',
 									agentAuthScope[capability.key] && 'checkbox-primary'

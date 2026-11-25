@@ -51,7 +51,7 @@
 </script>
 
 <div
-	class={twMerge('paper p-4', serverType === 'remote' ? 'hidden' : '')}
+	class={twMerge('paper gap-6 p-4', serverType === 'remote' ? 'hidden' : '')}
 	aria-labelledby={`${CATALOG_SERVER_FIELD_IDS.runtime}-heading`}
 	id={CATALOG_SERVER_FIELD_IDS.runtime}
 >
