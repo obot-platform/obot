@@ -1,17 +1,23 @@
 <script lang="ts">
 	import Confirm from '$lib/components/Confirm.svelte';
 	import ResponsiveDialog from '$lib/components/ResponsiveDialog.svelte';
-	import Skeleton from '$lib/components/Skeleton.svelte';
 	import SearchModels from '$lib/components/admin/SearchModels.svelte';
 	import SearchUsers from '$lib/components/admin/SearchUsers.svelte';
-	import SubjectName from '$lib/components/admin/SubjectName.svelte';
+	import Form from '$lib/components/form/Form.svelte';
+	import {
+		defineForm,
+		fieldComponent,
+		header,
+		relationField,
+		slot,
+		stringField
+	} from '$lib/components/form/defineForm';
 	import BudgetEditor from '$lib/components/llm-gateway/BudgetEditor.svelte';
 	import GuardrailPolicyEditor from '$lib/components/llm-gateway/GuardrailPolicyEditor.svelte';
-	import IconButton from '$lib/components/primitives/IconButton.svelte';
 	import { CommonModelProviderIds } from '$lib/constants';
 	import { parseErrorContent } from '$lib/errors';
+	import { completeSave, formOutcome, type FormValidation } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
-	import Loading from '$lib/icons/Loading.svelte';
 	import { createAgentLookup } from '$lib/runes/agentLookup.svelte';
 	import {
 		AdminService,
@@ -69,7 +75,12 @@
 		subjectsFromPicker
 	} from '$lib/subjectResolver';
 	import { goto } from '$lib/url';
-	import { Plus, Trash2, TriangleAlert, UsersRound, X } from '@lucide/svelte';
+	import ProfileSections from './ProfileSections.svelte';
+	import {
+		setProfileFormContext,
+		type ProfileItem,
+		type ProfileModelRow
+	} from './profileFormContext';
 	import { onMount, untrack } from 'svelte';
 
 	// One form for a gateway profile: its users and groups, its models, its budgets and its applied
@@ -85,7 +96,7 @@
 
 	// A budget or applied guardrail in the draft. `dirty` marks one changed since it was saved;
 	// one without an ID is new.
-	type Item<T> = { key: string; value: T; dirty: boolean };
+	type Item<T> = ProfileItem<T>;
 
 	const llmModelWarning = m.models_access_policies_only_llm_models_allowed();
 	let nextKey = 0;
@@ -100,6 +111,7 @@
 	);
 	// The profile's ID once it exists, and what was last saved of it.
 	let profileID = $state(untrack(() => initial?.id));
+	let savedDisplayName = $state(untrack(() => initial?.displayName ?? ''));
 	let savedModelsJson = $state(untrack(() => JSON.stringify(initial?.models ?? [])));
 
 	let budgets = $state<Item<Budget>[]>([]);
@@ -195,18 +207,7 @@
 		)
 	);
 
-	type ModelRow = {
-		id: string;
-		name: string;
-		detail?: string;
-		// The model an alias points to.
-		effective?: string;
-		isAlias?: boolean;
-		isConfigured?: boolean;
-		isPattern?: boolean;
-		matchCount?: number;
-		warning?: string;
-	};
+	type ModelRow = ProfileModelRow;
 
 	let modelRows = $derived(
 		(draft.models ?? []).map((resource: ModelResource): ModelRow => {
@@ -318,18 +319,19 @@
 			.join(' · ');
 	}
 
-	let valid = $derived(
-		draft.displayName.trim().length > 0 &&
-			(draft.subjects?.length ?? 0) > 0 &&
-			invalidModelCount === 0 &&
-			budgetsWithoutModels.size === 0
-	);
+	function sectionErrors(): Record<string, string | true> {
+		const errors: Record<string, string | true> = {};
+		if (invalidModelCount > 0) errors.models = m.models_profile_fix_models();
+		if (budgetsWithoutModels.size > 0) errors.budgets = m.models_profile_fix_budgets();
+		return errors;
+	}
 
 	function errorMessage(e: unknown) {
 		return parseErrorContent(e).message;
 	}
 
-	async function save() {
+	async function save(validation: FormValidation<string>) {
+		if (readonly || saving) return;
 		saving = true;
 		error = '';
 		failures = [];
@@ -343,9 +345,11 @@
 					id = created.id;
 					draft = { ...draft, ...created };
 					profileID = id;
+					savedDisplayName = draft.displayName;
 				} else {
 					const updated = await AdminService.updateModelAccessPolicy(id, draft);
 					draft = { ...draft, ...updated };
+					savedDisplayName = draft.displayName;
 				}
 			} catch (e) {
 				error = errorMessage(e);
@@ -415,10 +419,15 @@
 				failures = failed;
 				return;
 			}
-			notifications.add(m.models_profile_saved(), 'success');
-			if (creating) {
-				await goto(profileUrl(id), { replaceState: true });
-			} else if (initial) {
+			validation.reset();
+			const outcome = formOutcome(draft.displayName, id ?? '');
+			await completeSave({
+				created: creating,
+				message: creating ? outcome.created : outcome.updated,
+				href: profileUrl(id)
+			});
+
+			if (!creating && initial) {
 				onUpdate?.({
 					...initial,
 					...draft
@@ -462,380 +471,111 @@
 	let budgetBeingEdited = $derived(budgets.find((b) => b.key === editingBudget));
 	let policyBeingEdited = $derived(policies.find((p) => p.key === editingPolicy));
 
-	let title = $derived(!profileID ? m.models_profiles_new() : draft.displayName);
+	setProfileFormContext({
+		get readonly() {
+			return readonly;
+		},
+		get saving() {
+			return saving;
+		},
+		get loadingUsersAndGroups() {
+			return loadingUsersAndGroups;
+		},
+		get loadingModels() {
+			return loadingModels;
+		},
+		get loadingItems() {
+			return loadingItems;
+		},
+		get subjectRows() {
+			return subjectRows;
+		},
+		get modelRows() {
+			return modelRows;
+		},
+		get invalidModelCount() {
+			return invalidModelCount;
+		},
+		get budgets() {
+			return budgets;
+		},
+		get policies() {
+			return policies;
+		},
+		get budgetsWithoutModels() {
+			return budgetsWithoutModels;
+		},
+		openUsers: () => addUserGroupDialog?.open(),
+		openModels: () => addModelDialog?.open(),
+		openBudget,
+		openPolicy,
+		removeBudget,
+		removePolicy,
+		budgetSummary,
+		policySummary
+	});
+
+	const layout = defineForm<ModelAccessPolicyManifest>([
+		header({
+			title: () => savedDisplayName,
+			when: () => !!profileID,
+			onDelete: () => {
+				deleting = true;
+			},
+			deleteLabel: () => m.models_delete_profile(),
+			deleteDisabled: () => saving
+		}),
+		stringField('displayName', {
+			label: () => m.core_name(),
+			required: true,
+			domId: 'profile-name',
+			errorKey: 'name',
+			class: 'paper p-4 gap-0',
+			inputClass: 'w-full'
+		}),
+		relationField('subjects', {
+			columns: [],
+			resolveRows: () => [],
+			addLabel: () => m.core_add_user_group(),
+			emptyMessage: () => m.core_at_least_one({ type: m.core_noun_user_group_or_agent() }),
+			component: fieldComponent(ProfileSections),
+			validate: (rows) =>
+				rows.length === 0
+					? m.core_at_least_one({ type: m.core_noun_user_group_or_agent() })
+					: undefined
+		}),
+		slot({ id: 'error' })
+	]);
 </script>
 
-<form
-	class="flex h-full w-full flex-col gap-8 @container"
-	onsubmit={(e) => {
-		e.preventDefault();
-		if (!readonly && valid && !saving) void save();
-	}}
+<Form
+	data={draft}
+	{layout}
+	{readonly}
+	{saving}
+	validate={sectionErrors}
+	checkOnSubmit={() => !readonly && !saving}
+	onSave={save}
+	animate={!profileID}
+	onCancel={() => goto(PROFILES_URL)}
+	saveLabel={m.core_save()}
+	cancelDisabled={saving}
 >
-	{#if profileID}
-		<header class="flex w-full items-center justify-between gap-4">
-			<div class="flex items-center gap-2">
-				<h1 class="flex items-center gap-4 text-2xl font-semibold">
-					{title}
-				</h1>
-			</div>
-			{#if !readonly}
-				<IconButton
-					variant="danger2"
-					disabled={saving}
-					tooltip={{ text: m.models_delete_profile() }}
-					onclick={() => {
-						deleting = true;
-					}}
-				>
-					<Trash2 class="size-4" />
-				</IconButton>
-			{/if}
-		</header>
-	{/if}
-
-	<div class="paper">
-		<label class="flex flex-col gap-1 text-sm font-light" for="profile-name">
-			{m.core_name()}
-			<input
-				id="profile-name"
-				class="text-input-filled w-full"
-				bind:value={draft.displayName}
-				disabled={readonly || saving}
-			/>
-		</label>
-	</div>
-
-	<section>
-		{@render header(
-			m.core_users_groups_and_agents(),
-			m.models_profile_users_agents_description(),
-			m.core_add_user_group(),
-			() => addUserGroupDialog?.open(),
-			loadingUsersAndGroups
-		)}
-
-		{#if loadingUsersAndGroups}
-			<div class="my-2 flex items-center justify-center"><Loading class="size-6" /></div>
-		{:else if subjectRows.length === 0}
-			<p class="text-muted-content pt-1 pb-3 text-center text-xs font-light italic">
-				{m.core_no_subjects_added()}
-			</p>
-		{:else}
-			<ul class="flex flex-col">
-				{#each subjectRows as row, index (row.id)}
-					<li class="paper flex-row justify-between gap-2 p-3">
-						<div class="flex min-w-0 items-center gap-2">
-							<div
-								class="bg-base-300 dark:bg-base-200 flex size-8 shrink-0 items-center justify-center rounded-full"
-							>
-								<UsersRound class="size-4" />
-							</div>
-							<div class="flex min-w-0 flex-col">
-								<SubjectName
-									class="truncate text-sm font-light"
-									name={row.displayName}
-									disabled={row.disabled}
-									agent={row.agent}
-								/>
-								<span class="text-muted-content text-xs">{row.type}</span>
-							</div>
-						</div>
-						{#if !readonly}
-							<IconButton
-								class="size-8"
-								variant="danger"
-								disabled={saving}
-								tooltip={{ text: m.core_delete_user_group() }}
-								onclick={() => {
-									draft.subjects = draft.subjects?.filter(
-										(subject) => resolveSubjectPickerById(subject) !== row.id
-									);
-								}}
-							>
-								<X class="size-4" />
-							</IconButton>
-						{/if}
-					</li>
-					{#if index < subjectRows.length - 1}
-						<li class="divider my-0 px-2 before:h-px after:h-px" aria-hidden="true"></li>
-					{/if}
-				{/each}
-			</ul>
-		{/if}
-	</section>
-
-	<section>
-		{@render header(
-			m.models_title(),
-			m.models_profile_models_description(),
-			m.models_access_policies_add_model(),
-			() => addModelDialog?.open()
-		)}
-		{#if invalidModelCount > 0}
-			<div class="notification-alert mb-2 flex items-start gap-1" role="alert">
-				<TriangleAlert class="text-warning size-4 shrink-0" />
-				<p class="text-xs">{m.models_access_policies_invalid_models_notice()}</p>
+	{#snippet slot(id)}
+		{#if id === 'error' && error}
+			<div class="notification-error flex flex-col gap-1 rounded-md p-3 text-sm" role="alert">
+				<p>{error}</p>
+				{#if failures.length}
+					<ul class="list-disc pl-5 text-xs">
+						{#each failures as failure, i (i)}
+							<li>{failure}</li>
+						{/each}
+					</ul>
+				{/if}
 			</div>
 		{/if}
-		{#if loadingModels && modelRows.length > 0}
-			<Skeleton type="items" count={3} class="h-13" />
-		{:else if modelRows.length === 0}
-			<p class="text-muted-content pt-1 pb-3 text-center text-xs font-light italic">
-				{m.models_profile_no_models_added()}
-			</p>
-		{:else}
-			<ul class="flex flex-col gap-2">
-				{#each modelRows as row (row.id)}
-					<li class="paper flex-row justify-between gap-2 p-3">
-						<div class="flex min-w-0 flex-col">
-							<div class="flex items-center gap-2">
-								<span class={row.isPattern ? 'font-mono text-sm' : 'text-sm'}>{row.name}</span>
-								{#if row.isAlias}
-									<span class="text-muted-content text-xs" class:text-warning={!row.isConfigured}
-										>{row.effective}</span
-									>
-								{/if}
-								{#if row.isPattern}
-									<span
-										class="bg-base-300 dark:bg-base-400 rounded-full px-2 py-0.5 text-xs font-medium"
-									>
-										{m.models_access_policies_pattern()}
-									</span>
-								{/if}
-							</div>
-							{#if row.isPattern}
-								<span class="text-muted-content text-xs">
-									{#if (row.matchCount ?? 0) > 0}
-										{row.matchCount === 1
-											? m.models_access_policies_pattern_matches_one({ count: 1 })
-											: m.models_access_policies_pattern_matches_other({
-													count: row.matchCount ?? 0
-												})}
-									{:else}
-										{m.models_access_policies_pattern_no_matches()}
-									{/if}
-								</span>
-							{:else if row.detail}
-								<span class="text-muted-content text-xs">{row.detail}</span>
-							{/if}
-							{#if row.warning}
-								<span class="text-warning flex items-center gap-1 text-xs">
-									<TriangleAlert class="size-3 shrink-0" />
-									{row.warning}
-								</span>
-							{/if}
-						</div>
-						{#if !readonly}
-							<IconButton
-								class="size-8"
-								variant="danger"
-								disabled={saving}
-								tooltip={{ text: m.models_access_policies_remove_model() }}
-								onclick={() => {
-									draft.models = draft.models?.filter((model) => model.id !== row.id) ?? [];
-								}}
-							>
-								<X class="size-4" />
-							</IconButton>
-						{/if}
-					</li>
-				{/each}
-			</ul>
-		{/if}
-	</section>
-
-	<section>
-		{@render header(
-			m.models_profiles_budgets(),
-			m.models_profiles_budgets_description(),
-			m.models_budgets_add(),
-			() => openBudget('new')
-		)}
-		{#if budgets.length > 0 && !draft.models?.length}
-			<div class="notification-alert mb-2 flex items-center gap-2 p-3 text-sm">
-				<TriangleAlert class="size-4 shrink-0" />
-				{m.models_profiles_budgets_no_models()}
-			</div>
-		{/if}
-		{#if loadingItems}
-			<Skeleton type="items" count={3} class="h-13" />
-		{:else if budgets.length === 0}
-			<p class="text-muted-content pt-1 pb-3 text-center text-xs font-light italic">
-				{m.models_profiles_budgets_empty()}
-			</p>
-		{:else}
-			<ul class="flex flex-col gap-2">
-				{#each budgets as item, index (item.key)}
-					<li class="paper flex-row justify-between gap-2 p-3">
-						<div class="flex min-w-0 grow flex-col">
-							<button
-								type="button"
-								class="flex min-w-0 grow flex-col text-left"
-								aria-label={m.models_profiles_edit_item({ name: item.value.name })}
-								onclick={() => openBudget(item.key)}
-							>
-								<span class="flex items-center gap-2 text-sm">
-									<span class="truncate">{item.value.name}</span>
-									{#if !item.value.enabled}
-										<span class="badge badge-sm">{m.core_status_disabled()}</span>
-									{/if}
-									{#if !item.value.id || item.dirty}
-										<span class="badge badge-sm badge-outline"
-											>{m.models_profile_item_unsaved()}</span
-										>
-									{/if}
-								</span>
-								<span class="text-muted-content truncate text-xs">{budgetSummary(item)}</span>
-							</button>
-							{#if budgetsWithoutModels.has(item.key)}
-								<span role="alert" class="text-warning flex items-center gap-1 text-xs">
-									<TriangleAlert class="size-3 shrink-0" />
-									{m.models_budgets_no_granted_models()}
-								</span>
-							{/if}
-						</div>
-						{#if !readonly}
-							<IconButton
-								class="size-8"
-								variant="danger"
-								disabled={saving}
-								tooltip={{ text: m.models_budgets_delete() }}
-								onclick={() => removeBudget(item)}
-							>
-								<X class="size-4" />
-							</IconButton>
-						{/if}
-					</li>
-					{#if index < budgets.length - 1}
-						<li class="divider my-0 px-2 before:h-px after:h-px" aria-hidden="true"></li>
-					{/if}
-				{/each}
-			</ul>
-		{/if}
-	</section>
-
-	<section>
-		{@render header(
-			m.models_profiles_applied_guardrails(),
-			m.models_profiles_applied_guardrails_description(),
-			m.models_profiles_add_guardrail(),
-			() => openPolicy('new')
-		)}
-
-		{#if loadingItems}
-			<Skeleton type="items" count={3} class="h-13" />
-		{:else if policies.length === 0}
-			<p class="text-muted-content pt-1 pb-3 text-center text-xs font-light italic">
-				{m.models_profiles_applied_guardrails_empty()}
-			</p>
-		{:else}
-			<ul class="flex flex-col gap-2">
-				{#each policies as item, index (item.key)}
-					<li class="paper flex-row justify-between gap-2 p-3">
-						<button
-							type="button"
-							class="flex min-w-0 grow flex-col text-left"
-							aria-label={m.models_profiles_edit_item({ name: item.value.name })}
-							onclick={() => openPolicy(item.key)}
-						>
-							<span class="flex items-center gap-2 text-sm">
-								<span class="truncate">{item.value.name}</span>
-								{#if !item.value.enabled}
-									<span class="badge badge-sm">{m.core_status_disabled()}</span>
-								{/if}
-								{#if !item.value.id || item.dirty}
-									<span class="badge badge-sm badge-outline">{m.models_profile_item_unsaved()}</span
-									>
-								{/if}
-							</span>
-							<span class="text-muted-content truncate text-xs">{policySummary(item.value)}</span>
-						</button>
-						{#if !readonly}
-							<IconButton
-								class="size-8"
-								variant="danger"
-								disabled={saving}
-								tooltip={{ text: m.models_applied_guardrail_remove() }}
-								onclick={() => removePolicy(item)}
-							>
-								<X class="size-4" />
-							</IconButton>
-						{/if}
-					</li>
-					{#if index < policies.length - 1}
-						<li class="divider my-0 px-2 before:h-px after:h-px" aria-hidden="true"></li>
-					{/if}
-				{/each}
-			</ul>
-		{/if}
-	</section>
-
-	{#if error}
-		<div class="notification-error flex flex-col gap-1 rounded-md p-3 text-sm" role="alert">
-			<p>{error}</p>
-			{#if failures.length}
-				<ul class="list-disc pl-5 text-xs">
-					{#each failures as failure, i (i)}
-						<li>{failure}</li>
-					{/each}
-				</ul>
-			{/if}
-		</div>
-	{/if}
-
-	{#if !readonly}
-		<div
-			class="bg-base-200 dark:bg-base-100 dark:text-muted-content sticky bottom-0 left-0 flex w-full justify-end gap-2 py-4 z-50"
-		>
-			<button
-				type="button"
-				class="btn btn-secondary text-sm"
-				disabled={saving}
-				onclick={() => goto(PROFILES_URL)}
-			>
-				{m.common_cancel()}
-			</button>
-			<button type="submit" class="btn btn-primary text-sm min-w-19" disabled={!valid || saving}>
-				{#if saving}<Loading class="size-4" />{:else}{m.core_save()}{/if}
-			</button>
-		</div>
-	{/if}
-</form>
-
-{#snippet header(
-	title: string,
-	description: string,
-	btnLabel: string,
-	onClick: () => void,
-	disabled = false
-)}
-	<div class="mb-3 flex items-start justify-between gap-4">
-		<div>
-			<h2 class="text-lg font-semibold">
-				{title}
-			</h2>
-			<p class="text-muted-content text-sm max-w-2xl hidden @lg:block">
-				{description}
-			</p>
-		</div>
-		{#if !readonly}
-			<button
-				type="button"
-				class="btn btn-primary text-sm"
-				disabled={disabled || saving}
-				onclick={onClick}
-			>
-				<Plus class="size-4" />
-				{btnLabel}
-			</button>
-		{/if}
-	</div>
-
-	<p class="text-muted-content text-xs mb-4 block @lg:hidden">
-		{description}
-	</p>
-{/snippet}
+	{/snippet}
+</Form>
 
 <ResponsiveDialog
 	bind:this={budgetDialog}
@@ -847,7 +587,7 @@
 	class="max-w-3xl"
 	onClose={() => (editingBudget = undefined)}
 >
-	<div class="max-h-[75vh] overflow-y-auto pt-4">
+	<div class="max-h-[75vh] overflow-y-auto">
 		{#if editingBudget}
 			{#key editingBudget}
 				<BudgetEditor
@@ -880,7 +620,7 @@
 	class="max-w-3xl"
 	onClose={() => (editingPolicy = undefined)}
 >
-	<div class="max-h-[75vh] overflow-y-auto pt-4">
+	<div class="max-h-[75vh] overflow-y-auto">
 		{#if editingPolicy}
 			{#key editingPolicy}
 				<GuardrailPolicyEditor

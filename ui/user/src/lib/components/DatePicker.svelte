@@ -22,6 +22,8 @@
 		placeholder?: string;
 		format?: string;
 		clearable?: boolean;
+		ariaDescribedby?: string;
+		invalid?: boolean;
 	}
 
 	let {
@@ -34,7 +36,9 @@
 		maxDate,
 		placeholder = m.core_select_date(),
 		format = 'MMM dd, yyyy',
-		clearable = true
+		clearable = true,
+		ariaDescribedby,
+		invalid
 	}: Props = $props();
 
 	let currentDate = $state(new Date());
@@ -108,9 +112,12 @@
 		{id}
 		{disabled}
 		type="button"
+		aria-describedby={ariaDescribedby}
+		data-invalid={invalid ? '' : undefined}
 		class={twMerge(
 			'text-input-filled flex min-h-10 w-full items-center justify-between gap-2',
 			disabled && 'cursor-default opacity-50',
+			invalid && 'border-error bg-error/20 ring-error border ring-1',
 			klass
 		)}
 		onclick={handleToggle}

@@ -32,6 +32,11 @@
 	let searchTimeout: ReturnType<typeof setTimeout>;
 	let input = $state<HTMLInputElement | null>(null);
 
+	function keepEnterInSearch(event: KeyboardEvent) {
+		if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+		event.preventDefault();
+	}
+
 	function search(e: Event) {
 		const value = (e.target as HTMLInputElement).value;
 
@@ -65,10 +70,12 @@
 			klass
 		)}
 		oninput={search}
+		onkeydown={keepEnterInSearch}
 		onmousedown={onMouseDown}
 		onmouseup={onMouseUp}
 	/>
 	<button
+		type="button"
 		class={twMerge(
 			'text-gray peer-focus:text-primary absolute top-1/2 left-4 -translate-y-1/2',
 			compact && 'left-2.5'

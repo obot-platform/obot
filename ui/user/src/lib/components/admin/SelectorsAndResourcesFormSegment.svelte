@@ -8,13 +8,12 @@
 		type VMCP
 	} from '$lib/services';
 	import { notifications, mcpServersAndEntries } from '$lib/stores';
+	import RelationListField from '../form/fields/RelationListField.svelte';
 	import IconButton from '../primitives/IconButton.svelte';
-	import Table from '../table/Table.svelte';
 	import SearchMcpServers from './SearchMcpServers.svelte';
 	import { Plus, Trash2, X } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { slide } from 'svelte/transition';
-	import { twMerge } from 'tailwind-merge';
 
 	interface Props {
 		form: {
@@ -111,17 +110,21 @@
 	}
 </script>
 
-<div class="flex flex-col gap-2" id={MCP_FILTERS_FIELD_IDS.filterSelectors}>
+<div class="paper p-4 gap-0" id={MCP_FILTERS_FIELD_IDS.filterSelectors}>
 	<div class="mb-2 flex md:flex-row flex-col md:items-center items-start gap-4 justify-between">
-		<div class="flex flex-col gap-1">
-			<h2 class="text-lg font-semibold">{m.mcps_filters_selectors()}</h2>
-			<p class="text-muted-content text-sm">
+		<div>
+			<h2 class="text-base font-semibold">{m.mcps_filters_selectors()}</h2>
+			<p class="text-muted-content text-xs">
 				{m.mcps_filters_selectors_description()}
 			</p>
 		</div>
 		{#if !readonly}
 			<div class="relative flex items-center gap-4">
-				<button class="btn btn-primary flex items-center gap-1 text-sm" onclick={addSelector}>
+				<button
+					type="button"
+					class="btn btn-primary btn-sm flex items-center gap-1"
+					onclick={addSelector}
+				>
 					<Plus class="size-4" />
 					{m.mcps_filters_add_selector()}
 				</button>
@@ -129,53 +132,44 @@
 		{/if}
 	</div>
 
+	<div class="divider mt-0 mb-2.5"></div>
 	{#if form.selectors.length === 0}
-		<div class="text-muted-content p-4 text-center font-light text-sm">
+		<div class="text-muted-content p-4 text-center italic font-light text-xs">
 			{m.mcps_filters_no_selectors_added()}<br />{m.mcps_filters_click_add_selector()}
 		</div>
 	{:else}
-		{#each form.selectors as selector, selectorIndex (selectorIndex)}
-			{#if inDialog}
-				<div class="bg-base-200 dark:bg-base-100 rounded-lg p-2 shadow-inner">
+		<div class="flex flex-col gap-2">
+			{#each form.selectors as selector, selectorIndex (selectorIndex)}
+				{#if inDialog}
+					<div class="paper gap-6 p-4">
+						{@render selectorView(selector, selectorIndex)}
+					</div>
+				{:else}
 					{@render selectorView(selector, selectorIndex)}
-				</div>
-			{:else}
-				{@render selectorView(selector, selectorIndex)}
-			{/if}
-		{/each}
+				{/if}
+			{/each}
+		</div>
 	{/if}
 </div>
 
-<div class="flex flex-col gap-2" id={MCP_FILTERS_FIELD_IDS.filterMcpServers}>
-	<div class="mb-2 flex md:flex-row flex-col md:items-center items-start gap-4 justify-between">
-		<div class="flex flex-col gap-1">
-			<h2 class="text-lg font-semibold">{m.mcps_filters_mcp_servers()}</h2>
-			<p class="text-muted-content text-sm">
-				{m.mcps_filters_mcp_servers_description()}
-			</p>
-		</div>
-		{#if !readonly}
-			<div class="relative flex items-center gap-4">
-				<button
-					class="btn btn-primary flex items-center gap-1 text-sm"
-					onclick={() => {
-						addMcpServerDialog?.open();
-					}}
-				>
-					<Plus class="size-4" />
-					{m.mcps_add_mcp_server()}
-				</button>
-			</div>
-		{/if}
-	</div>
-	{#if inDialog}
-		<div class="bg-base-200 dark:bg-base-100 rounded-lg p-2 shadow-inner">
-			{@render mcpServersTable()}
-		</div>
-	{:else}
-		{@render mcpServersTable()}
-	{/if}
-</div>
+<RelationListField
+	id={MCP_FILTERS_FIELD_IDS.filterMcpServers}
+	rows={mcpServersTableData}
+	label={m.mcps_filters_mcp_servers()}
+	description={m.mcps_filters_mcp_servers_description()}
+	addLabel={m.mcps_add_mcp_server()}
+	emptyMessage={m.mcps_filters_no_mcp_servers_added()}
+	removeLabel={m.mcps_filters_remove_mcp_server()}
+	{readonly}
+	onAdd={() => addMcpServerDialog?.open()}
+	onRemove={(row) => {
+		form.resources = form.resources.filter((resource) => resource.id !== row.id);
+	}}
+>
+	{#snippet item(row)}
+		<span class="truncate text-sm font-light">{row.name}</span>
+	{/snippet}
+</RelationListField>
 
 <SearchMcpServers
 	bind:this={addMcpServerDialog}
@@ -210,10 +204,7 @@
 
 {#snippet selectorView(selector: MCPFilterWebhookSelector, selectorIndex: number)}
 	<div
-		class={twMerge(
-			'dark:border-base-400 bg-base-100 rounded-lg border border-transparent p-4',
-			inDialog ? 'dark:bg-base-400' : 'dark:bg-base-100 '
-		)}
+		class="border-base-300 shadow-xs dark:border-base-400 bg-base-100 dark:bg-base-200 rounded-lg border p-4"
 		in:slide|global={{ axis: 'y', duration: 150 }}
 	>
 		<div class="mb-1 flex items-center justify-between">
@@ -296,27 +287,4 @@
 			</div>
 		</div>
 	</div>
-{/snippet}
-
-{#snippet mcpServersTable()}
-	<Table
-		data={mcpServersTableData}
-		fields={['name']}
-		headers={[{ property: 'name', title: m.core_name() }]}
-		noDataMessage={m.mcps_filters_no_mcp_servers_added()}
-	>
-		{#snippet actions(d)}
-			{#if !readonly}
-				<IconButton
-					variant="danger"
-					onclick={() => {
-						form.resources = form.resources.filter((resource) => resource.id !== d.id);
-					}}
-					tooltip={{ text: m.mcps_filters_remove_mcp_server() }}
-				>
-					<Trash2 class="size-4" />
-				</IconButton>
-			{/if}
-		{/snippet}
-	</Table>
 {/snippet}

@@ -83,7 +83,9 @@ describe('Routing rule page', () => {
 		await form().getByRole('button', { name: 'Disable Rule' }).click();
 		await form().getByRole('button', { name: 'Save', exact: true }).click();
 
-		await vi.waitFor(() => expect(notified).toHaveBeenCalledWith('Routing rule saved.', 'success'));
+		await vi.waitFor(() =>
+			expect(notified).toHaveBeenCalledWith('Cheaper GPT updated.', 'success')
+		);
 		expect(goto).not.toHaveBeenCalled();
 		await expect.element(form().getByLabelText('Priority')).toHaveValue(7);
 		expect(updated).toHaveBeenCalledOnce();
@@ -130,7 +132,9 @@ describe('Routing rule page', () => {
 
 		await vi.waitFor(() => expect(updated).toHaveBeenCalledOnce());
 		expect(goto).not.toHaveBeenCalled();
-		await vi.waitFor(() => expect(notified).toHaveBeenCalledWith('Routing rule saved.', 'success'));
+		await vi.waitFor(() =>
+			expect(notified).toHaveBeenCalledWith('Cheaper GPT updated.', 'success')
+		);
 		expect(updated.mock.calls[0][1].targets).toEqual([
 			{ provider: 'openai', model: 'gpt-4o-mini', weight: 1, key_id: 'k1', ttft_timeout_ms: 1500 }
 		]);
@@ -158,7 +162,9 @@ describe('Routing rule page', () => {
 
 		await vi.waitFor(() => expect(updated).toHaveBeenCalledOnce());
 		expect(goto).not.toHaveBeenCalled();
-		await vi.waitFor(() => expect(notified).toHaveBeenCalledWith('Routing rule saved.', 'success'));
+		await vi.waitFor(() =>
+			expect(notified).toHaveBeenCalledWith('Cheaper GPT updated.', 'success')
+		);
 		expect(updated.mock.calls[0][1].targets).toEqual([
 			{ provider: null, model: 'gpt-4o-mini', weight: 1 }
 		]);

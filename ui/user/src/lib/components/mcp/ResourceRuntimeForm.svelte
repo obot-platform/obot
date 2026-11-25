@@ -31,7 +31,7 @@
 	}
 </script>
 
-<div class="paper">
+<div class="paper gap-6 p-4">
 	<h4 class="text-sm font-semibold">{m.mcps_catalog_resources_title()}</h4>
 	<p class="text-xs text-muted-content">
 		{m.mcps_catalog_resources_description_prefix()}<a

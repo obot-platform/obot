@@ -50,7 +50,7 @@ async function renderPageWithEntries(
 	creating = false,
 	vmcps: VMCP[] = [createIssueTrackerVMcp()],
 	groups: string[] = [Group.ADMIN],
-	beforeVMcps: () => Promise<void> | void = () => undefined
+	beforeVMcps: () => Promise<Response | void> | Response | void = () => undefined
 ) {
 	if (creating) {
 		(appPage.url as URL).searchParams.set('new', 'true');
@@ -59,8 +59,7 @@ async function renderPageWithEntries(
 	}
 	worker.use(
 		http.get('/api/vmcps', async () => {
-			await beforeVMcps();
-			return HttpResponse.json({ items: vmcps });
+			return (await beforeVMcps()) ?? HttpResponse.json({ items: vmcps });
 		})
 	);
 	mcpServersAndEntries.current = {
@@ -361,9 +360,9 @@ describe('vMCPs Page', () => {
 		});
 
 		it('shows an error toast when vMCPs fail to load', async () => {
-			await renderPageWithEntries([componentEntry], false, [], [Group.ADMIN], () => {
-				throw new Error('fail');
-			});
+			await renderPageWithEntries([componentEntry], false, [], [Group.ADMIN], () =>
+				HttpResponse.json({ error: 'fail' }, { status: 500 })
+			);
 
 			await expect
 				.poll(() => notifications.items.map((e) => e.message))

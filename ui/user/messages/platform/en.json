@@ -115,7 +115,6 @@
 	"platform_license_notice_contact_support": "Contact Support",
 	"platform_license_notice_contact_us_upgrade": "Contact us to upgrade to Obot Enterprise",
 	"platform_license_notice_deconfigure_auth_note": "Users logged in via {name} will need to sign in via a different accessible provider.",
-	"platform_license_notice_deconfigure_model_note": "Deconfiguring this model provider will cause loss of access to the models provided by {name}.",
 	"platform_license_notice_deconfigure_named": "Deconfigure {name}",
 	"platform_license_notice_dismiss_banner": "Dismiss community signup banner",
 	"platform_license_notice_dismiss_user_limit_banner": "Dismiss user limit banner",

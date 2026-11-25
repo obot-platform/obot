@@ -70,14 +70,16 @@ describe('Applied guardrail editor', () => {
 
 		const apply = page.getByRole('button', { name: 'Apply' });
 		await page.getByLabelText('Name', { exact: true }).fill('Block PII');
-		await expect.element(apply).toBeDisabled();
-		// New ones start enabled, so there's no toggle.
+		await apply.click();
+		await expect.element(page.getByText('Select at least one guardrail.')).toBeInTheDocument();
+		expect(onSave).not.toHaveBeenCalled();
 		await expect.element(page.getByRole('switch', { name: 'Enabled' })).not.toBeInTheDocument();
 		await page.getByText('Common PII').click();
 		await page.getByLabelText('Condition').fill('model.startsWith("openai/")');
 		await expect.element(apply).toBeEnabled();
 		await apply.click();
 
+		await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
 		expect(onSave).toHaveBeenCalledWith(
 			expect.objectContaining({
 				name: 'Block PII',
@@ -95,9 +97,41 @@ describe('Applied guardrail editor', () => {
 		);
 	});
 
+	it('applies the policy once when Apply is clicked twice while the condition is validating', async () => {
+		mockGuardrailsAndProviders();
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const validating = vi.fn();
+		worker.use(
+			http.post('/api/llm-gateway/guardrails/validate-condition', async () => {
+				validating();
+				await held;
+				return HttpResponse.json({ valid: true });
+			})
+		);
+		const onSave = vi.fn();
+		render(GuardrailPolicyEditor, { onSave, onCancel: vi.fn() });
+
+		await page.getByLabelText('Name', { exact: true }).fill('Block PII');
+		await page.getByText('Common PII').click();
+		await page.getByLabelText('Condition').fill('model.startsWith("openai/")');
+		await vi.waitFor(() => expect(validating).toHaveBeenCalled());
+
+		// Two native clicks in the same task model a double-click before the button re-renders.
+		const apply = page.getByRole('button', { name: 'Apply' }).element() as HTMLElement;
+		apply.click();
+		apply.click();
+		release();
+
+		await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(onSave).toHaveBeenCalledOnce();
+	});
+
 	it('shows condition errors as the condition is typed', async () => {
 		mockGuardrailsAndProviders();
-		render(GuardrailPolicyEditor, { onSave: vi.fn(), onCancel: vi.fn() });
+		const onSave = vi.fn();
+		render(GuardrailPolicyEditor, { onSave, onCancel: vi.fn() });
 
 		await page.getByLabelText('Name', { exact: true }).fill('Bad condition');
 		await page.getByText('Common PII').click();
@@ -106,7 +140,9 @@ describe('Applied guardrail editor', () => {
 		await expect
 			.element(page.getByRole('alert'))
 			.toHaveTextContent("undeclared reference to 'bogus'");
-		await expect.element(page.getByRole('button', { name: 'Apply' })).toBeDisabled();
+		await page.getByRole('button', { name: 'Apply' }).click();
+		await expect.element(page.getByLabelText('Condition')).toHaveFocus();
+		expect(onSave).not.toHaveBeenCalled();
 	});
 
 	it('creates a guardrail in place and selects it', async () => {

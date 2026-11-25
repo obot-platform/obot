@@ -779,6 +779,7 @@ describe('Identity & Access Page', () => {
 						[issuerParameter]: 'https://new.example.com/realms/employees'
 					});
 				});
+				await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
 			});
 
 			it('links the Keycloak setup documentation', async () => {
@@ -832,6 +833,11 @@ describe('Identity & Access Page', () => {
 					await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 				}
 
+				async function saved() {
+					await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+					await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+				}
+
 				it('provisions through SCIM by default, without the API Services credentials', async () => {
 					await openOktaForm(oktaProvider);
 
@@ -850,7 +856,7 @@ describe('Identity & Access Page', () => {
 					await fillOIDCFields();
 					await confirm();
 
-					await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+					await saved();
 					const body = configure.mock.calls[0][0];
 					expect(body).toMatchObject({
 						OBOT_OKTA_AUTH_PROVIDER_CLIENT_ID: 'oidc-client',
@@ -884,7 +890,7 @@ describe('Identity & Access Page', () => {
 						.fill('private-key');
 					await confirm();
 
-					await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+					await saved();
 					expect(configure.mock.calls[0][0]).toMatchObject({
 						OBOT_OKTA_AUTH_PROVIDER_SERVICE_CLIENT_ID: 'service-client',
 						OBOT_OKTA_AUTH_PROVIDER_SERVICE_PRIVATE_KEY: 'private-key'
@@ -924,7 +930,7 @@ describe('Identity & Access Page', () => {
 					await fillOIDCFields();
 					await confirm();
 
-					await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+					await saved();
 					expect(configure.mock.calls[0][0]).not.toHaveProperty(
 						'OBOT_OKTA_AUTH_PROVIDER_SERVICE_CLIENT_ID'
 					);
@@ -1015,7 +1021,7 @@ describe('Identity & Access Page', () => {
 					await openOktaForm(oktaSynchronizing, oktaSynchronizingValues);
 
 					await confirm();
-					await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+					await saved();
 					expect(configure.mock.calls[0][0]).toMatchObject({
 						OBOT_OKTA_AUTH_PROVIDER_SERVICE_CLIENT_ID: 'service-client',
 						OBOT_OKTA_AUTH_PROVIDER_SERVICE_PRIVATE_KEY: 'private-key'
@@ -1064,7 +1070,7 @@ describe('Identity & Access Page', () => {
 						.toHaveValue('service-client');
 
 					await confirm();
-					await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+					await saved();
 					expect(configure.mock.calls[0][0]).toMatchObject({
 						OBOT_OKTA_AUTH_PROVIDER_SERVICE_CLIENT_ID: 'service-client',
 						OBOT_OKTA_AUTH_PROVIDER_SERVICE_PRIVATE_KEY: 'private-key'
@@ -1444,6 +1450,11 @@ describe('Identity & Access Page', () => {
 				await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 			}
 
+			async function saved() {
+				await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+				await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+			}
+
 			it('chooses SCIM by default, which it submits as its choice parameter', async () => {
 				await openEntraForm(entraSCIMProvider);
 
@@ -1456,7 +1467,7 @@ describe('Identity & Access Page', () => {
 				await fillRequiredFields();
 				await confirm();
 
-				await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+				await saved();
 				expect(configure.mock.calls[0][0]).toMatchObject({
 					OBOT_ENTRA_AUTH_PROVIDER_CLIENT_ID: 'entra-client',
 					OBOT_ENTRA_AUTH_PROVIDER_TENANT_ID: 'tenant',
@@ -1476,7 +1487,7 @@ describe('Identity & Access Page', () => {
 				await fillRequiredFields();
 				await confirm();
 
-				await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+				await saved();
 				const body = configure.mock.calls[0][0];
 				expect(body).toMatchObject({
 					OBOT_ENTRA_AUTH_PROVIDER_CLIENT_ID: 'entra-client'
@@ -1494,7 +1505,7 @@ describe('Identity & Access Page', () => {
 				await fillRequiredFields();
 				await confirm();
 
-				await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+				await saved();
 				expect(configure.mock.calls[0][0]).toMatchObject({
 					OBOT_ENTRA_AUTH_PROVIDER_SCIM: 'true'
 				});
@@ -1520,7 +1531,7 @@ describe('Identity & Access Page', () => {
 					.fill('entra-secret');
 				await confirm();
 
-				await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+				await saved();
 				expect(configure.mock.calls[0][0]).not.toHaveProperty('OBOT_ENTRA_AUTH_PROVIDER_SCIM');
 			});
 
@@ -1574,7 +1585,7 @@ describe('Identity & Access Page', () => {
 					.toBeVisible();
 
 				await confirm();
-				await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+				await saved();
 				expect(configure.mock.calls[0][0]).not.toHaveProperty('OBOT_ENTRA_AUTH_PROVIDER_SCIM');
 			});
 
@@ -1606,7 +1617,7 @@ describe('Identity & Access Page', () => {
 					.toBeVisible();
 
 				await confirm();
-				await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+				await saved();
 				expect(configure.mock.calls[0][0]).not.toHaveProperty('OBOT_ENTRA_AUTH_PROVIDER_SCIM');
 			});
 

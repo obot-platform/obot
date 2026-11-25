@@ -88,7 +88,7 @@ describe('CatalogServerForm.svelte', () => {
 		await expect
 			.element(page.getByCSS(`#${CATALOG_SERVER_FIELD_IDS.name}`))
 			.toHaveAttribute('aria-invalid', 'true');
-		await expect.element(page.getByText('Name is required', { exact: true })).toBeVisible();
+		await expect.element(page.getByText('Name is required.', { exact: true })).toBeVisible();
 	});
 
 	it('shows a required validation indicator when Short Description is empty', async () => {
@@ -101,8 +101,37 @@ describe('CatalogServerForm.svelte', () => {
 			.element(page.getByCSS(`#${CATALOG_SERVER_FIELD_IDS.shortDescription}`))
 			.toHaveAttribute('aria-invalid', 'true');
 		await expect
-			.element(page.getByText('Short description is required', { exact: true }))
+			.element(page.getByText('Short Description is required.', { exact: true }))
 			.toBeVisible();
+	});
+
+	it('flags an empty NPX Package with aria-invalid and an inline message that clears once fixed', async () => {
+		await renderHostedForm();
+		await fillRequiredServerFields({ packageName: '' });
+
+		await submitForm();
+
+		const packageInput = page.getByCSS('#npx-package');
+		await expect.element(packageInput).toHaveAttribute('aria-invalid', 'true');
+		await expect.element(packageInput).toHaveAttribute('aria-describedby', 'npx-package-error');
+		await expect.element(page.getByText('Package is required.', { exact: true })).toBeVisible();
+
+		await packageInput.fill('@modelcontextprotocol/server-everything');
+
+		await expect.element(packageInput).not.toHaveAttribute('aria-invalid');
+		await expect
+			.element(page.getByText('Package is required.', { exact: true }))
+			.not.toBeInTheDocument();
+	});
+
+	it('flags an empty remote URL with aria-invalid and an inline message', async () => {
+		await renderRemoteForm();
+		await fillRequiredServerFields({ packageName: '' });
+
+		await submitForm();
+
+		await expect.element(page.getByCSS('#basic-url')).toHaveAttribute('aria-invalid', 'true');
+		await expect.element(page.getByText('URL is required.', { exact: true })).toBeVisible();
 	});
 
 	describe('hosted catalog entry', () => {

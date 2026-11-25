@@ -160,7 +160,7 @@
 			{@render children()}
 		</div>
 	</div>
-	<form class="dialog-backdrop">
+	<div class="dialog-backdrop">
 		<button
 			type="button"
 			onclick={() => {
@@ -174,5 +174,5 @@
 		>
 			{m.common_close()}
 		</button>
-	</form>
+	</div>
 </dialog>

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import Confirm from '$lib/components/Confirm.svelte';
 	import Layout from '$lib/components/Layout.svelte';
-	import MCPTunnelConnectionStatus from '$lib/components/admin/MCPTunnelConnectionStatus.svelte';
 	import MCPTunnelForm from '$lib/components/admin/MCPTunnelForm.svelte';
 	import MCPTunnelSecretRevealDialog from '$lib/components/admin/MCPTunnelSecretRevealDialog.svelte';
 	import { PAGE_TRANSITION_DURATION } from '$lib/constants';
@@ -108,27 +107,22 @@
 <Layout {title} showBackButton>
 	<div class="h-full w-full" in:fly={{ x: 100, duration }} out:fly={{ x: -100, duration }}>
 		{#if mcpTunnel}
-			<div class="flex flex-col gap-6">
-				<MCPTunnelConnectionStatus
-					connection={tunnelConnection}
-					known={tunnelConnections !== undefined}
-					detailed
-				/>
-				<MCPTunnelForm
-					tunnel={mcpTunnel}
-					readonly={isReadonly}
-					onUpdate={(updated) => {
-						mcpTunnel = updated;
-						notifications.add(m.mcps_tunnels_tunnel_updated(), 'success');
-					}}
-					onDelete={() => {
-						showDeleteConfirm = true;
-					}}
-					onRotateSecret={() => {
-						showRotateConfirm = true;
-					}}
-				/>
-			</div>
+			<MCPTunnelForm
+				tunnel={mcpTunnel}
+				connection={tunnelConnection}
+				connectionsKnown={tunnelConnections !== undefined}
+				readonly={isReadonly}
+				onUpdate={(updated) => {
+					mcpTunnel = updated;
+					notifications.add(m.mcps_tunnels_tunnel_updated(), 'success');
+				}}
+				onDelete={() => {
+					showDeleteConfirm = true;
+				}}
+				onRotateSecret={() => {
+					showRotateConfirm = true;
+				}}
+			/>
 		{/if}
 	</div>
 </Layout>

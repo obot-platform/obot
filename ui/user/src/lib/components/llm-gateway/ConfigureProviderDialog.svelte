@@ -799,14 +799,3 @@
 	}}
 	oncancel={() => (deleting = false)}
 />
-
-<style lang="postcss">
-	.paper-inset {
-		background-color: var(--color-base-300);
-		border-radius: var(--radius-lg);
-		padding: 0.5rem;
-		:global(.dark) & {
-			background-color: var(--color-base-200);
-		}
-	}
-</style>
