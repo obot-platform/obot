@@ -1,9 +1,36 @@
 import { useEffect, type ReactNode } from "react";
 import * as CookieConsent from "vanilla-cookieconsent";
 import "vanilla-cookieconsent/dist/cookieconsent.css";
+import { disableAnalytics, googleAnalyticsId } from "../analytics";
 
 export default function Root({ children }: { children: ReactNode }) {
   useEffect(() => {
+    const channel =
+      typeof BroadcastChannel === "function"
+        ? new BroadcastChannel("obot_docs_consent")
+        : undefined;
+    const stopAnalytics = () => {
+      try {
+        disableAnalytics();
+      } finally {
+        window.location.reload();
+      }
+    };
+    const syncWithdrawal = () => {
+      if (
+        CookieConsent.acceptedCategory("analytics") &&
+        !CookieConsent.getCookie().categories?.includes("analytics")
+      ) {
+        stopAnalytics();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") syncWithdrawal();
+    };
+    channel?.addEventListener("message", syncWithdrawal);
+    window.addEventListener("pageshow", syncWithdrawal);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     void CookieConsent.run({
       root: "#cookie-consent",
       cookie: { name: "obot_docs_consent" },
@@ -11,7 +38,12 @@ export default function Root({ children }: { children: ReactNode }) {
         necessary: { enabled: true, readOnly: true },
         analytics: {
           autoClear: {
-            cookies: [{ name: /^_ga(?:_|$)/ }, { name: /^_cl(?:ck|sk)$/ }],
+            cookies: [
+              { name: /^_ga(?:_|$)/ },
+              { name: /^_cl(?:ck|sk)$/ },
+              { name: `_ga_${googleAnalyticsId.slice(2)}`, domain: "obot.ai" },
+              { name: /^_cl(?:ck|sk)$/, domain: "obot.ai" },
+            ],
           },
         },
       },
@@ -51,15 +83,27 @@ export default function Root({ children }: { children: ReactNode }) {
           },
         },
       },
+      onFirstConsent: ({ cookie }) => {
+        if (!cookie.categories.includes("analytics")) {
+          channel?.postMessage("withdraw");
+        }
+      },
       onChange: ({ changedCategories }) => {
         if (
           changedCategories.includes("analytics") &&
           !CookieConsent.acceptedCategory("analytics")
         ) {
-          window.location.reload();
+          channel?.postMessage("withdraw");
+          stopAnalytics();
         }
       },
     });
+
+    return () => {
+      channel?.close();
+      window.removeEventListener("pageshow", syncWithdrawal);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, []);
 
   return (

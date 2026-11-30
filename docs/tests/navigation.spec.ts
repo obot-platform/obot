@@ -4,6 +4,63 @@ import versions from '../versions.json';
 
 const olderVersionPrefixes = versions.slice(1).map(version => `/${version}`);
 
+test('analytics run only after opt-in and stop in both tabs after withdrawal', async ({ page, context }) => {
+  const analyticsRequests: string[] = [];
+  await context.route(
+    /^https:\/\/www\.(clarity\.ms\/tag\/|googletagmanager\.com\/gtag\/js)/,
+    async route => {
+      analyticsRequests.push(route.request().url());
+      await route.fulfill({ contentType: 'application/javascript', body: '' });
+    },
+  );
+  await context.addInitScript(() => {
+    // The banner library hides the UI from automated browsers by default.
+    Object.defineProperty(navigator, 'webdriver', { get: () => false });
+  });
+
+  await page.goto('/');
+  const banner = page.getByRole('region', { name: 'Analytics cookies' });
+  const settings = page.getByRole('contentinfo').getByRole('button', { name: 'Cookie settings' });
+  const preferences = page.getByRole('dialog', { name: 'Cookie settings' });
+  await expect(banner).toBeVisible();
+  expect(analyticsRequests).toHaveLength(0);
+
+  await banner.getByRole('button', { name: 'Reject analytics' }).click();
+  await expect(banner).toBeHidden();
+  await page.reload();
+  await settings.click();
+  await expect(preferences).toBeVisible();
+  expect(analyticsRequests).toHaveLength(0);
+
+  await preferences.getByRole('button', { name: 'Accept analytics' }).click();
+  await expect.poll(() => analyticsRequests).toEqual(expect.arrayContaining([
+    expect.stringContaining('clarity.ms/tag/'),
+    expect.stringContaining('googletagmanager.com/gtag/js'),
+  ]));
+  expect(analyticsRequests).toHaveLength(2);
+
+  const secondTab = await context.newPage();
+  await secondTab.goto('/next/');
+  await expect.poll(() => analyticsRequests.length).toBe(4);
+  await expect(secondTab.getByRole('region', { name: 'Analytics cookies' })).toBeHidden();
+
+  await settings.click();
+  await Promise.all([
+    page.waitForEvent('load'),
+    secondTab.waitForEvent('load'),
+    preferences.getByRole('button', { name: 'Reject analytics' }).click(),
+  ]);
+  for (const tab of [page, secondTab]) {
+    await tab.getByRole('contentinfo').getByRole('button', { name: 'Cookie settings' }).click();
+    await expect(tab.getByRole('dialog', { name: 'Cookie settings' })).toBeVisible();
+    expect(await tab.evaluate(() => [typeof window.gtag, typeof window.clarity])).toEqual([
+      'undefined',
+      'undefined',
+    ]);
+  }
+  expect(analyticsRequests).toHaveLength(4);
+});
+
 test('current documentation navigation and direct loads', async ({ page }) => {
   test.setTimeout(240_000);
   await page.goto('/next/');

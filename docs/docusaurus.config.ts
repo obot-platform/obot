@@ -4,6 +4,7 @@ import type * as Preset from "@docusaurus/preset-classic";
 import versions from "./versions.json";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { googleAnalyticsId } from "./src/analytics";
 
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
 
@@ -48,6 +49,10 @@ const sitemapIgnorePatterns = [
   "/next/**",
 ];
 
+const analyticsEnabled =
+  process.env.NODE_ENV === "production" &&
+  process.env.DOCS_DISABLE_ANALYTICS !== "1";
+
 const config: Config = {
   title: "Obot Docs",
   tagline: "",
@@ -60,23 +65,25 @@ const config: Config = {
   onBrokenLinks: "throw",
   onBrokenAnchors: "throw",
 
-  headTags: process.env.DOCS_DISABLE_ANALYTICS === "1" ? [] : [
-    {
-      tagName: "script",
-      attributes: { type: "text/plain", "data-category": "analytics" },
-      innerHTML: `
+  clientModules: ["./src/analytics.ts"],
+  headTags: analyticsEnabled
+    ? [
+        {
+          tagName: "script",
+          attributes: { type: "text/plain", "data-category": "analytics" },
+          innerHTML: `
         (function(c,l,a,r,i,t,y){
             c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
             t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
             y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
         })(window, document, "clarity", "script", "zluuu6dgg6");
         window.clarity("consentv2", { analytics_Storage: "granted", ad_Storage: "denied" });
-      `,
-    },
-    {
-      tagName: "script",
-      attributes: { type: "text/plain", "data-category": "analytics" },
-      innerHTML: `
+          `,
+        },
+        {
+          tagName: "script",
+          attributes: { type: "text/plain", "data-category": "analytics" },
+          innerHTML: `
         window.dataLayer = window.dataLayer || [];
         window.gtag = function() { window.dataLayer.push(arguments); };
         window.gtag("consent", "default", {
@@ -86,27 +93,20 @@ const config: Config = {
           ad_personalization: "denied"
         });
         window.gtag("js", new Date());
-        window.gtag("config", "G-PEVETR00V7", { cookie_domain: location.hostname });
-      `,
-    },
-    {
-      tagName: "script",
-      attributes: {
-        type: "text/plain",
-        "data-category": "analytics",
-        "data-src": "https://www.googletagmanager.com/gtag/js?id=G-PEVETR00V7",
-        async: true,
-      },
-    },
-    {
-      tagName: "script",
-      attributes: { type: "text/plain", "data-category": "!analytics" },
-      innerHTML: `
-        window.clarity?.("consentv2", { analytics_Storage: "denied", ad_Storage: "denied" });
-        window.gtag?.("consent", "update", { analytics_storage: "denied" });
-      `,
-    },
-  ],
+        window.gtag("config", "${googleAnalyticsId}", { cookie_domain: location.hostname });
+          `,
+        },
+        {
+          tagName: "script",
+          attributes: {
+            type: "text/plain",
+            "data-category": "analytics",
+            "data-src": `https://www.googletagmanager.com/gtag/js?id=${googleAnalyticsId}`,
+            async: true,
+          },
+        },
+      ]
+    : [],
 
   i18n: {
     defaultLocale: "en",
