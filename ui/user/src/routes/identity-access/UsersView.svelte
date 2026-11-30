@@ -38,7 +38,6 @@
 	import CurrentAccessDialog from './CurrentAccessDialog.svelte';
 	import ResetPasswordDialog from './ResetPasswordDialog.svelte';
 	import { Handshake, KeyRound } from '@lucide/svelte';
-	import { debounce } from 'es-toolkit';
 	import { untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 
@@ -422,7 +421,7 @@
 		return display;
 	}
 
-	const updateQuery = debounce((value: string) => {
+	const updateQuery = (value: string) => {
 		query = value;
 		usersTable?.firstPage();
 
@@ -434,7 +433,7 @@
 		}
 
 		replaceState(url, { query });
-	}, 100);
+	};
 
 	const duration = PAGE_TRANSITION_DURATION;
 	// Auditor adds administrative visibility when the user has one of these base roles and no Read-Only Admin grant.

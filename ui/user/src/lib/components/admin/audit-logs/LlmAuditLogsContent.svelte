@@ -32,7 +32,6 @@
 	import LlmAuditLogDetails, { type LlmAuditLogDetail } from './LlmAuditLogDetails.svelte';
 	import { Captions, ChevronLeft, ChevronRight, CircleAlert, Funnel } from '@lucide/svelte';
 	import { endOfDay, set, subDays } from 'date-fns';
-	import { debounce } from 'es-toolkit';
 	import { twMerge } from 'tailwind-merge';
 
 	interface Props {
@@ -247,7 +246,7 @@
 		});
 	});
 
-	const handleQueryChange = debounce((value: string) => {
+	const handleQueryChange = (value: string) => {
 		const url = new URL(page.url.toString());
 		if (value) {
 			url.searchParams.set('query', value);
@@ -255,7 +254,7 @@
 			url.searchParams.delete('query');
 		}
 		replaceState(url, {});
-	}, 100);
+	};
 
 	function handleDateChange({ start, end }: { start?: Date; end?: Date }) {
 		const url = new URL(page.url.toString());

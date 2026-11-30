@@ -42,7 +42,6 @@
 	} from './timelineUtils';
 	import { ChevronLeft, ChevronRight, Funnel, Captions } from '@lucide/svelte';
 	import { set, endOfDay, isBefore, subDays } from 'date-fns';
-	import { debounce } from 'es-toolkit';
 	import type { Snippet } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { twMerge } from 'tailwind-merge';
@@ -426,7 +425,7 @@
 	});
 
 	// Throttle query update
-	const handleQueryChange = debounce((value: string) => {
+	const handleQueryChange = (value: string) => {
 		query = value;
 
 		const url = new URL(page.url.toString());
@@ -439,7 +438,7 @@
 		// Update the query search param without cause app to react
 		// Prevent losing focus from the input
 		replaceState(url, { query: value });
-	}, 100);
+	};
 
 	// The fetch $effect below reacts to pageIndex (via allFilters.offset), so updating the page
 	// index is enough to reload the current page — no direct fetch call is needed here.

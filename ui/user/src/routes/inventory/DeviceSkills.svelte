@@ -11,7 +11,6 @@
 	import { getSortParams, openUrl } from '$lib/utils';
 	import { defaultSkillSort, deviceSkillSortFields } from './constants';
 	import { PencilRuler } from '@lucide/svelte';
-	import { debounce } from 'es-toolkit';
 	import { onMount, untrack } from 'svelte';
 
 	let skillsResp = $state<DeviceSkillStatResponse>({
@@ -77,11 +76,11 @@
 		syncUrl();
 	}
 
-	const updateName = debounce((value: string) => {
+	const updateName = (value: string) => {
 		nameFilter = value;
 		pageIndex = 0;
 		reload();
-	}, 200);
+	};
 
 	function fetchPage(idx: number) {
 		pageIndex = idx;

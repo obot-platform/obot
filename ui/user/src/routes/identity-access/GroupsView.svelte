@@ -24,7 +24,6 @@
 	import ConfirmOwnerRoleDialog from './ConfirmOwnerRoleDialog.svelte';
 	import CurrentAccessDialog from './CurrentAccessDialog.svelte';
 	import type { GroupAssignment } from './types';
-	import { debounce } from 'es-toolkit';
 	import { untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 
@@ -137,7 +136,7 @@
 		updatingRole = undefined;
 	}
 
-	const updateQuery = debounce((value: string) => {
+	const updateQuery = (value: string) => {
 		query = value;
 
 		const url = new URL(page.url.toString());
@@ -148,7 +147,7 @@
 		}
 
 		replaceState(url, { query });
-	}, 100);
+	};
 
 	const duration = PAGE_TRANSITION_DURATION;
 

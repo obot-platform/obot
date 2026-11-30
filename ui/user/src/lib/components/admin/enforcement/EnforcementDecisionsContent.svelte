@@ -31,7 +31,6 @@
 		TriangleAlert
 	} from '@lucide/svelte';
 	import { endOfDay, set, subDays } from 'date-fns';
-	import { debounce } from 'es-toolkit';
 	import { onMount } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { twMerge } from 'tailwind-merge';
@@ -266,7 +265,7 @@
 		return deviceNames.get(deviceID);
 	}
 
-	const handleQueryChange = debounce((value: string) => {
+	const handleQueryChange = (value: string) => {
 		query = value;
 
 		const url = new URL(page.url.toString());
@@ -276,7 +275,7 @@
 			url.searchParams.delete('query');
 		}
 		goto(url, { reset: false, replace: true });
-	}, 100);
+	};
 
 	function handleDateChange({ start, end }: { start?: Date; end?: Date }) {
 		const url = new URL(page.url.toString());
