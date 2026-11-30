@@ -8,7 +8,7 @@ import { http, HttpResponse } from 'msw';
 import { untrack } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn(),
@@ -1007,3 +1007,26 @@ describe('UsersView', () => {
 		});
 	});
 });
+
+it.each([
+	{ initial: 'act', key: 'i', expected: 'acti' },
+	{ initial: 'act', key: 'Backspace', expected: 'ac' }
+])(
+	'preserves $key while the previous search updates the table',
+	async ({ initial, key, expected }) => {
+		await renderUsersView([activeUser]);
+		const input = page.getByPlaceholder('Search by name or email...');
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+		try {
+			await input.fill(initial);
+			await vi.advanceTimersByTimeAsync(300);
+			await userEvent.keyboard('{End}');
+			await userEvent.keyboard(key === 'Backspace' ? '{Backspace}' : key);
+			await vi.advanceTimersByTimeAsync(100);
+		} finally {
+			vi.useRealTimers();
+		}
+		// Discard the latest search timer so assertion retries cannot hide a stale write.
+		await expect.element(input).toHaveValue(expected);
+	}
+);
