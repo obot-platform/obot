@@ -367,12 +367,14 @@
 			</div>
 		</div>
 
-		{#if selectedConfigurationMode === 'theme'}
-			{@render themeConfiguration()}
-		{/if}
-		{#if selectedConfigurationMode === 'logos'}
-			{@render logosConfiguration()}
-		{/if}
+		<!-- Keep theme and logo navigation available while disabling edits. -->
+		<fieldset disabled={isAdminReadonly} class="flex min-w-0 flex-col divide-y divide-base-300">
+			{#if selectedConfigurationMode === 'theme'}
+				{@render themeConfiguration()}
+			{:else}
+				{@render logosConfiguration()}
+			{/if}
+		</fieldset>
 	</div>
 	<div class="flex grow"></div>
 	{#if !isAdminReadonly}
@@ -646,61 +648,69 @@
 			src={form.logos[field.id]}
 			alt={field.label}
 			class={twMerge(
-				'shrink-0 object-contain transition-transform group-hover:scale-115 group-active:brightness-135',
+				'shrink-0 object-contain',
+				!isAdminReadonly &&
+					'transition-transform group-hover:scale-115 group-active:brightness-135',
 				type === 'standard' ? 'size-18' : 'max-h-18 max-w-full'
 			)}
 		/>
-		<Pencil
-			class="text-muted-content transition-colors group-hover:text-base-content absolute top-4 right-4 size-4"
-		/>
+		{#if !isAdminReadonly}
+			<Pencil
+				class="text-muted-content transition-colors group-hover:text-base-content absolute top-4 right-4 size-4"
+			/>
+		{/if}
 	</button>
 {/snippet}
 
-<ResponsiveDialog
-	bind:this={editUrlDialog}
-	title={editImageUrl ? m.platform_branding_edit_image_url() : m.platform_branding_add_image_url()}
-	onClose={() => {
-		editImageUrl = '';
-		selectedImageField = undefined;
-		uploadImage?.clearPreview();
-	}}
->
-	<UploadImage
-		label={m.platform_branding_upload_image()}
-		onUpload={(imageUrl: string) => {
-			editImageUrl = imageUrl;
+{#if !isAdminReadonly}
+	<ResponsiveDialog
+		bind:this={editUrlDialog}
+		title={editImageUrl
+			? m.platform_branding_edit_image_url()
+			: m.platform_branding_add_image_url()}
+		onClose={() => {
+			editImageUrl = '';
+			selectedImageField = undefined;
+			uploadImage?.clearPreview();
 		}}
-		variant="preview"
-		bind:this={uploadImage}
-	/>
-	<div class="flex grow"></div>
-	<div class="flex flex-wrap justify-end gap-2">
-		<button
-			type="button"
-			class="btn btn-secondary mt-4 w-full md:w-fit"
-			onclick={() => editUrlDialog?.close()}>{m.common_cancel()}</button
-		>
-		<button
-			type="button"
-			class="btn btn-primary mt-4 w-full md:w-fit"
-			onclick={() => {
-				if (!selectedImageField) return;
-				const candidate = editImageUrl.trim();
-				const resolvedUrl =
-					candidate !== '' && isLogoAssetUrl(candidate)
-						? candidate
-						: form.logos[selectedImageField];
-				const newForm = {
-					...form,
-					logos: { ...form.logos, [selectedImageField]: resolvedUrl }
-				};
-				form = newForm;
-				appPreferences.current = compileAppPreferences(newForm);
-				editImageUrl = '';
-				selectedImageField = undefined;
-				editUrlDialog?.close();
-				uploadImage?.clearPreview();
-			}}>{m.common_apply()}</button
-		>
-	</div>
-</ResponsiveDialog>
+	>
+		<UploadImage
+			label={m.platform_branding_upload_image()}
+			onUpload={(imageUrl: string) => {
+				editImageUrl = imageUrl;
+			}}
+			variant="preview"
+			bind:this={uploadImage}
+		/>
+		<div class="flex grow"></div>
+		<div class="flex flex-wrap justify-end gap-2">
+			<button
+				type="button"
+				class="btn btn-secondary mt-4 w-full md:w-fit"
+				onclick={() => editUrlDialog?.close()}>{m.common_cancel()}</button
+			>
+			<button
+				type="button"
+				class="btn btn-primary mt-4 w-full md:w-fit"
+				onclick={() => {
+					if (!selectedImageField) return;
+					const candidate = editImageUrl.trim();
+					const resolvedUrl =
+						candidate !== '' && isLogoAssetUrl(candidate)
+							? candidate
+							: form.logos[selectedImageField];
+					const newForm = {
+						...form,
+						logos: { ...form.logos, [selectedImageField]: resolvedUrl }
+					};
+					form = newForm;
+					appPreferences.current = compileAppPreferences(newForm);
+					editImageUrl = '';
+					selectedImageField = undefined;
+					editUrlDialog?.close();
+					uploadImage?.clearPreview();
+				}}>{m.common_apply()}</button
+			>
+		</div>
+	</ResponsiveDialog>
+{/if}
