@@ -6,6 +6,7 @@
 	import type { AuditLogEvent } from '$lib/services';
 	import { userDeviceSettings } from '$lib/stores';
 	import { formatLogTimestamp } from '$lib/time';
+	import AuditLogFilters from './AuditLogFilters.svelte';
 	import { X } from '@lucide/svelte';
 	import { twMerge } from 'tailwind-merge';
 
@@ -95,6 +96,10 @@
 						details.response?.body
 					)}
 				{/if}
+			{/if}
+
+			{#if details?.webhookStatuses?.length}
+				<AuditLogFilters statuses={details.webhookStatuses} />
 			{/if}
 
 			<div class="divider my-0 text-xs uppercase">
