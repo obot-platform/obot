@@ -100,6 +100,41 @@ describe('Platform Page', () => {
 		vi.mocked(navigation.reloadPage).mockRestore();
 	});
 
+	describe('branding tab', () => {
+		it('lets read-only administrators inspect branding with editing disabled', async () => {
+			await renderPlatformPage({ view: 'branding', groups: [Group.ADMIN_READONLY] });
+
+			await expect
+				.element(page.getByRole('heading', { name: 'Configuration', level: 3 }))
+				.toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Tinted', exact: true }))
+				.toBeDisabled();
+			await expect
+				.element(page.getByRole('button', { name: 'Save', exact: true }))
+				.not.toBeInTheDocument();
+
+			await page.getByRole('button', { name: 'Logos', exact: true }).click();
+			await expect
+				.element(page.getByRole('img', { name: 'Default Icon', exact: true }))
+				.toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Default Icon', exact: true }))
+				.toBeDisabled();
+		});
+
+		it('lets administrators edit branding', async () => {
+			await renderPlatformPage({ view: 'branding' });
+
+			await expect.element(page.getByRole('button', { name: 'Tinted', exact: true })).toBeEnabled();
+			await expect.element(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+
+			await page.getByRole('button', { name: 'Logos', exact: true }).click();
+			await page.getByRole('button', { name: 'Default Icon', exact: true }).click();
+			await expect.element(page.getByText('Upload Image', { exact: true })).toBeVisible();
+		});
+	});
+
 	describe('settings tab', () => {
 		it('shows product analytics inside Settings instead of its own tab', async () => {
 			await renderPlatformPage({ view: 'settings' });

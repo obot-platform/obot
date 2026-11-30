@@ -62,14 +62,14 @@ function resetMcpServersAndEntriesStore() {
 	};
 }
 
-function mockDeploymentsApis() {
+function mockDeploymentsApis(sourceURLs: string[]) {
 	worker.use(
 		http.get('/api/mcp-catalogs/default', () => {
 			defaultCatalogRequests++;
 			return HttpResponse.json({
 				id: 'default',
 				displayName: 'Default',
-				sourceURLs: [],
+				sourceURLs,
 				allowedUserIDs: []
 			});
 		}),
@@ -93,14 +93,16 @@ function mockDeploymentsApis() {
 
 async function renderMcpServersPage({
 	view = 'deployments',
-	groups = [Group.ADMIN]
+	groups = [Group.ADMIN],
+	sourceURLs = []
 }: {
 	view?: string;
 	groups?: string[];
+	sourceURLs?: string[];
 } = {}) {
 	(appPage.url as URL).searchParams.set('view', view);
 	localStorage.setItem('seenSplashDialog', new Date().toISOString());
-	mockDeploymentsApis();
+	mockDeploymentsApis(sourceURLs);
 	const data = await preparePageData<PageData>({
 		profile: createMockProfile(groups),
 		workspaceId: undefined,
@@ -276,6 +278,52 @@ describe('MCP Servers Page', () => {
 				.element(page.getByRole('heading', { name: 'Create Guardrail Filter' }))
 				.not.toBeInTheDocument();
 		});
+	});
+
+	describe('sources tab', () => {
+		const url = 'https://example.com/mcp-catalog.git';
+
+		beforeEach(() => resetMcpServersAndEntriesStore());
+
+		it('hides source selection from read-only admins', async () => {
+			await renderMcpServersPage({
+				view: 'sources',
+				groups: [Group.ADMIN_READONLY],
+				sourceURLs: [url]
+			});
+
+			await expect.element(page.getByRole('link', { name: url })).toBeVisible();
+			await expect.element(page.getByCSS('thead:not(.hidden) th').first()).toHaveTextContent('URL');
+			await expect
+				.element(page.getByRole('row').filter({ hasText: url }).getByRole('button'))
+				.not.toBeInTheDocument();
+		});
+
+		it('lets admins select sources for bulk deletion', async () => {
+			await renderMcpServersPage({ view: 'sources', sourceURLs: [url] });
+
+			await expect.element(page.getByRole('link', { name: url })).toBeVisible();
+			await page
+				.getByCSS('thead:not(.hidden) th')
+				.first()
+				.getByRole('button')
+				.click({ force: true });
+			await expect.element(page.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled();
+		});
+	});
+
+	it('hides deployment selection from read-only admins', async () => {
+		resetMcpServersAndEntriesStore();
+		await renderMcpServersPage({ groups: [Group.ADMIN_READONLY] });
+		await waitForServersLoaded();
+
+		await expect.element(page.getByCSS('thead:not(.hidden) th').first()).toHaveTextContent('Name');
+		const deployment = page
+			.getByRole('row')
+			.filter({ hasText: fixtures.serverSingle.manifest.name! })
+			.first();
+		await expect.element(deployment.getByRole('button')).toHaveLength(1);
+		await expect.element(deployment.getByRole('button', { name: 'Row actions' })).toBeVisible();
 	});
 
 	describe('deployments tab', () => {

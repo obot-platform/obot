@@ -310,18 +310,19 @@
 		{creatorFilterOptions}
 	>
 		{#snippet actions()}
-			{#if sortedVMcps.length > 0 && variant === 'grid' && !vmcpList?.isInSelectMode()}
-				<div in:fade>
-					<button class="btn btn-secondary" onclick={() => vmcpList?.toggleSelectMode()}>
-						<Pencil class="size-4" />
-						{m.vmcps_edit_mode()}
+			{#if variant === 'grid' && vmcpList?.hasSelectableItems()}
+				{#if vmcpList.isInSelectMode()}
+					<button class="btn btn-secondary" onclick={() => vmcpList?.toggleSelectAll()}>
+						{vmcpList.isAllSelected() ? m.vmcps_deselect_all() : m.vmcps_select_all()}
 					</button>
-				</div>
-			{/if}
-			{#if sortedVMcps.length > 0 && variant === 'grid' && vmcpList?.isInSelectMode()}
-				<button class="btn btn-secondary" onclick={() => vmcpList?.toggleSelectAll()}>
-					{vmcpList?.isAllSelected() ? m.vmcps_deselect_all() : m.vmcps_select_all()}
-				</button>
+				{:else}
+					<div in:fade>
+						<button class="btn btn-secondary" onclick={() => vmcpList?.toggleSelectMode()}>
+							<Pencil class="size-4" />
+							{m.vmcps_edit_mode()}
+						</button>
+					</div>
+				{/if}
 			{/if}
 		{/snippet}
 	</VMcpListSettings>
