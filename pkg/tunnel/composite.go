@@ -50,13 +50,20 @@ func validCompositeSessionKey(key string) bool {
 	return err == nil && len(digest) == sha256.Size
 }
 
+// IsCompositeOwnerRequest verifies the private owner-local marker without
+// consuming it, so middleware can recognize a request already limited at ingress.
+func (m *Manager) IsCompositeOwnerRequest(req *http.Request) bool {
+	return m != nil && req != nil && req.Header.Get(compositeOwnerHeader) != "" &&
+		subtle.ConstantTimeCompare([]byte(req.Header.Get(compositeOwnerHeader)), []byte(m.bridgeAuthorization)) == 1
+}
+
 // ConsumeCompositeOwnerRequest verifies and removes the private owner-local
 // marker. It also strips every remotedialer control header before the request
 // can reach MMMCP. A present but invalid marker must be rejected by the caller.
 func (m *Manager) ConsumeCompositeOwnerRequest(req *http.Request) (present, valid bool) {
 	marker := req.Header.Get(compositeOwnerHeader)
 	present = marker != ""
-	valid = m != nil && present && subtle.ConstantTimeCompare([]byte(marker), []byte(m.bridgeAuthorization)) == 1
+	valid = m.IsCompositeOwnerRequest(req)
 	stripCompositeControlHeaders(req.Header)
 	return present, valid
 }

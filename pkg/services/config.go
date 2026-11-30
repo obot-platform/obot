@@ -1283,6 +1283,7 @@ func New(ctx context.Context, config Config) (*Services, error) {
 			config.UIHostname,
 			oauthServerConfig.ScopesSupported,
 			entitlementProvider,
+			tunnelManager,
 		),
 		GatewayClient:                gatewayClient,
 		ProxyManager:                 proxyManager,

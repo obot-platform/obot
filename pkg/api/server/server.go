@@ -31,6 +31,7 @@ import (
 	"github.com/obot-platform/obot/pkg/proxy"
 	"github.com/obot-platform/obot/pkg/scim"
 	"github.com/obot-platform/obot/pkg/storage"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -69,6 +70,7 @@ type Server struct {
 	proxyManager            *proxy.Manager
 	auditLogger             audit.Logger
 	rateLimiter             *ratelimiter.RateLimiter
+	tunnelManager           *tunnel.Manager
 	baseURL                 string
 	mcpOAuthScope           string
 	providerEntitlementGate *license.ProviderEntitlementGate
@@ -102,7 +104,7 @@ type tracingResponseWriter struct {
 	wroteHeader bool
 }
 
-func NewServer(storageClient storage.Client, gatewayClient *gclient.Client, localK8sClient kclient.Client, obotNamespace string, authn *authn.Authenticator, authz *authz.Authorizer, proxyManager *proxy.Manager, auditLogger audit.Logger, rateLimiter *ratelimiter.RateLimiter, baseURL, uiURL string, oauthScopesSupported []string, entitlementProvider gclient.EntitlementProvider) *Server {
+func NewServer(storageClient storage.Client, gatewayClient *gclient.Client, localK8sClient kclient.Client, obotNamespace string, authn *authn.Authenticator, authz *authz.Authorizer, proxyManager *proxy.Manager, auditLogger audit.Logger, rateLimiter *ratelimiter.RateLimiter, baseURL, uiURL string, oauthScopesSupported []string, entitlementProvider gclient.EntitlementProvider, tunnelManager *tunnel.Manager) *Server {
 	var scope string
 	if len(oauthScopesSupported) > 0 {
 		scope = fmt.Sprintf(", scope=\"%s\"", strings.Join(oauthScopesSupported, " "))
@@ -119,6 +121,7 @@ func NewServer(storageClient storage.Client, gatewayClient *gclient.Client, loca
 		mcpOAuthScope:           scope,
 		auditLogger:             auditLogger,
 		rateLimiter:             rateLimiter,
+		tunnelManager:           tunnelManager,
 		mux:                     http.NewServeMux(),
 		providerEntitlementGate: license.NewProviderEntitlementGate(entitlementProvider, storageClient),
 		crossOrigin:             newCrossOriginGuard(baseURL, uiURL),
@@ -382,9 +385,12 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 		// The admission check let the principal through, so work done for the request can trust its recorded status.
 		req = req.WithContext(principal.WithAdmittedPrincipal(req.Context(), user))
 
+		// Owner-forwarded MCP requests were already limited at ingress. Verify the
+		// private capability without consuming the marker needed by gateway routing.
+		ownerForwarded := strings.HasPrefix(req.URL.Path, "/mcp-connect/") && s.tunnelManager.IsCompositeOwnerRequest(req)
 		// Skip rate limiting for static assets (JS chunks, CSS, images) to avoid
 		// hitting limits during page load when many assets are fetched in parallel.
-		if !isStaticAssetPath(req.URL.Path) {
+		if !isStaticAssetPath(req.URL.Path) && !ownerForwarded {
 			if err := s.rateLimiter.ApplyLimit(user, rw, req); err != nil {
 				if errors.Is(err, ratelimiter.ErrRateLimitExceeded) {
 					// The user has exceeded their rate limit.
