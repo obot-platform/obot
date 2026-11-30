@@ -290,30 +290,8 @@ func (h *Handler) Proxy(req api.Context) error {
 	}
 
 	isCompositeRequest := strings.HasSuffix(req.URL.Path, "/mcp-connect-composite/"+req.PathValue("mcp_id"))
-	if isCompositeRequest {
-		ownerMarkerPresent, ownerLocal := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
-		if ownerMarkerPresent && !ownerLocal {
-			http.Error(req.ResponseWriter, "invalid composite owner marker", http.StatusForbidden)
-
-			return nil
-		}
-
-		if !ownerLocal {
-			key := compositeSessionKey(serverConfig)
-			if !h.tunnelManager.HasCompositeSession(key) {
-				if err := h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key); err != nil {
-					http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
-
-					return nil
-				}
-			}
-
-			if err := h.tunnelManager.ForwardComposite(req.ResponseWriter, req.Request, key, serverConfig.MCPServerName); err != nil {
-				http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
-			}
-
-			return nil
-		}
+	if h.forwardToCompositeOwner(req, serverConfig, isCompositeRequest) {
+		return nil
 	}
 
 	var (
@@ -835,4 +813,39 @@ func (h *Handler) ensureSystemServerIsDeployed(req api.Context, mcpID string) (m
 	}
 
 	return serverConfig, nil
+}
+
+// forwardToCompositeOwner routes public inspection and internal execution through
+// the same catalog owner. It returns true when the request was forwarded or rejected.
+func (h *Handler) forwardToCompositeOwner(req api.Context, serverConfig mcp.ServerConfig, isCompositeRequest bool) bool {
+	if !isCompositeRequest && serverConfig.Runtime != types.RuntimeVMCP {
+		return false
+	}
+
+	// Inspection must use the owner's catalog too: another replica can retain
+	// a different tool revision indefinitely, rejecting references issued by search.
+	ownerMarkerPresent, ownerLocal := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
+	if ownerMarkerPresent && !ownerLocal {
+		http.Error(req.ResponseWriter, "invalid composite owner marker", http.StatusForbidden)
+
+		return true
+	}
+	if ownerLocal {
+		return false
+	}
+
+	key := compositeSessionKey(serverConfig)
+	if !h.tunnelManager.HasCompositeSession(key) {
+		if err := h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key); err != nil {
+			http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
+
+			return true
+		}
+	}
+
+	if err := h.tunnelManager.ForwardComposite(req.ResponseWriter, req.Request, key, serverConfig.MCPServerName); err != nil {
+		http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
+	}
+
+	return true
 }

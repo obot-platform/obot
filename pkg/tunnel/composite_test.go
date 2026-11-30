@@ -210,6 +210,20 @@ func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown
 	enteredBlock := make(chan struct{}, 1)
 	canceled := make(chan struct{}, 1)
 	ownerHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Owner-Path", r.URL.Path)
+		if strings.HasPrefix(r.URL.Path, "/mcp-connect/") {
+			wantIP := "192.0.2.10"
+			if r.URL.Query().Get("ipv6") == "true" {
+				wantIP = "2001:db8::10"
+			}
+			if r.URL.Query().Get("forwarded") == "true" {
+				wantIP = "198.51.100.10"
+			}
+			if r.Header.Get("X-Forwarded-For") != wantIP {
+				http.Error(w, "original audit client address was not preserved", http.StatusBadRequest)
+				return
+			}
+		}
 		w.Header().Set(compositeOwnerHeader, "downstream-control")
 		w.Header().Set(forwardTargetHeader, "downstream-control")
 		w.Header().Set(remotedialer.ID, "downstream-control")
@@ -300,6 +314,13 @@ func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown
 	forward := func(manager *Manager, method, path, body string, session bool) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		request.RemoteAddr = "192.0.2.10:1234"
+		if request.URL.Query().Get("ipv6") == "true" {
+			request.RemoteAddr = "[2001:db8::10]:1234"
+		}
+		if request.URL.Query().Get("forwarded") == "true" {
+			request.Header.Set("X-Forwarded-For", "198.51.100.10")
+		}
 		request.Header.Set("Authorization", "Bearer original-user")
 		request.Header.Set(forwardTargetHeader, "external-spoof")
 		if session {
@@ -325,9 +346,27 @@ func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown
 	if posted.Code != http.StatusOK || posted.Body.String() != "post-on-owner" {
 		t.Fatalf("stateful POST response = %d %q", posted.Code, posted.Body.String())
 	}
+	for _, path := range []string{"/mcp-connect/alias-b", "/mcp-connect/alias-b/"} {
+		posted := forward(second, http.MethodPost, "http://replica-b"+path, "stateful", true)
+		if posted.Code != http.StatusOK || posted.Body.String() != "post-on-owner" || posted.Header().Get("X-Owner-Path") != path {
+			t.Fatalf("public gateway POST lost its path or identity: %d %q %#v", posted.Code, posted.Body.String(), posted.Header())
+		}
+	}
+	posted = forward(second, http.MethodPost, "http://replica-b/mcp-connect/alias-b?forwarded=true", "stateful", true)
+	if posted.Code != http.StatusOK {
+		t.Fatalf("public gateway lost forwarded client address: %d %q", posted.Code, posted.Body.String())
+	}
+	posted = forward(second, http.MethodPost, "http://replica-b/mcp-connect/alias-b?ipv6=true", "stateful", true)
+	if posted.Code != http.StatusOK {
+		t.Fatalf("public gateway lost IPv6 client address: %d %q", posted.Code, posted.Body.String())
+	}
 	streamed := forward(second, http.MethodGet, "http://replica-b/mcp-connect-composite/another-alias", "", true)
 	if streamed.Code != http.StatusOK || streamed.Body.String() != "event: message\ndata: on-owner\n\n" {
 		t.Fatalf("SSE response = %d %q", streamed.Code, streamed.Body.String())
+	}
+	streamed = forward(second, http.MethodGet, "http://replica-b/mcp-connect/alias-b", "", true)
+	if streamed.Code != http.StatusOK || streamed.Body.String() != "event: message\ndata: on-owner\n\n" || streamed.Header().Get("X-Owner-Path") != "/mcp-connect/alias-b" {
+		t.Fatalf("public gateway SSE response = %d %q", streamed.Code, streamed.Body.String())
 	}
 
 	cancelCtx, cancelRequest := context.WithCancel(context.Background())
@@ -384,14 +423,17 @@ func newCompositeManagerTestServer(ctx context.Context, t *testing.T, owner http
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+PeerConnectPath, manager.ServePeer)
 	mux.HandleFunc("GET /tunnel/composite/register/{key}", manager.ServeCompositeRegistration)
-	mux.HandleFunc("/mcp-connect-composite/{mcp_id}", func(w http.ResponseWriter, r *http.Request) {
+	serveOwner := func(w http.ResponseWriter, r *http.Request) {
 		present, valid := manager.ConsumeCompositeOwnerRequest(r)
 		if !present || !valid {
 			http.Error(w, "invalid owner marker", http.StatusForbidden)
 			return
 		}
 		owner.ServeHTTP(w, r)
-	})
+	}
+	mux.HandleFunc("/mcp-connect-composite/{mcp_id}", serveOwner)
+	mux.HandleFunc("/mcp-connect/{mcp_id}", serveOwner)
+	mux.HandleFunc("/mcp-connect/{mcp_id}/{$}", serveOwner)
 	server := httptest.NewUnstartedServer(mux)
 	server.Listener = listener
 	server.Start()
