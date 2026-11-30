@@ -10814,6 +10814,13 @@ func schema_obot_platform_obot_apiclient_types_MCPWebhookValidation(ref common.R
 							Format: "",
 						},
 					},
+					"stage": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Stage is when the filter runs: \"content\" (the default when empty) filters request and response messages, and \"authorization\" decides once per request, before any content filter, whether to allow it. A filter's stage can't be changed after it is created.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 					"name": {
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"string"},
@@ -10959,6 +10966,13 @@ func schema_obot_platform_obot_apiclient_types_MCPWebhookValidationManifest(ref 
 			SchemaProps: spec.SchemaProps{
 				Type: []string{"object"},
 				Properties: map[string]spec.Schema{
+					"stage": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Stage is when the filter runs: \"content\" (the default when empty) filters request and response messages, and \"authorization\" decides once per request, before any content filter, whether to allow it. A filter's stage can't be changed after it is created.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 					"name": {
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"string"},
@@ -19280,6 +19294,24 @@ func schema_obot_platform_obot_apiclient_types_WebhookStatus(ref common.Referenc
 			SchemaProps: spec.SchemaProps{
 				Type: []string{"object"},
 				Properties: map[string]spec.Schema{
+					"filterID": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"evaluationID": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"durationMs": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"integer"},
+							Format: "int64",
+						},
+					},
 					"type": {
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"string"},
@@ -19321,6 +19353,34 @@ func schema_obot_platform_obot_apiclient_types_WebhookStatus(ref common.Referenc
 							Default: "",
 							Type:    []string{"string"},
 							Format:  "",
+						},
+					},
+					"contextStored": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ContextStored reports that the authorization filter returned a decision context, stored encrypted.",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"request": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Request is the authorization request Obot sent the filter. It includes the MCP request, so it is shown only to readers who may see request bodies.",
+							Type:        []string{"string"},
+							Format:      "byte",
+						},
+					},
+					"reasonAdmin": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ReasonAdmin is the decision context's reason_admin, or a webhook's response, shown to admins and Auditors.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"context": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Context is the decision context the filter returned, shown to admins and Auditors.",
+							Type:        []string{"string"},
+							Format:      "byte",
 						},
 					},
 				},

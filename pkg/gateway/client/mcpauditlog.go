@@ -74,6 +74,12 @@ var (
 		"local_agent_request_body", "local_agent_response_body", "local_agent_raw_event",
 	}
 
+	// mcpAuditLogAuthorizationContextsColumn holds the encrypted authorization evaluations. It is
+	// read when the reader may see some of it: each evaluation's request with payload access, and
+	// its admin reason and context with AuthorizationContextAccess. A server owner can see the
+	// requests but not the reasons, and an admin the reasons without the requests.
+	mcpAuditLogAuthorizationContextsColumn = "authorization_contexts"
+
 	// mcpAuditLogHeaderColumns hold MCP request/response headers. The list view drops them, but the
 	// single-log detail view keeps them (their sensitive values are redacted at write time).
 	mcpAuditLogHeaderColumns = []string{"request_headers", "response_headers"}
@@ -103,6 +109,10 @@ type MCPAuditLogOptions struct {
 	// WithRequestAndResponse requests decrypted payload and sensitive environment fields. It must
 	// only be set after the caller has passed the corresponding authorization check.
 	WithRequestAndResponse bool
+	// AuthorizationContexts is whether to return authorization filters' admin reasons and decision
+	// contexts. It is separate from WithRequestAndResponse, which also returns the requests Obot
+	// sent them, and must only be raised after checking the caller is an admin or Auditor.
+	AuthorizationContexts types.AuthorizationContextAccess
 	// SourceTypes selects the persisted source kinds. Empty preserves the MCP-only default.
 	SourceTypes []types2.AuditLogSourceType
 	// PowerUserWorkspaceID and OwnServerMCPIDs define the authorized MCP-server scope. When both
@@ -284,6 +294,11 @@ func (c *Client) insertMCPAuditLogs(ctx context.Context, logs []types.MCPAuditLo
 				if len(responseMCP.WebhookStatuses) > 0 {
 					updates["webhook_statuses"] = append(existingMCP.WebhookStatuses, responseMCP.WebhookStatuses...)
 				}
+				if len(responseMCP.AuthorizationContexts) > 0 && len(existingMCP.AuthorizationContexts) == 0 {
+					// Authorization runs on requests, so a response entry carries contexts only
+					// when its request entry was not written separately. Already encoded.
+					updates[mcpAuditLogAuthorizationContextsColumn] = responseMCP.AuthorizationContexts
+				}
 				if existingLog.UserID == "" {
 					updates["user_id"] = responseLog.UserID
 				}
@@ -382,8 +397,8 @@ func (c *Client) GetMCPAuditLogs(ctx context.Context, opts MCPAuditLogOptions) (
 
 	// When payloads aren't requested, avoid reading/transferring the large sensitive columns that
 	// prepareAuditLogPayload would blank anyway. The list view drops headers too.
-	if !opts.WithRequestAndResponse {
-		db = omitMCPAuditLogSensitiveFields(db, false)
+	if columns := mcpAuditLogOmittedColumns(opts.WithRequestAndResponse, false, opts.AuthorizationContexts); len(columns) > 0 {
+		db = db.Omit(columns...)
 	}
 
 	var total int64
@@ -421,7 +436,7 @@ func (c *Client) GetMCPAuditLogs(ctx context.Context, opts MCPAuditLogOptions) (
 	if err := c.enrichMCPAuditLogAPIKeyRevocation(ctx, logs); err != nil {
 		return nil, 0, err
 	}
-	if err := c.prepareAuditLogPayloads(ctx, logs, opts.WithRequestAndResponse); err != nil {
+	if err := c.prepareAuditLogPayloads(ctx, logs, opts.WithRequestAndResponse, opts.AuthorizationContexts); err != nil {
 		return nil, 0, err
 	}
 	return logs, total, nil
@@ -728,8 +743,9 @@ func auditLogEventTimeExpression(sources []types2.AuditLogSourceType) string {
 }
 
 // prepareAuditLogPayloads keeps only each row's own source fields, then either restores the
-// payloads of the whole page together, so shared bodies are loaded once, or blanks them.
-func (c *Client) prepareAuditLogPayloads(ctx context.Context, logs []types.MCPAuditLog, includePayload bool) error {
+// payloads of the whole page together, so shared bodies are loaded once, or blanks them. The
+// authorization evaluations are restored and limited to what the reader may see on their own.
+func (c *Client) prepareAuditLogPayloads(ctx context.Context, logs []types.MCPAuditLog, includePayload bool, contexts types.AuthorizationContextAccess) error {
 	toDecrypt := make([]*types.MCPAuditLog, 0, len(logs))
 	for i := range logs {
 		log := &logs[i]
@@ -738,23 +754,69 @@ func (c *Client) prepareAuditLogPayloads(ctx context.Context, logs []types.MCPAu
 			if !includePayload && log.LocalAgentToolCallFields != nil {
 				blankLocalAgentSensitiveFields(log.LocalAgentToolCallFields)
 			}
-		} else {
-			log.LocalAgentToolCallFields = nil
-			if !includePayload {
-				mcp := log.MCP()
-				mcp.RequestBody, mcp.MutatedRequestBody, mcp.ResponseBody, mcp.OriginalResponseBody = nil, nil, nil, nil
-				mcp.RequestHeaders, mcp.ResponseHeaders = nil, nil
+			if includePayload {
+				toDecrypt = append(toDecrypt, log)
 			}
+			continue
 		}
-		toDecrypt = append(toDecrypt, log)
+		log.LocalAgentToolCallFields = nil
+		mcp := log.MCP()
+		if !includePayload {
+			mcp.RequestBody, mcp.MutatedRequestBody, mcp.ResponseBody, mcp.OriginalResponseBody = nil, nil, nil, nil
+			mcp.RequestHeaders, mcp.ResponseHeaders = nil, nil
+		}
+		if contexts == types.AuthorizationContextsNone && !includePayload {
+			mcp.AuthorizationContexts = nil
+		}
+		if includePayload || len(mcp.AuthorizationContexts) > 0 {
+			toDecrypt = append(toDecrypt, log)
+		}
 	}
-	if !includePayload {
-		return nil
+	if len(toDecrypt) > 0 {
+		if err := c.decryptMCPAuditLogs(ctx, toDecrypt); err != nil {
+			return fmt.Errorf("failed to decrypt audit logs: %w", err)
+		}
 	}
-	if err := c.decryptMCPAuditLogs(ctx, toDecrypt); err != nil {
-		return fmt.Errorf("failed to decrypt audit logs: %w", err)
+	for i := range logs {
+		if mcp := logs[i].MCP(); mcp != nil && logs[i].SourceType != types2.AuditLogSourceTypeLocalAgentToolCall {
+			mcp.AuthorizationContexts = limitAuthorizationContexts(mcp.AuthorizationContexts, contexts, includePayload)
+		}
 	}
 	return nil
+}
+
+// limitAuthorizationContexts returns as much of the decoded authorization evaluations as the
+// reader may see: each one's request only with payload access, and its admin reason and decision
+// context only when access allows them.
+func limitAuthorizationContexts(contexts json.RawMessage, access types.AuthorizationContextAccess, includePayload bool) json.RawMessage {
+	if len(contexts) == 0 || (access == types.AuthorizationContextsNone && !includePayload) {
+		return nil
+	}
+	var entries []types.MCPAuthorizationContext
+	if json.Unmarshal(contexts, &entries) != nil {
+		return nil
+	}
+	limited := make([]types.MCPAuthorizationContext, 0, len(entries))
+	for _, entry := range entries {
+		kept := types.MCPAuthorizationContext{FilterID: entry.FilterID, EvaluationID: entry.EvaluationID}
+		if includePayload {
+			kept.Request = entry.Request
+		}
+		if access == types.AuthorizationContextsVisible {
+			kept.AdminReason, kept.Context = entry.AdminReason, entry.Context
+		}
+		if len(kept.Request) > 0 || len(kept.Context) > 0 || kept.AdminReason != "" {
+			limited = append(limited, kept)
+		}
+	}
+	if len(limited) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(limited)
+	if err != nil {
+		return nil
+	}
+	return data
 }
 
 // blankLocalAgentSensitiveFields clears the encrypted/sensitive local-agent fields so metadata can
@@ -774,28 +836,43 @@ func blankLocalAgentSensitiveFields(local *types.LocalAgentToolCallAuditLogField
 	local.RawEvent = nil
 }
 
-// omitMCPAuditLogSensitiveFields excludes the large/sensitive payload columns from the SELECT so
-// they are never read from or transferred by the DB when payloads are not requested. It mirrors the
-// fields that prepareAuditLogPayload and blankLocalAgentSensitiveFields blank; that blanking is
-// retained as a safety net. keepHeaders leaves the MCP header columns selected, matching
-// GetMCPAuditLog's detail view which returns redacted headers.
-func omitMCPAuditLogSensitiveFields(db *gorm.DB, keepHeaders bool) *gorm.DB {
-	columns := mcpAuditLogSensitiveColumns
-	if !keepHeaders {
-		columns = append(slices.Clone(mcpAuditLogSensitiveColumns), mcpAuditLogHeaderColumns...)
+// mcpAuditLogOmittedColumns lists the columns a read leaves out of the SELECT, so they are never
+// read from or transferred by the DB: the large/sensitive payload columns when payloads are not
+// requested, the header columns unless keepHeaders, and the authorization evaluations when the
+// reader may see none of them. It mirrors what prepareAuditLogPayloads and
+// blankLocalAgentSensitiveFields blank; that blanking is retained as a safety net.
+func mcpAuditLogOmittedColumns(includePayload, keepHeaders bool, contexts types.AuthorizationContextAccess) []string {
+	var columns []string
+	if !includePayload {
+		columns = append(columns, mcpAuditLogSensitiveColumns...)
+		if !keepHeaders {
+			columns = append(columns, mcpAuditLogHeaderColumns...)
+		}
 	}
-	return db.Omit(columns...)
+	if contexts == types.AuthorizationContextsNone && !includePayload {
+		columns = append(columns, mcpAuditLogAuthorizationContextsColumn)
+	}
+	return columns
+}
+
+// omitMCPAuditLogSensitiveFields excludes the large/sensitive payload columns, and the authorization
+// decision contexts, from the SELECT. keepHeaders leaves the MCP header columns selected,
+// matching GetMCPAuditLog's detail view which returns redacted headers.
+func omitMCPAuditLogSensitiveFields(db *gorm.DB, keepHeaders bool) *gorm.DB {
+	return db.Omit(mcpAuditLogOmittedColumns(false, keepHeaders, types.AuthorizationContextsNone)...)
 }
 
 // GetMCPAuditLog retrieves a single MCP audit log by ID
-func (c *Client) GetMCPAuditLog(ctx context.Context, id uint, withRequestAndResponse bool) (*types.MCPAuditLog, error) {
+// contexts is whether to return authorization filters' admin reasons and contexts, independently of
+// withRequestAndResponse; callers must check the reader's role before raising it.
+func (c *Client) GetMCPAuditLog(ctx context.Context, id uint, withRequestAndResponse bool, contexts types.AuthorizationContextAccess) (*types.MCPAuditLog, error) {
 	var log types.MCPAuditLog
 
 	db := c.db.WithContext(ctx).Model(&types.MCPAuditLog{})
-	if !withRequestAndResponse {
-		// Avoid reading/transferring the large sensitive columns that get blanked below. Headers are
-		// kept: the detail view returns them with sensitive values redacted.
-		db = omitMCPAuditLogSensitiveFields(db, true)
+	// Avoid reading/transferring the large sensitive columns that get blanked below. Headers are
+	// kept: the detail view returns them with sensitive values redacted.
+	if columns := mcpAuditLogOmittedColumns(withRequestAndResponse, true, contexts); len(columns) > 0 {
+		db = db.Omit(columns...)
 	}
 
 	if err := db.Where("id = ?", id).First(&log).Error; err != nil {
@@ -829,6 +906,10 @@ func (c *Client) GetMCPAuditLog(ctx context.Context, id uint, withRequestAndResp
 		if local := log.LocalAgentToolCallFields; local != nil {
 			blankLocalAgentSensitiveFields(local)
 		}
+	}
+
+	if mcp := log.MCP(); mcp != nil {
+		mcp.AuthorizationContexts = limitAuthorizationContexts(mcp.AuthorizationContexts, contexts, withRequestAndResponse)
 	}
 
 	return &log, nil

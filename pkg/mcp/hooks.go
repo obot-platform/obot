@@ -21,14 +21,46 @@ var (
 // HookRunner executes one configured hook target.
 type HookRunner interface {
 	RunHook(ctx context.Context, servers HookServerConfigs, input SessionMessageHook, target string) (*SessionMessageHook, error)
+	// RunAuthorizationHook calls an authorization filter's tool with request, the authorization
+	// request, as its message, and returns its answer.
+	RunAuthorizationHook(ctx context.Context, servers HookServerConfigs, request json.RawMessage, target string) (*AuthorizationDecision, error)
+}
+
+// AuthorizationDecision is what an authorization filter's tool returns: an AuthZEN access
+// evaluation response, or, from the webhook converter of a filter configured with a URL, its
+// accept and reason.
+type AuthorizationDecision struct {
+	// Decision allows the request when true and denies it when false (AuthZEN).
+	Decision *bool `json:"decision,omitempty"`
+	// Context is the AuthZEN decision context. Obot shows its reason_user to the caller of a
+	// denied request and its reason_admin to admins and Auditors, and stores all of it with the
+	// audit log entry so the decision can be understood without the policy service.
+	Context json.RawMessage `json:"context,omitempty"`
+	// Accept and Reason are the webhook converter's answer: whether the webhook returned a 2xx,
+	// and its status and body when it didn't.
+	Accept *bool  `json:"accept,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type Hooks []HookMapping
 
 type HookMapping struct {
-	Name    string
-	Params  map[string]string
-	Targets []HookTarget
+	Authorization *AuthorizationHook
+	Name          string
+	Params        map[string]string
+	Targets       []HookTarget
+}
+
+// AuthorizationHook is a filter at the authorization stage: Target (server/tool) is called once
+// per matching client request, before any content filter, to allow or deny it.
+type AuthorizationHook struct {
+	FilterID string
+	// Name is the filter's display name, shown in audit logs.
+	Name   string
+	Target string
+	// Webhook is set when Target is the webhook converter of a filter configured with a URL.
+	// Its reason is then the webhook's response body.
+	Webhook bool
 }
 
 type HookTarget struct {
@@ -90,9 +122,9 @@ func (h Hooks) HasGuardrails() bool {
 	return false
 }
 
-// GuardrailsOnly returns the hooks with only their guardrail filter targets, which need no
-// hook runner.
-func (h Hooks) GuardrailsOnly() Hooks {
+// WithoutServerTargets keeps what still applies without a hook runner: in-process guardrails, and
+// authorization hooks, which then refuse their requests rather than being skipped.
+func (h Hooks) WithoutServerTargets() Hooks {
 	var result Hooks
 	for _, hook := range h {
 		var targets []HookTarget
@@ -101,7 +133,7 @@ func (h Hooks) GuardrailsOnly() Hooks {
 				targets = append(targets, target)
 			}
 		}
-		if len(targets) > 0 {
+		if len(targets) > 0 || hook.Authorization != nil {
 			hook.Targets = targets
 			result = append(result, hook)
 		}
@@ -144,4 +176,14 @@ func MessageIDString(id any) string {
 	default:
 		return fmt.Sprint(id)
 	}
+}
+
+// HasAuthorization reports whether a hook has an authorization callback.
+func (h Hooks) HasAuthorization() bool {
+	for _, hook := range h {
+		if hook.Authorization != nil {
+			return true
+		}
+	}
+	return false
 }

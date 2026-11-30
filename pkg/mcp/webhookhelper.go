@@ -25,6 +25,12 @@ type Webhook struct {
 	// Guardrail is set for a guardrail filter, which runs in-process: it has no URL,
 	// audience or tool.
 	Guardrail *types.MCPGuardrailFilterConfig `json:",omitempty"`
+	// Authorization is set for a filter at the authorization stage: its tool is called once per
+	// matching client request, before any content filter, to allow or deny it.
+	Authorization bool `json:",omitempty"`
+	// HTTPWebhook is set for a filter configured with a webhook URL, whose server is the
+	// webhook converter.
+	HTTPWebhook bool `json:",omitempty"`
 }
 
 func NewWebhookHelper(indexer cache.Indexer, baseURL string) *WebhookHelper {
@@ -75,8 +81,10 @@ func (wh *WebhookHelper) appendWebhooks(namespace string, objs []any, seen map[s
 	for _, mwv := range objs {
 		res, ok := mwv.(*v1.MCPWebhookValidation)
 		// A guardrail filter is used even when its status isn't configured, e.g. because a
-		// guardrail was deleted: it then fails at runtime, and blocks if it fails closed.
-		if ok && res.Namespace == namespace && !res.Spec.Manifest.Disabled && (res.Status.Configured || res.Spec.Manifest.Guardrail != nil) {
+		// guardrail was deleted: it then fails at runtime, and blocks if it fails closed. So is an
+		// authorization filter: skipping one whose server isn't ready yet would allow every request
+		// it should decide, so the call fails and the request is refused until it is.
+		if ok && res.Namespace == namespace && !res.Spec.Manifest.Disabled && (res.Status.Configured || res.Spec.Manifest.Guardrail != nil || res.Spec.Manifest.IsAuthorization()) {
 			url := system.MCPConnectURL(wh.baseURL, system.SystemMCPServerPrefix+res.Name)
 			if _, seen := seen[url]; seen {
 				continue
@@ -112,6 +120,8 @@ func (wh *WebhookHelper) appendWebhooks(namespace string, objs []any, seen map[s
 				ToolName:      toolName,
 				Definitions:   res.Spec.Manifest.Selectors,
 				MutateAllowed: res.Spec.Manifest.AllowedToMutate,
+				Authorization: res.Spec.Manifest.IsAuthorization(),
+				HTTPWebhook:   res.Spec.Manifest.URL != "",
 			})
 		}
 	}

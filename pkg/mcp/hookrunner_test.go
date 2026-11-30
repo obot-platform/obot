@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -92,5 +93,65 @@ func TestMCPHookRunnerValidatesTargetAndServer(t *testing.T) {
 	}
 	if _, err := runner.RunHook(t.Context(), nil, SessionMessageHook{}, "policy/check"); err == nil || !strings.Contains(err.Error(), "is not configured") {
 		t.Fatalf("expected missing server error, got %v", err)
+	}
+}
+
+func TestMCPHookRunnerRunsAuthorizationHook(t *testing.T) {
+	request := json.RawMessage(`{"subject":{"type":"user","id":"user-1"}}`)
+	for _, tt := range []struct {
+		name    string
+		result  *gomcp.CallToolResult
+		want    *AuthorizationDecision
+		wantErr string
+	}{
+		{
+			name: "AuthZEN response with a context",
+			result: &gomcp.CallToolResult{StructuredContent: map[string]any{
+				"decision": false, "context": map[string]any{"reason_user": "not yours", "reason_admin": "rule r1"},
+			}},
+			want: &AuthorizationDecision{Decision: new(false), Context: json.RawMessage(`{"reason_admin":"rule r1","reason_user":"not yours"}`)},
+		},
+		{
+			// The webhook converter answers this way.
+			name:   "converter allow",
+			result: &gomcp.CallToolResult{StructuredContent: map[string]any{"accept": true, "reason": "Message accepted by webhook"}},
+			want:   &AuthorizationDecision{Accept: new(true), Reason: "Message accepted by webhook"},
+		},
+		{
+			name:    "no decision",
+			result:  &gomcp.CallToolResult{StructuredContent: map[string]any{"context": map[string]any{"reason_user": "maybe"}}},
+			wantErr: "no decision",
+		},
+		{
+			name:    "no structured result",
+			result:  &gomcp.CallToolResult{Content: []gomcp.Content{&gomcp.TextContent{Text: "allowed"}}},
+			wantErr: "no decision",
+		},
+		{
+			name:    "tool error",
+			result:  &gomcp.CallToolResult{IsError: true, Content: []gomcp.Content{&gomcp.TextContent{Text: "policy store down"}}},
+			wantErr: "policy store down",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &fakeHookMCPClient{result: tt.result}
+			runner := &SessionManagerHookRunner{clientForServer: func(context.Context, ServerConfig) (hookMCPClient, error) {
+				return client, nil
+			}}
+			decision, err := runner.RunAuthorizationHook(t.Context(), HookServerConfigs{"policy": {MCPServerName: "sms1policy"}}, request, "policy/fire-webhook")
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || decision != nil {
+					t.Fatalf("decision=%+v err=%v, want %q", decision, err, tt.wantErr)
+				}
+			} else if err != nil || !reflect.DeepEqual(decision, tt.want) {
+				t.Fatalf("decision=%+v err=%v", decision, err)
+			}
+			// The tool gets the request as its message, with accept and reason as content filters
+			// send them, which the webhook converter's input schema requires.
+			arguments, err := json.Marshal(client.params.Arguments)
+			if err != nil || client.params.Name != "fire-webhook" || string(arguments) != `{"accept":true,"reason":"","message":{"subject":{"type":"user","id":"user-1"}}}` {
+				t.Fatalf("tool call %s(%s) err=%v", client.params.Name, arguments, err)
+			}
+		})
 	}
 }

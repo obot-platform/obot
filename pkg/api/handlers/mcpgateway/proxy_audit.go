@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"mime"
 	"net/http"
@@ -132,7 +133,7 @@ func (a *proxyAudit) recordRequestHooks(result hookResult) {
 	if a == nil {
 		return
 	}
-	a.entry.WebhookStatuses = append(a.entry.WebhookStatuses, auditHookStatuses(result.statuses)...)
+	appendAuditHookStatuses(&a.entry, result.statuses)
 	if result.mutated {
 		a.entry.MutatedRequestBody = result.mutatedBody
 	}
@@ -183,7 +184,7 @@ func (a *proxyAudit) applyResponseHooks(entry *auditlogs.MCPAuditLog, requestID 
 	}
 
 	delete(a.responseHooksByID, requestID)
-	entry.WebhookStatuses = append(entry.WebhookStatuses, auditHookStatuses(result.statuses)...)
+	appendAuditHookStatuses(entry, result.statuses)
 	if result.responseChanged {
 		entry.OriginalResponseBody = result.originalBody
 	}
@@ -192,14 +193,44 @@ func (a *proxyAudit) applyResponseHooks(entry *auditlogs.MCPAuditLog, requestID 
 	}
 }
 
-func auditHookStatuses(statuses []hookStatus) []auditlogs.MCPWebhookStatus {
-	result := make([]auditlogs.MCPWebhookStatus, 0, len(statuses))
+// appendAuditHookStatuses records hook statuses on entry. Each authorization evaluation's request,
+// admin reason and decision context go into AuthorizationContexts, which the gateway stores
+// encrypted; the plain status only says whether a decision context was stored.
+func appendAuditHookStatuses(entry *auditlogs.MCPAuditLog, statuses []hookStatus) {
+	first := len(entry.WebhookStatuses)
+	var contexts []auditlogs.MCPAuthorizationContext
 	for _, status := range statuses {
-		result = append(result, auditlogs.MCPWebhookStatus{
+		entry.WebhookStatuses = append(entry.WebhookStatuses, auditlogs.MCPWebhookStatus{
+			FilterID: status.filterID, EvaluationID: status.evaluationID, DurationMS: status.durationMS,
 			Type: status.typeName, Method: status.method, Name: status.name, Tool: status.tool, Status: status.status, Message: status.message,
+			ContextStored: len(status.authorizationContext) > 0,
 		})
+		if len(status.authorizationRequest) > 0 || len(status.authorizationContext) > 0 || status.adminReason != "" {
+			contexts = append(contexts, auditlogs.MCPAuthorizationContext{
+				FilterID: status.filterID, EvaluationID: status.evaluationID, AdminReason: status.adminReason,
+				Request: status.authorizationRequest, Context: status.authorizationContext,
+			})
+		}
 	}
-	return result
+	if len(contexts) == 0 {
+		return
+	}
+	var existing []auditlogs.MCPAuthorizationContext
+	if len(entry.AuthorizationContexts) > 0 {
+		if err := json.Unmarshal(entry.AuthorizationContexts, &existing); err != nil {
+			slog.Warn("discarding unreadable authorization contexts on audit entry", "error", err)
+			existing = nil
+		}
+	}
+	data, err := json.Marshal(append(existing, contexts...))
+	if err != nil {
+		slog.Warn("failed to record authorization contexts on audit entry", "error", err)
+		for i := first; i < len(entry.WebhookStatuses); i++ {
+			entry.WebhookStatuses[i].ContextStored = false
+		}
+		return
+	}
+	entry.AuthorizationContexts = data
 }
 
 func (a *proxyAudit) recordBlockedRequest(body []byte, err error) {
@@ -210,7 +241,7 @@ func (a *proxyAudit) recordBlockedRequest(body []byte, err error) {
 		a.recordNotification(http.StatusOK, err)
 		return
 	}
-	a.recordResponse(body, http.StatusOK, err, a.entry.RequestID)
+	a.recordResponse(body, hookHTTPStatus(err), err, a.entry.RequestID)
 }
 
 func buildMCPProxyAuditEntry(req *http.Request, metadata map[string]string) auditlogs.MCPAuditLog {
@@ -481,7 +512,7 @@ func (a *proxyAudit) recordSSEEvent(event string, data []byte, statusCode int) {
 		entry.RequestHeaders = entry.ResponseHeaders
 		entry.ResponseHeaders = nil
 		entry.ResponseBody = nil
-		entry.WebhookStatuses = append(entry.WebhookStatuses, auditHookStatuses(hookResult.statuses)...)
+		appendAuditHookStatuses(&entry, hookResult.statuses)
 		if hookResult.mutated {
 			entry.MutatedRequestBody = hookResult.mutatedBody
 		}

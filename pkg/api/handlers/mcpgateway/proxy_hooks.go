@@ -13,11 +13,13 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/obot-platform/obot/pkg/mcp"
+	casejson "github.com/segmentio/encoding/json"
 )
 
 const (
@@ -25,8 +27,24 @@ const (
 )
 
 var (
-	errMCPCaseVariantFieldNames = errors.New("MCP message field names must match protocol field names exactly")
+	errMCPCaseVariantFieldNames    = errors.New("MCP message field names must match protocol field names exactly")
+	errInvalidMCPOperationSelector = errors.New("invalid MCP operation selector")
 )
+
+// mcpHookAction is what filters select a request by. Parse it once per message with
+// parseMCPHookAction: each parse reads all of params, tool arguments included.
+type mcpHookAction struct {
+	// name is the tool or prompt name, or the resource URI, that filters match.
+	name string
+	// properties are the authorization action properties: only operation selectors, never
+	// arguments or arbitrary request metadata. nil for a method without selectors.
+	properties map[string]any
+	// err is set when the method's operation selectors are missing or can't be read.
+	err error
+	// ambiguous is set when params name a selector field in another case, which an upstream
+	// server that matches field names case-insensitively could read instead.
+	ambiguous bool
+}
 
 // pendingRequest is the request context needed when its JSON-RPC response
 // arrives, potentially through another HTTP request or Obot replica.
@@ -39,6 +57,7 @@ type pendingRequest struct {
 
 // hookProcessor filters MCP messages for one proxied HTTP exchange.
 type hookProcessor struct {
+	authorizer *hookAuthorizer
 	ctx        context.Context
 	runner     mcp.HookRunner
 	hooks      mcp.Hooks
@@ -86,6 +105,15 @@ type hookResult struct {
 
 type hookStatus struct {
 	typeName, method, name, tool, status, message string
+	filterID, evaluationID                        string
+	durationMS                                    int64
+	// adminReason, authorizationContext and authorizationRequest are an authorization
+	// evaluation's admin reason, the decision context the filter returned, and the request Obot
+	// sent it. They're stored encrypted in the audit log, never in the plain webhook status, and
+	// never sent to the client.
+	adminReason          string
+	authorizationContext json.RawMessage
+	authorizationRequest json.RawMessage
 }
 
 type hookBlockedError struct {
@@ -109,9 +137,9 @@ type hookSSELine struct {
 // hooks run on runner; guardrail filters run in-process with guardrails, which may be nil
 // when no hook is a guardrail filter. resolved is the tool a vMCP's generic tool call
 // resolved to, if any.
-func newHookProcessor(req *http.Request, runner mcp.HookRunner, hooks mcp.Hooks, servers mcp.HookServerConfigs, audit *proxyAudit, store *hookCorrelationStore, resolved *resolvedToolCall, guardrails *mcpGuardrails) (*hookProcessor, error) {
+func newHookProcessor(req *http.Request, runner mcp.HookRunner, hooks mcp.Hooks, servers mcp.HookServerConfigs, audit *proxyAudit, store *hookCorrelationStore, resolved *resolvedToolCall, guardrails *mcpGuardrails, authorizers ...*hookAuthorizer) (*hookProcessor, error) {
 	if runner == nil {
-		hooks = hooks.GuardrailsOnly()
+		hooks = hooks.WithoutServerTargets()
 	}
 	processor := &hookProcessor{
 		ctx:        req.Context(),
@@ -126,6 +154,9 @@ func newHookProcessor(req *http.Request, runner mcp.HookRunner, hooks mcp.Hooks,
 		resolved:   resolved,
 	}
 
+	if len(authorizers) > 0 {
+		processor.authorizer = authorizers[0]
+	}
 	if req.Method != http.MethodPost || req.Body == nil || (processor.disabled && processor.audit == nil) {
 		return processor, nil
 	}
@@ -220,25 +251,31 @@ func readMCPHookBody(reader io.Reader) ([]byte, error) {
 }
 
 func decodeMCPHookMessage(body []byte, message *mcp.Message) error {
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	if err := decoder.Decode(message); err != nil {
+	return decodeMCPHookJSON(body, message)
+}
+
+// Match the MCP SDK's exact field names while retaining lossless request IDs
+// and the existing rejection of trailing JSON values. Parse reads body in place; a
+// casejson.Decoder would first copy it into a buffer of its own.
+func decodeMCPHookJSON(body []byte, value any) error {
+	return parseMCPHookJSON(body, value, 0)
+}
+
+func parseMCPHookJSON(body []byte, value any, flags casejson.ParseFlags) error {
+	rest, err := casejson.Parse(body, value, casejson.DontMatchCaseInsensitiveStructFields|casejson.UseNumber|flags)
+	if err != nil {
 		return err
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return errors.New("MCP body contains multiple JSON values")
-		}
-		return err
+	if len(rest) > 0 {
+		return errors.New("MCP body contains multiple JSON values")
 	}
 	return nil
 }
 
 // checkMCPMessageFieldNames rejects keys that differ from a protocol field only
-// by case. The gateway decodes with encoding/json, which matches such keys and
-// keeps the last one, while go-sdk servers match exactly. Accepting them would
-// let hooks and audit inspect a different method or tool than the server runs.
+// by case. Reject ambiguous protocol keys before hooks and audit, even though
+// the hook decoder also matches exact field names. This preserves the gateway
+// contract across consumers that may decode with encoding/json.
 func checkMCPMessageFieldNames(body []byte) error {
 	var message map[string]json.RawMessage
 	if json.Unmarshal(body, &message) != nil {
@@ -247,11 +284,9 @@ func checkMCPMessageFieldNames(body []byte) error {
 	if hasCaseVariantFieldName(message, "jsonrpc", "id", "method", "params", "result", "error") {
 		return errMCPCaseVariantFieldNames
 	}
-	var params map[string]json.RawMessage
-	if json.Unmarshal(message["params"], &params) != nil {
-		return nil
-	}
-	if hasCaseVariantFieldName(params, "name", "uri", "arguments") {
+	// The selector fields filters match on, including a completion's ref and argument, the same
+	// ones a content filter's rewrite is checked for.
+	if hasAmbiguousSelectorFields(message["params"]) {
 		return errMCPCaseVariantFieldNames
 	}
 	return nil
@@ -465,7 +500,6 @@ func (h *hookProcessor) filterRequestMessage(body []byte, wireMessage mcp.Messag
 
 func (h *hookProcessor) filterRequest(body []byte, wireMessage mcp.Message, origin hookOrigin) (filteredRequest, error) {
 	hookMessage := wireMessage
-	name := mcpHookMessageName(wireMessage)
 	genericCall := origin == hookOriginClient && h.resolved != nil && wireMessage.Method == "tools/call"
 	if genericCall {
 		var err error
@@ -473,9 +507,26 @@ func (h *hookProcessor) filterRequest(body []byte, wireMessage mcp.Message, orig
 		if err != nil {
 			return filteredRequest{}, err
 		}
+	}
+	// Parse what the request selects once, here, and once more only if a filter rewrites it.
+	action := parseMCPHookAction(hookMessage, false)
+	name := action.name
+	if genericCall {
 		name = h.resolved.name
 	}
+	authorization := h.authorize(hookMessage, action, origin)
+	if authorization.err != nil {
+		return filteredRequest{body: mcpHookErrorResponse(wireMessage, "request", authorization.err), hooks: authorization}, nil
+	}
 	result := h.run(hookMessage, wireMessage.Method, name, "request", nil, genericCall, nil)
+	result.statuses = append(authorization.statuses, result.statuses...)
+	filteredAction, filteredParsed := action, false
+	if result.err == nil && !sameMCPHookMessage(hookMessage, result.message) && (h.hooks.HasAuthorization() || !genericCall) {
+		filteredAction, filteredParsed = parseMCPHookAction(result.message, h.hooks.HasAuthorization()), true
+	}
+	if result.err == nil && h.retargetsAuthorization(hookMessage, result.message, action, filteredAction, origin, len(authorization.statuses) > 0) {
+		result.err = &authorizationError{retargeted: true}
+	}
 	if result.err != nil {
 		return filteredRequest{body: mcpHookErrorResponse(wireMessage, "request", result.err), hooks: result}, nil
 	}
@@ -510,9 +561,16 @@ func (h *hookProcessor) filterRequest(body []byte, wireMessage mcp.Message, orig
 	}
 
 	requestID, _ := mcpHookMessageID(message.ID)
-	requestName := mcpHookMessageName(message)
-	if genericCall {
-		requestName = name
+	requestName := name
+	if !genericCall {
+		switch {
+		case sameMCPHookMessage(message, hookMessage):
+			requestName = action.name
+		case filteredParsed && sameMCPHookMessage(message, result.message):
+			requestName = filteredAction.name
+		default:
+			requestName = parseMCPHookAction(message, false).name
+		}
 	}
 	return filteredRequest{
 		body: body,
@@ -687,22 +745,99 @@ func mcpHookMessageID(id any) (string, bool) {
 	return string(data), true
 }
 
-func mcpHookMessageName(message mcp.Message) string {
-	var params struct {
-		Name string `json:"name"`
-		URI  string `json:"uri"`
-	}
-	if json.Unmarshal(message.Params, &params) != nil {
-		return ""
+// parseMCPHookAction reads what message selects. checkAmbiguity also reads params for case
+// variants of selector fields, which only a rewritten request needs while an authorization
+// filter is attached.
+func parseMCPHookAction(message mcp.Message, checkAmbiguity bool) mcpHookAction {
+	var action mcpHookAction
+	if checkAmbiguity {
+		action.ambiguous = hasAmbiguousSelectorFields(message.Params)
 	}
 	switch message.Method {
 	case "tools/call", "prompts/get":
-		return params.Name
+		var params struct {
+			Name string `json:"name"`
+		}
+		if decodeMCPHookJSON(message.Params, &params) != nil || params.Name == "" {
+			action.err = errInvalidMCPOperationSelector
+			return action
+		}
+		key := "tool"
+		if message.Method == "prompts/get" {
+			key = "prompt"
+		}
+		action.name = params.Name
+		action.properties = map[string]any{key: params.Name}
 	case "resources/read", "resources/subscribe", "resources/unsubscribe":
-		return params.URI
-	default:
-		return ""
+		var params struct {
+			URI string `json:"uri"`
+		}
+		if decodeMCPHookJSON(message.Params, &params) != nil || params.URI == "" {
+			action.err = errInvalidMCPOperationSelector
+			return action
+		}
+		action.name = params.URI
+		action.properties = map[string]any{"uri": params.URI}
+	case "completion/complete":
+		var params struct {
+			Ref struct {
+				Type string          `json:"type"`
+				Name json.RawMessage `json:"name"`
+				URI  json.RawMessage `json:"uri"`
+			} `json:"ref"`
+			Argument struct {
+				Name string `json:"name"`
+			} `json:"argument"`
+		}
+		if decodeMCPHookJSON(message.Params, &params) != nil || params.Argument.Name == "" {
+			action.err = errInvalidMCPOperationSelector
+			return action
+		}
+		var key string
+		var raw json.RawMessage
+		switch params.Ref.Type {
+		case "ref/prompt":
+			key, raw = "name", params.Ref.Name
+		case "ref/resource":
+			key, raw = "uri", params.Ref.URI
+		default:
+			action.err = errInvalidMCPOperationSelector
+			return action
+		}
+		var identifier string
+		if decodeMCPHookJSON(raw, &identifier) != nil || identifier == "" {
+			action.err = errInvalidMCPOperationSelector
+			return action
+		}
+		action.properties = map[string]any{"ref": map[string]string{"type": params.Ref.Type, key: identifier}, "argument": params.Argument.Name}
 	}
+	return action
+}
+
+// hasAmbiguousSelectorFields reports whether params name an operation selector field, or a
+// completion reference field, in another case.
+func hasAmbiguousSelectorFields(params json.RawMessage) bool {
+	// Values alias params rather than copying the arguments.
+	var fields map[string]json.RawMessage
+	if len(params) == 0 || parseMCPHookJSON(params, &fields, casejson.DontCopyRawMessage) != nil {
+		return false
+	}
+	if hasCaseVariantFieldName(fields, "name", "uri", "arguments", "ref", "argument") {
+		return true
+	}
+	var ref map[string]json.RawMessage
+	return decodeMCPHookJSON(fields["ref"], &ref) == nil && hasCaseVariantFieldName(ref, "type", "name", "uri")
+}
+
+// sameMCPHookAction reports whether a and b select the same operation.
+func sameMCPHookAction(a, b mcpHookAction) bool {
+	return a.err == nil && b.err == nil && reflect.DeepEqual(a.properties, b.properties)
+}
+
+// sameMCPHookMessage reports whether a and b have the same method and params, so the
+// action parsed for one holds for the other.
+func sameMCPHookMessage(a, b mcp.Message) bool {
+	return a.Method == b.Method && bytes.Equal(a.Params, b.Params)
 }
 
 func addMCPHookMutationsMeta(message *mcp.Message) error {
@@ -737,6 +872,9 @@ func mcpHookErrorResponse(request mcp.Message, direction string, hookErr error) 
 	rpcError := mcp.ErrRPCUnknown.WithMessage("failed to call %q hooks: %v", direction, hookErr)
 	if blockedErr, ok := errors.AsType[*hookBlockedError](hookErr); ok {
 		rpcError = mcp.NewRPCError(mcp.ErrRPCUnknown.Code, blockedErr.Error())
+	}
+	if authErr, ok := errors.AsType[*authorizationError](hookErr); ok {
+		rpcError = mcp.NewRPCError(mcp.ErrRPCUnknown.Code, authErr.Error())
 	}
 	data, err := json.Marshal(mcp.Message{
 		JSONRPC: jsonRPC,

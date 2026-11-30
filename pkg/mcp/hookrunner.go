@@ -36,6 +36,47 @@ func NewHookRunner(sessionManager *SessionManager) *SessionManagerHookRunner {
 }
 
 func (r *SessionManagerHookRunner) RunHook(ctx context.Context, servers HookServerConfigs, input SessionMessageHook, target string) (*SessionMessageHook, error) {
+	data, err := r.callHookTool(ctx, servers, input, target)
+	if err != nil || data == nil {
+		return nil, err
+	}
+	var output SessionMessageHook
+	if err := json.Unmarshal(data, &output); err != nil {
+		return nil, fmt.Errorf("failed to decode MCP hook %q response: %w", target, err)
+	}
+	return &output, nil
+}
+
+// RunAuthorizationHook calls an authorization filter's tool with the authorization request as its
+// message. A tool that returns no decision is an error: authorization fails closed.
+func (r *SessionManagerHookRunner) RunAuthorizationHook(ctx context.Context, servers HookServerConfigs, request json.RawMessage, target string) (*AuthorizationDecision, error) {
+	// accept and reason are sent as content filters send them, so tools written for that
+	// input, such as the webhook converter, accept it.
+	input := struct {
+		Accept  bool            `json:"accept"`
+		Reason  string          `json:"reason"`
+		Message json.RawMessage `json:"message"`
+	}{Accept: true, Message: request}
+	data, err := r.callHookTool(ctx, servers, input, target)
+	if err != nil {
+		return nil, err
+	}
+	if data == nil {
+		return nil, fmt.Errorf("authorization hook %q returned no decision", target)
+	}
+	var decision AuthorizationDecision
+	if err := json.Unmarshal(data, &decision); err != nil {
+		return nil, fmt.Errorf("failed to decode authorization hook %q response: %w", target, err)
+	}
+	if decision.Decision == nil && decision.Accept == nil {
+		return nil, fmt.Errorf("authorization hook %q returned no decision", target)
+	}
+	return &decision, nil
+}
+
+// callHookTool calls target (server/tool) with input as its arguments and returns its structured
+// result as JSON, or nil when it returned none.
+func (r *SessionManagerHookRunner) callHookTool(ctx context.Context, servers HookServerConfigs, input any, target string) ([]byte, error) {
 	serverName, toolName, ok := strings.Cut(target, "/")
 	if !ok || serverName == "" || toolName == "" {
 		return nil, fmt.Errorf("invalid MCP hook target %q: expected server/tool", target)
@@ -82,11 +123,7 @@ func (r *SessionManagerHookRunner) RunHook(ctx context.Context, servers HookServ
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal MCP hook %q response: %w", target, err)
 	}
-	var output SessionMessageHook
-	if err := json.Unmarshal(data, &output); err != nil {
-		return nil, fmt.Errorf("failed to decode MCP hook %q response: %w", target, err)
-	}
-	return &output, nil
+	return data, nil
 }
 
 func mcpHookToolError(target string, result *gomcp.CallToolResult) error {

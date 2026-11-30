@@ -125,7 +125,7 @@ func TestAuditLogAPIKeyFilterOptions(t *testing.T) {
 	if revokedMCPLogID == 0 {
 		t.Fatal("revoked MCP audit log not found")
 	}
-	mcpDetail, err := c.GetMCPAuditLog(ctx, revokedMCPLogID, false)
+	mcpDetail, err := c.GetMCPAuditLog(ctx, revokedMCPLogID, false, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatalf("get enriched MCP audit log detail: %v", err)
 	}

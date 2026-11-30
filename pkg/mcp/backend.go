@@ -440,10 +440,24 @@ func hookDefinitions(webhooks []Webhook, replacer *strings.Replacer) Hooks {
 			}
 		}
 
+		// An authorization filter is a single stage before every content filter: its tool is
+		// called as an authorization hook, never as a content target.
+		var authorization *AuthorizationHook
+		targets := []HookTarget{target}
+		if webhook.Authorization {
+			authorization = &AuthorizationHook{
+				FilterID: webhook.Name,
+				Name:     webhook.DisplayName,
+				Target:   target.Target,
+				Webhook:  webhook.HTTPWebhook,
+			}
+			targets = nil
+		}
 		if len(webhook.Definitions) == 0 {
 			definitions = append(definitions, HookMapping{
-				Name:    "*",
-				Targets: []HookTarget{target},
+				Name:          "*",
+				Targets:       targets,
+				Authorization: authorization,
 			})
 			continue
 		}
@@ -455,8 +469,9 @@ func hookDefinitions(webhooks []Webhook, replacer *strings.Replacer) Hooks {
 			}
 			if len(def.Identifiers) == 0 {
 				definitions = append(definitions, HookMapping{
-					Name:    method,
-					Targets: []HookTarget{target},
+					Name:          method,
+					Targets:       targets,
+					Authorization: authorization,
 				})
 			}
 			for _, id := range def.Identifiers {
@@ -465,9 +480,10 @@ func hookDefinitions(webhooks []Webhook, replacer *strings.Replacer) Hooks {
 					params = map[string]string{"name": id}
 				}
 				definitions = append(definitions, HookMapping{
-					Name:    method,
-					Params:  params,
-					Targets: []HookTarget{target},
+					Name:          method,
+					Params:        params,
+					Targets:       targets,
+					Authorization: authorization,
 				})
 			}
 		}

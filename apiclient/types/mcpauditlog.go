@@ -115,13 +115,27 @@ type LocalAgentToolCallAuditLogSubmitRequest struct {
 }
 
 type WebhookStatus struct {
-	Type    string `json:"type,omitempty"`
-	Method  string `json:"method,omitempty"`
-	URL     string `json:"url,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Tool    string `json:"tool,omitempty"`
-	Status  string `json:"status,omitempty"`
-	Message string `json:"message"`
+	FilterID     string `json:"filterID,omitempty"`
+	EvaluationID string `json:"evaluationID,omitempty"`
+	DurationMS   int64  `json:"durationMs,omitempty"`
+	Type         string `json:"type,omitempty"`
+	Method       string `json:"method,omitempty"`
+	URL          string `json:"url,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Tool         string `json:"tool,omitempty"`
+	Status       string `json:"status,omitempty"`
+	Message      string `json:"message"`
+	// ContextStored reports that the authorization filter returned a decision context, stored
+	// encrypted.
+	ContextStored bool `json:"contextStored,omitempty"`
+	// Request is the authorization request Obot sent the filter. It includes the MCP request, so it
+	// is shown only to readers who may see request bodies.
+	Request json.RawMessage `json:"request,omitempty"`
+	// ReasonAdmin is the decision context's reason_admin, or a webhook's response, shown to admins
+	// and Auditors.
+	ReasonAdmin string `json:"reasonAdmin,omitempty"`
+	// Context is the decision context the filter returned, shown to admins and Auditors.
+	Context json.RawMessage `json:"context,omitempty"`
 }
 
 // MCPUsageStatItem represents usage statistics for MCP servers

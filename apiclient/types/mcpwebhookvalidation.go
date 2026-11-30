@@ -13,6 +13,10 @@ type MCPWebhookValidation struct {
 }
 
 type MCPWebhookValidationManifest struct {
+	// Stage is when the filter runs: "content" (the default when empty) filters request and
+	// response messages, and "authorization" decides once per request, before any content
+	// filter, whether to allow it. A filter's stage can't be changed after it is created.
+	Stage                         MCPFilterStage           `json:"stage,omitempty"`
 	Name                          string                   `json:"name,omitempty"`
 	Resources                     []Resource               `json:"resources,omitempty"`
 	URL                           string                   `json:"url,omitempty"`
@@ -135,4 +139,20 @@ func (f MCPSelector) Strings() []string {
 	}
 
 	return result
+}
+
+// MCPFilterStage is when a filter runs.
+type MCPFilterStage string
+
+const (
+	// MCPFilterStageContent filters request and response messages. It is the default.
+	MCPFilterStageContent MCPFilterStage = "content"
+	// MCPFilterStageAuthorization allows or denies each matching client request once, before
+	// any content filter runs. It can't change messages.
+	MCPFilterStageAuthorization MCPFilterStage = "authorization"
+)
+
+// IsAuthorization reports whether the filter runs at the authorization stage.
+func (m MCPWebhookValidationManifest) IsAuthorization() bool {
+	return m.Stage == MCPFilterStageAuthorization
 }

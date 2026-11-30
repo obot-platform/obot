@@ -440,8 +440,8 @@ func (h *Handler) Proxy(req api.Context) error {
 
 		var resolvedCall *resolvedToolCall
 		if serverConfig.Runtime == types.RuntimeVMCP && serverConfig.ToolSearch {
-			// Guardrail filters run in-process, without the hook runner.
-			inspect := audit != nil || (len(hookConfig) > 0 && (h.hookRunner != nil || (h.guardrails != nil && hookConfig.HasGuardrails())))
+			// Authorization, which refuses without a hook runner, and in-process guardrails also need the resolved tool.
+			inspect := audit != nil || (len(hookConfig) > 0 && (h.hookRunner != nil || hookConfig.HasAuthorization() || (h.guardrails != nil && hookConfig.HasGuardrails())))
 			cfg, configErr := compositeConfig(req, serverConfig)
 			if configErr != nil {
 				return configErr
@@ -485,7 +485,7 @@ func (h *Handler) Proxy(req api.Context) error {
 			filterGuardrails = newMCPGuardrails(h.guardrails, identity, serverConfig, req.Request.Header)
 		}
 
-		hooks, err := newHookProcessor(req.Request, h.hookRunner, hookConfig, hookServers, audit, newHookCorrelationStore(req.Storage, serverConfig.AuditLogMetadata), resolvedCall, filterGuardrails)
+		hooks, err := newHookProcessor(req.Request, h.hookRunner, hookConfig, hookServers, audit, newHookCorrelationStore(req.Storage, serverConfig.AuditLogMetadata), resolvedCall, filterGuardrails, h.authorizer(req, serverConfig))
 		if err != nil {
 			if errors.Is(err, errMCPCaseVariantFieldNames) && handleGenericToolCallError(req, audit, err) {
 				return nil
@@ -499,7 +499,7 @@ func (h *Handler) Proxy(req api.Context) error {
 		if body, blocked, hookErr := hooks.blockedRequest(); blocked {
 			audit.recordBlockedRequest(body, hookErr)
 			req.ResponseWriter.Header().Set("Content-Type", "application/json")
-			req.WriteHeader(http.StatusOK)
+			req.WriteHeader(hookHTTPStatus(hookErr))
 			_, _ = req.ResponseWriter.Write(body)
 
 			return nil
