@@ -260,6 +260,15 @@ func (h *Handler) Close() error {
 }
 
 func (h *Handler) Proxy(req api.Context) error {
+	// Strip private controls before configuration lookup, even if this replica
+	// resolves a forwarded alias to a different runtime than ingress did.
+	ownerMarkerPresent, ownerLocal := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
+	if ownerMarkerPresent && !ownerLocal {
+		http.Error(req.ResponseWriter, "invalid composite owner marker", http.StatusForbidden)
+
+		return nil
+	}
+
 	if !req.UserIsAuthenticated() {
 		mcpAuthRequiredResponse(req, false).write(req.ResponseWriter, nil)
 
@@ -290,7 +299,7 @@ func (h *Handler) Proxy(req api.Context) error {
 	}
 
 	isCompositeRequest := strings.HasSuffix(req.URL.Path, "/mcp-connect-composite/"+req.PathValue("mcp_id"))
-	if h.forwardToCompositeOwner(req, serverConfig, isCompositeRequest) {
+	if h.forwardToCompositeOwner(req, serverConfig, isCompositeRequest, ownerLocal) {
 		return nil
 	}
 
@@ -817,19 +826,20 @@ func (h *Handler) ensureSystemServerIsDeployed(req api.Context, mcpID string) (m
 
 // forwardToCompositeOwner routes public inspection and internal execution through
 // the same catalog owner. It returns true when the request was forwarded or rejected.
-func (h *Handler) forwardToCompositeOwner(req api.Context, serverConfig mcp.ServerConfig, isCompositeRequest bool) bool {
+// ownerLocal was validated and consumed before configuration lookup.
+func (h *Handler) forwardToCompositeOwner(req api.Context, serverConfig mcp.ServerConfig, isCompositeRequest, ownerLocal bool) bool {
+	if ownerLocal && serverConfig.Runtime != types.RuntimeVMCP {
+		// A forwarded vMCP must not execute against a different runtime.
+		http.Error(req.ResponseWriter, "composite owner configuration changed", http.StatusServiceUnavailable)
+
+		return true
+	}
 	if !isCompositeRequest && serverConfig.Runtime != types.RuntimeVMCP {
 		return false
 	}
 
 	// Inspection must use the owner's catalog too: another replica can retain
 	// a different tool revision indefinitely, rejecting references issued by search.
-	ownerMarkerPresent, ownerLocal := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
-	if ownerMarkerPresent && !ownerLocal {
-		http.Error(req.ResponseWriter, "invalid composite owner marker", http.StatusForbidden)
-
-		return true
-	}
 	if ownerLocal {
 		return false
 	}

@@ -82,7 +82,9 @@ func TestReplicaCatalogDriftUsesOwnerForInspection(t *testing.T) {
 				return
 			}
 			req := api.Context{Request: r, ResponseWriter: w}
-			if replica.forwardToCompositeOwner(req, serverConfig, false) {
+			present, ownerLocal := replica.tunnelManager.ConsumeCompositeOwnerRequest(r)
+			require.False(t, present && !ownerLocal)
+			if replica.forwardToCompositeOwner(req, serverConfig, false, ownerLocal) {
 				return
 			}
 			inspected[index].Add(1)
@@ -257,11 +259,12 @@ func TestPublicVMCPRejectsForgedOwnerMarker(t *testing.T) {
 	req.Header.Set("X-Obot-MCP-Composite-Owner", "forged")
 	w := httptest.NewRecorder()
 	handler := &Handler{}
-	require.True(t, handler.forwardToCompositeOwner(api.Context{Request: req, ResponseWriter: w}, obotmcp.ServerConfig{Runtime: types.RuntimeVMCP}, false))
+	// No user or session manager is supplied: reject before configuration lookup.
+	require.NoError(t, handler.Proxy(api.Context{Request: req, ResponseWriter: w}))
 	require.Equal(t, http.StatusForbidden, w.Code)
 	require.Empty(t, req.Header.Get("X-Obot-MCP-Composite-Owner"))
 	// Component gateways retain their existing routing and inspection behavior.
-	require.False(t, handler.forwardToCompositeOwner(api.Context{Request: req, ResponseWriter: w}, obotmcp.ServerConfig{Runtime: types.RuntimeRemote}, false))
+	require.False(t, handler.forwardToCompositeOwner(api.Context{Request: req, ResponseWriter: w}, obotmcp.ServerConfig{Runtime: types.RuntimeRemote}, false, false))
 }
 
 func TestVMCPWithoutTunnelManagerReturnsUnavailable(t *testing.T) {
@@ -272,7 +275,7 @@ func TestVMCPWithoutTunnelManagerReturnsUnavailable(t *testing.T) {
 		require.True(t, handler.forwardToCompositeOwner(api.Context{Request: req, ResponseWriter: w}, obotmcp.ServerConfig{
 			Runtime:       types.RuntimeVMCP,
 			MCPServerName: "vmcpi1test",
-		}, internal), "a missing manager must not fall back to local execution")
+		}, internal, false), "a missing manager must not fall back to local execution")
 		require.Equal(t, http.StatusServiceUnavailable, w.Code)
 		require.Contains(t, w.Body.String(), "composite owner is unavailable")
 	}

@@ -16,6 +16,8 @@ import (
 	"github.com/obot-platform/obot/pkg/storage"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
+	"github.com/obot-platform/obot/pkg/tunnel"
+	"github.com/rancher/remotedialer"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -29,6 +31,88 @@ import (
 )
 
 type sessionCreateErrorStorage struct{ storage.Client }
+
+func TestSessionProxyStripsOwnerControlHeadersBeforeRuntimeRouting(t *testing.T) {
+	controlHeaders := []string{
+		"X-Obot-MCP-Composite-Owner",
+		"X-Obot-Tunnel-Bridge-Authorization",
+		"X-Obot-Tunnel-Target",
+		"X-Obot-Tunnel-Error",
+		"X-Obot-Tunnel-Name",
+		remotedialer.ID,
+		remotedialer.Token,
+	}
+	for _, test := range []struct {
+		name       string
+		marker     string
+		wantStatus int
+		wantCalls  int32
+	}{
+		{
+			name:       "ordinary component request strips all private controls",
+			wantStatus: http.StatusOK,
+			wantCalls:  1,
+		},
+		{
+			name:       "owner-forwarded request resolving to a remote runtime is rejected",
+			marker:     "valid",
+			wantStatus: http.StatusServiceUnavailable,
+		},
+		{
+			name:       "forged owner marker on a remote runtime is rejected",
+			marker:     "forged",
+			wantStatus: http.StatusForbidden,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var calls atomic.Int32
+			var leaked atomic.Bool
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				calls.Add(1)
+				for _, name := range controlHeaders {
+					if req.Header.Get(name) != "" {
+						leaked.Store(true)
+					}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[]}}`)
+			}))
+			t.Cleanup(upstream.Close)
+			client := newMCPProxyTestStorage()
+			handler := newSessionProxyTestHandler(t, client, upstream.URL)
+			manager, err := tunnel.NewManager(t.Context(), "http://127.0.0.1:8080", client, tunnel.PeerConfig{})
+			require.NoError(t, err)
+			t.Cleanup(manager.Close)
+			handler.tunnelManager = manager
+			req := mustMCPHookRequest(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"write"}}`)
+			req.URL.Path = "/mcp-connect/sms1sessiontest"
+			req.SetPathValue("mcp_id", "sms1sessiontest")
+			for _, name := range controlHeaders[1:] {
+				req.Header.Set(name, "private-control")
+			}
+			if test.marker == "valid" {
+				_, capability := manager.BridgeAuthorization()
+				req.Header.Set(controlHeaders[0], capability)
+			} else if test.marker != "" {
+				req.Header.Set(controlHeaders[0], test.marker)
+			}
+			w := httptest.NewRecorder()
+			require.NoError(t, handler.Proxy(api.Context{
+				Request:        req,
+				ResponseWriter: w,
+				Storage:        client,
+				APIBaseURL:     "https://obot.example/api",
+				User:           &user.DefaultInfo{UID: "42", Groups: []string{types.GroupAuthenticated}},
+			}))
+			require.Equal(t, test.wantStatus, w.Code)
+			require.Equal(t, test.wantCalls, calls.Load())
+			require.False(t, leaked.Load(), "private control headers must never reach an upstream server")
+			for _, name := range controlHeaders {
+				require.Empty(t, req.Header.Get(name), "private controls must be consumed regardless of runtime")
+			}
+		})
+	}
+}
 
 // Exercise the real proxy handler with a remote internal system server; no runtime is started.
 func newSessionProxyTestHandler(t *testing.T, client storage.Client, upstreamURL string) *Handler {
