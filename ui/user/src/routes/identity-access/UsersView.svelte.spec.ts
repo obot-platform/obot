@@ -1022,11 +1022,11 @@ it.each([
 			await vi.advanceTimersByTimeAsync(300);
 			await userEvent.keyboard('{End}');
 			await userEvent.keyboard(key === 'Backspace' ? '{Backspace}' : key);
-			expect((input.element() as HTMLInputElement).value).toBe(expected);
 			await vi.advanceTimersByTimeAsync(100);
-			expect((input.element() as HTMLInputElement).value).toBe(expected);
 		} finally {
 			vi.useRealTimers();
 		}
+		// Discard the latest search timer so assertion retries cannot hide a stale write.
+		await expect.element(input).toHaveValue(expected);
 	}
 );
