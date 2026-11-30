@@ -31,7 +31,8 @@
     "mermaid": "11.16.1",
     "prism-react-renderer": "^2.4.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "vanilla-cookieconsent": "3.3.0"
   },
   "devDependencies": {
     "@docusaurus/module-type-aliases": "3.10.2",
