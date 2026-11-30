@@ -264,6 +264,20 @@ describe('MCP Servers Page', () => {
 			await expect.element(page.getByLabelText('Webhook URL')).not.toBeInTheDocument();
 		});
 
+		it('has no separate authorization filter entry in the Add New Filter menu', async () => {
+			await renderMcpServersPage({ view: 'filters' });
+
+			await page.getByRole('button', { name: 'Add New Filter' }).click();
+
+			// Authorization is a stage chosen in the custom filter form.
+			await expect
+				.element(page.getByRole('button', { name: 'Create From Guardrail' }))
+				.toBeInTheDocument();
+			await expect
+				.element(page.getByRole('button', { name: 'Create Authorization Filter' }))
+				.not.toBeInTheDocument();
+		});
+
 		it('opens the custom filter form for other new values', async () => {
 			(appPage.url as URL).searchParams.set('new', 'true');
 			await renderMcpServersPage({ view: 'filters' });
@@ -272,6 +286,7 @@ describe('MCP Servers Page', () => {
 				.element(page.getByRole('heading', { name: 'Create Filter', exact: true }).last())
 				.toBeVisible();
 			await expect.element(page.getByLabelText('Webhook URL')).toBeVisible();
+			await expect.element(page.getByRole('radio', { name: 'Content', exact: true })).toBeChecked();
 			await expect
 				.element(page.getByRole('heading', { name: 'Create Guardrail Filter' }))
 				.not.toBeInTheDocument();

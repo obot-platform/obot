@@ -1192,6 +1192,7 @@
 	"mcps_login_expired_status": "コマンドの有効期限が切れました",
 	"mcps_filters_col_type": "種類",
 	"mcps_filters_kind_guardrail": "ガードレール",
+	"mcps_filters_kind_authorization": "認可",
 	"mcps_filters_kind_webhook": "Webhook",
 	"mcps_filters_kind_builtin": "組み込み",
 	"mcps_filters_kind_mcp_server": "MCP サーバー",
@@ -1207,5 +1208,11 @@
 	"mcps_inject_headers_user_name": "認証されたアカウントのユーザー名。表示名ではありません。変更される場合があります。",
 	"mcps_inject_headers_user_email": "認証されたプリンシパルのメールアドレス。取得できない場合は省略されます。アドレスの検証済み状態を保証するものではありません。",
 	"mcps_inject_headers_idp_user_id": "認証プロバイダーが割り当てたユーザー識別子。API キーではキー所有者を識別します。取得できない場合や、複数の連携 ID から特定できない場合は省略されます。",
-	"mcps_inject_headers_idp_groups": "Obot に保存された呼び出し元の IdP グループ ID のカンマ区切りのリスト。プロバイダーのプレフィックスを含みます。API キーでは所有者の所属を使用します。Obot のロールやグループ表示名は含まず、空の場合は省略されます。"
+	"mcps_inject_headers_idp_groups": "Obot に保存された呼び出し元の IdP グループ ID のカンマ区切りのリスト。プロバイダーのプレフィックスを含みます。API キーでは所有者の所属を使用します。Obot のロールやグループ表示名は含まず、空の場合は省略されます。",
+	"mcps_filters_stage": "ステージ",
+	"mcps_filters_stage_content": "コンテンツ",
+	"mcps_filters_stage_authorization": "認可",
+	"mcps_filters_stage_content_hint": "コンテンツフィルターは一致するリクエストとレスポンスのメッセージを検査し、変更が許可されている場合はメッセージを変更できます。",
+	"mcps_filters_stage_authorization_hint": "Obot は、一致するクライアントリクエストごとに、コンテンツフィルターより前にこのフィルターを 1 回呼び出します。拒否された場合は 403、失敗した場合は 503 でリクエストをブロックします。ツールは AuthZEN の評価リクエストを message として受け取り、AuthZEN レスポンス {result} を返します。context には、呼び出し元向けの reason_user と管理者向けの reason_admin を任意で含められます。Webhook URL の場合、2xx レスポンスはリクエストを許可し、それ以外のステータスは拒否します。認可フィルターはメッセージを変更しません。",
+	"mcps_filters_stage_locked": "フィルターのステージは作成後に変更できません。"
 }

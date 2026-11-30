@@ -73,6 +73,7 @@ export function getSingleOrRemoteMcpServer(
 // Filter kinds stay in English in table rows, because filters are saved in URLs;
 // mcpFilterKindDisplay translates them only for display.
 export const MCP_FILTER_KIND_LABELS: Record<MCPFilterKind, string> = {
+	authorization: 'Authorization',
 	guardrail: 'Guardrail',
 	webhook: 'Webhook',
 	builtin: 'Built-in',
@@ -80,6 +81,7 @@ export const MCP_FILTER_KIND_LABELS: Record<MCPFilterKind, string> = {
 };
 
 const MCP_FILTER_KIND_DISPLAY: Record<MCPFilterKind, () => string> = {
+	authorization: () => m.mcps_filters_kind_authorization(),
 	guardrail: () => m.mcps_filters_kind_guardrail(),
 	webhook: () => m.mcps_filters_kind_webhook(),
 	builtin: () => m.mcps_filters_kind_builtin(),
@@ -94,8 +96,13 @@ export function mcpFilterKindDisplay(label: unknown): string {
 	return kind ? MCP_FILTER_KIND_DISPLAY[kind]() : String(label ?? '');
 }
 
-/** Classifies a filter by what backs it: guardrails, a webhook, a built-in or an MCP server. */
+/**
+ * Classifies a filter: an authorization-stage filter, whatever backs it, is 'authorization';
+ * any other filter is classified by what backs it: guardrails, a webhook, a built-in or an MCP
+ * server.
+ */
 export function getMCPFilterKind(filter: MCPFilterManifest): MCPFilterKind {
+	if (filter.stage === 'authorization') return 'authorization';
 	if (filter.guardrail) return 'guardrail';
 	if (filter.systemMCPServerCatalogEntryID) return 'builtin';
 	if (filter.url) return 'webhook';

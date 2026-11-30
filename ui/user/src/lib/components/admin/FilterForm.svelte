@@ -12,6 +12,7 @@
 		type MCPFilterInput,
 		type MCPFilterManifest,
 		type MCPFilterResource,
+		type MCPFilterStage,
 		type MCPFilterWebhookSelector,
 		type Runtime,
 		type RuntimeFormData
@@ -75,6 +76,7 @@
 		toolName?: string;
 		allowedToMutate?: boolean;
 		disabled?: boolean;
+		stage: MCPFilterStage;
 	}>(
 		untrack(() =>
 			initialFilter
@@ -91,7 +93,8 @@
 							})) || [],
 						toolName: initialFilter.toolName || '',
 						allowedToMutate: initialFilter.allowedToMutate || false,
-						disabled: initialFilter.disabled || false
+						disabled: initialFilter.disabled || false,
+						stage: initialFilter.stage || 'content'
 					}
 				: {
 						name: '',
@@ -101,7 +104,8 @@
 						selectors: [],
 						toolName: '',
 						allowedToMutate: false,
-						disabled: false
+						disabled: false,
+						stage: 'content'
 					}
 		)
 	);
@@ -116,12 +120,17 @@
 	let isCredentialFilter = $derived(
 		filter.toolName === 'filter_credentials' && !!mcpSystemCatalogEntryId
 	);
+	let isAuthorizationStage = $derived(filter.stage === 'authorization');
 	let credentialPolicy = $derived(readCredentialPolicy(runtimeFormData?.env ?? []));
 	let credentialError = $derived(
 		isCredentialFilter ? validateCredentialPolicy(credentialPolicy) : undefined
 	);
 	let runtimeTypeSelect = $derived(runtimeFormData ? runtimeFormData.runtime : 'webhook-url');
 	let showRuntimeRequired = $state<Record<string, boolean>>({});
+	const stageOptions: { id: MCPFilterStage; label: string }[] = [
+		{ id: 'content', label: m.mcps_filters_stage_content() },
+		{ id: 'authorization', label: m.mcps_filters_stage_authorization() }
+	];
 	const runtimeOptions = [
 		{ id: 'webhook-url', label: m.mcps_filters_webhook_url() },
 		{ id: 'remote', label: m.mcps_catalog_runtime_remote() },
@@ -461,6 +470,7 @@
 				selectors: initialFilter.selectors,
 				toolName: initialFilter.toolName,
 				allowedToMutate: initialFilter.allowedToMutate,
+				stage: initialFilter.stage,
 				systemMCPServerCatalogEntryID: mcpSystemCatalogEntryId,
 				disabled: true
 			});
@@ -543,9 +553,15 @@
 				secret: filter.secret || undefined,
 				selectors,
 				toolName: filter.toolName,
-				allowedToMutate:
-					!!filter.allowedToMutate ||
-					(isCredentialFilter && credentialMutationRequired(credentialPolicy)),
+				// Content is the default stage, so only an authorization filter names its stage.
+				// Authorization filters never change messages, so they aren't allowed to mutate.
+				...(isAuthorizationStage
+					? { stage: 'authorization' as const }
+					: {
+							allowedToMutate:
+								!!filter.allowedToMutate ||
+								(isCredentialFilter && credentialMutationRequired(credentialPolicy))
+						}),
 				disabled: filter.disabled ?? false,
 				...(isPrebuiltEntry
 					? {
@@ -595,7 +611,9 @@
 			{@render topContent()}
 		{/if}
 		{#if !initialFilterId}
-			<h1 class="text-2xl font-semibold">{m.mcps_filters_create_filter()}</h1>
+			<h1 class="text-2xl font-semibold">
+				{m.mcps_filters_create_filter()}
+			</h1>
 		{/if}
 
 		<div
@@ -621,6 +639,37 @@
 						{/if}
 					</div>
 				</div>
+
+				{#if !isCredentialFilter}
+					<fieldset class="flex flex-col gap-2">
+						<legend class="mb-2 text-sm font-light">{m.mcps_filters_stage()}</legend>
+						<div class="flex flex-wrap gap-6">
+							{#each stageOptions as option (option.id)}
+								<label class="flex items-center gap-2 text-sm">
+									<input
+										type="radio"
+										class="radio radio-sm"
+										name="filter-stage"
+										value={option.id}
+										bind:group={filter.stage}
+										disabled={readonly || !!initialFilterId}
+									/>
+									{option.label}
+								</label>
+							{/each}
+						</div>
+						<p class="text-muted-content text-xs font-light">
+							{isAuthorizationStage
+								? m.mcps_filters_stage_authorization_hint({
+										result: '{"decision": bool, "context"?: {…}}'
+									})
+								: m.mcps_filters_stage_content_hint()}
+						</p>
+						{#if initialFilterId && !readonly}
+							<p class="text-muted-content text-xs font-light">{m.mcps_filters_stage_locked()}</p>
+						{/if}
+					</fieldset>
+				{/if}
 
 				{#if !mcpSystemCatalogEntryId}
 					<div class="flex flex-col gap-2">
@@ -939,24 +988,26 @@
 			{/if}
 		</div>
 	</div>
-	<div class="flex flex-col gap-1">
-		<div class="flex items-center gap-4">
-			<Toggle
-				classes={{
-					label: 'text-sm gap-2 font-light text-base-content'
-				}}
-				checked={filter.allowedToMutate ?? false}
-				onChange={(checked) => {
-					filter.allowedToMutate = checked;
-				}}
-				disabled={readonly || isPrebuiltEntry}
-				label={m.mcps_filters_enable_mutable()}
-				labelInline
-			/>
-		</div>
+	{#if !isAuthorizationStage}
+		<div class="flex flex-col gap-1">
+			<div class="flex items-center gap-4">
+				<Toggle
+					classes={{
+						label: 'text-sm gap-2 font-light text-base-content'
+					}}
+					checked={filter.allowedToMutate ?? false}
+					onChange={(checked) => {
+						filter.allowedToMutate = checked;
+					}}
+					disabled={readonly || isPrebuiltEntry}
+					label={m.mcps_filters_enable_mutable()}
+					labelInline
+				/>
+			</div>
 
-		<p class="text-muted-content text-xs font-light">
-			{m.mcps_filters_mutable_hint()}
-		</p>
-	</div>
+			<p class="text-muted-content text-xs font-light">
+				{m.mcps_filters_mutable_hint()}
+			</p>
+		</div>
+	{/if}
 {/snippet}

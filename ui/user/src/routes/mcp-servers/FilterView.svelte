@@ -33,6 +33,7 @@
 
 	// Guardrail filters run in-process, so there is no server to show details, audit logs or
 	// usage for: their results are recorded on the audit log entries of the servers they filter.
+	// Every other filter, authorization filters included, is backed by a server.
 	const isGuardrail = $derived(!!filter?.guardrail);
 	const tabs = $derived(
 		isGuardrail
