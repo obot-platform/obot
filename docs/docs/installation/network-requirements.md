@@ -236,6 +236,8 @@ grep '^ghcr.io/obot-platform/' images.txt | while read -r image; do
 done
 ```
 
+If no machine reaches both the internet and your registry, [carry the images in with `airgap-images.sh`](#carry-images-into-an-air-gap) instead.
+
 Then set `OBOT_SERVER_IMAGE_REGISTRY=registry.example.com/mirror`. Obot pulls these images from the mirror instead of
 `ghcr.io`: the MCP base images, the Claude runner and Substrate worker images, and the images of system MCP catalog
 entries. It uses every other image as written, including all images in your MCP catalogs.
@@ -253,9 +255,50 @@ substrate:
 ```
 
 The other images in `images.txt` aren't Obot's: kubectl, Envoy, Postgres, and the Kubernetes pause image. Mirror them
-the way your registry and container runtime expect. The Substrate chart writes the Envoy, Postgres, and pause images
-directly into its templates, and no setting changes them, so configure your cluster's container runtime to pull them
-from your mirror. A runtime mirror for Docker Hub looks for official images such as Postgres under `library/`.
+the way your registry and container runtime expect, or use the paths `airgap-images.sh` pushes them to. The Substrate
+chart writes the Envoy, Postgres, and pause images directly into its templates, and no setting changes them, so
+configure your cluster's container runtime to pull them from your mirror. A runtime mirror for Docker Hub looks for
+official images such as Postgres under `library/`.
+
+#### Carry the images into an air gap {#carry-images-into-an-air-gap}
+
+`airgap-images.sh` saves every image in `images.txt` to one archive on a machine with internet access, and loads the
+archive into your registry inside the air gap. Releases publish it next to `images.txt`, and it's in the Obot
+repository at `tools/airgap-images.sh`. It works with any release's `images.txt`.
+
+You need on both machines:
+
+- Bash and [crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane). crane is a single binary, so
+  carry it in with the archive.
+- Free disk space for about twice the images' size. `save` builds the archive next to where it writes it, and `load`
+  extracts the archive under `TMPDIR`, which you can point at a larger disk.
+
+1. On the machine with internet access, save the images:
+
+   ```bash
+   bash airgap-images.sh save images.txt obot-images.tar
+   ```
+
+2. Carry `obot-images.tar`, `airgap-images.sh`, and crane into the air gap.
+3. Log crane in to your registry, then load the images:
+
+   ```bash
+   crane auth login registry.example.com --username <user> --password-stdin
+   bash airgap-images.sh load obot-images.tar registry.example.com/mirror
+   ```
+
+`load` pushes each image under its path without its registry's host, so Obot's images land where
+`OBOT_SERVER_IMAGE_REGISTRY` expects them:
+
+| Image in `images.txt` | Pushed to |
+| --- | --- |
+| `ghcr.io/obot-platform/obot:v0.30.0` | `registry.example.com/mirror/obot-platform/obot:v0.30.0` |
+| `registry.k8s.io/pause:3.10.2@sha256:…` | `registry.example.com/mirror/pause:3.10.2` |
+| `postgres:18-alpine@sha256:…` | `registry.example.com/mirror/library/postgres:18-alpine` |
+
+Each image keeps every platform it's built for and its digest. An image listed with a tag and a digest is pushed by
+its tag, and one listed by digest alone is pushed by digest. Point the Obot server image at the mirror too, for
+example `image.repository: registry.example.com/mirror/obot-platform/obot` in Helm.
 
 Setting a URL variable to an empty string doesn't turn the feature off, except for `OBOT_SERVER_MODEL_PROXY_URL`: Obot
 ignores empty values and uses the default. Point the variable at an internal mirror instead, or at a local path where

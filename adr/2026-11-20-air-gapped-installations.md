@@ -97,7 +97,9 @@ Obot server images for the release tag, the default of every server setting name
 MCP catalog commit the image ships, and the images the Helm chart deploys with Substrate on, which it
 finds by rendering the chart and scanning for image keys, including the worker image the chart passes to Obot. The
 release publishes the list as `images.txt`, for scripts that mirror Obot's images to
-`<registry>/<path without ghcr.io/>`.
+`<registry>/<path without ghcr.io/>`. It also publishes [`airgap-images.sh`](../tools/airgap-images.sh), which saves
+every listed image to an archive and, inside the air gap, pushes each one to `<registry>/<path without its registry's
+host>`.
 
 ## Rationale
 

@@ -64,6 +64,7 @@ release:
   extra_files:
     - glob: .release-sboms/*.spdx.json
     - glob: .release-images/images.txt
+    - glob: tools/airgap-images.sh
   make_latest: false
   prerelease: auto
 
