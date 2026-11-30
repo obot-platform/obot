@@ -232,7 +232,7 @@
 			</div>
 
 			{#if view === 'exports'}
-				<ExportsView bind:this={exportsViewRef} {query} readonly={!canManage} />
+				<ExportsView bind:this={exportsViewRef} {query} />
 			{:else if view === 'scheduled'}
 				<ScheduledExportsView
 					bind:this={scheduledExportsViewRef}

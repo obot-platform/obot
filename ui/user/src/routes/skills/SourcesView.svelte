@@ -82,6 +82,7 @@
 				}
 			]}
 			noDataMessage={m.skills_no_source_urls_added()}
+			tableSelectActions={isAdminReadonly ? undefined : selectionActions}
 			setRowClasses={(d) => {
 				if (d.syncError) {
 					return 'bg-warning/10';
@@ -151,37 +152,6 @@
 					{d[property as keyof typeof d]}
 				{/if}
 			{/snippet}
-			{#snippet tableSelectActions(currentSelected)}
-				<div class="flex grow items-center justify-end gap-2 px-4 py-2">
-					<button
-						class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
-						onclick={() => {
-							for (const id of Object.keys(currentSelected)) {
-								onSync(id);
-							}
-						}}
-						disabled={isAdminReadonly || isSyncing}
-					>
-						{#if isSyncing}
-							<Loading class="size-4" />
-							{m.skills_syncing()}
-						{:else}
-							<RefreshCcw class="size-4" />
-							{m.skills_sync()}
-						{/if}
-					</button>
-					<button
-						class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
-						onclick={() => {
-							onDelete(Object.values(currentSelected));
-						}}
-						disabled={isAdminReadonly}
-					>
-						<Trash2 class="size-4" />
-						{m.core_delete()}
-					</button>
-				</div>
-			{/snippet}
 		</Table>
 	{:else}
 		<div class="my-12 flex w-md flex-col items-center gap-4 self-center text-center">
@@ -194,3 +164,34 @@
 		</div>
 	{/if}
 </div>
+
+{#snippet selectionActions(currentSelected: Record<string, SkillRepository>)}
+	<div class="flex grow items-center justify-end gap-2 px-4 py-2">
+		<button
+			class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
+			onclick={() => {
+				for (const id of Object.keys(currentSelected)) {
+					onSync(id);
+				}
+			}}
+			disabled={isSyncing}
+		>
+			{#if isSyncing}
+				<Loading class="size-4" />
+				{m.skills_syncing()}
+			{:else}
+				<RefreshCcw class="size-4" />
+				{m.skills_sync()}
+			{/if}
+		</button>
+		<button
+			class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
+			onclick={() => {
+				onDelete(Object.values(currentSelected));
+			}}
+		>
+			<Trash2 class="size-4" />
+			{m.core_delete()}
+		</button>
+	</div>
+{/snippet}

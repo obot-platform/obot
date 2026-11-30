@@ -87,6 +87,37 @@ afterEach(() => {
 });
 
 describe('vMCPs Page', () => {
+	it.each([false, true])(
+		'offers read-only admins selection only for deletable vMCPs (owns vMCP: %s)',
+		async (ownsVMcp) => {
+			localStorage.setItem('@obot/vmcps/variant', JSON.stringify('grid'));
+			const vmcp = {
+				...createIssueTrackerVMcp(),
+				userID: ownsVMcp ? getProfileResponse.id : ''
+			};
+			await renderPageWithEntries([componentEntry], false, [vmcp], [Group.ADMIN_READONLY]);
+
+			await expect
+				.element(page.getByRole('button', { name: 'Open Issue Tracker vMCP' }))
+				.toBeVisible();
+			const editMode = page.getByRole('button', { name: 'Edit Mode' });
+			if (ownsVMcp) {
+				await expect.element(editMode).toBeEnabled();
+			} else {
+				await expect.element(editMode).not.toBeInTheDocument();
+			}
+
+			await page.getByRole('button', { name: 'Table View' }).click();
+			const firstColumn = page.getByCSS('thead:not(.hidden) th').first();
+			if (ownsVMcp) {
+				await firstColumn.getByRole('button').first().click({ force: true });
+				await expect.element(page.getByRole('button', { name: /^Delete/ })).toBeEnabled();
+			} else {
+				await expect.element(firstColumn).toHaveTextContent('Name');
+			}
+		}
+	);
+
 	describe('table view', () => {
 		const slack = createMCPCatalogEntry({ id: 'entry-slack', name: 'Slack' });
 

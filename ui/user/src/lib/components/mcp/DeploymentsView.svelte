@@ -568,6 +568,7 @@
 				displayValue={mcpTableDisplayValue}
 				sortable={['displayName', 'type', 'updatesAvailable', 'userName', 'registry', 'created']}
 				noDataMessage={m.mcps_deployments_no_data()}
+				tableSelectActions={readonly ? undefined : selectionActions}
 				classes={{
 					root: 'rounded-none rounded-b-md shadow-none',
 					thead: classes?.tableHeader
@@ -804,94 +805,92 @@
 						{/snippet}
 					</DotDotDot>
 				{/snippet}
-
-				{#snippet tableSelectActions(currentSelected)}
-					{@const restartableCount = Object.values(currentSelected).filter((s) =>
-						canRestartServer(s)
-					).length}
-					{@const k8sUpgradeableCount = Object.values(currentSelected).filter(
-						(s) => s.needsK8sUpdate
-					).length}
-					{@const deletableCount = Object.values(currentSelected).filter((s) =>
-						canDeleteServer(s)
-					).length}
-
-					<div class="flex grow items-center justify-end gap-2 px-4 py-2">
-						<button
-							class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
-							onclick={() => {
-								selected = currentSelected;
-								handleBulkRestart();
-							}}
-							disabled={restarting || readonly || restartableCount === 0}
-						>
-							{#if restarting}
-								<Loading class="size-4 self-center" /> {m.mcps_deployments_restarting()}
-							{:else}
-								<Power class="size-4" /> {m.mcps_actions_restart()}
-							{/if}
-							{#if restartableCount > 0 && !readonly}
-								<span class="pill-primary">
-									{restartableCount}
-								</span>
-							{/if}
-						</button>
-						<button
-							class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
-							onclick={() => {
-								selected = currentSelected;
-								const type = Object.keys(selected).length > 1 ? 'multi' : 'single';
-
-								if (type === 'multi') {
-									showK8sUpgradeConfirm = {
-										type: 'multi'
-									};
-								} else {
-									const server = type === 'single' ? Object.values(selected)[0] : undefined;
-									showK8sUpgradeConfirm = {
-										type: 'single',
-										server: server!
-									};
-								}
-							}}
-							disabled={readonly || k8sUpgradeableCount === 0}
-						>
-							<CircleFadingArrowUp class="size-4" />
-							{m.mcps_deployments_kubernetes_upgrade()}
-							{#if k8sUpgradeableCount > 0 && !readonly}
-								<span class="pill-primary">
-									{k8sUpgradeableCount}
-								</span>
-							{/if}
-						</button>
-						<button
-							class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
-							onclick={() => {
-								selected = Object.fromEntries(
-									Object.entries(currentSelected).filter(([, s]) => canDeleteServer(s))
-								);
-								showDeleteConfirm = {
-									type: 'multi'
-								};
-							}}
-							disabled={readonly || deletableCount === 0}
-						>
-							<Trash2 class="size-4" />
-							{m.core_delete()}
-							{#if deletableCount > 0 && !readonly}
-								<span class="pill-primary">
-									{deletableCount}
-								</span>
-							{/if}
-						</button>
-					</div>
-				{/snippet}
 			</Table>
 		{:else}
 			{@render noDataContent?.()}
 		{/if}
 	{/if}
 </div>
+
+{#snippet selectionActions(currentSelected: Record<string, MCPCatalogServer>)}
+	{@const restartableCount = Object.values(currentSelected).filter((s) =>
+		canRestartServer(s)
+	).length}
+	{@const k8sUpgradeableCount = Object.values(currentSelected).filter(
+		(s) => s.needsK8sUpdate
+	).length}
+	{@const deletableCount = Object.values(currentSelected).filter((s) => canDeleteServer(s)).length}
+
+	<div class="flex grow items-center justify-end gap-2 px-4 py-2">
+		<button
+			class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
+			onclick={() => {
+				selected = currentSelected;
+				handleBulkRestart();
+			}}
+			disabled={restarting || restartableCount === 0}
+		>
+			{#if restarting}
+				<Loading class="size-4 self-center" /> {m.mcps_deployments_restarting()}
+			{:else}
+				<Power class="size-4" /> {m.mcps_actions_restart()}
+			{/if}
+			{#if restartableCount > 0}
+				<span class="pill-primary">
+					{restartableCount}
+				</span>
+			{/if}
+		</button>
+		<button
+			class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
+			onclick={() => {
+				selected = currentSelected;
+				const type = Object.keys(selected).length > 1 ? 'multi' : 'single';
+
+				if (type === 'multi') {
+					showK8sUpgradeConfirm = {
+						type: 'multi'
+					};
+				} else {
+					const server = type === 'single' ? Object.values(selected)[0] : undefined;
+					showK8sUpgradeConfirm = {
+						type: 'single',
+						server: server!
+					};
+				}
+			}}
+			disabled={k8sUpgradeableCount === 0}
+		>
+			<CircleFadingArrowUp class="size-4" />
+			{m.mcps_deployments_kubernetes_upgrade()}
+			{#if k8sUpgradeableCount > 0}
+				<span class="pill-primary">
+					{k8sUpgradeableCount}
+				</span>
+			{/if}
+		</button>
+		<button
+			class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
+			onclick={() => {
+				selected = Object.fromEntries(
+					Object.entries(currentSelected).filter(([, s]) => canDeleteServer(s))
+				);
+				showDeleteConfirm = {
+					type: 'multi'
+				};
+			}}
+			disabled={deletableCount === 0}
+		>
+			<Trash2 class="size-4" />
+			{m.core_delete()}
+			{#if deletableCount > 0}
+				<span class="pill-primary">
+					{deletableCount}
+				</span>
+			{/if}
+		</button>
+	</div>
+{/snippet}
 
 <Confirm
 	show={!!showK8sUpgradeConfirm}

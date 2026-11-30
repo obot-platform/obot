@@ -197,6 +197,7 @@
 		]}
 		initSort={{ property: 'enrolledAt', order: 'desc' }}
 		pageSize={PAGE_SIZE}
+		tableSelectActions={readOnly ? undefined : selectionActions}
 		onClickRow={(row, isCtrlClick) => {
 			openUrl(resolve(`/inventory/devices/${encodeURIComponent(row.deviceID)}`), isCtrlClick);
 		}}
@@ -245,21 +246,20 @@
 				</DotDotDot>
 			{/if}
 		{/snippet}
-		{#snippet tableSelectActions(selected)}
-			{#if !readOnly}
-				<div class="flex grow items-center justify-end gap-2 px-4 py-2">
-					<button
-						class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
-						onclick={() => (removing = Object.values(selected))}
-					>
-						<Trash2 class="size-4" />
-						{m.inventory_enforcement_devices_remove()}
-					</button>
-				</div>
-			{/if}
-		{/snippet}
 	</Table>
 {/if}
+
+{#snippet selectionActions(selected: Record<string, Row>)}
+	<div class="flex grow items-center justify-end gap-2 px-4 py-2">
+		<button
+			class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
+			onclick={() => (removing = Object.values(selected))}
+		>
+			<Trash2 class="size-4" />
+			{m.inventory_enforcement_devices_remove()}
+		</button>
+	</div>
+{/snippet}
 
 <Confirm
 	title={m.inventory_enforcement_devices_remove_title()}
