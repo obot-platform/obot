@@ -122,6 +122,43 @@ describe('McpServersSidebar.svelte', () => {
 		await expect.element(createEntryButton()).not.toBeInTheDocument();
 	});
 
+	it.each([
+		['readonly admins', [Group.ADMIN_READONLY]],
+		['auditors', [Group.AUDITOR]]
+	])('only lists entries %s can connect to', async (_label, groups) => {
+		const accessible = createMCPCatalogEntry({
+			id: 'entry-accessible',
+			name: 'Accessible',
+			canConnect: true
+		});
+		const inaccessible = createMCPCatalogEntry({
+			id: 'entry-inaccessible',
+			name: 'Inaccessible',
+			canConnect: false
+		});
+		await renderSidebar({ entries: [accessible, inaccessible], groups });
+
+		await expect.element(card('Accessible')).toBeVisible();
+		await expect.element(card('Inaccessible')).not.toBeInTheDocument();
+	});
+
+	it('says nothing is available when a readonly admin cannot connect to any entry', async () => {
+		const inaccessible = createMCPCatalogEntry({
+			id: 'entry-inaccessible',
+			name: 'Inaccessible',
+			canConnect: false
+		});
+		await renderSidebar({
+			entries: [inaccessible],
+			groups: [Group.AUDITOR],
+			canCreateEntry: false
+		});
+
+		await expect.element(page.getByRole('status')).toBeVisible();
+		await expect.element(createEntryButton()).not.toBeInTheDocument();
+		await expect.element(card('Inaccessible')).not.toBeInTheDocument();
+	});
+
 	it('reorders the list by name and created date', async () => {
 		const bravo = createMCPCatalogEntry({
 			id: 'entry-bravo',

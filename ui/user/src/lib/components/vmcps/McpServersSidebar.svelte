@@ -22,7 +22,7 @@
 		type McpServerSortBy
 	} from '$lib/services/vmcps/utils';
 	import { averageRowHeight, buildRowOffsets, visibleRange } from '$lib/services/vmcps/virtualList';
-	import { mcpServersAndEntries, responsive } from '$lib/stores';
+	import { mcpServersAndEntries, profile, responsive } from '$lib/stores';
 	import McpServerIcon from './McpServerIcon.svelte';
 	import McpServersSettings from './McpServersSettings.svelte';
 	import {
@@ -68,6 +68,9 @@
 		mcpServersAndEntries.current.entries.filter(
 			(entry) =>
 				entry.manifest.runtime !== 'vmcp' &&
+				// Read-only admins and auditors may inspect every catalog entry, but
+				// they can only build a vMCP from entries they can connect to.
+				(!profile.current.isAdminReadonly?.() || entry.canConnect) &&
 				(settings.showDeprecatedServers || !isDeprecatedMCPServer(entry))
 		)
 	);

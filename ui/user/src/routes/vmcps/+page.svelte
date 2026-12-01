@@ -102,10 +102,13 @@
 		return listedVMcps;
 	});
 	let isAtLeastPoweruser = $derived(profile.current.groups.includes(Group.POWERUSER));
+	let hasConnectableEntries = $derived(
+		mcpServersAndEntries.current.entries.some(
+			(entry) => !profile.current.isAdminReadonly?.() || entry.canConnect
+		)
+	);
 	let canCreate = $derived(
-		isAtLeastPoweruser ||
-			profile.current.isAdmin?.() ||
-			mcpServersAndEntries.current.entries.length > 0
+		isAtLeastPoweruser || profile.current.isAdmin?.() || hasConnectableEntries
 	);
 
 	function componentFilterLabel(id: string) {
