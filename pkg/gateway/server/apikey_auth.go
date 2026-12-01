@@ -1,12 +1,11 @@
 package server
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
+	"strconv"
 
 	types2 "github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/auth"
@@ -19,11 +18,9 @@ import (
 )
 
 const (
-	// HeaderObotAPIKey carries an Obot API key alongside another credential, on LLM proxy
-	// requests.
+	// HeaderObotAPIKey carries an Obot API key alongside another credential, on LLM proxy requests
+	// (auth.HeaderObotAPIKey, which client.APIKeyHeaders reads).
 	HeaderObotAPIKey = auth.HeaderObotAPIKey
-
-	llmProxyPathPrefix = "/api/llm-proxy/"
 )
 
 var (
@@ -47,7 +44,7 @@ type APIKeyAuthenticator struct {
 // agent, is never given the administrator's rights. Run it ahead of the catch-all, in a part of the chain that stops at
 // its first error (union.NewFailOnError).
 //
-// A request presents an agent key if any header APIKeyAuthenticator reads (apiKeyHeaders) holds one, not only the
+// A request presents an agent key if any header APIKeyAuthenticator reads (client.APIKeyHeaders) holds one, not only the
 // header it reads the credential from. A request whose credential is something else, but that also carries an agent
 // key, is refused too: APIKeyAuthenticator would not authenticate it as the agent, and it must not reach the catch-all.
 // A request with no agent key is declined, so users' keys and other credentials are left to the rest of the chain.
@@ -60,34 +57,9 @@ func NewAPIKeyAuthenticator(client *client.Client) *APIKeyAuthenticator {
 	return &APIKeyAuthenticator{client: client}
 }
 
-// apiKeyHeaders returns the values of the headers a request can present an API key in, in the order they are read:
-// X-Obot-Api-Key, on the LLM proxy only, then the Authorization header's bearer value, then X-API-Key. An empty value
-// is a header that is not set.
-func apiKeyHeaders(req *http.Request) []string {
-	// X-Obot-Api-Key lets a client whose Authorization header carries another credential,
-	// such as Claude Code signed in with a Claude subscription, send its Obot API key too. It
-	// is only for the LLM proxy, which strips it before forwarding; elsewhere, such as on MCP
-	// connections, it would travel on to an upstream server.
-	var obotAPIKey string
-	if strings.HasPrefix(req.URL.Path, llmProxyPathPrefix) {
-		obotAPIKey = req.Header.Get(HeaderObotAPIKey)
-	}
-	return []string{
-		obotAPIKey,
-		strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "),
-		req.Header.Get("X-API-Key"),
-	}
-}
-
-// requestAPIKey returns the credential the API key authenticator reads from a request: the first of apiKeyHeaders
-// that is set. It need not be an API key.
-func requestAPIKey(req *http.Request) string {
-	return cmp.Or(apiKeyHeaders(req)...)
-}
-
 // AuthenticateRequest implements authenticator.Request.
 func (a *APIKeyAuthenticator) AuthenticateRequest(req *http.Request) (*authenticator.Response, bool, error) {
-	authHeader := requestAPIKey(req)
+	authHeader := client.RequestAPIKey(req)
 	// The prefix names the kind of the key's owner, and ValidateAPIKey looks the key up as a key of that kind of
 	// owner only, so the key it returns is one of that kind of owner: a key is never authenticated as an owner of
 	// another kind, such as the user with its agent's numeric ID.
@@ -190,20 +162,31 @@ func (a *APIKeyAuthenticator) authenticateAgentKey(apiKey *gatewaytypes.APIKey) 
 		return nil, false, &client.AgentAccessDeniedError{AgentID: agentID, Status: apiKey.OwnerStatus}
 	}
 
-	attribution := principal.NewAPIKeyAttribution(apiKey.ID, principal.Agent(agentID), apiKey.Name)
-	extra := map[string][]string{
-		"authorized_mcp_ids":         apiKey.MCPServerIDs,
-		principal.APIKeyIDExtra:      {fmt.Sprintf("%d", attribution.ID)},
-		principal.APIKeyNameExtra:    {attribution.Name},
-		principal.APIKeyRawNameExtra: {apiKey.Name},
-	}
 	// AgentPrincipalInfo records the agent's kind and status, so that the admission check reads this principal as an
-	// active agent. Its groups are what the key's scopes (agentKeyScopes) grant, as for a user's key, and never more:
-	// an agent has no role, so Groups is given no user and adds no role group. GroupMCP comes only with an MCP scope,
-	// and Claude environment credentials are only issued to users, so no agent gets that group either.
+	// active agent.
 	return &authenticator.Response{
-		User: client.AgentPrincipalInfo(agentID, apiKey.OwnerStatus, agentKeyScopes(apiKey.APIKeyScopes).Groups(nil), extra),
+		User: client.AgentPrincipalInfo(agentID, apiKey.OwnerStatus, agentKeyGroups(apiKey.APIKeyScopes), agentKeyExtra(agentID, apiKey)),
 	}, true, nil
+}
+
+// agentKeyExtra returns the extra of the principal of the agent with agentID that authenticates with its key: the key's
+// attribution, and the MCP servers it names.
+func agentKeyExtra(agentID uint, key *gatewaytypes.APIKey) map[string][]string {
+	attribution := principal.NewAPIKeyAttribution(key.ID, principal.Agent(agentID), key.Name)
+	return map[string][]string{
+		"authorized_mcp_ids":         slices.Clone(key.MCPServerIDs),
+		principal.APIKeyIDExtra:      {strconv.FormatUint(uint64(attribution.ID), 10)},
+		principal.APIKeyNameExtra:    {attribution.Name},
+		principal.APIKeyRawNameExtra: {key.Name},
+	}
+}
+
+// agentKeyGroups returns the groups that an agent's API key grants. They are what its scopes (agentKeyScopes) grant,
+// as for a user's key, and never more. An agent has no role, so Groups is given no user and adds no role group.
+// GroupMCP comes only with an MCP scope, so a key without one cannot reach MCP routes. Claude environment credentials
+// are only issued to users, so no agent gets that group either.
+func agentKeyGroups(scopes gatewaytypes.APIKeyScopes) []string {
+	return agentKeyScopes(scopes).Groups(nil)
 }
 
 // agentKeyScopes returns the scopes an agent's API key is honored with: its stored scopes, without API or device scan
@@ -226,10 +209,10 @@ func NewAgentAPIKeyAuthenticator(client *client.Client) *AgentAPIKeyAuthenticato
 
 // AuthenticateRequest implements authenticator.Request.
 func (a *AgentAPIKeyAuthenticator) AuthenticateRequest(req *http.Request) (*authenticator.Response, bool, error) {
-	if !slices.ContainsFunc(apiKeyHeaders(req), client.IsAgentAPIKey) {
+	if !slices.ContainsFunc(client.APIKeyHeaders(req), client.IsAgentAPIKey) {
 		return nil, false, nil
 	}
-	if !client.IsAgentAPIKey(requestAPIKey(req)) {
+	if !client.IsAgentAPIKey(client.RequestAPIKey(req)) {
 		return nil, false, errInvalidAgentAPIKey
 	}
 	response, ok, err := a.keys.AuthenticateRequest(req)

@@ -10,7 +10,7 @@
 	import { twMerge } from 'tailwind-merge';
 
 	interface Props {
-		auditLog: AuditLogEvent & { user: string };
+		auditLog: AuditLogEvent & { user: string; onBehalfOfName?: string };
 		onClose: () => void;
 	}
 
@@ -175,6 +175,7 @@
 						m.audit_usage_audit_logs_actor(),
 						auditLog.user || auditLog.actor.id || m.core_unknown()
 					)}
+					{@render field(m.audit_usage_audit_logs_on_behalf_of(), auditLog.onBehalfOfName)}
 					{@render field(m.audit_usage_audit_logs_actor_type(), auditLog.actor.actorType)}
 					{@render field(m.core_col_credential(), auditLog.actor.credentialID)}
 					{@render field(m.audit_usage_audit_logs_action(), auditLog.action.name)}

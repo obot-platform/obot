@@ -15,11 +15,14 @@
 
 	interface Props {
 		agentId: string;
+		// Whether the agent has a user access profile, so that some user can approve it to act on their
+		// behalf. Without one, what users would supply is missing like anything else.
+		actsForUsers: boolean;
 		// Changes when the agent's keys or status do, so the access problems are read again.
 		refreshKey?: unknown;
 	}
 
-	let { agentId, refreshKey }: Props = $props();
+	let { agentId, actsForUsers, refreshKey }: Props = $props();
 
 	let access = $state<AgentIdentityAccess>();
 	let readiness = $state<AgentVMCPReadiness[]>([]);
@@ -83,6 +86,23 @@
 					}
 				: undefined
 		);
+	}
+
+	// Whether a user supplies what the reason is about when the agent acts on their behalf: a value
+	// users enter, or their own upstream account for a component without preconfigured OAuth. Such a
+	// component is the user's to set up (OBO), not a problem, though an administrator can still set it
+	// for everyone on the vMCP. Preconfigured OAuth that no longer works (oauth_invalid) is used in
+	// place of the user's account, so only an administrator can fix it. An agent no user can approve
+	// acts for no one, so nothing is the user's to supply.
+	function userSupplied(reason: AgentReadinessReason) {
+		return (
+			actsForUsers && (reason.code === 'configuration_required' || reason.code === 'oauth_required')
+		);
+	}
+
+	// A vMCP the agent can't use for itself, but can on behalf of users once they supply the rest.
+	function onlyUserSupplied(item: AgentVMCPReadiness) {
+		return !item.ready && item.reasons.length > 0 && item.reasons.every(userSupplied);
 	}
 
 	function reasonLabel(vmcpID: string, reason: AgentReadinessReason): string {
@@ -171,6 +191,10 @@
 										<CircleCheck class="size-3" />
 										{m.identity_access_agents_readiness_ready()}
 									</span>
+								{:else if onlyUserSupplied(item)}
+									<span class="badge badge-info badge-soft badge-sm">
+										{m.identity_access_agents_readiness_obo()}
+									</span>
 								{:else}
 									<span class="badge badge-warning badge-soft badge-sm">
 										{m.identity_access_agents_readiness_not_ready()}
@@ -186,10 +210,22 @@
 								<ul class="text-xs">
 									{#each item.reasons as reason, index (index)}
 										<li class="flex flex-col">
-											<span class="text-warning">{reasonLabel(item.vmcpID, reason)}</span>
-											<a class="link w-fit" href={resolve(reasonHref(item, reason))}
-												>{m.identity_access_agents_reason_open_vmcp()}</a
-											>
+											{#if userSupplied(reason)}
+												<span class="flex items-start justify-between gap-2">
+													<span>{reasonLabel(item.vmcpID, reason)}</span>
+													<span class="badge badge-info badge-soft badge-sm shrink-0">
+														{m.identity_access_agents_readiness_obo()}
+													</span>
+												</span>
+												<a class="link w-fit" href={resolve(reasonHref(item, reason))}
+													>{m.identity_access_agents_reason_open_vmcp_instead()}</a
+												>
+											{:else}
+												<span class="text-warning">{reasonLabel(item.vmcpID, reason)}</span>
+												<a class="link w-fit" href={resolve(reasonHref(item, reason))}
+													>{m.identity_access_agents_reason_open_vmcp()}</a
+												>
+											{/if}
 										</li>
 									{/each}
 								</ul>

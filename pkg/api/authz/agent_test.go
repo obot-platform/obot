@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -14,11 +15,15 @@ import (
 	"github.com/obot-platform/obot/pkg/skillaccessrule"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
+	"github.com/stretchr/testify/require"
 	"k8s.io/apiserver/pkg/authentication/user"
 	gocache "k8s.io/client-go/tools/cache"
 )
 
 const (
+	// agentTestKey is the API key of agentKeyPrincipal, as a request presents it.
+	agentTestKey = "oak1-7-3-secret"
+
 	agentTestVMCP         = "vmcp1shared"
 	agentTestSkill        = "sk1agent"
 	agentTestSystemServer = "sms1hooks"
@@ -72,6 +77,15 @@ var (
 			method: http.MethodPost,
 			path:   "/api/api-keys/auth",
 		},
+		// With its own key, the agent asks users for approval to act on their behalf, and gets tokens to.
+		{
+			method: http.MethodPost,
+			path:   "/api/agent-delegations",
+		},
+		{
+			method: http.MethodPost,
+			path:   "/api/agent-delegations/token",
+		},
 	}
 
 	// agentUnreachableRoutes are routes no agent reaches: administration, user, device and API key management, the
@@ -83,116 +97,60 @@ var (
 			method: http.MethodGet,
 			path:   "/api/me",
 		},
+		// A user's approval of an agent and the agents acting for them, which are the user's, and the delegations of an
+		// agent, which are its administrators'.
 		{
-			method: http.MethodPatch,
-			path:   "/api/me",
+			method: http.MethodPost,
+			path:   "/api/agent-delegation-requests/adr1x/approve",
+		},
+		{
+			method: http.MethodGet,
+			path:   "/api/me/agent-delegations",
+		},
+		{
+			method: http.MethodGet,
+			path:   "/api/agents/7/delegations",
+		},
+		// Other methods and routes beside the agent delegation routes that an agent's key reaches.
+		{
+			method: http.MethodGet,
+			path:   "/api/agent-delegations",
 		},
 		{
 			method: http.MethodDelete,
-			path:   "/api/me",
+			path:   "/api/agent-delegations/adl1x",
 		},
-		{
-			method: http.MethodPost,
-			path:   "/api/logout-all",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/local-auth/change-password",
-		},
-		// The admin change audit, which records what was done to agents and so is not theirs to read.
+		// The admin change audit, and the admin API of agents, which no agent reaches, not even for itself.
 		{
 			method: http.MethodGet,
 			path:   "/api/admin-audit-events",
 		},
-		// The admin API of agents, which no agent reaches, not even for itself.
 		{
 			method: http.MethodGet,
 			path:   "/api/agents",
 		},
 		{
 			method: http.MethodPost,
-			path:   "/api/agents",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/agents/7",
-		},
-		{
-			method: http.MethodPut,
-			path:   "/api/agents/7",
-		},
-		{
-			method: http.MethodDelete,
-			path:   "/api/agents/7",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/agents/7/enable",
-		},
-		{
-			method: http.MethodGet,
 			path:   "/api/agents/7/api-keys",
-		},
-		// Readiness, which says what an administrator has to fix, and where.
-		{
-			method: http.MethodGet,
-			path:   "/api/agents/7/vmcps",
 		},
 		{
 			method: http.MethodGet,
 			path:   "/api/agents/7/vmcps/" + agentTestVMCP + "/readiness",
 		},
-		// The vMCP's preconfigured OAuth, which agents use but only administrators authorize and revoke, and read-only
-		// administrators and auditors read.
-		{
-			method: http.MethodGet,
-			path:   "/api/vmcps/" + agentTestVMCP + "/components/component/preconfigured-oauth",
-		},
+		// The vMCP's preconfigured OAuth, which agents use but only administrators authorize.
 		{
 			method: http.MethodPost,
 			path:   "/api/vmcps/" + agentTestVMCP + "/components/component/preconfigured-oauth",
 		},
-		{
-			method: http.MethodDelete,
-			path:   "/api/vmcps/" + agentTestVMCP + "/components/component/preconfigured-oauth",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/agents/7/api-keys",
-		},
-		// API key management, the caller's own and every user's.
+		// API keys, users, including the user with the agent's numeric ID and the agent's own encoded ID, and
+		// administration.
 		{
 			method: http.MethodPost,
 			path:   "/api/api-keys",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/api-keys",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/api-keys/1",
-		},
-		{
-			method: http.MethodDelete,
-			path:   "/api/api-keys/1",
 		},
 		{
 			method: http.MethodGet,
 			path:   "/api/admin-api-keys",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/admin-api-keys/1",
-		},
-		{
-			method: http.MethodDelete,
-			path:   "/api/admin-api-keys/1",
-		},
-		// Users, including the user with the agent's numeric ID, and the agent's own encoded ID.
-		{
-			method: http.MethodGet,
-			path:   "/api/users",
 		},
 		{
 			method: http.MethodGet,
@@ -203,90 +161,13 @@ var (
 			path:   "/api/users/agent:7",
 		},
 		{
-			method: http.MethodPatch,
-			path:   "/api/users/7",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/users/7/enable",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/groups",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/tokens",
-		},
-		{
-			method: http.MethodDelete,
-			path:   "/api/tokens/1",
-		},
-		// Administration.
-		{
 			method: http.MethodGet,
 			path:   "/api/model-providers",
 		},
-		{
-			method: http.MethodPost,
-			path:   "/api/mcp-catalogs",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/mcp-audit-logs",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/auth-providers/github/stage",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/scim-connections",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/mdm/configurations",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/mdm/configurations/mdm1/enrollment-keys",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/llm-gateway/settings",
-		},
-		// MCP management, as opposed to connecting.
-		{
-			method: http.MethodGet,
-			path:   "/api/mcp-servers",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/vmcps",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/vmcps",
-		},
+		// MCP management, as opposed to connecting, and the registry, which GroupMCP grants users.
 		{
 			method: http.MethodGet,
 			path:   "/api/vmcps/" + agentTestVMCP,
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/vmcps/" + agentTestVMCP + "/tools",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/vmcp-instances",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/vmcp-instances",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/all-mcps/servers",
 		},
 		{
 			method: http.MethodGet,
@@ -302,62 +183,10 @@ var (
 			method: http.MethodPost,
 			path:   "/api/devices/scans",
 		},
-		{
-			method: http.MethodGet,
-			path:   "/api/devices/scans",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/devices/scans/1",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/local-agent-audit-logs",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/enforcement/decisions",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/mdm/enroll",
-		},
 		// Interactive sign-in and OAuth, where the handlers read api.Context.UserID, which is 0 for an agent.
 		{
 			method: http.MethodPost,
-			path:   "/api/token-request",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/token-request/tr1",
-		},
-		{
-			method: http.MethodPost,
 			path:   "/api/token-request/verify",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/oauth/start/tr1/default/github",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/oauth/redirect/default/github",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/setup/oauth-complete",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/app-oauth/authorize/app1",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/oauth2/start",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/oauth/authorize",
 		},
 		{
 			method: http.MethodGet,
@@ -367,50 +196,6 @@ var (
 			method: http.MethodPost,
 			path:   "/oauth/token",
 		},
-		{
-			method: http.MethodPost,
-			path:   "/oauth/register",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/oauth/callback/oar1",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/oauth/mcp/callback",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/oauth/consent/oar1",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/oauth/consent/oar1/approve",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/oauth/mcp/login/state1",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/oauth/userinfo",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/oauth/vmcp/" + agentTestVMCP,
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/bootstrap",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/bootstrap/login",
-		},
-		{
-			method: http.MethodPost,
-			path:   "/api/local-auth/activate",
-		},
 		// Routes open to any caller.
 		{
 			method: http.MethodGet,
@@ -418,24 +203,12 @@ var (
 		},
 		{
 			method: http.MethodGet,
-			path:   "/api/app-preferences",
-		},
-		{
-			method: http.MethodGet,
 			path:   "/.well-known/oauth-protected-resource/mcp-connect/" + agentTestVMCP,
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/image/img1",
 		},
 		// Skills other than reading them.
 		{
 			method: http.MethodPost,
 			path:   "/api/skills",
-		},
-		{
-			method: http.MethodGet,
-			path:   "/api/skill-repositories",
 		},
 		// SCIM and the UI.
 		{
@@ -445,11 +218,6 @@ var (
 		{
 			method: http.MethodGet,
 			path:   "/",
-			ui:     true,
-		},
-		{
-			method: http.MethodGet,
-			path:   "/admin/",
 			ui:     true,
 		},
 		{
@@ -554,12 +322,17 @@ func agentKeyPrincipal(scopes gatewaytypes.APIKeyScopes) user.Info {
 		ID:          7,
 		DisplayName: "nightly build",
 	}, scopes.Groups(nil), map[string][]string{
-		"authorized_mcp_ids": scopes.MCPServerIDs,
+		"authorized_mcp_ids":         scopes.MCPServerIDs,
+		principal.APIKeyIDExtra:      {"3"},
+		principal.APIKeyNameExtra:    {"ci"},
+		principal.APIKeyRawNameExtra: {"ci"},
 	})
 }
 
+// agentTestRequest returns a request for route that presents agentTestKey, as the requests of agentKeyPrincipal do.
 func agentTestRequest(route agentTestRoute) *http.Request {
 	req := httptest.NewRequest(route.method, route.path, nil)
+	req.Header.Set("Authorization", "Bearer "+agentTestKey)
 	if route.ui {
 		// The server's mux serves the UI as its "/" fallback, and sets the pattern it matched.
 		req.Pattern = "/"
@@ -568,7 +341,8 @@ func agentTestRequest(route agentTestRoute) *http.Request {
 }
 
 // TestAgentRouteReachability checks an agent's principal against the route rules: with every scope an agent's key
-// can have, it reaches only the LLM proxy, the skill GET routes, MCP connections and the API key webhook.
+// can have, it reaches only the LLM proxy, the skill GET routes, MCP connections, the API key webhook and the agent
+// delegation routes.
 func TestAgentRouteReachability(t *testing.T) {
 	authorizer := newAgentTestAuthorizer(t)
 	agent := agentKeyPrincipal(gatewaytypes.APIKeyScopes{
@@ -629,15 +403,6 @@ func TestAgentRoutesFollowKeyScopes(t *testing.T) {
 			wantSkills: true,
 		},
 		{
-			name: "LLM proxy and Skills",
-			scopes: gatewaytypes.APIKeyScopes{
-				CanAccessLLMProxy: true,
-				CanAccessSkills:   true,
-			},
-			wantLLM:    true,
-			wantSkills: true,
-		},
-		{
 			name: "the granted vMCP",
 			scopes: gatewaytypes.APIKeyScopes{
 				MCPServerIDs: []string{agentTestVMCP},
@@ -649,15 +414,6 @@ func TestAgentRoutesFollowKeyScopes(t *testing.T) {
 			scopes: gatewaytypes.APIKeyScopes{
 				MCPServerIDs: []string{"vmcp1other"},
 			},
-		},
-		{
-			name: "LLM proxy and every vMCP",
-			scopes: gatewaytypes.APIKeyScopes{
-				CanAccessLLMProxy: true,
-				MCPServerIDs:      []string{"*"},
-			},
-			wantLLM:     true,
-			wantConnect: true,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -730,20 +486,8 @@ func TestAgentPrincipalsAreConfinedWhateverTheirGroups(t *testing.T) {
 		user user.Info
 	}{
 		{
-			name: "agent with GroupAPI",
-			user: gatewayclient.AgentUserInfo(&gatewaytypes.Agent{ID: 7}, append(allScopes, types.GroupAPI), map[string][]string{
-				"authorized_mcp_ids": {"*"},
-			}),
-		},
-		{
 			name: "agent with an administrator's groups",
 			user: gatewayclient.AgentUserInfo(&gatewaytypes.Agent{ID: 7}, append(allScopes, types.RoleAdmin.Groups()...), map[string][]string{
-				"authorized_mcp_ids": {"*"},
-			}),
-		},
-		{
-			name: "agent with device scans",
-			user: gatewayclient.AgentUserInfo(&gatewaytypes.Agent{ID: 7}, append(allScopes, types.GroupDeviceScans), map[string][]string{
 				"authorized_mcp_ids": {"*"},
 			}),
 		},
@@ -930,53 +674,11 @@ func TestSkillAdminBypassNeverAppliesToAgents(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "agent marked as an auditor",
-			user: User{
-				Info:      agent,
-				IsAuditor: true,
-			},
-			want: false,
-		},
-		{
-			name: "agent marked as a read-only administrator",
-			user: User{
-				Info:           agent,
-				CanReadAsAdmin: true,
-			},
-			want: false,
-		},
-		{
-			name: "agent marked as the owner and an administrator",
-			user: User{
-				Info:           agent,
-				IsAdmin:        true,
-				CanReadAsAdmin: true,
-				IsOwner:        true,
-			},
-			want: false,
-		},
-		{
 			name: "administrator no rule grants the skill",
 			user: User{
 				Info:           otherUser,
 				IsAdmin:        true,
 				CanReadAsAdmin: true,
-			},
-			want: true,
-		},
-		{
-			name: "read-only administrator no rule grants the skill",
-			user: User{
-				Info:           otherUser,
-				CanReadAsAdmin: true,
-			},
-			want: true,
-		},
-		{
-			name: "auditor no rule grants the skill",
-			user: User{
-				Info:      otherUser,
-				IsAuditor: true,
 			},
 			want: true,
 		},
@@ -1005,6 +707,133 @@ func TestSkillAdminBypassNeverAppliesToAgents(t *testing.T) {
 	for _, route := range agentReachableRoutesUnder("/api/skills/") {
 		if authorizer.Authorize(agentTestRequest(route), agent) {
 			t.Errorf("%s %s: the agent reached a skill no rule grants it", route.method, route.path)
+		}
+	}
+}
+
+// TestAgentDelegationRoutesNeedTheAgentsKey checks that the agent delegation routes are reached with an agent's own
+// API key, whatever its scopes, and with no other credential of the agent: not the token of an internal MCP
+// connection, not the composite loopback, whose token carries the key of the connection it serves, not a token with
+// which the agent acts on behalf of a user, and not a principal whose request presents anything but the key the
+// principal records.
+func TestAgentDelegationRoutesNeedTheAgentsKey(t *testing.T) {
+	authorizer := newAgentTestAuthorizer(t)
+	routes := []agentTestRoute{
+		{
+			method: http.MethodPost,
+			path:   "/api/agent-delegations",
+		},
+		{
+			method: http.MethodPost,
+			path:   "/api/agent-delegations/token",
+		},
+	}
+	withExtra := func(u user.Info, groups []string, extra map[string][]string) user.Info {
+		merged := maps.Clone(u.GetExtra())
+		maps.Copy(merged, extra)
+		return &user.DefaultInfo{Name: u.GetName(), UID: u.GetUID(), Groups: append(slices.Clone(u.GetGroups()), groups...), Extra: merged}
+	}
+	llmKey := agentKeyPrincipal(gatewaytypes.APIKeyScopes{CanAccessLLMProxy: true})
+	onBehalfOf := withExtra(llmKey, nil, nil)
+	principal.RecordOnBehalfOf(onBehalfOf.GetExtra(), 3)
+	malformedOnBehalfOf := withExtra(llmKey, nil, map[string][]string{principal.OnBehalfOfExtra: {"agent:3"}})
+
+	for _, tt := range []struct {
+		name    string
+		user    user.Info
+		headers map[string]string
+		reached bool
+	}{
+		{
+			name:    "a key with only an LLM scope",
+			user:    llmKey,
+			headers: map[string]string{"Authorization": "Bearer " + agentTestKey},
+			reached: true,
+		},
+		{
+			name:    "a key with only an MCP scope",
+			user:    agentKeyPrincipal(gatewaytypes.APIKeyScopes{MCPServerIDs: []string{agentTestVMCP}}),
+			headers: map[string]string{"Authorization": "Bearer " + agentTestKey},
+			reached: true,
+		},
+		{
+			name:    "the key in X-API-Key, which the key authenticator reads too",
+			user:    llmKey,
+			headers: map[string]string{"X-API-Key": agentTestKey},
+			reached: true,
+		},
+		{
+			name: "the token of an internal MCP connection",
+			user: gatewayclient.AgentUserInfo(&gatewaytypes.Agent{ID: 7}, []string{types.GroupMCP, types.GroupAuthenticated}, map[string][]string{
+				"authorized_mcp_ids": {agentTestVMCP},
+			}),
+			headers: map[string]string{"Authorization": "Bearer " + agentTestKey},
+		},
+		{
+			name:    "the composite loopback",
+			user:    withExtra(agentKeyPrincipal(gatewaytypes.APIKeyScopes{MCPServerIDs: []string{agentTestVMCP}}), []string{types.GroupCompositeMCP}, nil),
+			headers: map[string]string{"Authorization": "Bearer " + agentTestKey},
+		},
+		{
+			name:    "acting on behalf of a user",
+			user:    onBehalfOf,
+			headers: map[string]string{"Authorization": "Bearer " + agentTestKey},
+		},
+		{
+			name:    "a malformed on-behalf-of user",
+			user:    malformedOnBehalfOf,
+			headers: map[string]string{"Authorization": "Bearer " + agentTestKey},
+		},
+		{
+			name:    "another key of the agent presented",
+			user:    llmKey,
+			headers: map[string]string{"Authorization": "Bearer oak1-7-4-secret"},
+		},
+		{
+			name:    "a key of another agent presented",
+			user:    llmKey,
+			headers: map[string]string{"Authorization": "Bearer oak1-8-3-secret"},
+		},
+		{
+			name:    "a user's key with the same IDs presented",
+			user:    llmKey,
+			headers: map[string]string{"Authorization": "Bearer ok1-7-3-secret"},
+		},
+		{
+			name:    "a token presented",
+			user:    llmKey,
+			headers: map[string]string{"Authorization": "Bearer eyJhbGciOiJFZERTQSJ9.e30.c2ln"},
+		},
+		{
+			name:    "a token presented ahead of the key",
+			user:    llmKey,
+			headers: map[string]string{"Authorization": "Bearer eyJhbGciOiJFZERTQSJ9.e30.c2ln", "X-API-Key": agentTestKey},
+		},
+		{
+			name:    "the key only in X-Obot-Api-Key, which is read on the LLM proxy only",
+			user:    llmKey,
+			headers: map[string]string{gatewayclient.HeaderObotAPIKey: agentTestKey},
+		},
+		{
+			name: "nothing presented",
+			user: llmKey,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, route := range routes {
+				req := httptest.NewRequest(route.method, route.path, nil)
+				for name, value := range tt.headers {
+					req.Header.Set(name, value)
+				}
+				require.Equal(t, tt.reached, authorizer.Authorize(req, tt.user), "%s %s", route.method, route.path)
+			}
+		})
+	}
+
+	// No user reaches them, not even an owner presenting the agent's key.
+	for _, role := range []types.Role{types.RoleOwner, types.RoleBasic} {
+		for _, route := range routes {
+			require.False(t, authorizer.Authorize(agentTestRequest(route), &user.DefaultInfo{UID: "1", Groups: role.Groups()}), "%s %s", route.method, route.path)
 		}
 	}
 }

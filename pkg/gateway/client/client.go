@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/obot-platform/obot/pkg/agentdelegation"
 	"github.com/obot-platform/obot/pkg/gateway/db"
 	"github.com/obot-platform/obot/pkg/gateway/types"
 	"golang.org/x/sync/singleflight"
@@ -134,8 +135,9 @@ func New(ctx context.Context, db *db.DB, storageClient kclient.Client, encryptio
 
 // StartCleanups starts the loops that delete expired and retained data from the database. Only one replica needs to
 // run them, so the controller starts them once this replica is elected leader. Calling it again does nothing.
-// Egress audit logs are kept for egressAuditLogRetentionDays, or forever when it's 0.
-func (c *Client) StartCleanups(ctx context.Context, entitlements EntitlementProvider, egressAuditLogRetentionDays int) {
+// Egress audit logs are kept for egressAuditLogRetentionDays, or forever when it's 0. delegationCleanup removes what
+// users set up through agents whose delegations were revoked, when removing it at revocation failed.
+func (c *Client) StartCleanups(ctx context.Context, entitlements EntitlementProvider, egressAuditLogRetentionDays int, delegationCleanup agentdelegation.Cleanup) {
 	c.startOnce.Do(func() {
 		go c.runPendingStateCleanup(ctx)
 		go c.runTokenCleanup(ctx)
@@ -144,6 +146,7 @@ func (c *Client) StartCleanups(ctx context.Context, entitlements EntitlementProv
 		go c.runEgressAuditCleanup(ctx, egressAuditLogRetentionDays)
 		go c.runLocalAuthSessionCleanup(ctx)
 		go c.runSCIMGroupDeletionMarkExpiry(ctx)
+		go c.runAgentDelegationCleanups(ctx, delegationCleanup)
 	})
 }
 

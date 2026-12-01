@@ -45,6 +45,10 @@
 		'agent.delete',
 		'agent.key.create',
 		'agent.key.revoke',
+		'agent.delegation_request.create',
+		'agent.delegation_request.redeem',
+		'agent.delegation.approve',
+		'agent.delegation.revoke',
 		'model_access_policy.subjects.update',
 		'skill_access_rule.subjects.update',
 		'vmcp.profile.subjects.update',
@@ -61,7 +65,9 @@
 <script lang="ts">
 	import Select from '$lib/components/Select.svelte';
 	import { m } from '$lib/i18n';
+	import { createAgentLookup } from '$lib/runes/agentLookup.svelte';
 	import type { OrgUser } from '$lib/services';
+	import { agentActorValue, agentDisplayName } from '$lib/services/agent-identities';
 	import { getUserDisplayName, withDisabledMarker } from '$lib/utils';
 	import { twMerge } from 'tailwind-merge';
 
@@ -73,6 +79,10 @@
 
 	let { values = $bindable(), users, disabled = false }: Props = $props();
 
+	// Agents are actors of the approval protocol of agents acting on behalf of users: they create and
+	// redeem their delegation requests. Deleted agents are offered too, as their events outlive them.
+	const agentLookup = createAgentLookup(() => true);
+
 	const resourceKindOptions = [
 		{ id: 'agent', label: m.audit_usage_agent() },
 		{ id: 'apiKey', label: m.audit_usage_exports_admin_resource_kind_api_key() },
@@ -83,7 +93,13 @@
 			id: 'modelAccessPolicy',
 			label: m.audit_usage_exports_admin_resource_kind_model_access_policy()
 		},
-		{ id: 'skillAccessRule', label: m.audit_usage_exports_admin_resource_kind_skill_access_rule() }
+		{ id: 'skillAccessRule', label: m.audit_usage_exports_admin_resource_kind_skill_access_rule() },
+		// A user's approval for an agent to act on their behalf, and the agent's request for one.
+		{ id: 'agentDelegation', label: m.audit_usage_exports_admin_resource_kind_agent_delegation() },
+		{
+			id: 'agentDelegationRequest',
+			label: m.audit_usage_exports_admin_resource_kind_agent_delegation_request()
+		}
 	];
 	const actionOptions = ADMIN_AUDIT_ACTIONS.map((action) => ({ id: action, label: action }));
 	let actorOptions = $derived([
@@ -91,6 +107,13 @@
 		...[...users.values()].map((user) => ({
 			id: user.id,
 			label: withDisabledMarker(getUserDisplayName(users, user.id), user)
+		})),
+		// The server records an agent as "agent:<id>", which keeps it apart from a user with the same ID.
+		...[...(agentLookup.current?.keys() ?? [])].map((agentId) => ({
+			id: agentActorValue(agentId),
+			label: m.audit_usage_exports_admin_actor_agent({
+				name: agentDisplayName(agentLookup.current, agentId)
+			})
 		}))
 	]);
 

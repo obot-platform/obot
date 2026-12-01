@@ -71,6 +71,20 @@ export function auditLogAgentID(row: {
 	return row.principal?.kind === 'agent' && row.principal.id ? row.principal.id : undefined;
 }
 
+// auditLogAgentActorLabel names the agent a row is attributed to. It is the actor even when it acted on behalf of a
+// user, who has a field of their own (auditLogOnBehalfOf).
+export function auditLogAgentActorLabel(agentName: string): string {
+	return m.audit_usage_agent_actor({ name: agentName });
+}
+
+// auditLogOnBehalfOf names the user an agent acted on behalf of in a row, or undefined when it acted for itself.
+export function auditLogOnBehalfOf(
+	onBehalfOf: { kind: string; id: string } | undefined,
+	userName: (userID: string) => string
+): string | undefined {
+	return onBehalfOf?.kind === 'user' && onBehalfOf.id ? userName(onBehalfOf.id) : undefined;
+}
+
 export function toAuditLogFilterSelectOption(
 	option: AuditLogFilterOption,
 	getUserDisplayName?: (userID: string) => string,

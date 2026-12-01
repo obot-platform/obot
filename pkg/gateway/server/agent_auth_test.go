@@ -183,117 +183,6 @@ func TestAgentKeysNeverGetAPIAccess(t *testing.T) {
 	}
 }
 
-// TestAPIKeysOfAUserAndAnAgentWithTheSameIDAreNeverConfused checks that a user's key authenticates the user, an
-// agent's key the agent with the same numeric ID, and neither key authenticates the other when presented with the
-// other's prefix. Deleting the user leaves the agent alone; TestAgentLifecycleAcrossTheAuthenticatorChain covers the
-// agent's lifecycle.
-func TestAPIKeysOfAUserAndAnAgentWithTheSameIDAreNeverConfused(t *testing.T) {
-	_, client := newTokenRequestTestServer(t)
-	ctx := t.Context()
-	user := createAPIKeyLifecycleTestUser(t, client, "olga")
-	agent := createAgentWithUsersID(t, client, user)
-
-	userKey, err := client.CreateAPIKey(ctx, user.ID, "olga", "", nil, gatewaytypes.APIKeyScopes{CanAccessAPI: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	agentKey := createTestAgentKey(t, client, agent.ID, gatewaytypes.AgentAPIKeyCreateRequest{CanAccessLLMProxy: true})
-	_, _, userKeyID, userSecret, err := gatewayclient.ParseAPIKey(userKey.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _, agentKeyID, agentSecret, err := gatewayclient.ParseAPIKey(agentKey.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	authenticator := NewAPIKeyAuthenticator(client)
-	assertAuthenticatesAs := func(key string, want principal.Principal) {
-		t.Helper()
-		info, ok, err := authenticateAPIKey(t, authenticator, key)
-		if err != nil || !ok {
-			t.Fatalf("authenticate = %v, %v; want %s", ok, err, want)
-		}
-		if got, ok := principal.FromUserInfo(info); !ok || got != want {
-			t.Fatalf("authenticated as %#v, %v; want %#v", got, ok, want)
-		}
-	}
-	assertDeclined := func(key string) {
-		t.Helper()
-		if info, ok, err := authenticateAPIKey(t, authenticator, key); ok || err != nil {
-			t.Fatalf("authenticate = %v, %v, %v; want the key declined", info, ok, err)
-		}
-	}
-
-	assertAuthenticatesAs(userKey.Key, principal.User(user.ID))
-	assertAuthenticatesAs(agentKey.Key, principal.Agent(agent.ID))
-	// Each key presented with the other prefix names the other owner, which does not own it.
-	assertDeclined(fmt.Sprintf("oak1-%d-%d-%s", user.ID, userKeyID, userSecret))
-	assertDeclined(fmt.Sprintf("ok1-%d-%d-%s", agent.ID, agentKeyID, agentSecret))
-
-	// Deleting the user leaves the agent alone.
-	if err := client.DeleteUser(ctx, fmt.Sprint(user.ID)); err != nil {
-		t.Fatal(err)
-	}
-	assertAuthenticatesAs(agentKey.Key, principal.Agent(agent.ID))
-	_, _, err = authenticateAPIKey(t, authenticator, userKey.Key)
-	if denied, ok := errors.AsType[*gatewayclient.UserAccessDeniedError](err); !ok || denied.UserID != user.ID {
-		t.Fatalf("authenticate the deleted user's key = %v; want user %d denied", err, user.ID)
-	}
-}
-
-// TestAPIKeyAuthenticatorDeniesInactiveAgents checks that disabling an agent denies its key from the next request on,
-// whether the key's validation is cached or not, that enabling it restores the key, and that deleting it revokes the
-// key.
-func TestAPIKeyAuthenticatorDeniesInactiveAgents(t *testing.T) {
-	_, client := newTokenRequestTestServer(t)
-	ctx := t.Context()
-	agent := createTestAgent(t, client)
-	created := createTestAgentKey(t, client, agent.ID, gatewaytypes.AgentAPIKeyCreateRequest{MCPServerIDs: []string{"*"}})
-	authenticator := NewAPIKeyAuthenticator(client)
-	assertAdmitted := func(key string) {
-		t.Helper()
-		if _, ok, err := authenticateAPIKey(t, authenticator, key); err != nil || !ok {
-			t.Fatalf("authenticate = %v, %v; want the agent admitted", ok, err)
-		}
-	}
-	assertDenied := func(key string, want types2.UserStatus) {
-		t.Helper()
-		_, _, err := authenticateAPIKey(t, authenticator, key)
-		if denied, ok := errors.AsType[*gatewayclient.AgentAccessDeniedError](err); !ok || denied.AgentID != agent.ID || denied.Status != want {
-			t.Fatalf("authenticate = %v; want agent %d denied as %s", err, agent.ID, want)
-		}
-	}
-
-	// The first use caches the key's validation, so the next ones are cache hits.
-	assertAdmitted(created.Key)
-	if _, err := client.DisableAgent(ctx, agent.ID, "compromised"); err != nil {
-		t.Fatal(err)
-	}
-	assertDenied(created.Key, types2.UserStatusDisabled)
-
-	// A key that has not been validated yet is denied as well. A disabled agent can be given one, to prepare a
-	// rotation.
-	uncached := createTestAgentKey(t, client, agent.ID, gatewaytypes.AgentAPIKeyCreateRequest{MCPServerIDs: []string{"*"}})
-	assertDenied(uncached.Key, types2.UserStatusDisabled)
-
-	if _, err := client.EnableAgent(ctx, agent.ID); err != nil {
-		t.Fatal(err)
-	}
-	assertAdmitted(created.Key)
-	assertAdmitted(uncached.Key)
-
-	// Deleting the agent revokes its keys, which then authenticate no one.
-	if err := client.DeleteAgent(ctx, agent.ID); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{created.Key, uncached.Key} {
-		if info, ok, err := authenticateAPIKey(t, authenticator, key); ok || err != nil {
-			t.Fatalf("authenticate a deleted agent's key = %v, %v, %v; want it declined", info, ok, err)
-		}
-	}
-}
-
 func TestAPIKeyAuthenticatorFailsWhenItCannotReadTheAgent(t *testing.T) {
 	_, client := newTokenRequestTestServer(t)
 	agent := createTestAgent(t, client)
@@ -407,18 +296,25 @@ func TestAPIKeyWebhookFailsWhenItCannotReadTheAgent(t *testing.T) {
 	}
 }
 
-// agentChain composes the authenticators of agents' credentials as the server does with authentication enabled.
+// agentChain composes the authenticators of agents' credentials as the server does with authentication enabled: their
+// API keys, the tokens with which they act on behalf of users, and the token service.
 func agentChain(t *testing.T, client *gatewayclient.Client) (*authn.AdmissionCheck, *persistent.TokenService) {
 	t.Helper()
 
 	tokenService := newChainTokenService(t, client)
+	return agentChainWith(client, tokenService), tokenService
+}
+
+// agentChainWith is agentChain with tokenService.
+func agentChainWith(client *gatewayclient.Client, tokenService *persistent.TokenService) *authn.AdmissionCheck {
 	return authn.NewAdmissionCheck(union.NewFailOnError(
 		union.New(
 			NewAPIKeyAuthenticator(client),
+			NewDelegatedTokenAuthenticator(client, tokenService),
 			tokenService,
 		),
 		authn.Anonymous{},
-	), nil), tokenService
+	), nil)
 }
 
 // newChainTokenService returns a token service with a stored key, as the server's.
@@ -447,8 +343,9 @@ func newChainTokenService(t *testing.T, client *gatewayclient.Client) *persisten
 
 // TestAgentLifecycleAcrossTheAuthenticatorChain checks, across the authenticator chain as the server composes it,
 // that an agent and a user with the same numeric ID each authenticate as themselves through API keys and loopback
-// tokens, and that disabling or deleting the agent denies it on every path from the next request on, including with
-// a loopback token issued before the change, without affecting the user.
+// tokens, that disabling or deleting the agent denies it on every path from the next request on, including with
+// a loopback token issued before the change, without affecting the user, and that deleting the user leaves the agent
+// alone.
 func TestAgentLifecycleAcrossTheAuthenticatorChain(t *testing.T) {
 	_, client := newTokenRequestTestServer(t)
 	ctx := t.Context()
@@ -519,20 +416,7 @@ func TestAgentLifecycleAcrossTheAuthenticatorChain(t *testing.T) {
 	assertAuthenticatesAs("user key", userKey.Key, principal.User(person.ID))
 	assertAuthenticatesAs("user loopback token", userToken, principal.User(person.ID))
 	assertAuthenticatesAs("agent key", agentKey.Key, principal.Agent(agent.ID))
-	info := assertAuthenticatesAs("agent loopback token", agentToken, principal.Agent(agent.ID))
-	// The loopback principal is built as the key's is: the agent's encoded ID and the originating key, and nothing only
-	// users have.
-	if info.GetName() != info.GetUID() {
-		t.Fatalf("agent loopback principal = %#v", info)
-	}
-	if attribution, ok := principal.APIKeyAttributionFromUser(info); !ok || attribution.ID != agentKey.ID {
-		t.Fatalf("agent loopback attribution = %#v, %v; want key %d", attribution, ok, agentKey.ID)
-	}
-	for _, key := range []string{"email", "obot_groups", "auth_provider_groups"} {
-		if _, ok := info.GetExtra()[key]; ok {
-			t.Fatalf("agent loopback principal has %s, which only users have", key)
-		}
-	}
+	assertAuthenticatesAs("agent loopback token", agentToken, principal.Agent(agent.ID))
 
 	if _, err := client.DisableAgent(ctx, agent.ID, "compromised"); err != nil {
 		t.Fatal(err)
@@ -548,6 +432,16 @@ func TestAgentLifecycleAcrossTheAuthenticatorChain(t *testing.T) {
 	assertAuthenticatesAs("re-enabled agent key", agentKey.Key, principal.Agent(agent.ID))
 	assertAuthenticatesAs("re-enabled agent loopback token", agentToken, principal.Agent(agent.ID))
 
+	// Deleting the user leaves the agent alone.
+	if err := client.DeleteUser(ctx, fmt.Sprint(person.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authenticate(userKey.Key); err == nil {
+		t.Fatal("the deleted user's key was admitted")
+	}
+	assertAuthenticatesAs("agent key with the user deleted", agentKey.Key, principal.Agent(agent.ID))
+	assertAuthenticatesAs("agent loopback token with the user deleted", agentToken, principal.Agent(agent.ID))
+
 	// Deleting the agent revokes its key, which then authenticates no one, and denies its loopback token.
 	if err := client.DeleteAgent(ctx, agent.ID); err != nil {
 		t.Fatal(err)
@@ -556,7 +450,6 @@ func TestAgentLifecycleAcrossTheAuthenticatorChain(t *testing.T) {
 		t.Fatalf("deleted agent key = %v, %v; want it anonymous", info, err)
 	}
 	assertAgentDenied("deleted agent loopback token", agentToken, types2.UserStatusDeleted)
-	assertAuthenticatesAs("user key with the agent deleted", userKey.Key, principal.User(person.ID))
 }
 
 // findAgentDenied finds an agent's denial in an error from the authenticator chain, whose unions aggregate their

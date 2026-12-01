@@ -199,6 +199,58 @@ test('explains that changing backfill on an initialized schedule does not replay
 		.toBeVisible();
 });
 
+test('carries the include on-behalf-of choice from the audit logs into a schedule, and keeps it on edit', async () => {
+	const url = appPage.url as URL;
+	url.searchParams.set('user_id', '3');
+	url.searchParams.set('include_on_behalf_of', 'true');
+	const onSubmit = vi.fn();
+	let created: Record<string, unknown> | undefined;
+	let updated: Record<string, unknown> | undefined;
+	worker.use(
+		http.get('/api/llm-audit-logs/filter-options/:filter', () =>
+			HttpResponse.json({ options: [] })
+		),
+		http.post('/api/scheduled-audit-log-exports', async ({ request }) => {
+			created = (await request.json()) as Record<string, unknown>;
+			return HttpResponse.json({ ...created, id: 'schedule-1' });
+		}),
+		http.patch('/api/scheduled-audit-log-exports/schedule-1', async ({ request }) => {
+			updated = (await request.json()) as Record<string, unknown>;
+			return HttpResponse.json({ ...updated, id: 'schedule-1' });
+		})
+	);
+	try {
+		await preparePageData();
+		const view = await render(CreateScheduleForm, { onCancel: vi.fn(), onSubmit, logType: 'llm' });
+		const checkbox = page.getByRole('checkbox', {
+			name: 'Include actions on behalf of these users'
+		});
+		await expect.element(checkbox).toBeChecked();
+		await page.getByLabelText('Schedule Name').fill('For a user');
+		await page.getByLabelText('Bucket Name').fill('audit-logs');
+		await page.getByRole('button', { name: 'Create Schedule', exact: true }).click();
+		await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+		expect(created?.llmFilters).toMatchObject({ userIDs: ['3'], includeOnBehalfOf: true });
+
+		await view.unmount();
+		await render(CreateScheduleForm, {
+			onCancel: vi.fn(),
+			onSubmit,
+			mode: 'edit',
+			logType: 'llm',
+			initialData: onSubmit.mock.calls[0][0] as ScheduledAuditLogExport
+		});
+		await expect.element(checkbox).toBeChecked();
+		await checkbox.click();
+		await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
+		await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+		expect(updated?.llmFilters).toMatchObject({ includeOnBehalfOf: false });
+	} finally {
+		url.searchParams.delete('user_id');
+		url.searchParams.delete('include_on_behalf_of');
+	}
+});
+
 test('names the agents among the users it filters by', async () => {
 	// An agent's calls carry no user ID: the users filter lists it as "agent:<id>". The filter is
 	// offered only for MCP calls alone.

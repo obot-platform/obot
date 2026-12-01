@@ -86,6 +86,7 @@
 			client: '',
 			user_id: '',
 			actor_kind: '',
+			on_behalf_of: '',
 			mcp_id: '',
 			mcp_server_display_name: '',
 			mcp_server_catalog_entry_name: '',
@@ -110,6 +111,10 @@
 			query: ''
 		} as Partial<AuditLogURLFilters & LLMAuditLogURLFilters>
 	});
+
+	// Whether the user filters also match what agents did on behalf of those users. The audit log
+	// pages hand it over as include_on_behalf_of, as they send it to the list endpoints.
+	let includeOnBehalfOf = $state(false);
 
 	// The admin change audit has its own filters, with fixed options, so they are kept apart from
 	// the MCP and LLM ones.
@@ -156,6 +161,7 @@
 					api_key_id: filters.apiKeyIDs?.join(',') ?? '',
 					user_id: filters.userIDs ? filters.userIDs.join(',') : '',
 					actor_kind: filters.actorKinds?.join(',') ?? '',
+					on_behalf_of: filters.onBehalfOf?.join(',') ?? '',
 					model_provider: filters.modelProviders ? filters.modelProviders.join(',') : '',
 					target_model: filters.targetModels ? filters.targetModels.join(',') : '',
 					request_path: filters.requestPaths ? filters.requestPaths.join(',') : '',
@@ -165,6 +171,7 @@
 					client_session_id: filters.clientSessionIDs ? filters.clientSessionIDs.join(',') : '',
 					query: filters.query ?? ''
 				};
+				includeOnBehalfOf = filters.includeOnBehalfOf ?? false;
 				showAdvancedOptions = true;
 				return;
 			}
@@ -179,6 +186,7 @@
 					tool: filters.tools?.join(',') ?? '',
 					outcome: filters.outcomes?.join(',') ?? '',
 					client: filters.clients?.join(',') ?? '',
+					on_behalf_of: filters.onBehalfOf?.join(',') ?? '',
 					user_id: filters.userIDs ? filters.userIDs.join(',') : '',
 					actor_kind: filters.actorKinds?.join(',') ?? '',
 					mcp_id: filters.mcpIDs ? filters.mcpIDs.join(',') : '',
@@ -202,6 +210,7 @@
 					device_id: filters.deviceIDs?.join(',') ?? '',
 					query: filters.query ?? ''
 				};
+				includeOnBehalfOf = filters.includeOnBehalfOf ?? false;
 				showAdvancedOptions = true;
 			}
 		} else if (mode === 'create' && logType !== 'admin') {
@@ -222,6 +231,7 @@
 							api_key_id: 'api_key_id',
 							user_id: 'user_id',
 							actor_kind: 'actor_kind',
+							on_behalf_of: 'on_behalf_of',
 							user_agent: 'user_agent',
 							client_session_id: 'client_session_id',
 							model_provider: 'model_provider',
@@ -239,6 +249,7 @@
 							tool: 'tool',
 							outcome: 'outcome',
 							client: 'client',
+							on_behalf_of: 'on_behalf_of',
 							user_id: 'user_id',
 							actor_kind: 'actor_kind',
 							mcp_id: 'mcp_id',
@@ -267,6 +278,10 @@
 					hasFilters = true;
 				}
 			}
+			if (params.get('include_on_behalf_of') === 'true') {
+				includeOnBehalfOf = true;
+				hasFilters = true;
+			}
 
 			// Show advanced options if there are filters from the URL
 			if (hasFilters) {
@@ -277,6 +292,7 @@
 
 	let mcpFiltersIds = [
 		'actor',
+		'on_behalf_of',
 		'operation',
 		'mcp_server',
 		'tool',
@@ -305,6 +321,7 @@
 		'api_key_id',
 		'user_id',
 		'actor_kind',
+		'on_behalf_of',
 		'user_agent',
 		'client_session_id',
 		'model_provider',
@@ -372,6 +389,7 @@
 			| 'client'
 			| 'user_id'
 			| 'actor_kind'
+			| 'on_behalf_of'
 			| 'mcp_id'
 			| 'mcp_server_display_name'
 			| 'call_type'
@@ -429,6 +447,16 @@
 					label: m.audit_usage_actor_kind(),
 					description: m.audit_usage_exports_filter_desc_list_actor_kinds(),
 					options: toStringFilterSelectOptions(filtersOptions['actor_kind'], auditLogActorKindLabel)
+				},
+				{
+					fieldId: 'on_behalf_of',
+					filterKey: 'on_behalf_of',
+					label: m.identity_access_on_behalf_of(),
+					description: m.identity_access_on_behalf_of_description(),
+					options: toStringFilterSelectOptions(
+						filtersOptions['on_behalf_of'],
+						resolveUserDisplayName
+					)
 				},
 				{
 					fieldId: 'model_provider',
@@ -533,6 +561,14 @@
 				label: m.audit_usage_exports_filter_title_api_keys(),
 				description: m.audit_usage_exports_filter_desc_api_keys_used(),
 				options: filtersOptions['api_key_id']?.map?.(sameLabel) ?? []
+			},
+			// As are the users agents acted for.
+			{
+				fieldId: 'on_behalf_of',
+				filterKey: 'on_behalf_of',
+				label: m.identity_access_on_behalf_of(),
+				description: m.identity_access_on_behalf_of_description(),
+				options: toStringFilterSelectOptions(filtersOptions['on_behalf_of'], resolveUserDisplayName)
 			},
 			// Single-source filters. Shown only when exactly one log source is selected.
 			{
@@ -704,6 +740,8 @@
 						apiKeyIDs: splitNumbers(form.filters.api_key_id),
 						userIDs: split(form.filters.user_id),
 						actorKinds: split(form.filters.actor_kind),
+						includeOnBehalfOf,
+						onBehalfOf: split(form.filters.on_behalf_of),
 						modelProviders: split(form.filters.model_provider),
 						targetModels: split(form.filters.target_model),
 						requestPaths: split(form.filters.request_path),
@@ -751,6 +789,8 @@
 					tools: split(form.filters.tool),
 					outcomes: split(form.filters.outcome),
 					clients: split(form.filters.client),
+					includeOnBehalfOf,
+					onBehalfOf: split(form.filters.on_behalf_of),
 					userIDs: form.filters.user_id ? form.filters.user_id.split(',').map((s) => s.trim()) : [],
 					actorKinds: split(form.filters.actor_kind),
 					mcpIDs: form.filters.mcp_id ? form.filters.mcp_id.split(',').map((s) => s.trim()) : [],
@@ -1175,6 +1215,23 @@
 							<p class="text-muted-content text-xs">
 								{m.audit_usage_export_schedules_search_help()}
 							</p>
+						</div>
+
+						<div class="flex flex-col gap-1">
+							<label class="flex items-center gap-2 text-sm font-medium">
+								<input
+									type="checkbox"
+									class="checkbox checkbox-xs"
+									bind:checked={includeOnBehalfOf}
+									disabled={isViewMode}
+								/>
+								{m.audit_usage_exports_include_on_behalf_of()}
+							</label>
+							{#if !isViewMode}
+								<p class="text-muted-content text-xs">
+									{m.audit_usage_exports_include_on_behalf_of_help()}
+								</p>
+							{/if}
 						</div>
 
 						{#snippet auditScheduleAdvancedFilterField(row: AuditScheduleAdvancedFilterRow)}

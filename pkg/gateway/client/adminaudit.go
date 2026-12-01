@@ -31,7 +31,7 @@ type AdminAuditEventOptions struct {
 	// Each of these matches any of its values.
 	ResourceKinds []string
 	ResourceIDs   []string
-	// ParentIDs match the resource that holds the event's resource, such as the agent of an API key.
+	// ParentIDs match the resource that holds the event's resource, such as the agent of an API key or delegation.
 	ParentIDs    []string
 	Actors       []string
 	Actions      []string

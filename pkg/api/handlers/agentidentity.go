@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/agentdelegation"
+	"github.com/obot-platform/obot/pkg/agentprofile"
 	"github.com/obot-platform/obot/pkg/api"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gtypes "github.com/obot-platform/obot/pkg/gateway/types"
@@ -106,6 +108,9 @@ func (h *AgentIdentityHandler) Create(req api.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := validateAgentProfiles(agent.Profiles); err != nil {
+		return err
+	}
 	// The creator is the calling admin. It is 0 for a caller with no user row, such as the bootstrap admin.
 	agent.CreatorUserID = req.UserID()
 
@@ -125,14 +130,31 @@ func (h *AgentIdentityHandler) Get(req api.Context) error {
 	return h.writeAgent(req, agent)
 }
 
-// Access returns the vMCP profiles, model access policies and skill access rules whose subjects match an agent, as the
-// policy matchers evaluate the agent (pkg/subjects). An agent matches only a subject that names it by ID, never the
-// selector wildcard, a user or a group subject, so no groups are evaluated.
+// Access returns the vMCP profiles, model access policies and skill access rules whose subjects match an agent
+// (agentGrants), and the problems of its keys that they leave.
 func (h *AgentIdentityHandler) Access(req api.Context) error {
 	agent, err := pathAgent(req)
 	if err != nil {
 		return err
 	}
+	access, err := agentGrants(req, agent)
+	if err != nil {
+		return err
+	}
+
+	keys, err := req.GatewayClient.ListAgentAPIKeys(req.Context(), agent.ID, gclient.APIKeyListOptions{})
+	if err != nil {
+		return err
+	}
+	access.Problems = accessProblems(keys, access, time.Now())
+	return req.Write(access)
+}
+
+// agentGrants returns the vMCP profiles, model access policies and skill access rules whose subjects match an agent,
+// as the policy matchers evaluate the agent (pkg/subjects), with the names people know them by. An agent matches only
+// a subject that names it by ID, never the selector wildcard, a user or a group subject, so no groups are evaluated.
+// They are what the agent may use, for itself and on behalf of every user its profiles match.
+func agentGrants(req api.Context, agent *gtypes.Agent) (types.AgentIdentityAccess, error) {
 	caller := subjects.Caller{Principal: principal.Agent(agent.ID)}
 
 	access := types.AgentIdentityAccess{
@@ -144,7 +166,7 @@ func (h *AgentIdentityHandler) Access(req api.Context) error {
 
 	vmcps, err := listSharedVMCPs(req)
 	if err != nil {
-		return err
+		return access, err
 	}
 	info := agentInfo(agent)
 	for _, vmcp := range vmcps {
@@ -160,7 +182,7 @@ func (h *AgentIdentityHandler) Access(req api.Context) error {
 
 	var policies v1.ModelAccessPolicyList
 	if err := req.List(&policies); err != nil {
-		return fmt.Errorf("failed to list model access policies: %w", err)
+		return access, fmt.Errorf("failed to list model access policies: %w", err)
 	}
 	for _, policy := range policies.Items {
 		access.ModelAccessPolicies = appendMatchingPolicy(access.ModelAccessPolicies, caller, &policy, policy.Spec.Manifest.DisplayName, policy.Spec.Manifest.Subjects)
@@ -168,7 +190,7 @@ func (h *AgentIdentityHandler) Access(req api.Context) error {
 
 	var rules v1.SkillAccessRuleList
 	if err := req.List(&rules); err != nil {
-		return fmt.Errorf("failed to list skill access rules: %w", err)
+		return access, fmt.Errorf("failed to list skill access rules: %w", err)
 	}
 	for _, rule := range rules.Items {
 		access.SkillAccessRules = appendMatchingPolicy(access.SkillAccessRules, caller, &rule, rule.Spec.Manifest.DisplayName, rule.Spec.Manifest.Subjects)
@@ -176,13 +198,7 @@ func (h *AgentIdentityHandler) Access(req api.Context) error {
 	sortPolicyAccess := func(a, b types.AgentIdentityPolicyAccess) int { return strings.Compare(a.ID, b.ID) }
 	slices.SortFunc(access.ModelAccessPolicies, sortPolicyAccess)
 	slices.SortFunc(access.SkillAccessRules, sortPolicyAccess)
-
-	keys, err := req.GatewayClient.ListAgentAPIKeys(req.Context(), agent.ID, gclient.APIKeyListOptions{})
-	if err != nil {
-		return err
-	}
-	access.Problems = accessProblems(keys, access, time.Now())
-	return req.Write(access)
+	return access, nil
 }
 
 // appendMatchingPolicy appends policy to matched if it is not being deleted and its subjects match caller.
@@ -221,8 +237,8 @@ func accessProblems(keys []gtypes.APIKey, access types.AgentIdentityAccess, now 
 	return problems
 }
 
-// Update replaces the metadata of an agent. It changes nothing else: an agent is disabled and deleted by their own
-// routes, and its creator is never changed.
+// Update replaces the metadata, the agent profiles and the allowed return hosts of an agent. It changes nothing else: an
+// agent is disabled and deleted by their own routes, and its creator is never changed.
 func (h *AgentIdentityHandler) Update(req api.Context) error {
 	agent, err := pathAgent(req)
 	if err != nil {
@@ -238,6 +254,9 @@ func (h *AgentIdentityHandler) Update(req api.Context) error {
 		return err
 	}
 	update.ID = agent.ID
+	if err := validateAgentProfiles(update.Profiles); err != nil {
+		return err
+	}
 
 	updated, err := req.GatewayClient.UpdateAgent(adminAuditContext(req), update)
 	if err != nil {
@@ -423,16 +442,34 @@ func (h *AgentIdentityHandler) writeAgent(req api.Context, agent *gtypes.Agent) 
 	return req.Write(convertAgentIdentity(*agent, countActiveAPIKeys(keys)))
 }
 
-// agentFromManifest returns the agent whose metadata manifest describes.
+// agentFromManifest returns the agent whose metadata, profiles and allowed return hosts manifest describes.
 func agentFromManifest(manifest types.AgentIdentityManifest) (gtypes.Agent, error) {
 	if strings.TrimSpace(manifest.DisplayName) == "" {
 		return gtypes.Agent{}, types.NewErrBadRequest("displayName is required")
 	}
 
+	profiles := slices.Clone(manifest.Profiles)
+	for i := range profiles {
+		profiles[i].Name = strings.TrimSpace(profiles[i].Name)
+	}
+	hosts, err := agentdelegation.NormalizeAllowedReturnHosts(manifest.AllowedReturnHosts)
+	if err != nil {
+		return gtypes.Agent{}, types.NewErrBadRequest("invalid allowedReturnHosts: %v", err)
+	}
 	return gtypes.Agent{
-		DisplayName: strings.TrimSpace(manifest.DisplayName),
-		Description: manifest.Description,
+		DisplayName:        strings.TrimSpace(manifest.DisplayName),
+		Description:        manifest.Description,
+		Profiles:           profiles,
+		AllowedReturnHosts: hosts,
 	}, nil
+}
+
+// validateAgentProfiles checks the agent profiles an agent is given (agentprofile.Validate).
+func validateAgentProfiles(profiles []types.AgentProfile) error {
+	if err := agentprofile.Validate(profiles); err != nil {
+		return types.NewErrBadRequest("invalid profiles: %v", err)
+	}
+	return nil
 }
 
 // readAgentIdentityRequest reads a request body into obj, and answers 400 for one that is not valid. Unknown fields
@@ -476,14 +513,16 @@ func agentIdentityError(err error) error {
 
 func convertAgentIdentity(agent gtypes.Agent, activeAPIKeyCount int) types.AgentIdentity {
 	identity := types.AgentIdentity{
-		ID:                strconv.FormatUint(uint64(agent.ID), 10),
-		Created:           *types.NewTime(agent.CreatedAt),
-		Type:              "agentidentity",
-		DisplayName:       agent.DisplayName,
-		Description:       agent.Description,
-		Status:            agent.Status(),
-		DisabledReason:    agent.DisabledReason,
-		ActiveAPIKeyCount: activeAPIKeyCount,
+		ID:                 strconv.FormatUint(uint64(agent.ID), 10),
+		Created:            *types.NewTime(agent.CreatedAt),
+		Type:               "agentidentity",
+		DisplayName:        agent.DisplayName,
+		Description:        agent.Description,
+		Profiles:           agent.Profiles,
+		AllowedReturnHosts: agent.AllowedReturnHosts,
+		Status:             agent.Status(),
+		DisabledReason:     agent.DisabledReason,
+		ActiveAPIKeyCount:  activeAPIKeyCount,
 	}
 	if agent.CreatorUserID != 0 {
 		identity.CreatorUserID = strconv.FormatUint(uint64(agent.CreatorUserID), 10)

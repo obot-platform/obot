@@ -21,6 +21,7 @@ var (
 		"/api/agents/7/vmcps/" + agentTestVMCP + "/readiness",
 		"/api/agents/7/api-keys",
 		"/api/agents/7/api-keys/1",
+		"/api/agents/7/delegations",
 	}
 	agentAdminWrites = []struct {
 		method string
@@ -54,11 +55,17 @@ var (
 			method: http.MethodDelete,
 			path:   "/api/agents/7/api-keys/1",
 		},
+		{
+			method: http.MethodDelete,
+			path:   "/api/agents/7/delegations/adl1x",
+		},
 	}
 )
 
 // TestAgentAdminRoutesByRole checks who reaches the admin API of agents: administrators and owners read and change
-// agents and their keys, read-only administrators and auditors only read them, and no other user reaches them.
+// agents, their keys, their delegations and their readiness, read-only administrators and auditors only read them, and
+// no other user reaches them, not even a user a vMCP's profile names. TestAgentRouteReachability checks that no agent
+// does.
 func TestAgentAdminRoutesByRole(t *testing.T) {
 	authorizer := newAgentTestAuthorizer(t)
 

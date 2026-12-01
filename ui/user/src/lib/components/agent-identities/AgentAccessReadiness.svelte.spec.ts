@@ -60,7 +60,7 @@ describe('AgentAccessReadiness', () => {
 	// Every policy listed names the agent by ID, so none is marked with how it matches.
 	it('lists the profiles and policies that name the agent', async () => {
 		mockAgent([notReady]);
-		render(AgentAccessReadiness, { agentId: '7' });
+		render(AgentAccessReadiness, { agentId: '7', actsForUsers: true });
 
 		// An agent may be in several profiles of one vMCP, and gets the union of what they grant.
 		await expect.element(page.getByText('vmcp1mail · Build bots')).toBeVisible();
@@ -74,44 +74,61 @@ describe('AgentAccessReadiness', () => {
 
 	it("links each reason to the component's settings in the vMCP editor, at the part it is about", async () => {
 		mockAgent([notReady]);
-		render(AgentAccessReadiness, { agentId: '7' });
+		render(AgentAccessReadiness, { agentId: '7', actsForUsers: true });
 
-		// Agents get only the values the vMCP or its catalog entry fix, so that is where it is fixed, or the
-		// component stops being granted to the agent.
+		// A value users enter, and their own account, are supplied by the user when the agent acts on
+		// their behalf; an administrator can still set them for everyone on the vMCP instead.
 		await expect
 			.element(
 				page.getByText(
-					"gmail needs TENANT, which agents can't set: fix it on the vMCP or its catalog entry, or stop granting gmail to the agent"
+					'gmail needs TENANT, which the user supplies when the agent acts on their behalf'
 				)
 			)
 			.toBeVisible();
-		const links = page.getByRole('link', { name: "Fix in the component's settings on the vMCP" });
 		await expect
-			.element(links.first())
+			.element(
+				page.getByText(
+					"gmail uses the user's own account, which they connect when the agent acts on their behalf"
+				)
+			)
+			.toBeVisible();
+		const instead = page.getByRole('link', {
+			name: "Or set it for everyone in the component's settings on the vMCP"
+		});
+		await expect
+			.element(instead.first())
 			.toHaveAttribute('href', '/vmcps/vmcp1mail?component=gmail&settings=configuration');
 		await expect
-			.element(links.nth(1))
+			.element(instead.nth(1))
 			.toHaveAttribute('href', '/vmcps/vmcp1mail?component=gmail&settings=oauth');
 		// An invalid grant is fixed by authorizing the component's preconfigured OAuth again, never in a
 		// profile.
 		await expect
-			.element(links.nth(2))
+			.element(page.getByRole('link', { name: "Fix in the component's settings on the vMCP" }))
 			.toHaveAttribute('href', '/vmcps/vmcp1mail?component=calendar&settings=oauth');
 		await expect.element(page.getByRole('link', { name: /profile/ })).not.toBeInTheDocument();
 		await expect.element(page.getByRole('link', { name: /agent setup/i })).not.toBeInTheDocument();
 
-		// The vMCP is not ready, and a component whose preconfigured OAuth no longer works is not listed
-		// as preconfigured.
+		// Broken preconfigured OAuth is used in place of the user's account, so only an administrator
+		// can fix it: the vMCP is not ready, only the components users supply are labeled OBO, and the
+		// broken component is not listed as preconfigured.
 		await expect.element(page.getByText('Not ready', { exact: true })).toBeVisible();
+		const obo = page.getByText('OBO', { exact: true });
+		await expect.element(obo.nth(1)).toBeVisible();
+		await expect.element(obo.nth(2)).not.toBeInTheDocument();
 		await expect.element(page.getByText('Preconfigured', { exact: true })).not.toBeInTheDocument();
 	});
 
 	it('links a reason about no component to the vMCP editor', async () => {
 		mockAgent([{ ...notReady, reasons: [{ code: 'oauth_required' }] }]);
-		render(AgentAccessReadiness, { agentId: '7' });
+		render(AgentAccessReadiness, { agentId: '7', actsForUsers: true });
 
 		await expect
-			.element(page.getByRole('link', { name: "Fix in the component's settings on the vMCP" }))
+			.element(
+				page.getByRole('link', {
+					name: "Or set it for everyone in the component's settings on the vMCP"
+				})
+			)
 			.toHaveAttribute('href', '/vmcps/vmcp1mail');
 	});
 
@@ -136,19 +153,19 @@ describe('AgentAccessReadiness', () => {
 				})
 			)
 		);
-		render(AgentAccessReadiness, { agentId: '7' });
+		render(AgentAccessReadiness, { agentId: '7', actsForUsers: true });
 
 		await expect
-			.element(page.getByText(/^Gmail needs TENANT, which agents can't set/))
+			.element(page.getByText(/^Gmail needs TENANT, which the user supplies/))
 			.toBeVisible();
-		await expect.element(page.getByText('Gmail needs OAuth authorization')).toBeVisible();
+		await expect.element(page.getByText(/^Gmail uses the user's own account/)).toBeVisible();
 		await expect
 			.element(page.getByText(/The preconfigured OAuth for Calendar no longer works/))
 			.toBeVisible();
 		await expect.element(page.getByText(/^gmail /)).not.toBeInTheDocument();
 
 		// A component the vMCP no longer has keeps its ID.
-		await expect.element(page.getByText('gone needs OAuth authorization')).toBeVisible();
+		await expect.element(page.getByText(/^gone uses the user's own account/)).toBeVisible();
 	});
 
 	// Only components with working preconfigured OAuth are listed: a broken one is a reason instead.
@@ -162,7 +179,7 @@ describe('AgentAccessReadiness', () => {
 			}
 		]);
 		mockMailVMCP();
-		render(AgentAccessReadiness, { agentId: '7' });
+		render(AgentAccessReadiness, { agentId: '7', actsForUsers: true });
 
 		await expect.element(page.getByText('Ready', { exact: true })).toBeVisible();
 		// The vMCP is loaded for the names even though no reason names a component.
@@ -172,14 +189,46 @@ describe('AgentAccessReadiness', () => {
 		await expect.element(page.getByRole('link')).not.toBeInTheDocument();
 	});
 
-	it('marks no component as preconfigured when none is', async () => {
-		mockAgent([notReady]);
-		mockMailVMCP();
-		render(AgentAccessReadiness, { agentId: '7' });
+	// Everything missing is something the user supplies when the agent acts for them, so the vMCP
+	// and each such component are labeled OBO rather than as problems.
+	it('labels a vMCP OBO when users supply everything it lacks', async () => {
+		mockAgent([
+			{
+				...notReady,
+				reasons: [
+					{ code: 'configuration_required', componentID: 'gmail', field: 'TENANT' },
+					{ code: 'oauth_required', componentID: 'drive' }
+				]
+			}
+		]);
+		render(AgentAccessReadiness, { agentId: '7', actsForUsers: true });
 
+		const obo = page.getByText('OBO', { exact: true });
+		// One for the vMCP and one for each component.
+		await expect.element(obo.first()).toBeVisible();
+		await expect.element(obo.nth(2)).toBeVisible();
+		await expect.element(obo.nth(3)).not.toBeInTheDocument();
+		await expect.element(page.getByText('Not ready', { exact: true })).not.toBeInTheDocument();
 		await expect
-			.element(page.getByText(/The preconfigured OAuth for Calendar no longer works/))
+			.element(page.getByRole('link', { name: "Fix in the component's settings on the vMCP" }))
+			.not.toBeInTheDocument();
+	});
+
+	// An agent without user access profiles can't be approved by anyone, so what users would supply
+	// is missing like anything else.
+	it('keeps a vMCP not ready when the agent has no user access to act for', async () => {
+		mockAgent([
+			{
+				...notReady,
+				reasons: [{ code: 'oauth_required', componentID: 'drive' }]
+			}
+		]);
+		render(AgentAccessReadiness, { agentId: '7', actsForUsers: false });
+
+		await expect.element(page.getByText('Not ready', { exact: true })).toBeVisible();
+		await expect.element(page.getByText('OBO', { exact: true })).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('link', { name: "Fix in the component's settings on the vMCP" }))
 			.toBeVisible();
-		await expect.element(page.getByText('Preconfigured', { exact: true })).not.toBeInTheDocument();
 	});
 });

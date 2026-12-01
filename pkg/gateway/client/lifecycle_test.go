@@ -638,7 +638,7 @@ func TestFailedLifecycleDeliveryIsRetriedAfterItsClaimExpires(t *testing.T) {
 	}
 
 	if err := c.db.WithContext(ctx).Model(new(types.UserLifecycleEvent)).Where("id = ?", events[0].ID).
-		UpdateColumn("claimed_until", time.Now().Add(-time.Second)).Error; err != nil {
+		UpdateColumn("claimed_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 		t.Fatalf("failed to expire claim: %v", err)
 	}
 	if err := c.deliverUserLifecycleEvents(ctx); err != nil {

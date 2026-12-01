@@ -52,6 +52,7 @@
 	type AuditLogExportMultiSelectFilterKey =
 		| 'api_key_id'
 		| 'actor'
+		| 'on_behalf_of'
 		| 'operation'
 		| 'mcp_server'
 		| 'tool'
@@ -78,6 +79,7 @@
 		| 'api_key_id'
 		| 'user_id'
 		| 'actor_kind'
+		| 'on_behalf_of'
 		| 'user_agent'
 		| 'client_session_id'
 		| 'model_provider'
@@ -133,6 +135,13 @@
 				filterKey: 'api_key_id',
 				title: m.audit_usage_exports_filter_title_api_keys(),
 				description: m.audit_usage_exports_filter_desc_api_keys_used()
+			},
+			// As are the users agents acted for.
+			{
+				filterKey: 'on_behalf_of',
+				title: m.identity_access_on_behalf_of(),
+				description: m.identity_access_on_behalf_of_description(),
+				useUserDisplayNames: true
 			},
 			// Single-source filters. Shown only when exactly one log source is selected.
 			{
@@ -243,6 +252,12 @@
 				getOptionLabel: auditLogActorKindLabel
 			},
 			{
+				filterKey: 'on_behalf_of',
+				title: m.identity_access_on_behalf_of(),
+				description: m.identity_access_on_behalf_of_description(),
+				useUserDisplayNames: true
+			},
+			{
 				filterKey: 'model_provider',
 				title: m.audit_usage_exports_filter_title_model_providers(),
 				description: m.audit_usage_exports_filter_desc_list_model_providers()
@@ -313,6 +328,7 @@
 			client: '',
 			user_id: '',
 			actor_kind: '',
+			on_behalf_of: '',
 			mcp_id: '',
 			mcp_server_display_name: '',
 			mcp_server_catalog_entry_name: '',
@@ -338,6 +354,10 @@
 		} as Partial<AuditLogURLFilters & LLMAuditLogURLFilters>
 	});
 
+	// Whether the user filters also match what agents did on behalf of those users. The audit log
+	// pages hand it over as include_on_behalf_of, as they send it to the list endpoints.
+	let includeOnBehalfOf = $state(false);
+
 	// The admin change audit has its own filters, with fixed options, so they are kept apart from
 	// the MCP and LLM ones.
 	let adminFilters = $state(toAdminExportFilterValues(untrack(() => initialData?.adminFilters)));
@@ -347,6 +367,7 @@
 
 	let mcpFiltersIds = [
 		'actor',
+		'on_behalf_of',
 		'operation',
 		'mcp_server',
 		'tool',
@@ -375,6 +396,7 @@
 		'api_key_id',
 		'user_id',
 		'actor_kind',
+		'on_behalf_of',
 		'user_agent',
 		'client_session_id',
 		'model_provider',
@@ -416,6 +438,7 @@
 					api_key_id: join(filters.apiKeyIDs),
 					user_id: join(filters.userIDs),
 					actor_kind: join(filters.actorKinds),
+					on_behalf_of: join(filters.onBehalfOf),
 					model_provider: join(filters.modelProviders),
 					target_model: join(filters.targetModels),
 					request_path: join(filters.requestPaths),
@@ -425,6 +448,7 @@
 					client_session_id: join(filters.clientSessionIDs),
 					query: filters.query ?? ''
 				};
+				includeOnBehalfOf = filters.includeOnBehalfOf ?? false;
 				showAdvancedOptions = true;
 				return;
 			}
@@ -440,6 +464,7 @@
 					tool: join(filters.tools),
 					outcome: join(filters.outcomes),
 					client: join(filters.clients),
+					on_behalf_of: join(filters.onBehalfOf),
 					user_id: join(filters.userIDs),
 					actor_kind: join(filters.actorKinds),
 					mcp_id: join(filters.mcpIDs),
@@ -459,6 +484,7 @@
 					device_id: join(filters.deviceIDs),
 					query: filters.query ?? ''
 				};
+				includeOnBehalfOf = filters.includeOnBehalfOf ?? false;
 				showAdvancedOptions = true;
 			}
 		} else if (mode === 'create') {
@@ -498,6 +524,10 @@
 			const query = params.get('query');
 			if (query && logType !== 'admin') {
 				form.filters.query = query;
+				hasFilters = true;
+			}
+			if (params.get('include_on_behalf_of') === 'true' && logType !== 'admin') {
+				includeOnBehalfOf = true;
 				hasFilters = true;
 			}
 
@@ -641,6 +671,8 @@
 						apiKeyIDs: splitNumbers(form.filters.api_key_id),
 						userIDs: split(form.filters.user_id),
 						actorKinds: split(form.filters.actor_kind),
+						includeOnBehalfOf,
+						onBehalfOf: split(form.filters.on_behalf_of),
 						modelProviders: split(form.filters.model_provider),
 						targetModels: split(form.filters.target_model),
 						requestPaths: split(form.filters.request_path),
@@ -678,6 +710,8 @@
 					tools: split(form.filters.tool),
 					outcomes: split(form.filters.outcome),
 					clients: split(form.filters.client),
+					includeOnBehalfOf,
+					onBehalfOf: split(form.filters.on_behalf_of),
 					userIDs: split(form.filters.user_id),
 					actorKinds: split(form.filters.actor_kind),
 					mcpIDs: split(form.filters.mcp_id),
@@ -917,6 +951,23 @@
 							<p class="text-muted-content text-xs">
 								{m.audit_usage_exports_search_help()}
 							</p>
+						</div>
+
+						<div class="flex flex-col gap-1">
+							<label class="flex items-center gap-2 text-sm font-medium">
+								<input
+									type="checkbox"
+									class="checkbox checkbox-xs"
+									bind:checked={includeOnBehalfOf}
+									disabled={isViewMode}
+								/>
+								{m.audit_usage_exports_include_on_behalf_of()}
+							</label>
+							{#if !isViewMode}
+								<p class="text-muted-content text-xs">
+									{m.audit_usage_exports_include_on_behalf_of_help()}
+								</p>
+							{/if}
 						</div>
 
 						{#snippet auditLogExportFilterSelect(

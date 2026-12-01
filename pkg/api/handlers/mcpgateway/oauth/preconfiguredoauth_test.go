@@ -73,6 +73,9 @@ type agentGrantProvider struct {
 	lock sync.Mutex
 	// probes are the requests a late-challenge server received at its MCP endpoint.
 	probes []lateProbe
+
+	// onExchange, when set, runs as the token endpoint receives a code to exchange, before it answers.
+	onExchange atomic.Pointer[func()]
 }
 
 // lateProbe is one request a late-challenge server received.
@@ -229,6 +232,9 @@ func newAgentGrantProvider(t *testing.T) *agentGrantProvider {
 			require.Equal(t, agentGrantCodeSent, r.Form.Get("code"))
 			p.redirectURI.Store(r.Form.Get("redirect_uri"))
 			p.exchanges.Add(1)
+			if onExchange := p.onExchange.Load(); onExchange != nil {
+				(*onExchange)()
+			}
 			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 				"access_token":  agentGrantAccess,
 				"refresh_token": agentGrantRefresh,
@@ -367,12 +373,16 @@ func (f *agentGrantFixture) start(t *testing.T, caller kuser.Info, componentID s
 func (f *agentGrantFixture) callback(caller kuser.Info, state string) (*httptest.ResponseRecorder, error) {
 	query := url.Values{"state": {state}, "code": {agentGrantCodeSent}}
 	req, recorder := f.request(caller, http.MethodGet, "/oauth/mcp/callback?"+query.Encode())
-	// What oauthCallback does before it hands the callback of a preconfigured OAuth grant over.
+	// What oauthCallback does before it hands the callback of a preconfigured OAuth grant, or of setup through an agent,
+	// over.
 	pending, err := f.gateway.GetMCPOAuthPendingState(req.Context(), state)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return recorder, types.NewErrBadRequest("authentication attempt not found")
 	} else if err != nil {
 		return recorder, err
+	}
+	if principal.IsDelegatedOwner(pending.UserID) {
+		return recorder, f.factory.completeDelegatedSetupCallback(req, pending)
 	}
 	return recorder, f.factory.completePreconfiguredOAuthCallback(req, pending)
 }

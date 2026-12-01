@@ -25,6 +25,7 @@ import (
 	"github.com/obot-platform/nah/pkg/router"
 	apiclienttypes "github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
+	"github.com/obot-platform/obot/pkg/agentdelegation"
 	"github.com/obot-platform/obot/pkg/api/authn"
 	"github.com/obot-platform/obot/pkg/api/authz"
 	"github.com/obot-platform/obot/pkg/api/handlers"
@@ -232,6 +233,10 @@ type Services struct {
 	// VMCPPreconfiguredOAuth stores the OAuth grants that administrators preconfigure for the remote components of
 	// shared vMCPs, which every user and agent of the vMCP uses for the component.
 	VMCPPreconfiguredOAuth *vmcp.PreconfiguredOAuthStore
+
+	// AgentDelegationCleanup removes what users set up through agents when a delegation is revoked, and when an agent
+	// or a user is deleted.
+	AgentDelegationCleanup agentdelegation.Cleanup
 
 	// Used for indexed lookups of access control rules.
 	AccessControlRuleHelper *accesscontrolrule.Helper
@@ -1092,6 +1097,9 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		// non-user principals, so they must come after the UserDecorator.
 		authenticators = union.New(authenticators, gserver.NewDeviceEnrollmentAuthenticator(gatewayClient))
 		authenticators = union.New(authenticators, gserver.NewDeviceAuthenticator(gatewayClient))
+		// Tokens with which an agent acts on behalf of a user, on the routes that accept them only. It runs ahead of
+		// the token service, which refuses those tokens everywhere.
+		authenticators = union.New(authenticators, gserver.NewDelegatedTokenAuthenticator(gatewayClient, persistentTokenServer))
 		// Persistent Token Auth
 		authenticators = union.New(authenticators, persistentTokenServer)
 		// Add bootstrap auth
@@ -1133,6 +1141,10 @@ func New(ctx context.Context, config Config) (*Services, error) {
 
 		// Tunnel authenticator
 		authenticators = union.New(authenticators, tunnel.NewTunnelAuthenticator(storageClient))
+
+		// Tokens with which an agent acts on behalf of a user, on the routes that accept them only, ahead of the token
+		// service, which refuses them everywhere. A refused one never reaches the "nobody" owner (see WithNoAuth).
+		authenticators = union.New(authenticators, gserver.NewDelegatedTokenAuthenticator(gatewayClient, persistentTokenServer))
 
 		// Persistent Token Auth
 		authenticators = union.New(authenticators, persistentTokenServer)
@@ -1193,7 +1205,7 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		ClientIDMetadataDocumentSupported: true,
 	}
 
-	authorizer := authz.NewAuthorizer(gatewayClient, r.Backend(), storageClient, config.DevMode, acrHelper, skillAccessRuleHelper, gatewayClient)
+	authorizer := authz.NewAuthorizer(gatewayClient, r.Backend(), storageClient, config.DevMode, acrHelper, skillAccessRuleHelper, gatewayClient, config.Hostname, config.UIHostname)
 
 	versionChecker, err := upgrade.NewVersionChecker(ctx, upgrade.VersionCheckerOptions{
 		GatewayClient:      gatewayClient,
@@ -1253,6 +1265,7 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		GatewayServer:                gatewayServer,
 		AuthEnabled:                  config.EnableAuthentication,
 		VMCPPreconfiguredOAuth:       vmcpPreconfiguredOAuth,
+		AgentDelegationCleanup:       vmcp.NewDelegatedSetupCleanup(storageClient, gatewayClient),
 		Bootstrapper:                 bootstrapper,
 		LocalAuthProvider:            localAuthProvider,
 		BifrostEngine:                bifrostEngine,
