@@ -62,7 +62,7 @@ Disable the Obot server update check.
 
 ### `OBOT_SERVER_AIRGAP` {#obot_server_airgap}
 
-For [air-gapped installations](../installation/network-requirements.md#restricted-and-air-gapped-installations): Obot never contacts Obot's services. Product analytics, update checks, and the MCP Tester model proxy are off, overriding `OBOT_SERVER_PRODUCT_ANALYTICS_MODE`, `OBOT_SERVER_DISABLE_UPDATE_CHECK`, and `OBOT_SERVER_MODEL_PROXY_URL`. License keys aren't used, so only an offline license file licenses the installation, and Obot doesn't start if `OBOT_SERVER_LICENSE_KEY` is also set. A new installation also starts without Obot's MCP catalog and with the copy of the system MCP catalog that ships in the image, unless the default catalog paths point at mirrors. Requires Obot v0.29.0 or later.
+For [air-gapped installations](../installation/network-requirements.md#restricted-and-air-gapped-installations): Obot never contacts Obot's services. Product analytics, update checks, and the MCP Tester model proxy are off, overriding `OBOT_SERVER_PRODUCT_ANALYTICS_MODE`, `OBOT_SERVER_DISABLE_UPDATE_CHECK`, and `OBOT_SERVER_MODEL_PROXY_URL`. Model price downloads are off too, unless `OBOT_SERVER_LLM_GATEWAY_MODEL_DATA_URL` points at a mirror. License keys aren't used, so only an offline license file licenses the installation, and Obot doesn't start if `OBOT_SERVER_LICENSE_KEY` is also set. A new installation also starts without Obot's MCP catalog and with the copy of the system MCP catalog that ships in the image, unless the default catalog paths point at mirrors. Requires Obot v0.29.0 or later.
 
 **Default:** `false`
 
@@ -250,7 +250,7 @@ Log level for the embedded LLM gateway (`debug`, `info`, `warn`, `error`).
 
 ### `OBOT_SERVER_LLM_GATEWAY_MODEL_DATA_URL` {#obot_server_llm_gateway_model_data_url}
 
-Where the LLM gateway refreshes model prices and capabilities from, every 6 hours. Obot's published images and release binaries include a copy of this data; set `off` to use only that copy.
+Where the LLM gateway refreshes model prices and capabilities from, every 6 hours. Obot's published images and release binaries include a copy of this data; set `off` to use only that copy. [`OBOT_SERVER_AIRGAP`](#obot_server_airgap) sets it to `off` while it's the default.
 
 **Default:** `https://upgrade-server.obot.ai/v1/model-data`
 

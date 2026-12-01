@@ -95,6 +95,9 @@ const (
 
 	// systemMCPCatalogImagePath is the copy of the system MCP catalog the image ships.
 	systemMCPCatalogImagePath = "/system-mcp-catalog"
+
+	// defaultModelDataURL is LLMGatewayModelDataURL's default; keep them in sync.
+	defaultModelDataURL = "https://upgrade-server.obot.ai/v1/model-data"
 )
 
 type (
@@ -125,7 +128,7 @@ type Config struct {
 	MCPOAuthClientNativeExceptions []string              `usage:"Additional Client ID Metadata Document URLs that default to the native application type when application_type is omitted"`
 	ForceDynamicClient             bool                  `usage:"Force Dynamic Client Registration for MCP OAuth instead of Client ID Metadata Documents"`
 	ProductAnalyticsMode           producttelemetry.Mode `usage:"Product analytics mode: consent, on, or off" default:"consent" env:"OBOT_SERVER_PRODUCT_ANALYTICS_MODE"`
-	Airgap                         bool                  `usage:"Air-gapped installation: never contact Obot's services (product analytics, update checks, the MCP Tester model proxy, and license keys, so only a license file licenses it), and set up new installations without Obot's MCP catalog and with the system MCP catalog that ships in the image" default:"false" env:"OBOT_SERVER_AIRGAP"`
+	Airgap                         bool                  `usage:"Air-gapped installation: never contact Obot's services (product analytics, update checks, model price downloads, the MCP Tester model proxy, and license keys, so only a license file licenses it), and set up new installations without Obot's MCP catalog and with the system MCP catalog that ships in the image" default:"false" env:"OBOT_SERVER_AIRGAP"`
 	ImageRegistry                  string                `usage:"Registry that mirrors Obot's images, such as registry.example.com/mirror; Obot pulls the MCP base, Claude runner, Substrate worker, and system MCP catalog images under ghcr.io/obot-platform from there instead" env:"OBOT_SERVER_IMAGE_REGISTRY"`
 
 	DevMode              bool   `usage:"Enable development mode" default:"false" name:"dev-mode" env:"OBOT_DEV_MODE"`
@@ -446,6 +449,10 @@ func applyAirgap(config Config) Config {
 	config.ProductAnalyticsMode = producttelemetry.ModeOff
 	config.ModelProxyURL = ""
 	config.DisableUpdateCheck = true
+	// Obot bundles the model data. Keep any other URL, which is the operator's own mirror.
+	if strings.TrimRight(strings.TrimSpace(config.LLMGatewayModelDataURL), "/") == defaultModelDataURL {
+		config.LLMGatewayModelDataURL = "off"
+	}
 	if isGitHubCatalog(config.DefaultMCPCatalogPath, mcpCatalogGitHubURL) {
 		config.DefaultMCPCatalogPath = ""
 	}

@@ -515,6 +515,7 @@ func TestApplyAirgap(t *testing.T) {
 		config            Config
 		wantAnalyticsMode producttelemetry.Mode
 		wantModelProxyURL string
+		wantModelDataURL  string
 		wantMCPCatalog    string
 		wantSystemCatalog string
 	}{
@@ -523,11 +524,13 @@ func TestApplyAirgap(t *testing.T) {
 			config: Config{
 				ProductAnalyticsMode:        producttelemetry.ModeOn,
 				ModelProxyURL:               modelProxyURL,
+				LLMGatewayModelDataURL:      defaultModelDataURL,
 				DefaultMCPCatalogPath:       mcpCatalog,
 				DefaultSystemMCPCatalogPath: systemCatalog,
 			},
 			wantAnalyticsMode: producttelemetry.ModeOn,
 			wantModelProxyURL: modelProxyURL,
+			wantModelDataURL:  defaultModelDataURL,
 			wantMCPCatalog:    mcpCatalog,
 			wantSystemCatalog: systemCatalog,
 		},
@@ -537,10 +540,12 @@ func TestApplyAirgap(t *testing.T) {
 				Airgap:                      true,
 				ProductAnalyticsMode:        producttelemetry.ModeConsent,
 				ModelProxyURL:               modelProxyURL,
+				LLMGatewayModelDataURL:      defaultModelDataURL,
 				DefaultMCPCatalogPath:       mcpCatalog,
 				DefaultSystemMCPCatalogPath: systemCatalog,
 			},
 			wantAnalyticsMode: producttelemetry.ModeOff,
+			wantModelDataURL:  "off",
 			wantSystemCatalog: systemMCPCatalogImagePath,
 		},
 		{
@@ -549,10 +554,12 @@ func TestApplyAirgap(t *testing.T) {
 				Airgap:                      true,
 				ProductAnalyticsMode:        producttelemetry.ModeOn,
 				ModelProxyURL:               "https://proxy.example.com",
+				LLMGatewayModelDataURL:      defaultModelDataURL + "/",
 				DefaultMCPCatalogPath:       "https://github.com/obot-platform/mcp-catalog/",
 				DefaultSystemMCPCatalogPath: "https://github.com/obot-platform/system-mcp-catalog",
 			},
 			wantAnalyticsMode: producttelemetry.ModeOff,
+			wantModelDataURL:  "off",
 			wantSystemCatalog: systemMCPCatalogImagePath,
 		},
 		{
@@ -567,10 +574,12 @@ func TestApplyAirgap(t *testing.T) {
 			name: "air-gapped with mirrored catalogs",
 			config: Config{
 				Airgap:                      true,
+				LLMGatewayModelDataURL:      "https://mirror.example.com/v1/model-data",
 				DefaultMCPCatalogPath:       "https://git.example.com/obot-platform/mcp-catalog-mirror",
 				DefaultSystemMCPCatalogPath: "/catalogs/system",
 			},
 			wantAnalyticsMode: producttelemetry.ModeOff,
+			wantModelDataURL:  "https://mirror.example.com/v1/model-data",
 			wantMCPCatalog:    "https://git.example.com/obot-platform/mcp-catalog-mirror",
 			wantSystemCatalog: "/catalogs/system",
 		},
@@ -584,6 +593,9 @@ func TestApplyAirgap(t *testing.T) {
 			}
 			if got.ModelProxyURL != tt.wantModelProxyURL {
 				t.Errorf("ModelProxyURL = %q, want %q", got.ModelProxyURL, tt.wantModelProxyURL)
+			}
+			if got.LLMGatewayModelDataURL != tt.wantModelDataURL {
+				t.Errorf("LLMGatewayModelDataURL = %q, want %q", got.LLMGatewayModelDataURL, tt.wantModelDataURL)
 			}
 			if got.DisableUpdateCheck != tt.config.Airgap {
 				t.Errorf("DisableUpdateCheck = %v, want %v", got.DisableUpdateCheck, tt.config.Airgap)
@@ -628,5 +640,15 @@ func TestApplyImageRegistry(t *testing.T) {
 	config.ImageRegistry = ""
 	if image := applyImageRegistry(config).MCPBaseImage; image != obotImage {
 		t.Errorf("MCPBaseImage = %q, want it unchanged without a registry", image)
+	}
+}
+
+func TestDefaultModelDataURLMatchesFlagDefault(t *testing.T) {
+	field, ok := reflect.TypeFor[Config]().FieldByName("LLMGatewayModelDataURL")
+	if !ok {
+		t.Fatal("Config has no LLMGatewayModelDataURL field")
+	}
+	if got := field.Tag.Get("default"); got != defaultModelDataURL {
+		t.Errorf("LLMGatewayModelDataURL default = %q, want %q", got, defaultModelDataURL)
 	}
 }

@@ -89,6 +89,7 @@ To allow all of them, allow outbound HTTPS to:
   binaries include a copy of them.
 - **To change or avoid it:** Set `OBOT_SERVER_LLM_GATEWAY_MODEL_DATA_URL` to an HTTP(S) URL for an internal mirror
   that serves the same files, or to `off` to use only the included copy. `OBOT_UPGRADE_SERVER_URL` doesn't change it.
+  [Air-gap mode](#restricted-and-air-gapped-installations) sets it to `off` unless it points at a mirror.
 
 ### MCP server tester model
 
@@ -200,7 +201,8 @@ To run Obot without internet access:
 
 1. Set `OBOT_SERVER_AIRGAP=true` before first startup. Obot then:
    - Never contacts Obot's services. Product analytics, update checks, and the MCP server tester's hosted model are
-     off, whatever their own settings say.
+     off, whatever their own settings say. Model price downloads are off too, unless
+     `OBOT_SERVER_LLM_GATEWAY_MODEL_DATA_URL` points at an internal mirror.
    - Never contacts the license service. License keys and Community registration aren't available, a license key
      stored earlier isn't used, and only an [offline license file](#offline-license-files) licenses the installation.
      Obot doesn't start if `OBOT_SERVER_LICENSE_KEY` is also set.
@@ -214,8 +216,7 @@ To run Obot without internet access:
 2. [Mirror Obot's images](#mirror-obots-images) and set `OBOT_SERVER_IMAGE_REGISTRY` to the mirror.
 3. Before first startup, point `OBOT_DEFAULT_SKILL_REPO_URL` at the HTTPS URL of an internal Git mirror of the skills
    repository. On a host other than GitHub, GitLab, or Bitbucket, the repository path must end in `.git`.
-4. Point `OBOT_SERVER_MDM_ASSET_SOURCE` at a local copy or an internal URL, and set
-   `OBOT_SERVER_LLM_GATEWAY_MODEL_DATA_URL` to `off` or to an internal HTTP(S) mirror.
+4. Point `OBOT_SERVER_MDM_ASSET_SOURCE` at a local copy or an internal URL.
 5. Use containerized MCP servers with images in your registry, or set a registry env var, such as
    `NPM_CONFIG_REGISTRY` or `UV_INDEX_URL`, on each `npx` and `uvx` server.
 6. Use an auth provider and LLM gateway providers that you can reach.

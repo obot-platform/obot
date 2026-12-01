@@ -36,7 +36,8 @@ settings, [`applyAirgap`](../pkg/services/config.go) rewrites them:
 
 - Obot never contacts Obot's services. Product analytics, update checks, and the MCP Tester model proxy are off,
   overriding `OBOT_SERVER_PRODUCT_ANALYTICS_MODE`, `OBOT_SERVER_DISABLE_UPDATE_CHECK`, and
-  `OBOT_SERVER_MODEL_PROXY_URL`.
+  `OBOT_SERVER_MODEL_PROXY_URL`. `OBOT_SERVER_LLM_GATEWAY_MODEL_DATA_URL` becomes `off` while it's the default, since
+  the image bundles the model data; another URL is an operator's own mirror and is kept.
 - Obot never contacts the license service. License keys and Community registration are refused, a stored license key
   isn't used, and only a license file licenses the installation. Obot doesn't start with a license key configured.
 - The default MCP catalog doesn't include Obot's catalog on GitHub. Admins bring their own, with
@@ -149,7 +150,7 @@ host>`.
 - An air-gapped installation's system catalog changes only with an Obot upgrade.
 - A release binary run outside the image has no `/system-mcp-catalog`. An air-gapped installation that runs one
   points `OBOT_SERVER_DEFAULT_SYSTEM_MCPCATALOG_PATH` at its own copy.
-- Model price downloads, the skill repository, and MDM assets still have their own settings.
+- The skill repository and MDM assets still have their own settings.
 
 ### Offline license files
 
