@@ -25,16 +25,26 @@ Installation methods and operating systems vary by Obot Sentry release. The curr
 | Do it Yourself | Windows | An MSI that sets up automatic scanning and hook maintenance, and handles upgrades and uninstalls. A standalone `obot-sentry.exe` is also included for running one-off scans or installing hooks manually. |
 | Do it Yourself | macOS | A `.pkg` installer that sets up automatic scanning and hook maintenance, an uninstall script, and a standalone `obot-sentry` binary for running scans and installing hooks manually. |
 | Microsoft Intune | Windows | An `.intunewin` package to deploy as a Windows app (Win32) from the Intune admin center. Assigned device groups install Obot Sentry on their next check-in, then scan and maintain hooks automatically. |
-| Microsoft Intune | macOS | A `.pkg` installer, a configuration profile with your settings, a privacy preferences (PPPC) profile, and an uninstall script to deploy from the Intune admin center. |
-| Jamf Pro | macOS | A `.pkg` installer, a configuration profile with your settings, a privacy preferences (PPPC) profile, and an uninstall script to deploy from Jamf Pro. |
+| Microsoft Intune | macOS | A `.pkg` installer, a configuration profile with your settings, a privacy preferences profile, and an uninstall script. You deploy them from the Intune admin center. |
+| Jamf Pro | macOS | A `.pkg` installer, a configuration profile with your settings, a privacy preferences profile, and an uninstall script. You deploy them from Jamf Pro. |
 
 Each download's install instructions cover installing, configuring the enrollment key, and uninstalling for that method and operating system.
 
 ### Hook maintenance {#hook-maintenance}
 
-The installers register a scheduled job that runs as SYSTEM on Windows and as root on macOS. Every 5 minutes, and at startup, it checks whether the hooks are due for a check. They are due once the [hook check interval](#settings-and-updates) has passed, and right away after a restart, a new or removed user profile, a change to the enforcement setting, an Obot Sentry upgrade, or a failed check. A check restores any missing or modified Obot Sentry hooks in the machine-wide client files and in every local user's files, whether or not the user is signed in, and leaves other hooks in place.
+The installers register a scheduled job that runs as SYSTEM on Windows and as root on macOS. The job runs at startup and every 5 minutes. Each run checks the hooks if a check is due and exits otherwise.
 
-Each check logs the hooks it changed, and any failures, to `hook-install.log`. The log and the schedule state (`schedule.json`) are in a folder only administrators can write: `/Library/Application Support/obot/obot-sentry-hook-install` on macOS and `C:\Program Files\Obot\obot-sentry\hook-install` on Windows.
+A check is due when the [hook check interval](#settings-and-updates) has passed since the last check. A check is also due on the next run after any of these events:
+
+- The device restarted.
+- A user profile was added or removed.
+- The enforcement setting changed.
+- Obot Sentry was upgraded.
+- The last check failed.
+
+A check restores missing or modified Obot Sentry hooks in the machine-wide client files and in the files of every local user, including users who aren't signed in. It leaves other hooks in place.
+
+Each check writes the hooks it changed and any failures to `hook-install.log`. The schedule state is in `schedule.json`, in the same folder. Only administrators can write to that folder. It is `/Library/Application Support/obot/obot-sentry-hook-install` on macOS and `C:\Program Files\Obot\obot-sentry\hook-install` on Windows.
 
 ### Enrollment keys {#enrollment-keys}
 
@@ -51,7 +61,7 @@ The available settings also vary by Obot Sentry release. The current release has
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| Scan interval (minutes) | How often each signed-in user's device submits a scan. Accepts 15–1440 minutes. | 60 |
-| Hook check interval (minutes) | How often each device verifies its managed agent hooks and repairs any that are missing or modified. See [Hook maintenance](#hook-maintenance). Accepts 5–1440 minutes. | 15 |
+| Scan interval (minutes) | How often each signed-in user's device submits a scan. Accepts 15 to 1440 minutes. | 60 |
+| Hook check interval (minutes) | How often each device checks its hooks and restores any that are missing or modified. See [Hook maintenance](#hook-maintenance). Accepts 5 to 1440 minutes. | 15 |
 
 Use **Check for updates** to pick up new Obot Sentry releases. If an Update available badge appears, save the agent settings to rebuild your downloads with the new release.
