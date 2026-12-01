@@ -142,7 +142,7 @@ For an identified, blocked MCP call, an administrator can add an allow rule dire
 
 ### Claude Code calls Obot Sentry can't identify {#claude-code-unidentifiable-calls}
 
-Obot Sentry can't identify these Claude Code MCP calls, so it blocks them:
+Claude Code's hook reports the scope Claude Code loaded each MCP server from, such as `user`, `project`, or `plugin`, and Obot Sentry reads the server's definition only from that scope. Obot Sentry can't identify these Claude Code MCP calls, so it blocks them:
 
 - Calls from Claude Code releases before 2.1.274.
 - Calls to servers passed with `--mcp-config`, registered by an Agent SDK app, or defined in an agent definition. The exception is a server whose name and scope match a [built-in agent MCP server](#allow-rules). Obot Sentry identifies that server as a built-in agent MCP server, and the **All built-in agent MCP servers** and **Everything** rules decide the call.
@@ -162,7 +162,7 @@ Obot Sentry can't identify these Claude Code MCP calls, so it blocks them:
 1. Sign in to the device as the user who made the call. Don't use `sudo`.
 2. Change to the folder where the session started. You can pass that folder instead, with `--project-dir` for Claude Code or `--cwd` for other clients.
 3. Run `obot-sentry enforce resolve` with the client in `--agent` and the server name from the decision in `--server`.
-4. For Claude Code, also pass the scope in `--server-source`. The decision has no scope field, but the reason for an unidentified server often names the scope. If it doesn't, run the command once for each of `user`, `local`, `project`, `plugin`, `enterprise`, `managed`, and `claudeai`.
+4. For Claude Code, also pass the scope in `--server-source`. The decision has no scope field, but the reason for an unidentified server often names the scope. If it doesn't, run the command once for each of `user`, `local`, `project`, `plugin`, `enterprise`, and `managed`.
 
 For example:
 
