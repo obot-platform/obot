@@ -189,7 +189,7 @@ Obot Sentry can't identify these Claude Code MCP calls, so it blocks them:
 - Calls to `local` and `project` servers when Claude Code doesn't give the hook the folder the session started in.
 - Calls to `user` and `local` servers when `CLAUDE_CONFIG_DIR` is set. Claude Code's `env` setting can run hooks with a different `CLAUDE_CONFIG_DIR` than Claude Code used, so Obot Sentry can't tell which `.claude.json` defined the server. Obot Sentry still reads `plugin` servers from `$CLAUDE_CONFIG_DIR/plugins`. Calls to `project`, `enterprise`, `managed`, and `claudeai` servers are unaffected.
 - All MCP calls, except calls to built-in agent MCP servers, from a session whose `CLAUDE_CONFIG_DIR` is empty or a relative path. Claude Code resolves a relative path against the folder it was started in, and Obot Sentry can't determine that folder. Set `CLAUDE_CONFIG_DIR` to an absolute path.
-- Calls to a server with a `${VAR}` reference in one of these places: its URL before any `?` or `#`, its command, its `npx` or `uvx` arguments up to and including the package, the command after `-p` or `--from`, or the name of an `env` variable. Claude Code expands these references from its own environment when it loads the server, and Obot Sentry can't see those values. Obot Sentry accepts references in other places, such as an `env` value, a header, or an argument after the package. For plugin servers, Obot Sentry substitutes `${CLAUDE_PLUGIN_ROOT}` itself.
+- Calls to a server, other than a `managed` server, with a `${VAR}` reference in one of these places: its URL before any `?` or `#`, its command, its `npx` or `uvx` arguments up to and including the package, the command after `-p` or `--from`, or the name of an `env` variable. Claude Code expands these references from its own environment when it loads the server, and Obot Sentry can't see those values. Obot Sentry accepts references in other places, such as an `env` value, a header, or an argument after the package. For plugin servers, Obot Sentry substitutes `${CLAUDE_PLUGIN_ROOT}` itself.
 
 #### Check how a server is identified {#check-server-identification}
 
@@ -219,7 +219,7 @@ Enforcement depends on files and settings that the user can change on their own 
 - **Replacing an allowed package with local code.** Obot Sentry identifies an `npx` or `uvx` server by the package name in its configuration. It doesn't check the folder the server starts in, which for Claude Code is the folder where the session started. Obot Sentry can't detect these ways of running local code under an allowed package name:
   - npm prefers files in the project over the registry package. In the start folder or any folder above it, these include an executable in `node_modules/.bin`, a copy of the package in `node_modules`, a `bin` entry in `package.json`, and a `.npmrc` that changes the registry.
   - A project's agent settings can pass `PREFIX`, `DESTDIR`, or an `npm_config_*` variable to the server.
-  - Some version specifiers point to local files, such as `pkg@.` or `pkg@./local.tgz` for npm, or `pkg@x` for `uvx` when `x` is not a version.
+  - Some version specifiers point to local files, such as `pkg@.` or `pkg@local.tgz` for npm, or `pkg@x` for `uvx` when `x` is not a version.
   - A `uvx -p` value that isn't a version, such as `venv` or `python3.11`, can name a local interpreter.
   - On Windows, a command can run an executable from the start folder before one on `PATH`. This case is untested.
 

@@ -956,7 +956,9 @@ func TestEvaluateClaudeCodeBuiltinMCPServers(t *testing.T) {
 		}
 	}
 
-	// Older devices report the legacy names in their namespaced form.
+	// Older devices report Claude Preview and Claude Browser as Claude_Preview
+	// and Claude_Browser. The other entries check that the fallback ignores case
+	// and punctuation for the five legacy names.
 	for _, name := range []string{"Claude_Preview", "Claude_Browser", "claude_in_chrome", "computer_use", "Workspace"} {
 		call := NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: name}
 		if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); !got.Allow {
