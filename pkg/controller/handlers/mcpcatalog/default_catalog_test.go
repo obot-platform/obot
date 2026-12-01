@@ -77,3 +77,37 @@ func TestSetUpDefaultCatalogsForAirgappedInstallation(t *testing.T) {
 	require.NoError(t, c.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: system.DefaultCatalog}, &systemCatalog))
 	assert.Equal(t, []string{"/system-mcp-catalog"}, systemCatalog.Spec.SourceURLs)
 }
+
+func TestSetUpDefaultMCPCatalogRemovesSourceWithoutDefaultPath(t *testing.T) {
+	c := newCatalogFakeClient(&v1.MCPCatalog{
+		Name:      system.DefaultCatalog,
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPCatalogSpec{
+			SourceURLs: []string{"https://github.com/obot-platform/mcp-catalog", "https://example.com/other"},
+		},
+	})
+
+	require.NoError(t, (&Handler{}).SetUpDefaultMCPCatalog(t.Context(), c))
+
+	var catalog v1.MCPCatalog
+	require.NoError(t, c.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: system.DefaultCatalog}, &catalog))
+	assert.Equal(t, []string{"https://example.com/other"}, catalog.Spec.SourceURLs)
+	assert.Equal(t, "true", catalog.Annotations[v1.MCPCatalogSyncAnnotation])
+}
+
+func TestSetUpDefaultSystemMCPCatalogRemovesSourceWithoutDefaultPath(t *testing.T) {
+	c := newCatalogFakeClient(&v1.SystemMCPCatalog{
+		Name:      system.DefaultCatalog,
+		Namespace: system.DefaultNamespace,
+		Spec: v1.SystemMCPCatalogSpec{
+			SourceURLs: []string{"https://github.com/obot-platform/system-mcp-catalog"},
+		},
+	})
+
+	require.NoError(t, (&Handler{}).SetUpDefaultSystemMCPCatalog(t.Context(), c))
+
+	var catalog v1.SystemMCPCatalog
+	require.NoError(t, c.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: system.DefaultCatalog}, &catalog))
+	assert.Empty(t, catalog.Spec.SourceURLs)
+	assert.Equal(t, "true", catalog.Annotations[v1.SystemMCPCatalogSyncAnnotation])
+}

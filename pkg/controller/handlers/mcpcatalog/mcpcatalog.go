@@ -930,7 +930,12 @@ func (h *Handler) SetUpDefaultMCPCatalog(ctx context.Context, c kclient.Client) 
 		if i := slices.IndexFunc(existing.Spec.SourceURLs, func(url string) bool {
 			return url == "https://github.com/obot-platform/mcp-catalog"
 		}); i >= 0 {
-			existing.Spec.SourceURLs[i] = h.defaultCatalogPath
+			// Without a default path, as in air-gap mode, drop the old source rather than leave an empty one.
+			if h.defaultCatalogPath == "" {
+				existing.Spec.SourceURLs = slices.Delete(existing.Spec.SourceURLs, i, i+1)
+			} else {
+				existing.Spec.SourceURLs[i] = h.defaultCatalogPath
+			}
 			// Resync now so entries do not keep reporting the old source until the hourly sync.
 			if existing.Annotations == nil {
 				existing.Annotations = make(map[string]string, 1)
@@ -973,7 +978,11 @@ func (h *Handler) SetUpDefaultSystemMCPCatalog(ctx context.Context, c kclient.Cl
 		if i := slices.IndexFunc(existing.Spec.SourceURLs, func(url string) bool {
 			return url == "https://github.com/obot-platform/system-mcp-catalog"
 		}); i >= 0 {
-			existing.Spec.SourceURLs[i] = h.defaultSystemCatalogPath
+			if h.defaultSystemCatalogPath == "" {
+				existing.Spec.SourceURLs = slices.Delete(existing.Spec.SourceURLs, i, i+1)
+			} else {
+				existing.Spec.SourceURLs[i] = h.defaultSystemCatalogPath
+			}
 			// Resync now so entries do not keep reporting the old source until the hourly sync.
 			if existing.Annotations == nil {
 				existing.Annotations = make(map[string]string, 1)
