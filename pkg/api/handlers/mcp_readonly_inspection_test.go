@@ -198,7 +198,9 @@ func TestAdminReadonlyInspectionResolvesConnections(t *testing.T) {
 			},
 		},
 	}
-	// The shared component retains its creator as deployment owner after demotion.
+	// The shared component records its vMCP's creator as its UserID, which doesn't make the creator its owner: after
+	// demotion, they inspect it as any read-only administrator does, only while it runs, and never through another
+	// user's connection.
 	ownedServer := server.DeepCopy()
 	ownedServer.Name = system.MCPServerPrefix + "owned"
 	ownedServer.Spec.UserID = readerID
@@ -281,9 +283,9 @@ func TestAdminReadonlyInspectionResolvesConnections(t *testing.T) {
 					wantStatus: http.StatusConflict,
 				},
 				{
-					name:       "another user's connection to an owned deployment",
+					name:       "another user's connection to a deployment the reader created",
 					id:         otherInstanceOnOwnedServer,
-					wantStatus: http.StatusForbidden,
+					wantStatus: http.StatusConflict,
 				},
 			} {
 				t.Run(strconv.Itoa(int(role))+"/"+endpoint.name+"/"+connection.name, func(t *testing.T) {

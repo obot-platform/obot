@@ -1,4 +1,5 @@
 import { m } from '$lib/i18n';
+import type { PrincipalRef } from '../agent-identities/types';
 import {
 	type MCPServerTool,
 	type MCPSecretBinding,
@@ -101,7 +102,9 @@ export interface AppPreferencesManifest {
 
 // Audit log exports
 
-export type AuditLogType = 'mcp' | 'llm';
+// admin is the admin change audit: changes to agents, their API keys, and the policies and profiles
+// that name agents.
+export type AuditLogType = 'mcp' | 'llm' | 'admin';
 
 export interface AuditLogExportInput {
 	name: string;
@@ -112,6 +115,7 @@ export interface AuditLogExportInput {
 	endTime: string;
 	filters?: AuditLogExportFilters;
 	llmFilters?: LLMAuditLogExportFilters;
+	adminFilters?: AdminAuditEventExportFilters;
 }
 export interface AuditLogExport {
 	id: string;
@@ -130,6 +134,7 @@ export interface AuditLogExport {
 	completedAt?: string;
 	filters?: AuditLogExportFilterResponse;
 	llmFilters?: LLMAuditLogExportFilters;
+	adminFilters?: AdminAuditEventExportFilters;
 }
 export interface AuditLogExportFilterResponse {
 	apiKeyIDs?: number[];
@@ -143,6 +148,7 @@ export interface AuditLogExportFilterResponse {
 	clients?: string[];
 	// Single-source filters.
 	userIDs?: string[];
+	actorKinds?: string[];
 	mcpIDs?: string[];
 	mcpServerDisplayNames?: string[];
 	mcpServerCatalogEntryNames?: string[];
@@ -172,6 +178,7 @@ export type AuditLogExportFilters = {
 	clients?: string[];
 	// Single-source filters.
 	userIDs?: string[];
+	actorKinds?: string[];
 	mcpIDs?: string[];
 	mcpServerDisplayNames?: string[];
 	mcpServerCatalogEntryNames?: string[];
@@ -199,6 +206,7 @@ export interface ScheduledAuditLogExportInput {
 	retentionPeriodInDays: number;
 	filters?: AuditLogExportFilters;
 	llmFilters?: LLMAuditLogExportFilters;
+	adminFilters?: AdminAuditEventExportFilters;
 }
 export interface ScheduledAuditLogExport {
 	id: string;
@@ -217,11 +225,13 @@ export interface ScheduledAuditLogExport {
 	filters?: AuditLogExportFilterResponse;
 	llmFilters?: LLMAuditLogExportFilters;
 	lastExportedThrough?: string;
+	adminFilters?: AdminAuditEventExportFilters;
 }
 
 export type LLMAuditLogExportFilters = {
 	apiKeyIDs?: number[];
 	userIDs?: string[];
+	actorKinds?: string[];
 	modelProviders?: string[];
 	targetModels?: string[];
 	requestPaths?: string[];
@@ -230,6 +240,18 @@ export type LLMAuditLogExportFilters = {
 	userAgents?: string[];
 	clientSessionIDs?: string[];
 	query?: string;
+};
+
+// Filters of an admin change audit export. Each lists values that match any; the filters combine
+// with and.
+export type AdminAuditEventExportFilters = {
+	// agent, apiKey, vmcp, vmcpProfile, modelAccessPolicy or skillAccessRule
+	// (pkg/gateway/types/adminauditevent.go).
+	resourceKinds?: string[];
+	resourceIDs?: string[];
+	// User IDs or system.
+	actors?: string[];
+	actions?: string[];
 };
 
 // Auth and file scanner providers
@@ -772,7 +794,10 @@ export interface LLMAuditLog {
 	// subscription is true when the user's subscription paid for the request, which
 	// was then served with no provider key.
 	subscription?: boolean;
+	// userID is empty for a request made by an agent, which is named by principal and agentDisplayName.
 	userID: string;
+	principal?: PrincipalRef;
+	agentDisplayName?: string;
 }
 
 export type LLMAuditLogURLFilters = {
@@ -794,6 +819,7 @@ export type LLMAuditLogURLFilters = {
 	target_model?: string | null;
 	user_agent?: string | null;
 	user_id?: string | null;
+	actor_kind?: string | null; // "user" or "agent"
 };
 
 // MCP capacity
@@ -1035,7 +1061,7 @@ export interface MCPFilterManifest {
 export type MCPGuardrailFilterAction = 'block' | 'redact';
 export type MCPGuardrailFilterDirection = 'request' | 'response' | 'both';
 export interface MCPGuardrailFilterSubject {
-	type: 'user' | 'group' | 'everyone';
+	type: 'user' | 'agent' | 'group' | 'everyone';
 	id?: string;
 }
 export interface MCPGuardrailFilterConfig {
@@ -1418,7 +1444,9 @@ export interface SystemMCPServer {
 
 export interface TokenUsage {
 	date: string;
+	// userID is empty for usage by an agent, which is named by principal.
 	userID?: string;
+	principal?: PrincipalRef;
 	model?: string;
 	apiKeyID?: number;
 	apiKeyName?: string;

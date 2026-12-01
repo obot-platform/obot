@@ -6,6 +6,7 @@ import (
 
 	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	"github.com/obot-platform/obot/pkg/subjects"
 	kuser "k8s.io/apiserver/pkg/authentication/user"
 )
 
@@ -22,20 +23,19 @@ func PruneRemovedComponentProfiles(previous []types.VMCPComponent, manifest *typ
 	}
 }
 
-// MatchingProfiles uses both Obot and authentication-provider groups.
+// MatchingProfiles returns the profiles whose subjects name u, in order (subjects.Evaluate). Users match their user
+// ID, subjects:*, and their auth provider and Obot groups; agents match only the profiles that name their agent ID.
+// A caller named by several profiles is granted the union of what they grant (AllowedTools, EnabledComponents), an
+// agent as a user. A caller that is not a well-formed user or agent principal matches no profile.
 func MatchingProfiles(u kuser.Info, profiles []types.VMCPProfile) []types.VMCPProfile {
-	obotGroups := u.GetExtra()["obot_groups"]
-	idpGroups := u.GetExtra()["auth_provider_groups"]
+	caller, ok := subjects.CallerFromUserInfo(u)
+	if !ok {
+		return nil
+	}
 	var matching []types.VMCPProfile
 	for _, profile := range profiles {
-		for _, subject := range profile.Subjects {
-			if (subject.Type == types.SubjectTypeSelector && subject.ID == "*") ||
-				(subject.Type == types.SubjectTypeUser && subject.ID == u.GetUID()) ||
-				(subject.Type == types.SubjectTypeObotGroup && slices.Contains(obotGroups, subject.ID)) ||
-				(subject.Type == types.SubjectTypeGroup && slices.Contains(idpGroups, subject.ID)) {
-				matching = append(matching, profile)
-				break
-			}
+		if caller.Matches(profile.Subjects) {
+			matching = append(matching, profile)
 		}
 	}
 	return matching
@@ -103,26 +103,28 @@ func InstanceGrant(u kuser.Info, vmcp v1.VMCP, instance v1.VMCPInstance) []types
 	return []types.VMCPToolReference{}
 }
 
+// ProfileGrantsComponent reports whether profile grants the component with componentID: it allows all components, or
+// has an entry for the component in AllowedComponents, even one that grants no tools. A caller reaches, and uses the
+// vMCP's preconfigured OAuth for, only the components its profiles grant.
+func ProfileGrantsComponent(profile types.VMCPProfile, componentID string) bool {
+	if profile.Permissions.AllowAllComponents {
+		return true
+	}
+	_, ok := profile.Permissions.AllowedComponents[componentID]
+	return ok
+}
+
 // EnabledComponents removes the components that no matching profile enables.
-// A component is enabled by a profile that allows all components or that has an
-// entry for it in AllowedComponents. Disabled components need no connection,
-// configuration, or OAuth. Profiles do not apply to personal VMCPs.
+// A component is enabled by a profile that grants it (ProfileGrantsComponent).
+// Disabled components need no connection, configuration, or OAuth. Profiles do
+// not apply to personal VMCPs.
 func EnabledComponents(u kuser.Info, vmcp v1.VMCP, components []types.VMCPComponent) []types.VMCPComponent {
 	if vmcp.Spec.UserID != "" {
 		return components
 	}
-	enabled := make(map[string]struct{}, len(components))
-	for _, profile := range MatchingProfiles(u, vmcp.Spec.Manifest.Profiles) {
-		if profile.Permissions.AllowAllComponents {
-			return components
-		}
-		for componentID := range profile.Permissions.AllowedComponents {
-			enabled[componentID] = struct{}{}
-		}
-	}
+	matching := MatchingProfiles(u, vmcp.Spec.Manifest.Profiles)
 	return slices.DeleteFunc(components, func(component types.VMCPComponent) bool {
-		_, ok := enabled[component.ID]
-		return !ok
+		return !slices.ContainsFunc(matching, func(profile types.VMCPProfile) bool { return ProfileGrantsComponent(profile, component.ID) })
 	})
 }
 

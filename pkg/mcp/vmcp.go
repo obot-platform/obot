@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	vmcpaccess "github.com/obot-platform/obot/pkg/vmcp"
@@ -22,7 +23,10 @@ import (
 // the MCPServers created by the VMCPInstance controller; the VMCP itself never
 // gets launched as a runtime.
 func (sm *SessionManager) ServerConfigForVMCP(ctx context.Context, vmcpID string, user kuser.Info) (ServerConfig, error) {
-	userID := user.GetUID()
+	userID, err := principal.CallerOwner(user)
+	if err != nil {
+		return ServerConfig{}, err
+	}
 	vmcp, resolvedInstance, err := vmcpaccess.ResolveConnectID(ctx, sm.storageClient, vmcpID, userID)
 	if err != nil {
 		return ServerConfig{}, err
@@ -35,13 +39,18 @@ func (sm *SessionManager) ServerConfigForVMCP(ctx context.Context, vmcpID string
 }
 
 func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP, instance *v1.VMCPInstance, user kuser.Info) (ServerConfig, error) {
-	userID := user.GetUID()
+	// The owner is the caller's encoded principal, so an agent ("agent:<id>") and the user with the same numeric ID
+	// get separate instances, component servers, connections and credentials, and every key of one agent shares the
+	// agent's single canonical (oldest) instance.
+	userID, err := principal.CallerOwner(user)
+	if err != nil {
+		return ServerConfig{}, err
+	}
 	if len(vmcp.Spec.Manifest.Components) == 0 {
 		return ServerConfig{}, types.NewErrBadRequest("cannot connect to a VMCP without components")
 	}
 	vmcpID := vmcp.Name
 	if instance == nil {
-		var err error
 		instance, err = vmcpaccess.FindInstance(ctx, sm.storageClient, vmcp.Namespace, vmcp.Name, userID)
 		if err != nil {
 			return ServerConfig{}, err
@@ -75,7 +84,6 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 			},
 		}
 
-		var err error
 		instance, err = wait.For(ctx, sm.storageClient, instance, func(i *v1.VMCPInstance) (bool, error) {
 			return i.Status.ConfigurationCheckHash != "", nil
 		}, wait.Option{Timeout: 15 * time.Second, Create: true})
@@ -88,7 +96,7 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 		return ServerConfig{}, fmt.Errorf("VMCP instance %q does not belong to VMCP %q and user %q", instance.Name, vmcpID, userID)
 	}
 
-	instance, err := sm.waitForVMCPInstanceConfiguration(ctx, vmcp, instance, user)
+	instance, err = sm.waitForVMCPInstanceConfiguration(ctx, vmcp, instance, user)
 	if err != nil {
 		return ServerConfig{}, err
 	}
@@ -96,6 +104,28 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 	// Components disabled for the user are omitted entirely, so users never need
 	// to configure or authenticate servers they cannot use.
 	configuredComponents := vmcpaccess.EnabledComponents(user, *vmcp, vmcpaccess.ComponentsForInstance(*vmcp, *instance))
+
+	// The vMCP's preconfigured OAuth for these components, in their order, which every caller's connections to them
+	// use. An agent cannot complete setup interactively, so it is refused with the reasons it is not ready rather than
+	// connected to a subset of its tools or challenged; its readiness selects the grants. A user is never refused for a
+	// grant: one that does not work is reported when the component is reached. Both are computed on every connect and
+	// never cached.
+	var grants []vmcpaccess.ComponentOAuthGrant
+	if principal.IsAgent(user) {
+		agentReadiness, err := sm.AgentReadiness(ctx, *vmcp, instance, user)
+		if err != nil {
+			return ServerConfig{}, err
+		}
+		if !agentReadiness.Readiness.Ready() {
+			return ServerConfig{}, &vmcpaccess.AgentNotReadyError{Readiness: agentReadiness.Readiness}
+		}
+		grants = agentReadiness.Grants
+	} else if vmcp.Spec.UserID == "" && sm.preconfiguredOAuth != nil {
+		if grants, err = sm.preconfiguredOAuth.SelectGrants(ctx, *vmcp, configuredComponents); err != nil {
+			return ServerConfig{}, err
+		}
+	}
+
 	sharedComponents := make(map[string]struct{}, len(configuredComponents))
 	connectionsNeeded := make(map[string]struct{}, len(configuredComponents))
 	instanceComponents := make(map[string]struct{}, len(configuredComponents))
@@ -177,6 +207,7 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 			connectID = connections[component.ID]
 		}
 		components = append(components, ComponentServer{
+			ComponentID:         component.ID,
 			Name:                server.Name,
 			MCPServerInstanceID: connections[component.ID],
 			DisplayName:         component.Name,
@@ -184,6 +215,17 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 			Tools:               slices.Clone(component.ToolOverrides),
 			ToolPrefix:          component.ToolPrefix,
 		})
+	}
+
+	// The grants were selected for these same components, in the same order. Each component's connection selects its
+	// grant again when the composite reaches it (applyPreconfiguredOAuth); the grants selected here name the grant in
+	// the composite's configuration, so that an authorization failure of the component is reported as the grant being
+	// invalid: to an agent as its readiness, and to a user as a grant an administrator must authorize again, never as a
+	// challenge to authorize the component themselves.
+	for i, grant := range grants {
+		if grant.Held() {
+			components[i].OAuthGrant = newOAuthGrantRef(grant)
+		}
 	}
 
 	allowedTools := vmcpaccess.InstanceGrant(user, *vmcp, *instance)
@@ -203,28 +245,56 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 	if err != nil {
 		return ServerConfig{}, err
 	}
+	// waitForVMCPInstanceConfiguration ensured this status reflects the user's saved values. An agent never supplies
+	// configuration: its readiness, checked above, refuses it any value that users enter, so it is never asked to.
+	var missingUserConfiguration []string
+	if !principal.IsAgent(user) {
+		missingUserConfiguration = slices.Clone(instance.Status.MissingRequiredConfiguration)
+	}
 	return ServerConfig{
-		Runtime:              types.RuntimeVMCP,
-		ConfigHash:           instance.Status.ConfigurationCheckHash,
-		ToolSearch:           vmcp.Spec.Manifest.ToolSearch,
-		MCPServerName:        connectID,
-		MCPServerDisplayName: vmcp.Spec.Manifest.DisplayName,
-		Audiences:            []string{system.MCPConnectURL(sm.baseURL, connectID), system.MCPConnectURL(sm.baseURL, vmcp.Name)},
-		UserID:               userID,
-		OwnerUserID:          vmcp.Spec.UserID,
-		MCPServerNamespace:   vmcp.Namespace,
-		Components:           components,
-		InjectObotHeaders:    slices.Collect(maps.Keys(injectObotHeaders)),
-		Webhooks:             webhooks,
-		StartupTimeout:       types.DefaultStartupTimeoutSeconds * time.Second,
-		// waitForVMCPInstanceConfiguration ensured this status reflects the user's saved values.
-		MissingUserConfiguration: slices.Clone(instance.Status.MissingRequiredConfiguration),
+		Runtime:                  types.RuntimeVMCP,
+		ConfigHash:               instance.Status.ConfigurationCheckHash,
+		ToolSearch:               vmcp.Spec.Manifest.ToolSearch,
+		MCPServerName:            connectID,
+		MCPServerDisplayName:     vmcp.Spec.Manifest.DisplayName,
+		Audiences:                []string{system.MCPConnectURL(sm.baseURL, connectID), system.MCPConnectURL(sm.baseURL, vmcp.Name)},
+		UserID:                   userID,
+		OwnerUserID:              vmcp.Spec.UserID,
+		MCPServerNamespace:       vmcp.Namespace,
+		Components:               components,
+		InjectObotHeaders:        slices.Collect(maps.Keys(injectObotHeaders)),
+		Webhooks:                 webhooks,
+		StartupTimeout:           types.DefaultStartupTimeoutSeconds * time.Second,
+		MissingUserConfiguration: missingUserConfiguration,
 		AuditLogMetadata: map[string]string{
 			"mcpID":                vmcp.Name,
 			"mcpServerDisplayName": vmcp.Spec.Manifest.DisplayName,
 			"userID":               userID,
+			AuditLogVMCPID:         vmcp.Name,
+			AuditLogProfiles:       strings.Join(contributingProfileIDs(user, *vmcp), ","),
 		},
 	}, nil
+}
+
+// AgentReadiness reports whether agent can use vmcp through instance, or nil when it has not connected, as a connect
+// decides it (vmcpaccess.AgentReadiness, with the session manager's store of preconfigured OAuth grants). The readiness
+// API uses it, so that it never reports an agent ready that a connect refuses.
+func (sm *SessionManager) AgentReadiness(ctx context.Context, vmcp v1.VMCP, instance *v1.VMCPInstance, agent kuser.Info) (vmcpaccess.AgentReadinessReport, error) {
+	return vmcpaccess.AgentReadiness(ctx, sm.preconfiguredOAuth, vmcp, instance, agent)
+}
+
+// newOAuthGrantRef names the grant a connection uses for a component, as SelectGrants selected it.
+func newOAuthGrantRef(grant vmcpaccess.ComponentOAuthGrant) *OAuthGrantRef {
+	return &OAuthGrantRef{ComponentID: grant.ComponentID, Owner: grant.Owner, MCPID: grant.MCPID}
+}
+
+// contributingProfileIDs returns the IDs of the profiles that grant the caller its permissions on a shared vMCP: every
+// profile that names it, for an agent as for a user. A personal vMCP has no profiles.
+func contributingProfileIDs(user kuser.Info, vmcp v1.VMCP) []string {
+	if vmcp.Spec.UserID != "" {
+		return nil
+	}
+	return vmcpaccess.ProfileIDs(vmcpaccess.MatchingProfiles(user, vmcp.Spec.Manifest.Profiles))
 }
 
 // waitForVMCPInstanceConfiguration waits for the VMCPInstance controller to process
@@ -246,11 +316,11 @@ func (sm *SessionManager) waitForVMCPInstanceConfiguration(ctx context.Context, 
 	if vmcp.Spec.UserID == "" && sm.gatewayClient != nil {
 		// The controller evaluates shared vMCP profiles with the stored user, whose
 		// groups can differ from the requester's.
-		id, err := strconv.ParseUint(instance.Spec.UserID, 10, 64)
+		owner, err := principal.Parse(instance.Spec.UserID)
 		if err != nil {
 			return nil, fmt.Errorf("invalid VMCP instance user ID: %w", err)
 		}
-		stored, err := sm.gatewayClient.UserInfoByID(ctx, uint(id))
+		stored, err := sm.gatewayClient.IdentityInfo(ctx, owner)
 		if err != nil {
 			return nil, fmt.Errorf("resolve VMCP instance user: %w", err)
 		}

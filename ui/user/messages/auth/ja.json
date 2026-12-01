@@ -78,6 +78,8 @@
 	"auth_oauth_complete_redirect_now": "すると今すぐリダイレクトします。",
 	"auth_oauth_complete_redirecting": "リダイレクトしています...",
 	"auth_oauth_complete_title": "認証が完了しました",
+	"auth_oauth_failed_close": "理由は認証を開始したウィンドウに表示されます。このウィンドウは閉じてかまいません。",
+	"auth_oauth_failed_title": "認証に失敗しました",
 	"auth_password_confirm_password": "パスワードの確認",
 	"auth_password_description": "Obot を続行する前に新しいパスワードを設定してください。",
 	"auth_password_heading": "パスワードを設定",

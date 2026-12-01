@@ -136,7 +136,7 @@ func TestEnsureServerIsDeployedAsksForMissingVMCPConfiguration(t *testing.T) {
 			gateway := newLocalAgentAuditLogTestGatewayClient(t)
 			manager, err := mcp.NewSessionManager(t.Context(), false, false, mcp.NewGlobalTokenStore(gateway), nil, "https://obot.example", 8080,
 				mcp.Options{MCPRuntimeBackend: mcp.RuntimeBackendKubernetes, MCPNamespace: "mcp"}, nil,
-				&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil)
+				&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil, nil, nil)
 			require.NoError(t, err)
 
 			request := httptest.NewRequest(http.MethodPost, "https://obot.example/mcp-connect/"+test.id, nil)

@@ -16,8 +16,10 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/authz"
+	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/jwt/persistent"
 	"github.com/obot-platform/obot/pkg/mcp"
+	"github.com/obot-platform/obot/pkg/principal"
 	"github.com/obot-platform/obot/pkg/utils"
 	"golang.org/x/oauth2"
 )
@@ -118,12 +120,33 @@ func newCompositeLoopbackToken(ctx context.Context, tokens compositeTokenService
 
 func compositeConfig(req api.Context, serverConfig mcp.ServerConfig) (*mmmcpconfig.Config, error) {
 	if len(serverConfig.Components) > 0 {
-		ids := make([]string, 0, len(serverConfig.Components))
+		// Components that use the vMCP's preconfigured OAuth use its grants, whoever the caller is, and the others the
+		// caller's own tokens, which an agent has none of. Discovery is separated by both, so that authorizing,
+		// revoking, reauthorizing or invalidating a grant, as much as a user's own authorization, reconnects the
+		// components with the token they now use.
+		var (
+			ids  []string
+			keys []gatewaytypes.MCPOAuthTokenKey
+		)
 		for _, component := range serverConfig.Components {
-			ids = append(ids, component.ConnectID())
+			if component.OAuthGrant != nil {
+				keys = append(keys, gatewaytypes.MCPOAuthTokenKey{UserID: component.OAuthGrant.Owner, MCPID: component.OAuthGrant.MCPID})
+			} else {
+				ids = append(ids, component.ConnectID())
+			}
 		}
 
-		revision, err := req.GatewayClient.MCPOAuthDiscoveryRevision(req.Context(), req.User.GetUID(), ids)
+		var (
+			revision string
+			err      error
+		)
+		if principal.ClaimsAgent(req.User) {
+			revision, err = req.GatewayClient.MCPOAuthGrantDiscoveryRevision(req.Context(), keys)
+		} else if revision, err = req.GatewayClient.MCPOAuthDiscoveryRevision(req.Context(), req.User.GetUID(), ids); err == nil && len(keys) > 0 {
+			var grants string
+			grants, err = req.GatewayClient.MCPOAuthGrantDiscoveryRevision(req.Context(), keys)
+			revision = utils.Digest([]string{revision, grants})
+		}
 		if err != nil {
 			return nil, fmt.Errorf("read component OAuth discovery revision: %w", err)
 		}
@@ -133,7 +156,9 @@ func compositeConfig(req api.Context, serverConfig mcp.ServerConfig) (*mmmcpconf
 	}
 
 	cfg := mcp.MMMCPConfig(serverConfig, nil)
-	cfg.DeferAuthorization = authz.IsClaudeEnvironment(req.User)
+	// Deferred authorization offers sign-in links to the user of a Claude environment. No agent is one, and an agent
+	// is never offered a link.
+	cfg.DeferAuthorization = authz.IsClaudeEnvironment(req.User) && !principal.ClaimsAgent(req.User)
 
 	return cfg, nil
 }

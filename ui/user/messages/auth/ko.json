@@ -78,6 +78,8 @@
 	"auth_oauth_complete_redirect_now": "하면 지금 리디렉션합니다.",
 	"auth_oauth_complete_redirecting": "리디렉션하는 중...",
 	"auth_oauth_complete_title": "인증 완료",
+	"auth_oauth_failed_close": "인증을 시작한 창에 이유가 표시됩니다. 이제 이 창을 닫아도 됩니다.",
+	"auth_oauth_failed_title": "인증 실패",
 	"auth_password_confirm_password": "비밀번호 확인",
 	"auth_password_description": "Obot을 계속 사용하기 전에 새 비밀번호를 선택하세요.",
 	"auth_password_heading": "비밀번호 설정",

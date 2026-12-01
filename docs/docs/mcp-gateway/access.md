@@ -10,7 +10,9 @@ Choose **Managed** tool setup when you need to discover, capture, and select spe
 2. A [vMCP component](./access.md#virtual-mcps-tools-and-profiles) defines the maximum exposed tool set.
 3. Matching profiles grant subsets of those tools to users and groups. Grants are additive: a narrow profile does not deny a tool granted by a broader profile.
 4. The user's instance can narrow tool selection further.
-5. An [authorization scope](../functionality/agent-auth-scopes.md) restricts programmatic credentials within their owner's permissions.
+5. An [API key's](../functionality/api-keys.md) capabilities restrict programmatic credentials within their owner's permissions.
+
+[Agent identities](../security/agent-identities.md) skip the first layer: MCP access policies never apply to agents and can't name them. An agent reaches MCP servers only through a vMCP profile that names it by ID. Profiles for **All Obot Users** or groups never apply to agents. See [Set up vMCPs for agents](./agent-setup.md).
 
 Test both an allowed and an ungranted tool using the intended user's account. Also inspect broad profiles, including default administrator grants, when a tool remains accessible unexpectedly.
 

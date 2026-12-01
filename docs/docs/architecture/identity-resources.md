@@ -15,7 +15,7 @@ Obot uses identity and resource ownership together with explicit grants. A succe
 | vMCP instance | A user's connection state and user-supplied credentials |
 | Agent authorization scope | Programmatic capabilities limited by the owning user's permissions |
 
-The [vMCP guide](../mcp-gateway/server-types.md) explains snapshot updates, profile composition, and loss of catalog access. [Agent authorization scopes](../functionality/agent-auth-scopes.md) explain key expiration and revocation.
+The [vMCP guide](../mcp-gateway/server-types.md) explains snapshot updates, profile composition, and loss of catalog access. [API keys](../functionality/api-keys.md) explains key expiration and revocation.
 
 Logical isolation and runtime isolation are different. A shared component can serve users with separate headers; user-provided non-header configuration can require separate deployments. Kubernetes pods, network policies, and runtime classes provide workload boundaries. See [Network and workload isolation](../security/isolation.md).
 

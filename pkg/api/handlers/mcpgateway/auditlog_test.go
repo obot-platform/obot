@@ -40,6 +40,17 @@ func TestParseAuditLogOptsParsesAPIKeyIDs(t *testing.T) {
 	}
 }
 
+func TestParseAuditLogOptsParsesActorFilters(t *testing.T) {
+	opts := parseAuditLogOpts(map[string][]string{
+		"actor_kind": {"agent"},
+		"actor":      {"agent:7"},
+	})
+
+	if !slices.Equal(opts.ActorKind, []string{"agent"}) || !slices.Equal(opts.Actor, []string{"agent:7"}) {
+		t.Fatalf("actor filters = kind %v, actor %v", opts.ActorKind, opts.Actor)
+	}
+}
+
 func TestAuditLogInputUnmarshalFlatMCPFields(t *testing.T) {
 	var input auditLogInput
 	if err := json.Unmarshal([]byte(`{
@@ -313,7 +324,7 @@ func TestLocalAgentAuditLogSubmitAPIKeyAttribution(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			gatewayClient := newLocalAgentAuditLogTestGatewayClient(t)
-			attribution := principal.NewAPIKeyAttribution(42, 7, tt.apiKeyName)
+			attribution := principal.NewAPIKeyAttribution(42, principal.User(7), tt.apiKeyName)
 			events := []types.LocalAgentToolCallAuditLogInput{
 				validLocalAgentAuditLogInput(time.Now().UTC(), "entry-1", types.AuditLogOutcomeStatusSuccess),
 				validLocalAgentAuditLogInput(time.Now().UTC(), "entry-2", types.AuditLogOutcomeStatusSuccess),
@@ -1065,5 +1076,72 @@ func validLocalAgentAuditLogInput(occurredAt time.Time, idempotencyKey string, s
 			Response:    types.LocalAgentToolCallAuditLogPayload{Body: json.RawMessage(`{"ok":true}`)},
 			RawEvent:    json.RawMessage(`{"native":true}`),
 		},
+	}
+}
+
+func TestConvertMCPAuditLogAttributesTheCallerByPrincipal(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		subject       string
+		wantUserID    string
+		wantKind      string
+		wantPrincipal string
+	}{
+		{
+			name:       "user",
+			subject:    "7",
+			wantUserID: "7",
+			wantKind:   "user",
+		},
+		{
+			name:          "agent has no user ID",
+			subject:       "agent:7",
+			wantKind:      "agent",
+			wantPrincipal: "7",
+		},
+		{
+			name:       "a subject that is not a principal keeps being the user ID",
+			subject:    "someone@example.com",
+			wantUserID: "someone@example.com",
+		},
+		{
+			name: "no subject",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			input := auditLogInput{Subject: tt.subject}
+
+			convertMCPAuditLog(&input)
+
+			if input.UserID != tt.wantUserID || input.PrincipalKind != tt.wantKind || input.PrincipalID != tt.wantPrincipal {
+				t.Errorf("attribution = user %q, kind %q, principal %q; want user %q, kind %q, principal %q",
+					input.UserID, input.PrincipalKind, input.PrincipalID, tt.wantUserID, tt.wantKind, tt.wantPrincipal)
+			}
+		})
+	}
+}
+
+func TestLocalAgentAuditLogSubmitDoesNotAttributeAnAgentAsAUser(t *testing.T) {
+	gatewayClient := newLocalAgentAuditLogTestGatewayClient(t)
+	events := []types.LocalAgentToolCallAuditLogInput{
+		validLocalAgentAuditLogInput(time.Now().UTC(), "entry-1", types.AuditLogOutcomeStatusSuccess),
+	}
+	extra := map[string][]string{}
+	principal.RecordKind(extra, types.PrincipalKindAgent)
+
+	err := NewLocalAgentAuditLogHandler().Submit(newLocalAgentAuditLogTestContext(t, gatewayClient, events, &user.DefaultInfo{
+		UID:   "agent:7",
+		Extra: extra,
+	}))
+	if err != nil {
+		t.Fatalf("submit local-agent audit logs: %v", err)
+	}
+
+	got, err := gatewayClient.GetMCPAuditLog(t.Context(), 1, true)
+	if err != nil {
+		t.Fatalf("get local-agent audit log: %v", err)
+	}
+	if got.LocalAgentToolCallFields.ActorType != types.AuditLogActorTypeUnknown || got.UserID != "" {
+		t.Errorf("reported actor = %q, user %q; want unknown and no user", got.LocalAgentToolCallFields.ActorType, got.UserID)
 	}
 }

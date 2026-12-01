@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	apitypes "github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -43,9 +44,10 @@ func deleteObotAgentResources(ctx context.Context, client kclient.Client, apiKey
 	}
 
 	// The agents revoked these keys when they were deleted. Revoke them before deleting the servers,
-	// because the servers are how the keys are found if this has to run again.
+	// because the servers are how the keys are found if this has to run again. They were users' keys:
+	// an agent identity's key of the same name is not one of them, and is never revoked here.
 	if len(keyNames) > 0 {
-		keys, err := apiKeys.ListAllAPIKeys(ctx, gclient.APIKeyListOptions{})
+		keys, err := apiKeys.ListAllAPIKeys(ctx, gclient.APIKeyListOptions{OwnerKind: apitypes.PrincipalKindUser})
 		if err != nil {
 			return fmt.Errorf("failed to list API keys: %w", err)
 		}

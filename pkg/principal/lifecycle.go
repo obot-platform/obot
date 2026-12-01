@@ -12,6 +12,9 @@ const (
 	// from the gateway database. Code must use RecordUserStatus and
 	// UserStatus instead of this key.
 	UserStatusExtra = "obot_user_status"
+	// KindExtra carries the kind of identity a principal acts for, as its authenticator determined it. Code must use
+	// RecordKind and FromUserInfo instead of this key.
+	KindExtra = "obot_principal_kind"
 )
 
 type admittedPrincipalKey struct{}
@@ -20,6 +23,19 @@ type admittedPrincipalKey struct{}
 // already in extra, so that no auth provider can supply one.
 func RecordUserStatus(extra map[string][]string, status types.UserStatus) {
 	extra[UserStatusExtra] = []string{string(status)}
+}
+
+// RecordKind records the kind of identity a principal acts for. It always replaces any value already in extra, so
+// that no auth provider can supply one.
+func RecordKind(extra map[string][]string, kind types.PrincipalKind) {
+	extra[KindExtra] = []string{string(kind)}
+}
+
+// RecordPrincipal records the kind of identity a principal acts for and its lifecycle status, as every authenticator
+// of users and agents must (RecordKind and RecordUserStatus).
+func RecordPrincipal(extra map[string][]string, kind types.PrincipalKind, status types.UserStatus) {
+	RecordKind(extra, kind)
+	RecordUserStatus(extra, status)
 }
 
 // UserStatus returns the lifecycle status recorded on a principal, and whether its authenticator recorded one.
@@ -41,7 +57,9 @@ func WithAdmittedPrincipal(ctx context.Context, user kuser.Info) context.Context
 }
 
 // AdmittedActiveUser reports whether ctx carries an admitted principal that acts for the user with userID, and that
-// user was active when the request arrived. A principal acts for its own user.
+// user was active when the request arrived. A principal acts for its own user. userID is the storage encoding of a
+// principal (Principal.String), so this holds for an agent's encoded ID too, and a user and an agent that share a
+// numeric ID never match each other.
 func AdmittedActiveUser(ctx context.Context, userID string) bool {
 	user, _ := ctx.Value(admittedPrincipalKey{}).(kuser.Info)
 	if user == nil || userID == "" {

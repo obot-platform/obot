@@ -59,6 +59,6 @@ Owners can assign the **Owner** and **Auditor** roles; Admins cannot. For more i
 - [Skill Access Policies](../registries/publish-skills.md) - Control which users and groups can access which skills
 - [Device Management](../device-management/how-sentry-works.md) - Inventory local AI clients, MCP servers, skills, and plugins, audit local tool calls, and enforce tool call allowlists
 - [User Management](./authentication.md) - Manage users, roles, and authentication
-- [Agent Authorization Scopes](../functionality/agent-auth-scopes.md) - Create and manage agent authorization scopes for programmatic Obot access
+- [API Keys](../functionality/api-keys.md) - Create and manage API keys for programmatic Obot access
 - [Branding](../functionality/branding.md) - Customize theme colors and branding
 - [User Roles](./policy-coverage.md) - Detailed permissions and role definitions

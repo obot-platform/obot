@@ -22,11 +22,10 @@ import (
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
-	"k8s.io/apiserver/pkg/authentication/user"
-	"k8s.io/client-go/rest"
-
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"k8s.io/apiserver/pkg/authentication/user"
+	"k8s.io/client-go/rest"
 )
 
 func TestResponseChallengesSelectFirstAlternative(t *testing.T) {
@@ -148,7 +147,7 @@ func TestCompositeCapturePersistsOriginalConnectionAndRewritesAtGateway(t *testi
 			MCPRuntimeBackend: mcp.RuntimeBackendKubernetes,
 			MCPNamespace:      "mcp",
 		}, nil,
-		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil)
+		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil, nil, nil)
 	require.NoError(t, err)
 
 	cfg := mcp.ServerConfig{
@@ -337,7 +336,7 @@ func TestUpstreamOAuthResponseAsksForMissingComponentConfiguration(t *testing.T)
 			MCPRuntimeBackend: mcp.RuntimeBackendKubernetes,
 			MCPNamespace:      "mcp",
 		}, nil,
-		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil)
+		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil, nil, nil)
 	require.NoError(t, err)
 
 	// API callers still receive a bad request, while the gateway can recognize the cause.

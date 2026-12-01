@@ -44,7 +44,7 @@ func newSessionProxyTestHandler(t *testing.T, client storage.Client, upstreamURL
 	tokens := mcp.NewGlobalTokenStore(gateway)
 	manager, err := mcp.NewSessionManager(t.Context(), false, false, tokens, nil, "https://obot.example", 8080,
 		mcp.Options{MCPRuntimeBackend: mcp.RuntimeBackendKubernetes, MCPNamespace: "mcp"}, nil,
-		&rest.Config{Host: "http://kubernetes.invalid"}, kube, kube, client, gateway, system.DefaultNamespace, nil)
+		&rest.Config{Host: "http://kubernetes.invalid"}, kube, kube, client, gateway, system.DefaultNamespace, nil, nil, nil)
 	require.NoError(t, err)
 
 	server := &v1.SystemMCPServer{
