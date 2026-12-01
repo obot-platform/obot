@@ -34,7 +34,8 @@ func TestNotifyToolsChangedNotifiesEveryConnectionOfTheVMCP(t *testing.T) {
 	update := &v1.VMCPUpdate{Name: "vmcpu1update", Namespace: system.DefaultNamespace, Spec: v1.VMCPUpdateSpec{VMCPID: "vmcp1updated"}}
 	var uncached bool
 	client := fake.NewClientBuilder().WithScheme(scheme.Scheme).
-		WithObjects(update, instance("vmcpi1first", "vmcp1updated", "1"), instance("vmcpi1second", "vmcp1updated", "2"), instance("vmcpi1other", "vmcp1other", "1")).
+		WithObjects(update, instance("vmcpi1first", "vmcp1updated", "1"), instance("vmcpi1second", "vmcp1updated", "2"), instance("vmcpi1other", "vmcp1other", "1"),
+			instance("vmcpi1agent", "vmcp1updated", "agent:5"), instance("vmcpi1pair", "vmcp1updated", "agent:5/user:7")).
 		WithIndex(&v1.VMCPInstance{}, "spec.manifest.vmcpID", func(o kclient.Object) []string { return []string{o.(*v1.VMCPInstance).Spec.Manifest.VMCPID} }).
 		WithInterceptorFuncs(interceptor.Funcs{List: func(ctx context.Context, c kclient.WithWatch, list kclient.ObjectList, opts ...kclient.ListOption) error {
 			// The controller's client reads untriggered, uncached lists from storage.
@@ -50,7 +51,14 @@ func TestNotifyToolsChangedNotifiesEveryConnectionOfTheVMCP(t *testing.T) {
 	handler := NotifyToolsChanged(func(connectionID, userID string) { notified = append(notified, connectionID+"/"+userID) })
 	require.NoError(t, handler(router.Request{Ctx: t.Context(), Client: client, Object: update}, &updateTestResponse{}))
 
-	require.ElementsMatch(t, []string{"vmcpi1first/1", "vmcpi1second/2"}, notified)
+	// The agent acting on behalf of user 7 has its sessions on the agent's own instance.
+	require.ElementsMatch(t, []string{
+		"vmcpi1first/1",
+		"vmcpi1second/2",
+		"vmcpi1agent/agent:5",
+		"vmcpi1pair/agent:5/user:7",
+		"vmcpi1agent/agent:5/user:7",
+	}, notified)
 	require.True(t, uncached, "replicas must not watch or cache instances")
 	// Every replica processes the update; only the leader's cleanup deletes it.
 	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(update), &v1.VMCPUpdate{}))

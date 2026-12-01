@@ -5,9 +5,11 @@ import (
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/nah/pkg/untriggered"
+	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/obot-platform/obot/pkg/utils"
+	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	"k8s.io/apimachinery/pkg/fields"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -59,8 +61,20 @@ func NotifyToolsChanged(notify func(connectionID, userID string)) router.Handler
 		}); err != nil {
 			return err
 		}
+		agentInstances := make(map[string]string, len(instances.Items))
 		for _, instance := range instances.Items {
 			notify(instance.Name, instance.Spec.UserID)
+			agentInstances[instance.Spec.UserID] = instance.Name
+		}
+		// An agent acting on behalf of a user connects through the agent's own instance, with sessions of their pair,
+		// which owns the pair's instance (vmcpconfig.PairInstanceName). Those sessions are notified through the agent's
+		// instance.
+		for _, instance := range instances.Items {
+			if owner, ok := vmcpconfig.PairOwner(instance); ok {
+				if name, ok := agentInstances[principal.Agent(owner.AgentID).String()]; ok {
+					notify(name, instance.Spec.UserID)
+				}
+			}
 		}
 		return nil
 	}

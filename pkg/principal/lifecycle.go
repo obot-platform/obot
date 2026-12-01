@@ -27,8 +27,14 @@ func RecordUserStatus(extra map[string][]string, status types.UserStatus) {
 
 // RecordKind records the kind of identity a principal acts for. It always replaces any value already in extra, so
 // that no auth provider can supply one.
+//
+// It also removes any user the principal is recorded to act for (RecordOnBehalfOf). Every authenticator of users and
+// agents records a kind, so a caller acts for a user only when its own authenticator records that after the kind, and
+// never because an auth provider supplied it.
 func RecordKind(extra map[string][]string, kind types.PrincipalKind) {
 	extra[KindExtra] = []string{string(kind)}
+	delete(extra, OnBehalfOfExtra)
+	delete(extra, DelegationExtra)
 }
 
 // RecordPrincipal records the kind of identity a principal acts for and its lifecycle status, as every authenticator
@@ -61,12 +67,20 @@ func WithAdmittedPrincipal(ctx context.Context, user kuser.Info) context.Context
 // principal (Principal.String), so this holds for an agent's encoded ID too, and a user and an agent that share a
 // numeric ID never match each other.
 func AdmittedActiveUser(ctx context.Context, userID string) bool {
+	user, ok := AdmittedActivePrincipal(ctx)
+	return ok && userID != "" && user.GetUID() == userID
+}
+
+// AdmittedActivePrincipal returns the admitted principal that ctx carries (WithAdmittedPrincipal), and reports whether
+// there is one and its authenticator recorded it active when the request arrived. For an agent acting on behalf of a
+// user, its authenticator also checked the delegation, the user and the minting key then.
+func AdmittedActivePrincipal(ctx context.Context) (kuser.Info, bool) {
 	user, _ := ctx.Value(admittedPrincipalKey{}).(kuser.Info)
-	if user == nil || userID == "" {
-		return false
+	if user == nil {
+		return nil, false
 	}
 	if status, recorded := UserStatus(user); !recorded || status != types.UserStatusActive {
-		return false
+		return nil, false
 	}
-	return user.GetUID() == userID
+	return user, true
 }

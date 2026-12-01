@@ -205,6 +205,12 @@ func (s *wireInitialEventsStorage) Watch(ctx context.Context, list kclient.Objec
 		upstream.Stop()
 		return nil, err
 	}
+	// The fake client's watch sends every object's events, so a watch of one object by name, as wait.For's, is narrowed
+	// to it here, as the API server narrows it.
+	var name string
+	if listOptions.FieldSelector != nil {
+		name, _ = listOptions.FieldSelector.RequiresExactMatch("metadata.name")
+	}
 	result := make(chan watch.Event)
 	proxy := watch.NewProxyWatcher(result)
 	go func() {
@@ -222,6 +228,9 @@ func (s *wireInitialEventsStorage) Watch(ctx context.Context, list kclient.Objec
 			case event, ok := <-upstream.ResultChan():
 				if !ok {
 					return
+				}
+				if object, isObject := event.Object.(kclient.Object); name != "" && isObject && object.GetName() != name {
+					continue
 				}
 				select {
 				case result <- event:
@@ -480,7 +489,7 @@ func newWireFixture(t *testing.T) *wireFixture {
 		ctx := context.WithValue(r.Context(), compositeAPIContextKey{}, req)
 		ctx = context.WithValue(ctx, upstreamCaptureConfigKey{}, serverConfig)
 		ctx = mmmcp.ContextWithConfig(ctx, cfg)
-		ctx = mmmcp.ContextWithConfigID(ctx, compositeConfigID(serverConfig))
+		ctx = mmmcp.ContextWithConfigID(ctx, compositeConfigID(serverConfig, req.User))
 		composite.HTTPHandler().ServeHTTP(w, r.WithContext(ctx))
 	}))
 	t.Cleanup(compositeLoopback.Close)

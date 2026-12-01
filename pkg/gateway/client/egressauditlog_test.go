@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"gorm.io/gorm"
-
+	"github.com/obot-platform/obot/pkg/agentdelegation"
 	"github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/server/options/encryptionconfig"
 	"k8s.io/apiserver/pkg/storage/value"
@@ -94,7 +94,7 @@ func TestStartCleanupsDeletesExpiredEgressAuditLogs(t *testing.T) {
 	// The leader deletes logs older than the retention once it starts its cleanups.
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c.StartCleanups(ctx, noEntitlements, 1)
+	c.StartCleanups(ctx, noEntitlements, 1, agentdelegation.NoCleanup{})
 
 	require.Eventually(t, func() bool {
 		_, err := c.GetEgressAuditLog(t.Context(), "expired", false)

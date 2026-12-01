@@ -32,6 +32,25 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		"github.com/obot-platform/obot/apiclient/types.AgentAPIKeyCreateRequest":                  schema_obot_platform_obot_apiclient_types_AgentAPIKeyCreateRequest(ref),
 		"github.com/obot-platform/obot/apiclient/types.AgentAPIKeyCreateResponse":                 schema_obot_platform_obot_apiclient_types_AgentAPIKeyCreateResponse(ref),
 		"github.com/obot-platform/obot/apiclient/types.AgentAPIKeyList":                           schema_obot_platform_obot_apiclient_types_AgentAPIKeyList(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegation":                           schema_obot_platform_obot_apiclient_types_AgentDelegation(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationAccess":                     schema_obot_platform_obot_apiclient_types_AgentDelegationAccess(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationAgent":                      schema_obot_platform_obot_apiclient_types_AgentDelegationAgent(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationApprovalRequest":            schema_obot_platform_obot_apiclient_types_AgentDelegationApprovalRequest(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationList":                       schema_obot_platform_obot_apiclient_types_AgentDelegationList(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationRedirect":                   schema_obot_platform_obot_apiclient_types_AgentDelegationRedirect(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationRequestCreate":              schema_obot_platform_obot_apiclient_types_AgentDelegationRequestCreate(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationRequestCreated":             schema_obot_platform_obot_apiclient_types_AgentDelegationRequestCreated(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationSetup":                      schema_obot_platform_obot_apiclient_types_AgentDelegationSetup(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupComponent":             schema_obot_platform_obot_apiclient_types_AgentDelegationSetupComponent(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupConfiguration":         schema_obot_platform_obot_apiclient_types_AgentDelegationSetupConfiguration(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupField":                 schema_obot_platform_obot_apiclient_types_AgentDelegationSetupField(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupOAuth":                 schema_obot_platform_obot_apiclient_types_AgentDelegationSetupOAuth(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupVMCP":                  schema_obot_platform_obot_apiclient_types_AgentDelegationSetupVMCP(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationToken":                      schema_obot_platform_obot_apiclient_types_AgentDelegationToken(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationTokenRequest":               schema_obot_platform_obot_apiclient_types_AgentDelegationTokenRequest(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationUser":                       schema_obot_platform_obot_apiclient_types_AgentDelegationUser(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationVMCPAccess":                 schema_obot_platform_obot_apiclient_types_AgentDelegationVMCPAccess(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentDelegationVMCPProfile":                schema_obot_platform_obot_apiclient_types_AgentDelegationVMCPProfile(ref),
 		"github.com/obot-platform/obot/apiclient/types.AgentIdentity":                             schema_obot_platform_obot_apiclient_types_AgentIdentity(ref),
 		"github.com/obot-platform/obot/apiclient/types.AgentIdentityAccess":                       schema_obot_platform_obot_apiclient_types_AgentIdentityAccess(ref),
 		"github.com/obot-platform/obot/apiclient/types.AgentIdentityAccessProblem":                schema_obot_platform_obot_apiclient_types_AgentIdentityAccessProblem(ref),
@@ -40,6 +59,7 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		"github.com/obot-platform/obot/apiclient/types.AgentIdentityManifest":                     schema_obot_platform_obot_apiclient_types_AgentIdentityManifest(ref),
 		"github.com/obot-platform/obot/apiclient/types.AgentIdentityPolicyAccess":                 schema_obot_platform_obot_apiclient_types_AgentIdentityPolicyAccess(ref),
 		"github.com/obot-platform/obot/apiclient/types.AgentIdentityVMCPProfileAccess":            schema_obot_platform_obot_apiclient_types_AgentIdentityVMCPProfileAccess(ref),
+		"github.com/obot-platform/obot/apiclient/types.AgentProfile":                              schema_obot_platform_obot_apiclient_types_AgentProfile(ref),
 		"github.com/obot-platform/obot/apiclient/types.AgentReadinessReason":                      schema_obot_platform_obot_apiclient_types_AgentReadinessReason(ref),
 		"github.com/obot-platform/obot/apiclient/types.AgentVMCPReadiness":                        schema_obot_platform_obot_apiclient_types_AgentVMCPReadiness(ref),
 		"github.com/obot-platform/obot/apiclient/types.AgentVMCPReadinessList":                    schema_obot_platform_obot_apiclient_types_AgentVMCPReadinessList(ref),
@@ -1010,7 +1030,7 @@ func schema_obot_platform_obot_apiclient_types_AdminAuditEventExportFilters(ref 
 				Properties: map[string]spec.Schema{
 					"resourceKinds": {
 						SchemaProps: spec.SchemaProps{
-							Description: "ResourceKinds are agent, apiKey, vmcp, vmcpProfile, modelAccessPolicy or skillAccessRule.",
+							Description: "ResourceKinds are agent, apiKey, vmcp, vmcpProfile, modelAccessPolicy, skillAccessRule, agentDelegation or agentDelegationRequest.",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -1037,7 +1057,7 @@ func schema_obot_platform_obot_apiclient_types_AdminAuditEventExportFilters(ref 
 					},
 					"actors": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Actors are user IDs, or \"system\".",
+							Description: "Actors are user IDs, \"system\", or \"agent:<id>\" for an agent in the approval of a delegation.",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -1398,6 +1418,847 @@ func schema_obot_platform_obot_apiclient_types_AgentAPIKeyList(ref common.Refere
 	}
 }
 
+func schema_obot_platform_obot_apiclient_types_AgentDelegation(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegation is a user's approval for an agent to act on their behalf.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"id": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"agent": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref("github.com/obot-platform/obot/apiclient/types.AgentDelegationAgent"),
+						},
+					},
+					"user": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref("github.com/obot-platform/obot/apiclient/types.AgentDelegationUser"),
+						},
+					},
+					"firstApprovedAt": {
+						SchemaProps: spec.SchemaProps{
+							Ref: ref("github.com/obot-platform/obot/apiclient/types.Time"),
+						},
+					},
+					"lastApprovedAt": {
+						SchemaProps: spec.SchemaProps{
+							Ref: ref("github.com/obot-platform/obot/apiclient/types.Time"),
+						},
+					},
+					"lastUsedAt": {
+						SchemaProps: spec.SchemaProps{
+							Description: "LastUsedAt is when the agent last got a token from the delegation.",
+							Ref:         ref("github.com/obot-platform/obot/apiclient/types.Time"),
+						},
+					},
+				},
+				Required: []string{"id", "agent", "user", "firstApprovedAt", "lastApprovedAt"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.AgentDelegationAgent", "github.com/obot-platform/obot/apiclient/types.AgentDelegationUser", "github.com/obot-platform/obot/apiclient/types.Time"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationAccess(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationAccess is what an agent may do for a user one of its profiles matches: the agent's own grants, which are the same for every such user.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"vmcps": {
+						SchemaProps: spec.SchemaProps{
+							Description: "VMCPs are the vMCPs, and the profiles of each that name the agent, that the agent may use for the user.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentDelegationVMCPAccess"),
+									},
+								},
+							},
+						},
+					},
+					"modelAccessPolicies": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ModelAccessPolicies are the agent's LLM gateway policies, whose models and budgets apply to the agent for the user.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentIdentityPolicyAccess"),
+									},
+								},
+							},
+						},
+					},
+					"skillAccessRules": {
+						SchemaProps: spec.SchemaProps{
+							Description: "SkillAccessRules are the agent's skill access rules, whose skills the agent may use for the user.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentIdentityPolicyAccess"),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"vmcps", "modelAccessPolicies", "skillAccessRules"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.AgentDelegationVMCPAccess", "github.com/obot-platform/obot/apiclient/types.AgentIdentityPolicyAccess"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationAgent(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationAgent is the agent of a delegation or of a request for one.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"id": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"displayName": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"description": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+				},
+				Required: []string{"id", "displayName", "status"},
+			},
+		},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationApprovalRequest(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationApprovalRequest is an agent's request, as the signed-in user who can approve it sees it: the agent, and what it will be able to do for them.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"id": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"agent": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref("github.com/obot-platform/obot/apiclient/types.AgentDelegationAgent"),
+						},
+					},
+					"expiresAt": {
+						SchemaProps: spec.SchemaProps{
+							Ref: ref("github.com/obot-platform/obot/apiclient/types.Time"),
+						},
+					},
+					"delegationID": {
+						SchemaProps: spec.SchemaProps{
+							Description: "DelegationID is the user's existing delegation of the agent, if they approved it before. Approving again keeps it.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"access": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Access is what the agent may do for the user: its own grants.",
+							Default:     map[string]interface{}{},
+							Ref:         ref("github.com/obot-platform/obot/apiclient/types.AgentDelegationAccess"),
+						},
+					},
+					"returnHost": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ReturnHost is the host, with its port if it has one, that the user's browser is sent to after they approve or cancel. Only the host is shown: the rest of the return URL is the agent's, and its query could hold anything.",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"id", "agent", "expiresAt", "access", "returnHost"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.AgentDelegationAccess", "github.com/obot-platform/obot/apiclient/types.AgentDelegationAgent", "github.com/obot-platform/obot/apiclient/types.Time"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Type: []string{"object"},
+				Properties: map[string]spec.Schema{
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentDelegation"),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"items"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.AgentDelegation"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationRedirect(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationRedirect is the response to approving or cancelling a request: the URL to send the user's browser to. It is the agent's return URL, with the request ID and code on approval, or with error=access_denied on cancellation.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"redirectURL": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+				},
+				Required: []string{"redirectURL"},
+			},
+		},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationRequestCreate(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationRequestCreate is the body with which an agent asks for a link a user can open to let it act on their behalf (POST /api/agent-delegations). The agent authenticates with its API key.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"returnURL": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ReturnURL is where the user's browser is sent back to after approving or cancelling: on approval with the requestID and code query parameters, and on cancellation with error=access_denied. It must use https and have one of the agent's allowed return hosts (AgentIdentityManifest.AllowedReturnHosts).",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"secretHash": {
+						SchemaProps: spec.SchemaProps{
+							Description: "SecretHash is the S256 hash of a random secret that the agent keeps in the session of the user's browser: the unpadded base64url SHA-256 digest of it, as a PKCE code challenge is. The secret is 43 to 128 of the characters A-Z, a-z, 0-9, \"-\", \".\", \"_\" and \"~\". Only the agent's backend, with the secret from the session of the browser that comes back, can redeem the code, so an approval link that a user forwards to someone else is useless.",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"loginHint": {
+						SchemaProps: spec.SchemaProps{
+							Description: "LoginHint is passed on to sign-in, as a convenience. It is never a check of who approves.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"delegationID": {
+						SchemaProps: spec.SchemaProps{
+							Description: "DelegationID is the agent's delegation that the request asks to have approved again, if any. It must be the agent's, and only its user can approve the request.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"returnURL", "secretHash"},
+			},
+		},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationRequestCreated(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationRequestCreated is the response to AgentDelegationRequestCreate.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"requestID": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"approvalURL": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ApprovalURL is the page, in Obot, at which the user approves the request. It works once, and until ExpiresAt.",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"expiresAt": {
+						SchemaProps: spec.SchemaProps{
+							Ref: ref("github.com/obot-platform/obot/apiclient/types.Time"),
+						},
+					},
+				},
+				Required: []string{"requestID", "approvalURL", "expiresAt"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.Time"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationSetup(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationSetup is what a user has set up through an agent, and what they still need to, for each vMCP that the agent may use for them: those of which a profile names the agent (GET …/setup on a delegation request the user is approving, or on one of their delegations). It never carries a value or a token: values are reported as set or unset, and upstream accounts as connected or not.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"vmcps": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupVMCP"),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"vmcps"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupVMCP"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationSetupComponent(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationSetupComponent is the setup of one component of a vMCP through an agent.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"componentID": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"covered": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Covered reports that the component needs nothing from the user, and CoveredBy why: AgentDelegationSetupCoveredFixed, AgentDelegationSetupCoveredPreconfiguredOAuth or AgentDelegationSetupCoveredNothing. The setup page skips covered components.",
+							Default:     false,
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"coveredBy": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"ready": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Ready reports that nothing keeps the agent from the component on behalf of the user. Reasons say why it is not, as a connect would report them: a required value the user has not set, an upstream account the user has not connected, or a vMCP preconfigured OAuth grant that only an administrator can fix.",
+							Default:     false,
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"reasons": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentReadinessReason"),
+									},
+								},
+							},
+						},
+					},
+					"configuration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Configuration is the configuration the user enters for the component, with whether each value is set.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupField"),
+									},
+								},
+							},
+						},
+					},
+					"oauth": {
+						SchemaProps: spec.SchemaProps{
+							Description: "OAuth is AgentDelegationSetupOAuthNotRequired, AgentDelegationSetupOAuthPreconfigured, AgentDelegationSetupOAuthConnected or AgentDelegationSetupOAuthNeedsAuthorization.",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"componentID", "covered", "ready", "configuration", "oauth"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupField", "github.com/obot-platform/obot/apiclient/types.AgentReadinessReason"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationSetupConfiguration(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationSetupConfiguration is the body with which a user sets or clears the values they enter for a vMCP through an agent (PUT …/setup/vmcps/{vmcp_id}/configuration): by component ID, each key's new value, or null to clear it. Keys that are left out are left as they are.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"components": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"object"},
+							AdditionalProperties: &spec.SchemaOrBool{
+								Allows: true,
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type: []string{"object"},
+										AdditionalProperties: &spec.SchemaOrBool{
+											Allows: true,
+											Schema: &spec.Schema{
+												SchemaProps: spec.SchemaProps{
+													Type:   []string{"string"},
+													Format: "",
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"components"},
+			},
+		},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationSetupField(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationSetupField is a value a user enters for a component, with the schema the user configuration form shows, and whether the user has set it through the agent. It never carries the value.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"key": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"description": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"sensitive": {
+						SchemaProps: spec.SchemaProps{
+							Default: false,
+							Type:    []string{"boolean"},
+							Format:  "",
+						},
+					},
+					"required": {
+						SchemaProps: spec.SchemaProps{
+							Default: false,
+							Type:    []string{"boolean"},
+							Format:  "",
+						},
+					},
+					"usage": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"options": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.MCPConfigurationOption"),
+									},
+								},
+							},
+						},
+					},
+					"set": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Set reports that the user has set the value through the agent.",
+							Default:     false,
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"key", "name", "description", "sensitive", "required", "usage", "set"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.MCPConfigurationOption"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationSetupOAuth(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationSetupOAuth is the response to starting the authorization of a user's upstream account for a component through an agent (POST …/setup/vmcps/{vmcp_id}/components/{component_id}/oauth): the URL the user's browser opens. The provider's callback stores the account for the user's setup through the agent, but only in the browser session of the user who started it, and returns the browser to the page that started it.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"authURL": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"localhostCallback": {
+						SchemaProps: spec.SchemaProps{
+							Description: "LocalhostCallback reports that the component's provider only redirects to a localhost callback, so AuthURL is Obot's local login URL, which `obot mcp login` opens and relays the callback from.",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"authURL"},
+			},
+		},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationSetupVMCP(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationSetupVMCP is the setup of one vMCP through an agent.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"vmcpID": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"displayName": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"ready": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Ready reports that every component is ready (AgentDelegationSetupComponent.Ready).",
+							Default:     false,
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"components": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Components are the components that the vMCP's profiles naming the agent grant, in the vMCP's order.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupComponent"),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"vmcpID", "ready", "components"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.AgentDelegationSetupComponent"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationToken(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationToken is a token with which an agent acts on behalf of a user. There is no refresh token: the agent mints a new token from the delegation when it needs one.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"delegationID": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"accessToken": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"tokenType": {
+						SchemaProps: spec.SchemaProps{
+							Description: "TokenType is always \"Bearer\".",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"expiresAt": {
+						SchemaProps: spec.SchemaProps{
+							Ref: ref("github.com/obot-platform/obot/apiclient/types.Time"),
+						},
+					},
+					"user": {
+						SchemaProps: spec.SchemaProps{
+							Description: "User is the user the agent acts for.",
+							Default:     map[string]interface{}{},
+							Ref:         ref("github.com/obot-platform/obot/apiclient/types.AgentDelegationUser"),
+						},
+					},
+				},
+				Required: []string{"delegationID", "accessToken", "tokenType", "expiresAt", "user"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.AgentDelegationUser", "github.com/obot-platform/obot/apiclient/types.Time"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationTokenRequest(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationTokenRequest is the body with which an agent gets a token to act on behalf of a user (POST /api/agent-delegations/token). The agent authenticates with its API key, which becomes the token's minting key.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"grantType": {
+						SchemaProps: spec.SchemaProps{
+							Description: "GrantType is AgentDelegationGrantCode or AgentDelegationGrantDelegation.",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"requestID": {
+						SchemaProps: spec.SchemaProps{
+							Description: "RequestID, Code and Secret redeem the code of an approved request (AgentDelegationGrantCode). The secret is the one whose hash the request was created with, from the session of the browser the code came back with. A code is used once: a wrong or missing secret uses it up too.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"code": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"secret": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"delegationID": {
+						SchemaProps: spec.SchemaProps{
+							Description: "DelegationID mints a new token from a delegation of the agent (AgentDelegationGrantDelegation).",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"grantType"},
+			},
+		},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationUser(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationUser is the user of a delegation.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"id": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"email": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"displayName": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+				},
+				Required: []string{"id"},
+			},
+		},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationVMCPAccess(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationVMCPAccess is a vMCP that an agent may use for a user, through the profiles listed.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"vmcpID": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"vmcpDisplayName": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"profiles": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentDelegationVMCPProfile"),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"vmcpID", "profiles"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.AgentDelegationVMCPProfile"},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentDelegationVMCPProfile(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentDelegationVMCPProfile is a profile of a vMCP.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"id": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+				},
+				Required: []string{"id", "name"},
+			},
+		},
+	}
+}
+
 func schema_obot_platform_obot_apiclient_types_AgentIdentity(ref common.ReferenceCallback) common.OpenAPIDefinition {
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
@@ -1424,6 +2285,33 @@ func schema_obot_platform_obot_apiclient_types_AgentIdentity(ref common.Referenc
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"string"},
 							Format: "",
+						},
+					},
+					"profiles": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Profiles says which users the agent may act for. An update replaces the whole list, so one that leaves it out removes every entry.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentProfile"),
+									},
+								},
+							},
+						},
+					},
+					"allowedReturnHosts": {
+						SchemaProps: spec.SchemaProps{
+							Description: "AllowedReturnHosts are the hosts that the agent may send a user's browser back to after the user approves or cancels its request to act on their behalf: host names or IP addresses, each with an optional port, such as \"agent.example.com\" or \"localhost:3000\". A return URL must use https, except that plain http is allowed to localhost or a loopback address on the list, for development. A host without a port allows only the default port. An agent with none cannot ask users for approval. An update replaces the whole list.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
 						},
 					},
 					"creatorUserID": {
@@ -1466,7 +2354,7 @@ func schema_obot_platform_obot_apiclient_types_AgentIdentity(ref common.Referenc
 			},
 		},
 		Dependencies: []string{
-			"github.com/obot-platform/obot/apiclient/types.Metadata", "github.com/obot-platform/obot/apiclient/types.Time"},
+			"github.com/obot-platform/obot/apiclient/types.AgentProfile", "github.com/obot-platform/obot/apiclient/types.Metadata", "github.com/obot-platform/obot/apiclient/types.Time"},
 	}
 }
 
@@ -1619,7 +2507,7 @@ func schema_obot_platform_obot_apiclient_types_AgentIdentityManifest(ref common.
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "AgentIdentityManifest is the metadata an admin sets on an agent identity. It is all of an agent's configuration that an admin writes: whether an agent is enabled, and what it is granted, are separate.",
+				Description: "AgentIdentityManifest is what an admin sets on an agent identity: its metadata, its agent profiles, and where it may send users back to after they approve it. Whether an agent is enabled, and what it is granted, are separate.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"displayName": {
@@ -1636,10 +2524,39 @@ func schema_obot_platform_obot_apiclient_types_AgentIdentityManifest(ref common.
 							Format: "",
 						},
 					},
+					"profiles": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Profiles says which users the agent may act for. An update replaces the whole list, so one that leaves it out removes every entry.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.AgentProfile"),
+									},
+								},
+							},
+						},
+					},
+					"allowedReturnHosts": {
+						SchemaProps: spec.SchemaProps{
+							Description: "AllowedReturnHosts are the hosts that the agent may send a user's browser back to after the user approves or cancels its request to act on their behalf: host names or IP addresses, each with an optional port, such as \"agent.example.com\" or \"localhost:3000\". A return URL must use https, except that plain http is allowed to localhost or a loopback address on the list, for development. A host without a port allows only the default port. An agent with none cannot ask users for approval. An update replaces the whole list.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
 				},
 				Required: []string{"displayName"},
 			},
 		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.AgentProfile"},
 	}
 }
 
@@ -1707,6 +2624,50 @@ func schema_obot_platform_obot_apiclient_types_AgentIdentityVMCPProfileAccess(re
 				Required: []string{"vmcpID", "profileName"},
 			},
 		},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_AgentProfile(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentProfile is a profile of an agent: users the agent may act for. An agent acting on behalf of a user whom one of its profiles matches has exactly its own grants (the vMCP profiles, model access policies and skill access rules that name it), within the scopes of the key it acts with. A profile never narrows or widens them.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"id": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ID is assigned by Obot, and never changes. An entry sent without one is new; an entry sent with one must already be the agent's.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Name labels the entry for administrators. It is required and unique within the agent.",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"subjects": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Subjects are the users the entry applies to: users, groups, Obot groups, or the selector \"*\" (All Obot Users), which must then be the only subject. An agent is never a subject.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.Subject"),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"name", "subjects"},
+			},
+		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.Subject"},
 	}
 }
 
@@ -2122,6 +3083,13 @@ func schema_obot_platform_obot_apiclient_types_AuditLogActor(ref common.Referenc
 							Format:      "",
 						},
 					},
+					"onBehalfOf": {
+						SchemaProps: spec.SchemaProps{
+							Description: "OnBehalfOf is the user an agent acted for, when the actor is an agent that acted for one. The agent is still the actor.",
+							Default:     map[string]interface{}{},
+							Ref:         ref("github.com/obot-platform/obot/apiclient/types.PrincipalRef"),
+						},
+					},
 					"credentialID": {
 						SchemaProps: spec.SchemaProps{
 							Description: "CredentialID records authentication context when the actor itself is a known user or agent.",
@@ -2137,9 +3105,11 @@ func schema_obot_platform_obot_apiclient_types_AuditLogActor(ref common.Referenc
 						},
 					},
 				},
-				Required: []string{"actorType"},
+				Required: []string{"actorType", "onBehalfOf"},
 			},
 		},
+		Dependencies: []string{
+			"github.com/obot-platform/obot/apiclient/types.PrincipalRef"},
 	}
 }
 
@@ -2684,6 +3654,27 @@ func schema_obot_platform_obot_apiclient_types_AuditLogExportFilters(ref common.
 					"actors": {
 						SchemaProps: spec.SchemaProps{
 							Description: "Actors matches an Obot user ID, an agent as \"agent:<id>\", or an enrolled device ID.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"includeOnBehalfOf": {
+						SchemaProps: spec.SchemaProps{
+							Description: "IncludeOnBehalfOf makes the users that Actors and UserIDs name also match the calls agents made on their behalf.",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"onBehalfOf": {
+						SchemaProps: spec.SchemaProps{
+							Description: "OnBehalfOf matches the calls that agents made on behalf of any of these users, by ID. It narrows the other filters, with one source or several: with an agent in Actors or UserIDs, it selects that agent's calls for these users.",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -7921,6 +8912,13 @@ func schema_obot_platform_obot_apiclient_types_LLMAuditLog(ref common.ReferenceC
 							Ref:         ref("github.com/obot-platform/obot/apiclient/types.PrincipalRef"),
 						},
 					},
+					"onBehalfOf": {
+						SchemaProps: spec.SchemaProps{
+							Description: "OnBehalfOf is the user an agent made the request for, when it acted for one.",
+							Default:     map[string]interface{}{},
+							Ref:         ref("github.com/obot-platform/obot/apiclient/types.PrincipalRef"),
+						},
+					},
 					"agentDisplayName": {
 						SchemaProps: spec.SchemaProps{
 							Description: "AgentDisplayName is the current display name of the agent that made the request, also after the agent is deleted.",
@@ -8161,7 +9159,7 @@ func schema_obot_platform_obot_apiclient_types_LLMAuditLog(ref common.ReferenceC
 						},
 					},
 				},
-				Required: []string{"id", "createdAt", "duration", "userID", "principal", "modelProvider", "modelID", "targetModel", "reasoningEffort", "requestPath", "requestMethod", "responseID", "responseStatus", "outcome", "inputTokens", "outputTokens", "requestID", "userAgent", "clientSessionID", "clientIP"},
+				Required: []string{"id", "createdAt", "duration", "userID", "principal", "onBehalfOf", "modelProvider", "modelID", "targetModel", "reasoningEffort", "requestPath", "requestMethod", "responseID", "responseStatus", "outcome", "inputTokens", "outputTokens", "requestID", "userAgent", "clientSessionID", "clientIP"},
 			},
 		},
 		Dependencies: []string{
@@ -8206,6 +9204,27 @@ func schema_obot_platform_obot_apiclient_types_LLMAuditLogExportFilters(ref comm
 					"actorKinds": {
 						SchemaProps: spec.SchemaProps{
 							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"includeOnBehalfOf": {
+						SchemaProps: spec.SchemaProps{
+							Description: "IncludeOnBehalfOf makes the users that UserIDs names also match the requests agents made on their behalf.",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"onBehalfOf": {
+						SchemaProps: spec.SchemaProps{
+							Description: "OnBehalfOf matches the requests that agents made on behalf of any of these users, by ID. It narrows the other filters: with an agent in UserIDs, it selects that agent's requests for these users.",
+							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
@@ -11530,6 +12549,13 @@ func schema_obot_platform_obot_apiclient_types_MCPToolCallStatsItem(ref common.R
 							Ref:         ref("github.com/obot-platform/obot/apiclient/types.PrincipalRef"),
 						},
 					},
+					"onBehalfOf": {
+						SchemaProps: spec.SchemaProps{
+							Description: "OnBehalfOf is the user an agent made the call for, when it acted for one.",
+							Default:     map[string]interface{}{},
+							Ref:         ref("github.com/obot-platform/obot/apiclient/types.PrincipalRef"),
+						},
+					},
 					"processingTimeMs": {
 						SchemaProps: spec.SchemaProps{
 							Default: 0,
@@ -11552,7 +12578,7 @@ func schema_obot_platform_obot_apiclient_types_MCPToolCallStatsItem(ref common.R
 						},
 					},
 				},
-				Required: []string{"createdAt", "userID", "principal", "processingTimeMs", "responseStatus", "error"},
+				Required: []string{"createdAt", "userID", "principal", "onBehalfOf", "processingTimeMs", "responseStatus", "error"},
 			},
 		},
 		Dependencies: []string{
@@ -18631,6 +19657,13 @@ func schema_obot_platform_obot_apiclient_types_TokenUsage(ref common.ReferenceCa
 							Ref:         ref("github.com/obot-platform/obot/apiclient/types.PrincipalRef"),
 						},
 					},
+					"onBehalfOf": {
+						SchemaProps: spec.SchemaProps{
+							Description: "OnBehalfOf is the user an agent made the request for, when it acted for one. Totals have none.",
+							Default:     map[string]interface{}{},
+							Ref:         ref("github.com/obot-platform/obot/apiclient/types.PrincipalRef"),
+						},
+					},
 					"model": {
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"string"},
@@ -18766,7 +19799,7 @@ func schema_obot_platform_obot_apiclient_types_TokenUsage(ref common.ReferenceCa
 						},
 					},
 				},
-				Required: []string{"date", "principal", "inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "thinkingTokens", "totalTokens", "inputSpend", "cacheReadSpend", "cacheWriteSpend", "outputSpend", "totalSpend"},
+				Required: []string{"date", "principal", "onBehalfOf", "inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "thinkingTokens", "totalTokens", "inputSpend", "cacheReadSpend", "cacheWriteSpend", "outputSpend", "totalSpend"},
 			},
 		},
 		Dependencies: []string{

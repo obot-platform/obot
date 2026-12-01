@@ -38,6 +38,13 @@ const (
 	AgentNotActiveMessage = "This agent is not authorized to access this application. Contact your administrator."
 )
 
+var (
+	// errLifecycleEventSkipped is returned by a deliverer for events it no longer holds the claim to, such as ones
+	// whose claim expired and was taken over. They are neither marked delivered nor counted as a failed attempt:
+	// whoever holds them now finishes them.
+	errLifecycleEventSkipped = errors.New("lifecycle event skipped")
+)
+
 // lifecycleDelivery delivers the events of a batch that share a key at once: a user in many changed groups needs
 // one reconcile, not one per group.
 type lifecycleDelivery[E any] struct {
@@ -483,7 +490,7 @@ func (o lifecycleOutbox[E, K]) deliver(ctx context.Context) error {
 	}
 
 	if err := o.db.WithContext(ctx).
-		Where("delivered_at IS NOT NULL AND delivered_at < ?", time.Now().Add(-lifecycleRetention)).
+		Where("delivered_at IS NOT NULL AND delivered_at < ?", time.Now().UTC().Add(-lifecycleRetention)).
 		Delete(new(E)).Error; err != nil {
 		return fmt.Errorf("failed to prune delivered %s events: %w", o.name, err)
 	}
@@ -493,7 +500,10 @@ func (o lifecycleOutbox[E, K]) deliver(ctx context.Context) error {
 // deliverBatch delivers one batch of pending outbox events, oldest first, and reports whether the batch was full, so
 // more events may be pending. A failed event is retried once its claim expires.
 func (o lifecycleOutbox[E, K]) deliverBatch(ctx context.Context) (bool, error) {
-	now := time.Now()
+	// Every time an outbox writes or compares is in UTC (and to the microsecond that PostgreSQL keeps), as are the
+	// claims that are taken outside of it, such as a revocation's (RevokeAgentDelegation). SQLite stores a time as
+	// text with its zone offset and compares the text, so a time in another zone would compare wrong by the offset.
+	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	var ids []uint
 	if err := o.db.WithContext(ctx).Model(new(E)).
@@ -516,7 +526,10 @@ func (o lifecycleOutbox[E, K]) deliverBatch(ctx context.Context) (bool, error) {
 
 	var delivered []uint
 	for _, delivery := range o.coalesce(events) {
-		if err := deliverEvent(ctx, delivery.event); err != nil {
+		err := deliverEvent(ctx, delivery.event)
+		if errors.Is(err, errLifecycleEventSkipped) {
+			continue
+		} else if err != nil {
 			if updateErr := o.db.WithContext(ctx).Model(new(E)).
 				Where("id IN ?", delivery.ids).
 				UpdateColumns(map[string]any{
@@ -536,7 +549,7 @@ func (o lifecycleOutbox[E, K]) deliverBatch(ctx context.Context) (bool, error) {
 		if err := o.db.WithContext(ctx).Model(new(E)).
 			Where("id IN ?", delivered).
 			UpdateColumns(map[string]any{
-				"delivered_at": time.Now(),
+				"delivered_at": time.Now().UTC(),
 				"last_error":   "",
 			}).Error; err != nil {
 			return false, fmt.Errorf("failed to mark %s events delivered: %w", o.name, err)

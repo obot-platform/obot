@@ -82,6 +82,16 @@ type sharedGrantRefresher struct {
 	httpClient *http.Client
 }
 
+// pairTokenRefresher refreshes the upstream account a user connected through an agent (principal.DelegatedOwner),
+// which the agent may use for the user in many requests at once. As a vMCP's shared grant is (sharedGrantRefresher),
+// it is refreshed under the token's refresh lock: a caller that finds it expired takes the lock, reads the token
+// again, and uses the one another caller saved meanwhile, so that with a provider that rotates refresh tokens, a
+// caller with the old refresh token never has it refused, and never takes the refusal for the account being revoked.
+type pairTokenRefresher struct {
+	store      *tokenStore
+	httpClient *http.Client
+}
+
 func NewGlobalTokenStore(gatewayClient *gateway.Client) GlobalTokenStore {
 	return &globalTokenStore{
 		gatewayClient: gatewayClient,
@@ -152,7 +162,48 @@ func (t *tokenStore) TokenSource(ctx context.Context) (oauth2.TokenSource, error
 	// Refreshes reuse the HTTP client the caller put in ctx with withOAuthHTTPClient, so
 	// they follow the same egress policy and network path as the rest of the connection.
 	httpClient, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
+	if _, pair := principal.ParseDelegatedOwner(t.userID); pair {
+		if httpClient == nil {
+			httpClient = strictEgressClient
+		}
+		return oauth2.ReuseTokenSource(token, &pairTokenRefresher{store: t, httpClient: httpClient}), nil
+	}
 	return newStorageBackedTokenSource(t, config, token, httpClient), nil
+}
+
+func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), sharedGrantRefreshTimeout)
+	defer cancel()
+
+	t := r.store
+	var result *oauth2.Token
+	err := t.gatewayClient.WithMCPOAuthRefreshLock(ctx, t.userID, t.mcpID, func(ctx context.Context, locked *gateway.MCPOAuthRefresh) error {
+		current, err := locked.Token(ctx, t.mcpURL)
+		if err != nil {
+			return fmt.Errorf("failed to read the token: %w", err)
+		}
+		token := grantToken(current)
+		if token.Valid() {
+			// Another request refreshed it while this one waited.
+			result = token
+			return nil
+		}
+		conf := grantOAuthConfig(current)
+		refreshed, err := conf.TokenSource(withOAuthHTTPClient(ctx, r.httpClient), token).Token()
+		if err != nil {
+			// The refusal is returned as it is, so that the caller can tell a refused account (RefusedRefresh).
+			return err
+		}
+		if err := locked.Save(ctx, t.mcpURL, current.GrantID, conf, refreshed); err != nil {
+			return fmt.Errorf("failed to store token: %w", err)
+		}
+		result = refreshed
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // sharedGrantTokenSource returns the token source of a vMCP's preconfigured OAuth grant, which many users and agents,

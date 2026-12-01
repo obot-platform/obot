@@ -7,7 +7,7 @@
 
 ## Related issues
 
-- [obot-platform/field-issues#75](https://github.com/obot-platform/field-issues/issues/75): independent agent identity, credentials, auditing, and access to MCP, the LLM Gateway and Skills. Delegation, acting on behalf of a user, is left as a follow-up.
+- [obot-platform/field-issues#75](https://github.com/obot-platform/field-issues/issues/75): independent agent identity, credentials, auditing, and access to MCP, the LLM Gateway and Skills. Delegation, which it left as a follow-up, is recorded in [2026-11-20: Agents acting on behalf of users](2026-11-20-agent-on-behalf-of-users.md).
 
 ## Related ODPs
 
@@ -99,17 +99,17 @@ Several things in the codebase already used the word "agent": hosted agent sessi
 
 ## Rollout and rollback
 
-There is no flag. Agent identities are live once they merge. Users' behavior doesn't change until an administrator preconfigures OAuth for a component. Replicas of mixed versions are safe: older replicas ignore the `obot_principal_kind` claim and the `PrincipalKind` loopback claim, and refuse `agent:` subjects in loopback tokens.
+There is no flag. Agent identities are live once they merge. Users' behavior doesn't change until an administrator preconfigures OAuth for a component. Replicas of mixed versions are safe: older replicas ignore the `obot_principal_kind` claim and the `PrincipalKind` loopback claim, and refuse `agent:` subjects in loopback tokens. Tokens with which an agent acts on behalf of a user have an issuer of their own, which older replicas refuse, so they never read the user in `sub` as the caller ([2026-11-20: Agents acting on behalf of users](2026-11-20-agent-on-behalf-of-users.md)).
 
 Rollback:
 
 1. Disable every agent (`obot agents disable <id>`), so no agent credential authenticates.
 2. Remove `{agent,…}` subjects from model access policies, skill access rules, vMCP profiles and MCP guardrail filters. Older versions refuse to save a policy that names an agent.
 3. While still on this version, revoke every vMCP's preconfigured OAuth (`DELETE /api/vmcps/{vmcp_id}/components/{component_id}/preconfigured-oauth`). Older versions ignore grant token rows (owner `vmcp-oauth:…`), which would otherwise stay at rest, and any vMCP write by an older version drops the status field that tracks them, so a later upgrade can't find them. If revoking isn't possible, delete OAuth token rows whose `user_id` starts with `vmcp-oauth:`. After the downgrade, users authorize those components with their own accounts.
-4. Delete the agents, so their keys are revoked and their instances removed.
+4. Delete the agents, so their keys are revoked and their instances removed. That also deletes their delegations, and what users set up through them, which older versions don't read.
 5. Downgrade the binary.
 
-Schema additions stay in place, and nothing needs to be altered back: the `agents`, `agent_lifecycle_events` and `admin_audit_events` tables, `api_keys.agent_id` and the CHECK constraint, the audit and usage principal columns, the MCP audit vMCP, component and profile columns, and the token and pending-state grant columns. Older versions use gorm AutoMigrate, which never drops or tightens these, and their writes satisfy the CHECK. Revoked agent keys stay in `api_keys` with a NULL `user_id`. Older versions read it as user 0, list it in the admin key list, and can't authenticate it, because they parse only `ok1-` keys and match on `user_id`. A rollback rehearsal on Postgres 16 ran the pre-feature binary (`d2d8508c7`) on a database written by this version, with and without these steps, and then this version again. All three started, migrated and served user keys, admin key lists and audit logs.
+Schema additions stay in place, and nothing needs to be altered back: the `agents`, `agent_lifecycle_events`, `admin_audit_events`, `agent_delegation_requests`, `agent_delegations` and `agent_delegation_cleanups` tables, the audit and usage `on_behalf_of` columns, `api_keys.agent_id` and the CHECK constraint, the audit and usage principal columns, the MCP audit vMCP, component and profile columns, and the token and pending-state grant columns. Older versions use gorm AutoMigrate, which never drops or tightens these, and their writes satisfy the CHECK. Revoked agent keys stay in `api_keys` with a NULL `user_id`. Older versions read it as user 0, list it in the admin key list, and can't authenticate it, because they parse only `ok1-` keys and match on `user_id`. A rollback rehearsal on Postgres 16 ran the pre-feature binary (`d2d8508c7`) on a database written by this version, with and without these steps, and then this version again. All three started, migrated and served user keys, admin key lists and audit logs.
 
 ## Departures from the ODP
 

@@ -34,13 +34,17 @@
 		}));
 	}
 
-	// The agent's own events, and those of its keys, which name the agent as their parent. Only
-	// agents' keys are audited, so a parent ID never names a user here.
+	// The agent's own events, and those of what it holds: its keys, its delegations and its requests
+	// to act for users, which name the agent as their parent. Only agents' keys are audited, so a
+	// parent ID never names a user here.
 	async function load() {
 		try {
 			const results = await Promise.all([
 				list({ resourceKind: 'agent', resourceId: agentId }),
-				list({ resourceKind: 'apiKey', parentId: agentId })
+				list({
+					resourceKind: 'apiKey,agentDelegation,agentDelegationRequest',
+					parentId: agentId
+				})
 			]);
 			// Each list holds only its newest events. Below the oldest event of a list that has more, that
 			// list's older events are missing, so another list's events there would hide a gap: only the
@@ -75,8 +79,21 @@
 		'agent.enable': m.identity_access_agents_history_agent_enable(),
 		'agent.delete': m.identity_access_agents_history_agent_delete(),
 		'agent.key.create': m.identity_access_agents_history_key_create(),
-		'agent.key.revoke': m.identity_access_agents_history_key_revoke()
+		'agent.key.revoke': m.identity_access_agents_history_key_revoke(),
+		'agent.delegation_request.create': m.identity_access_agents_history_delegation_request_create(),
+		'agent.delegation.approve': m.identity_access_agents_history_delegation_approve(),
+		'agent.delegation.revoke': m.identity_access_agents_history_delegation_revoke()
 	};
+
+	function actionLabel(event: AdminAuditEvent): string {
+		// A redeem is recorded whether or not the code was accepted; details.redeemed says which.
+		if (event.action === 'agent.delegation_request.redeem') {
+			return event.details?.redeemed === true
+				? m.identity_access_agents_history_delegation_request_redeem()
+				: m.identity_access_agents_history_delegation_request_refused();
+		}
+		return actionLabels[event.action] ?? event.action;
+	}
 
 	function actorLabel(event: AdminAuditEvent): string {
 		if (event.actor.actorType === 'system') return m.audit_usage_exports_admin_actor_system();
@@ -100,7 +117,7 @@
 				<li
 					class="bg-base-200 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm"
 				>
-					<span>{actionLabels[event.action] ?? event.action}</span>
+					<span>{actionLabel(event)}</span>
 					<span class="text-muted-content text-xs">
 						{actorLabel(event)} · {formatTimeAgo(event.createdAt).relativeTime}
 					</span>

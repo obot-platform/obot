@@ -6,6 +6,7 @@
 	import { mcpServersAndEntries } from '$lib/stores';
 	import { formatAuditLogTableTimestamp } from '$lib/time';
 	import { throttle } from '$lib/utils';
+	import AuditLogOnBehalfOf from './AuditLogOnBehalfOf.svelte';
 	import { GripVertical } from '@lucide/svelte';
 	import { tick, type Snippet } from 'svelte';
 	import { twMerge } from 'tailwind-merge';
@@ -211,6 +212,17 @@
 	</td>
 {/snippet}
 
+{#snippet onBehalfOfCell(userName: string | undefined)}
+	<td class="text-sm whitespace-nowrap">
+		<div class="box-content flex h-full px-6">
+			<div class="flex-1 truncate py-4">
+				<AuditLogOnBehalfOf {userName} />
+			</div>
+			{@render tdResizeHandler()}
+		</div>
+	</td>
+{/snippet}
+
 {#snippet twoLine(
 	primary: string | number | undefined,
 	secondary?: string | number,
@@ -273,6 +285,10 @@
 						{@render th(m.core_col_time(), { class: 'w-[28ch]', minWidth: '24ch' })}
 						{@render th(m.core_col_source(), { class: 'w-[20ch]', minWidth: '18ch' })}
 						{@render th(m.audit_usage_audit_logs_actor(), { class: 'w-[26ch]', minWidth: '22ch' })}
+						{@render th(m.audit_usage_audit_logs_on_behalf_of(), {
+							class: 'w-[20ch]',
+							minWidth: '14ch'
+						})}
 						{@render th(m.audit_usage_audit_logs_operation(), {
 							class: 'w-[20ch]',
 							minWidth: '18ch'
@@ -324,6 +340,14 @@
 								d.actor.credentialID ? actor : d.actor.actorType
 							)}
 						{/if}
+						<!-- The user an agent acted on behalf of has a column of their own; the agent itself is the actor. -->
+						{@render onBehalfOfCell(
+							d.actor.actorType === 'agent' &&
+								d.actor.onBehalfOf?.kind === 'user' &&
+								d.actor.onBehalfOf.id
+								? getUserDisplayName(d.actor.onBehalfOf.id)
+								: undefined
+						)}
 						{@render td(d.action.operation)}
 						{@render twoLine(identifier.primary, identifier.secondary)}
 						{@render outcomeCell(d.outcome)}

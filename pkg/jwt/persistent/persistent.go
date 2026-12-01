@@ -18,6 +18,7 @@ import (
 	"github.com/MicahParks/jwkset"
 	"github.com/golang-jwt/jwt/v5"
 	apitypes "github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/agentprofile"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
@@ -32,9 +33,28 @@ const (
 	keyEnvVar = "JWK_KEY"
 	// Bound API-key display metadata before JWT encoding expands it into an HTTP header.
 	maxAPIKeyNameCharacters = 512
+
+	// DelegatedTokenTTL is how long a token with which an agent acts on behalf of a user lasts (NewDelegatedToken),
+	// unless its minter asks for less.
+	DelegatedTokenTTL = 15 * time.Minute
+
+	// actorClaim and delegationIDClaim are the claims that only a token with which an agent acts on behalf of a user
+	// carries (TokenContext.Actor and TokenContext.DelegationID).
+	actorClaim        = "act"
+	delegationIDClaim = "obot_delegation_id"
 )
 
 var (
+	// ErrDelegatedToken refuses a token with which an agent acts on behalf of a user wherever such tokens are not
+	// accepted: everywhere but DecodeDelegatedToken.
+	ErrDelegatedToken = errors.New("a token that acts on behalf of a user is not accepted here")
+
+	// errNotDelegatedToken refuses any other token where only tokens that act on behalf of a user are read.
+	errNotDelegatedToken = errors.New("not a token that acts on behalf of a user")
+
+	// errMalformedDelegatedToken refuses a token that acts on behalf of a user that NewDelegatedToken would not issue.
+	errMalformedDelegatedToken = errors.New("malformed token that acts on behalf of a user")
+
 	// agentTokenGroups are the only groups a token issued for an agent may carry. Tokens are only issued to agents
 	// for Obot's internal MCP connections, such as a composite vMCP's loopback to its components, and an agent has
 	// no role, so no token grants an agent any other route.
@@ -71,7 +91,15 @@ type TokenContext struct {
 	AuthProviderNamespace string
 	AuthProviderUserID    string
 
-	// Non-secret attribution retained across authenticated composite loopback calls.
+	// Actor is set only on a token with which an agent acts on behalf of a user (NewDelegatedToken): the user is its
+	// subject (UserID), and the agent is its actor (RFC 8693). Because a check that reads only the subject would take
+	// such a token for the user's own, every decoder refuses it except DecodeDelegatedToken, which callers opt in to.
+	Actor *TokenActor `json:"act,omitempty"`
+	// DelegationID is the delegation that a token acting on behalf of a user was minted from.
+	DelegationID string `json:"obot_delegation_id,omitempty"`
+
+	// Non-secret attribution retained across authenticated composite loopback calls. A token acting on behalf of a
+	// user records the ID of the agent's key that minted it here as well.
 	APIKeyID      string `json:"api_key_id,omitempty"`
 	APIKeyName    string `json:"api_key_name,omitempty"`
 	APIKeyRawName string `json:"api_key_raw_name,omitempty"`
@@ -86,6 +114,50 @@ type TokenContext struct {
 	Namespace     string
 	ModelProvider string
 	Model         string
+}
+
+// TokenActor is the actor (RFC 8693 "act") claim of a token with which an agent acts on behalf of a user.
+type TokenActor struct {
+	// Subject is the storage encoding of the agent, "agent:<id>" (principal.Principal.String).
+	Subject string `json:"sub"`
+}
+
+// DelegatedToken is what a token with which an agent acts on behalf of a user establishes (NewDelegatedToken).
+type DelegatedToken struct {
+	// AgentID is the agent that acts, from the token's actor.
+	AgentID uint
+	// UserID is the user the agent acts for, from the token's subject.
+	UserID uint
+	// DelegationID is the delegation the token was minted from.
+	DelegationID string
+	// APIKeyID is the agent's key that minted the token.
+	APIKeyID uint
+	// ExpiresAt is when the token expires.
+	ExpiresAt time.Time
+	// Loopback is set only on a token of a composite vMCP's loopback that acts for the agent on behalf of the user
+	// (NewDelegatedLoopbackToken): what the loopback carries beyond the delegation. It is nil on the token an agent is
+	// given (NewDelegatedToken).
+	Loopback *DelegatedLoopback
+}
+
+// DelegatedLoopback is what a composite vMCP's loopback token for an agent acting on behalf of a user carries beyond
+// the delegation: the composite loopback claims of TokenContext, which only Obot issues, for its own connections.
+type DelegatedLoopback struct {
+	// Audience is the composite's connect URL.
+	Audience string
+	// Groups are the loopback's groups. They always include types.GroupCompositeMCP, and are only groups that tokens
+	// are issued to agents with (agentTokenGroups).
+	Groups []string
+	// MCPID is the vMCP connection the loopback serves, and AuthorizedMCPIDs its component connections.
+	MCPID            string
+	AuthorizedMCPIDs []string
+	// OAuthConnectionID is the vMCP connection the caller reached, and OAuthClientID the OAuth client it reached it
+	// with, if any.
+	OAuthConnectionID string
+	OAuthClientID     string
+	// APIKeyName and APIKeyRawName are the attribution of the minting key.
+	APIKeyName    string
+	APIKeyRawName string
 }
 
 // NewTokenService returns a service that issues and authenticates Obot's own tokens, for users and agents alike.
@@ -241,11 +313,12 @@ func RequestToken(req *http.Request) string {
 	return req.Header.Get("X-API-Key")
 }
 
-// ClaimsAgentToken reports whether token is a JWT whose claims name an agent, by its subject or by its principal kind.
-// The claims are read without checking the token's signature or expiry: a token is classified by what it claims to
-// be, so that one that is forged, expired or signed with a replaced key is refused like any other agent token that
-// fails. It is the one classifier of agent tokens, for this guard and for any code that must not treat a refused agent
-// token as a user's, such as the MCP gateway's decision to withhold an interactive challenge.
+// ClaimsAgentToken reports whether token is a JWT whose claims name an agent, by its subject or by its principal kind,
+// or that acts on behalf of a user, which only an agent does (claimsDelegation). The claims are read without checking
+// the token's signature or expiry: a token is classified by what it claims to be, so that one that is forged, expired
+// or signed with a replaced key is refused like any other agent token that fails. It is the one classifier of agent
+// tokens, for this guard and for any code that must not treat a refused agent token as a user's, such as the MCP
+// gateway's decision to withhold an interactive challenge.
 func ClaimsAgentToken(token string) bool {
 	claims := jwt.MapClaims{}
 	if _, _, err := jwt.NewParser().ParseUnverified(token, claims); err != nil {
@@ -255,8 +328,17 @@ func ClaimsAgentToken(token string) bool {
 	// The principal kind claim has the name of the user info extra that records the kind once the token authenticates.
 	kind, _ := claims[principal.KindExtra].(string)
 	// The subject of an agent's token is its storage encoding, "agent:<id>" (principal.Principal.String). Its prefix
-	// is tested rather than the subject parsed, so that a malformed agent subject is classified as an agent's too.
-	return principal.IsAgentKind(kind) || principal.ClaimsAgentOwner(subject)
+	// is tested rather than the subject parsed, so that a malformed agent subject is classified as an agent's too. A
+	// token that acts on behalf of a user has the user as its subject, and is classified by its claims instead.
+	return principal.IsAgentKind(kind) || principal.ClaimsAgentOwner(subject) || claimsDelegation(claims)
+}
+
+// unverifiedClaims returns the claims of token, a JWT, without checking its signature or expiry. It is only for
+// classifying a token by what it claims to be (ClaimsAgentToken, ClaimsDelegatedToken), never for trusting them.
+func unverifiedClaims(token string) (jwt.MapClaims, bool) {
+	claims := jwt.MapClaims{}
+	_, _, err := jwt.NewParser().ParseUnverified(token, claims)
+	return claims, err == nil
 }
 
 func (t *TokenService) AuthenticateRequest(req *http.Request) (*authenticator.Response, bool, error) {
@@ -267,6 +349,13 @@ func (t *TokenService) AuthenticateRequest(req *http.Request) (*authenticator.Re
 
 	tokenContext, err := t.DecodeToken(req.Context(), token)
 	if err != nil {
+		// A token with which an agent acts on behalf of a user is refused rather than declined, whatever is wrong with
+		// it, so that no later authenticator, such as the catch-all of a server that does not authenticate callers or
+		// the anonymous one, takes the request as anyone. Its subject is the user, so a valid one would otherwise read
+		// as the user's own.
+		if ClaimsDelegatedToken(token) {
+			return nil, false, ErrDelegatedToken
+		}
 		return nil, false, nil
 	}
 
@@ -347,7 +436,7 @@ func (t *TokenService) HasLocalIssuer(token string) bool {
 
 	var claims jwt.RegisteredClaims
 	_, _, err := jwt.NewParser().ParseUnverified(token, &claims)
-	return err == nil && claims.Issuer != "" && claims.Issuer == t.serverURL
+	return err == nil && claims.Issuer != "" && (claims.Issuer == t.serverURL || claims.Issuer == t.delegatedIssuer())
 }
 
 // authenticateAgent returns the principal of the agent that a token was issued for, with extra, what the token
@@ -397,7 +486,96 @@ func (t *TokenService) agentKeyActive(ctx context.Context, agentID uint, keyID s
 	return key.RevokedAt == nil && (key.ExpiresAt == nil || key.ExpiresAt.After(time.Now())), nil
 }
 
+// DecodeToken returns the claims of one of Obot's own tokens, once its signature, issuer, expiry and audience are
+// verified. It refuses a token with which an agent acts on behalf of a user (ErrDelegatedToken): only
+// DecodeDelegatedToken reads one.
 func (t *TokenService) DecodeToken(ctx context.Context, token string) (*TokenContext, error) {
+	claims, err := t.verifiedClaims(ctx, token, false)
+	if err != nil {
+		return nil, err
+	}
+	return tokenContextFromClaims(claims), nil
+}
+
+// DecodeDelegatedToken returns what a token with which an agent acts on behalf of a user establishes, once the token is
+// verified as DecodeToken verifies one. It is the only decoder that reads such a token, and it reads no other: a
+// token that does not name an agent as its actor, a user as its subject, a delegation, the agent's key that minted it
+// and its expiry is refused.
+//
+// The token's user is not the caller. A caller that accepts these tokens acts as the agent, on behalf of the user
+// (principal.RecordOnBehalfOf), and must check on every use that the delegation, the agent, the user and the key are
+// still valid.
+func (t *TokenService) DecodeDelegatedToken(ctx context.Context, token string) (*DelegatedToken, error) {
+	claims, err := t.verifiedClaims(ctx, token, true)
+	if err != nil {
+		return nil, err
+	}
+	tokenContext := tokenContextFromClaims(claims)
+
+	if tokenContext.Actor == nil {
+		return nil, fmt.Errorf("%w: no actor", errMalformedDelegatedToken)
+	}
+	agent, err := principal.Parse(tokenContext.Actor.Subject)
+	if err != nil {
+		return nil, fmt.Errorf("%w: actor: %w", errMalformedDelegatedToken, err)
+	}
+	agentID, ok := agent.AgentID()
+	if !ok || agentID == 0 {
+		return nil, fmt.Errorf("%w: actor %q is not an agent", errMalformedDelegatedToken, tokenContext.Actor.Subject)
+	}
+	// The subject must be a user, recorded as one: a token never acts for an agent, or for anything that is not a user.
+	user, isPrincipal := tokenContext.Principal()
+	userID, isUser := user.UserID()
+	if !isPrincipal || tokenContext.PrincipalKind != string(apitypes.PrincipalKindUser) || !isUser || userID == 0 {
+		return nil, fmt.Errorf("%w: subject %q is not a user", errMalformedDelegatedToken, tokenContext.UserID)
+	}
+	if tokenContext.DelegationID == "" {
+		return nil, fmt.Errorf("%w: no delegation", errMalformedDelegatedToken)
+	}
+	apiKeyID, err := strconv.ParseUint(tokenContext.APIKeyID, 10, 0)
+	if err != nil || apiKeyID == 0 {
+		return nil, fmt.Errorf("%w: no minting key", errMalformedDelegatedToken)
+	}
+	// The parser checks an expiry only when the token has one, and this kind of token always has one.
+	if _, ok := claims["exp"]; !ok || tokenContext.ExpiresAt.IsZero() {
+		return nil, fmt.Errorf("%w: no expiry", errMalformedDelegatedToken)
+	}
+
+	delegated := &DelegatedToken{
+		AgentID:      agentID,
+		UserID:       userID,
+		DelegationID: tokenContext.DelegationID,
+		APIKeyID:     uint(apiKeyID),
+		ExpiresAt:    tokenContext.ExpiresAt.Time,
+	}
+	// The token an agent is given carries no groups: what it grants comes from the minting key. Only a composite
+	// loopback's carries any, and then exactly what NewDelegatedLoopbackToken issues.
+	if len(tokenContext.UserGroups) > 0 || tokenContext.MCPID != "" || len(tokenContext.AuthorizedMCPIDs) > 0 {
+		loopback := DelegatedLoopback{
+			Audience:          tokenContext.Audience,
+			Groups:            slices.Clone([]string(tokenContext.UserGroups)),
+			MCPID:             tokenContext.MCPID,
+			AuthorizedMCPIDs:  slices.Clone([]string(tokenContext.AuthorizedMCPIDs)),
+			OAuthConnectionID: tokenContext.OAuthConnectionID,
+			OAuthClientID:     tokenContext.OAuthClientID,
+			APIKeyName:        tokenContext.APIKeyName,
+			APIKeyRawName:     tokenContext.APIKeyRawName,
+		}
+		if err := checkDelegatedLoopback(loopback); err != nil {
+			return nil, fmt.Errorf("%w: %w", errMalformedDelegatedToken, err)
+		}
+		delegated.Loopback = &loopback
+	}
+	return delegated, nil
+}
+
+// verifiedClaims returns the claims of one of Obot's own tokens, once its signature, issuer, expiry and audience are
+// verified. It is the one step that every decoder of these tokens takes.
+//
+// delegated says whether its caller reads tokens with which an agent acts on behalf of a user (claimsDelegation): a
+// token is refused unless it is the kind its caller reads. Only DecodeDelegatedToken reads that kind, so any other
+// decoder, including one added later, refuses those tokens without a check of its own.
+func (t *TokenService) verifiedClaims(ctx context.Context, token string, delegated bool) (jwt.MapClaims, error) {
 	t.lock.RLock()
 	privateKey := t.privateKey
 	t.lock.RUnlock()
@@ -417,14 +595,35 @@ func (t *TokenService) DecodeToken(ctx context.Context, token string) (*TokenCon
 		defer t.lock.RUnlock()
 
 		return privateKey.Public(), nil
-	}, jwt.WithIssuer(t.serverURL))
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	claims, ok := tk.Claims.(jwt.MapClaims)
 	if !ok {
+		return nil, fmt.Errorf("unexpected claims type %T", tk.Claims)
+	}
+
+	// A token with which an agent acts on behalf of a user has its own issuer (delegatedIssuer), and every other token
+	// the server's URL, so the issuer and the delegation claims must agree.
+	issuer, err := claims.GetIssuer()
+	if err != nil {
 		return nil, err
+	}
+	switch issuer {
+	case t.serverURL:
+		// Delegation claims under the server's own issuer were not issued by NewDelegatedToken: the decoder that reads
+		// delegated tokens refuses them, and every other decoder refuses them below as it refuses any delegated token.
+		if delegated {
+			return nil, fmt.Errorf("%w: not issued for an agent acting on behalf of a user", errMalformedDelegatedToken)
+		}
+	case t.delegatedIssuer():
+		if !claimsDelegation(claims) {
+			return nil, fmt.Errorf("a token issued for an agent acting on behalf of a user does not name a delegation")
+		}
+	default:
+		return nil, fmt.Errorf("token has an unknown issuer")
 	}
 
 	audiences, err := claims.GetAudience()
@@ -436,6 +635,18 @@ func (t *TokenService) DecodeToken(ctx context.Context, token string) (*TokenCon
 		return nil, fmt.Errorf("no audience")
 	}
 
+	switch isDelegated := claimsDelegation(claims); {
+	case isDelegated && !delegated:
+		return nil, ErrDelegatedToken
+	case !isDelegated && delegated:
+		return nil, errNotDelegatedToken
+	}
+
+	return claims, nil
+}
+
+// tokenContextFromClaims reads the claims of a verified token.
+func tokenContextFromClaims(claims jwt.MapClaims) *TokenContext {
 	var groups []string
 	if userGroups, ok := claims["UserGroups"].(string); ok && userGroups != "" {
 		groups = strings.Split(userGroups, ",")
@@ -466,6 +677,12 @@ func (t *TokenService) DecodeToken(ctx context.Context, token string) (*TokenCon
 		return ""
 	}
 
+	var actor *TokenActor
+	if act, ok := claims[actorClaim].(map[string]any); ok {
+		subject, _ := act["sub"].(string)
+		actor = &TokenActor{Subject: subject}
+	}
+
 	return &TokenContext{
 		IssuedAt:              NewTime(issuedAt),
 		ExpiresAt:             NewTime(expiresAt),
@@ -473,6 +690,8 @@ func (t *TokenService) DecodeToken(ctx context.Context, token string) (*TokenCon
 		Audience:              getStringClaim("aud"),
 		UserID:                getStringClaim("sub"),
 		PrincipalKind:         getStringClaim(principal.KindExtra),
+		Actor:                 actor,
+		DelegationID:          getStringClaim(delegationIDClaim),
 		Picture:               getStringClaim("picture"),
 		OAuthScope:            getStringClaim("scope"),
 		OAuthClientID:         getStringClaim("client_id"),
@@ -493,18 +712,44 @@ func (t *TokenService) DecodeToken(ctx context.Context, token string) (*TokenCon
 		// This makes this backwards compatible with older tokens.
 		UserName:  getStringClaim("name", "UserName"),
 		UserEmail: getStringClaim("email", "UserEmail"),
-	}, nil
+	}
 }
 
+// claimsDelegation reports whether claims are those of a token with which an agent acts on behalf of a user: they
+// carry an actor or a delegation, whatever their values.
+func claimsDelegation(claims jwt.MapClaims) bool {
+	_, hasActor := claims[actorClaim]
+	_, hasDelegation := claims[delegationIDClaim]
+	return hasActor || hasDelegation
+}
+
+// ClaimsDelegatedToken reports whether token is a JWT whose claims are those of a token with which an agent acts on
+// behalf of a user (claimsDelegation). Like ClaimsAgentToken, it reads the claims without checking the token's
+// signature or expiry, so that such a token is refused whatever is wrong with it.
+func ClaimsDelegatedToken(token string) bool {
+	claims, ok := unverifiedClaims(token)
+	return ok && claimsDelegation(claims)
+}
+
+// NewToken issues one of Obot's own tokens with the claims of context. It never issues a token with which an agent
+// acts on behalf of a user: such a token's subject is the user, and only NewDelegatedToken issues one.
 func (t *TokenService) NewToken(ctx context.Context, context TokenContext) (*jwt.Token, string, error) {
 	if context.Audience == "" {
 		return nil, "", fmt.Errorf("audience is required")
 	}
 
+	if context.Actor != nil || context.DelegationID != "" {
+		return nil, "", errors.New("a token that acts on behalf of a user is only issued by NewDelegatedToken")
+	}
+
 	// The owner of a vMCP's preconfigured OAuth grants stands for a vMCP's grants, never for a caller, so no token is
-	// issued for it, even one that would never authenticate.
+	// issued for it, even one that would never authenticate. The owner of a user's setup through an agent is likewise no
+	// caller.
 	if principal.IsPreconfiguredOAuthOwner(context.UserID) {
 		return nil, "", fmt.Errorf("token subject %q is a vMCP preconfigured OAuth grant owner", context.UserID)
+	}
+	if principal.IsDelegatedOwner(context.UserID) {
+		return nil, "", fmt.Errorf("token subject %q is the owner of a user's setup through an agent", context.UserID)
 	}
 
 	// The token records the kind of its subject, so that it authenticates only as a principal of that kind. A
@@ -549,7 +794,190 @@ func (t *TokenService) NewToken(ctx context.Context, context TokenContext) (*jwt
 			context.APIKeyName = principal.MaskedAPIKeyName(context.UserID, uint(keyID))
 		}
 	}
+
+	return t.sign(ctx, context)
+}
+
+// NewDelegatedToken issues a token with which the agent with agentID acts on behalf of the user with userID, from the
+// delegation with delegationID, minted with the agent's key with apiKeyID. It returns the token and when it expires,
+// ttl from now: DelegatedTokenTTL when ttl is not positive, and never later.
+//
+// The token's subject is the user and its actor (RFC 8693 "act") the agent. It carries no group, name or email. Every
+// decoder but DecodeDelegatedToken refuses it, so it authenticates no one until a caller opts in to such tokens.
+//
+// It is never issued for a disabled or deleted agent or user, or with a key that is not the agent's or that is
+// revoked or expired. Whether the delegation is valid is its caller's to check.
+func (t *TokenService) NewDelegatedToken(ctx context.Context, agentID, userID uint, delegationID string, apiKeyID uint, ttl time.Duration) (string, time.Time, error) {
+	delegation := DelegatedToken{AgentID: agentID, UserID: userID, DelegationID: delegationID, APIKeyID: apiKeyID}
+	return t.signDelegated(ctx, delegation, ttl, TokenContext{Audience: t.serverURL})
+}
+
+// NewDelegatedLoopbackToken issues the token of a composite vMCP's loopback, and of its connections to the vMCP's
+// components, for the agent that acts on behalf of the user of delegation: the delegation's agent, user, delegation
+// and minting key, with the loopback's claims. Only the MCP gateway issues it, for its own connections, from a
+// delegation that authenticated the request it serves (or a loopback token that did). It returns the token and when it
+// expires, ttl from now: DelegatedTokenTTL when ttl is not positive, and never later.
+//
+// Like any delegated token, only DecodeDelegatedToken reads it, and it is issued under the checks of NewDelegatedToken
+// (checkDelegation).
+func (t *TokenService) NewDelegatedLoopbackToken(ctx context.Context, delegation DelegatedToken, loopback DelegatedLoopback, ttl time.Duration) (string, time.Time, error) {
+	if err := checkDelegatedLoopback(loopback); err != nil {
+		return "", time.Time{}, err
+	}
+
+	tokenContext := TokenContext{
+		Audience:          loopback.Audience,
+		APIKeyName:        loopback.APIKeyName,
+		APIKeyRawName:     loopback.APIKeyRawName,
+		UserGroups:        slices.Clone(loopback.Groups),
+		MCPID:             loopback.MCPID,
+		AuthorizedMCPIDs:  slices.Clone(loopback.AuthorizedMCPIDs),
+		OAuthConnectionID: loopback.OAuthConnectionID,
+		OAuthClientID:     loopback.OAuthClientID,
+	}
+	// Header-injection limits run after the loopback hop, so they cannot bound the Authorization header that carries
+	// this token (NewToken does the same).
+	if utf8.RuneCountInString(tokenContext.APIKeyRawName) > maxAPIKeyNameCharacters {
+		tokenContext.APIKeyRawName = ""
+	}
+	if utf8.RuneCountInString(tokenContext.APIKeyName) > maxAPIKeyNameCharacters {
+		tokenContext.APIKeyName = principal.Agent(delegation.AgentID).MaskedAPIKeyName(delegation.APIKeyID)
+	}
+	return t.signDelegated(ctx, delegation, ttl, tokenContext)
+}
+
+// signDelegated issues a token with which the agent of delegation acts on behalf of its user, with the claims of
+// tokenContext beyond the delegation, once checkDelegation accepts delegation and ttl. It returns the token and when it
+// expires.
+func (t *TokenService) signDelegated(ctx context.Context, delegation DelegatedToken, ttl time.Duration, tokenContext TokenContext) (string, time.Time, error) {
+	now := time.Now()
+	ttl, err := t.checkDelegation(ctx, delegation, ttl, now)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+
+	tokenContext.IssuedAt = NewTime(now.Add(-time.Second))
+	tokenContext.ExpiresAt = NewTime(now.Add(ttl))
+	tokenContext.UserID = principal.User(delegation.UserID).String()
+	tokenContext.PrincipalKind = string(apitypes.PrincipalKindUser)
+	tokenContext.Actor = &TokenActor{Subject: principal.Agent(delegation.AgentID).String()}
+	tokenContext.DelegationID = delegation.DelegationID
+	tokenContext.APIKeyID = strconv.FormatUint(uint64(delegation.APIKeyID), 10)
+	_, token, err := t.sign(ctx, tokenContext)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	// The token records its expiry in whole seconds.
+	return token, time.Unix(tokenContext.ExpiresAt.Unix(), 0), nil
+}
+
+// checkDelegation returns an error unless a token that acts on behalf of a user may be issued from delegation at now:
+// it names an agent, a user, a delegation and a minting key, both the agent and the user are active, and the key is
+// the agent's and neither revoked nor expired. It returns the token's lifetime: ttl, or DelegatedTokenTTL when ttl is
+// not positive. Whether the delegation itself is valid is its caller's to check. The agent, the user and the key are
+// not read again when ctx carries the admitted principal of a request authenticated with the same delegation and key
+// (admittedDelegation), whose authentication checked them.
+func (t *TokenService) checkDelegation(ctx context.Context, delegation DelegatedToken, ttl time.Duration, now time.Time) (time.Duration, error) {
+	switch {
+	case delegation.AgentID == 0:
+		return 0, errors.New("a token that acts on behalf of a user needs an agent")
+	case delegation.UserID == 0:
+		return 0, errors.New("a token that acts on behalf of a user needs a user")
+	case delegation.DelegationID == "":
+		return 0, errors.New("a token that acts on behalf of a user needs a delegation")
+	case delegation.APIKeyID == 0:
+		return 0, errors.New("a token that acts on behalf of a user needs the key that mints it")
+	case ttl > DelegatedTokenTTL:
+		return 0, fmt.Errorf("a token that acts on behalf of a user lasts at most %s", DelegatedTokenTTL)
+	case ttl <= 0:
+		ttl = DelegatedTokenTTL
+	}
+	agentID, userID, apiKeyID := delegation.AgentID, delegation.UserID, delegation.APIKeyID
+
+	// A composite vMCP's loopback token is minted for the request it serves, on every MCP request on behalf of a user.
+	// That request's authenticator just checked the delegation, the agent, the user and the key
+	// (gateway client AuthenticateDelegation), so they are not read again, as for the agent's own loopback token
+	// (checkAgentToken).
+	if admittedDelegation(ctx, delegation) {
+		return ttl, nil
+	}
+
+	// Without the gateway database, neither the agent's status nor the user's is known, and no token is issued.
+	if err := t.requireActiveAgent(ctx, agentID); err != nil {
+		return 0, err
+	}
+	if status, err := t.gatewayClient.UserStatus(ctx, userID); err != nil {
+		return 0, err
+	} else if status != apitypes.UserStatusActive {
+		return 0, &client.UserAccessDeniedError{
+			UserID: userID,
+			Status: status,
+		}
+	}
+	key, err := t.gatewayClient.GetAgentAPIKey(ctx, agentID, apiKeyID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, fmt.Errorf("API key %d is not a key of agent %d", apiKeyID, agentID)
+	} else if err != nil {
+		return 0, err
+	}
+	if key.RevokedAt != nil {
+		return 0, fmt.Errorf("API key %d of agent %d is revoked", apiKeyID, agentID)
+	}
+	if key.ExpiresAt != nil && !key.ExpiresAt.After(now) {
+		return 0, fmt.Errorf("API key %d of agent %d is expired", apiKeyID, agentID)
+	}
+	return ttl, nil
+}
+
+// admittedDelegation reports whether ctx carries the admitted principal of a request (principal.AdmittedActivePrincipal)
+// that is the agent of delegation acting on behalf of its user, authenticated with its delegation and minting key.
+func admittedDelegation(ctx context.Context, delegation DelegatedToken) bool {
+	caller, ok := principal.AdmittedActivePrincipal(ctx)
+	if !ok {
+		return false
+	}
+	if owner, ok := principal.DelegatedOwnerOf(caller); !ok || owner != (principal.DelegatedOwner{AgentID: delegation.AgentID, UserID: delegation.UserID}) {
+		return false
+	}
+	if recorded, ok := agentprofile.DelegationOf(caller); !ok || recorded.ID != delegation.DelegationID {
+		return false
+	}
+	key, ok := principal.APIKeyAttributionFromUser(caller)
+	return ok && key.ID == delegation.APIKeyID
+}
+
+// checkDelegatedLoopback returns an error unless loopback is what a composite vMCP's loopback token carries: an
+// audience, a connection, the composite group and no group that tokens are not issued to agents with.
+func checkDelegatedLoopback(loopback DelegatedLoopback) error {
+	switch {
+	case loopback.Audience == "":
+		return errors.New("a loopback token needs an audience")
+	case loopback.MCPID == "":
+		return errors.New("a loopback token needs the connection it serves")
+	case !slices.Contains(loopback.Groups, apitypes.GroupCompositeMCP):
+		return fmt.Errorf("a loopback token needs the group %q", apitypes.GroupCompositeMCP)
+	}
+	if group, refused := refusedAgentTokenGroup(loopback.Groups); refused {
+		return fmt.Errorf("a loopback token cannot grant group %q", group)
+	}
+	return nil
+}
+
+// delegatedIssuer is the issuer of the tokens with which an agent acts on behalf of a user. It differs from the issuer
+// of every other token, the server's URL, so that a server without agents acting for users, which accepts any token
+// that the server's URL issued and reads its subject as the caller, refuses them rather than authenticating the agent
+// as the user. That covers older replicas during a rolling upgrade, and the server after a rollback, while tokens
+// issued before it are still valid.
+func (t *TokenService) delegatedIssuer() string {
+	return t.serverURL + "/agent-delegation"
+}
+
+// sign issues a token with the claims of context, which its caller has checked, signed with the service's key.
+func (t *TokenService) sign(ctx context.Context, context TokenContext) (*jwt.Token, string, error) {
 	context.Issuer = t.serverURL
+	if context.Actor != nil {
+		context.Issuer = t.delegatedIssuer()
+	}
 	if context.IssuedAt.IsZero() {
 		context.IssuedAt = NewTime(time.Now().Add(-time.Second))
 	}
@@ -583,6 +1011,12 @@ func (t *TokenService) checkAgentToken(ctx context.Context, tokenContext TokenCo
 	if principal.AdmittedActiveUser(ctx, tokenContext.UserID) {
 		return nil
 	}
+	return t.requireActiveAgent(ctx, agentID)
+}
+
+// requireActiveAgent returns an error unless the agent with agentID is active. Unlike for a user, there is no fallback:
+// without the gateway database, the agent's status is unknown, and that is an error too.
+func (t *TokenService) requireActiveAgent(ctx context.Context, agentID uint) error {
 	if t.gatewayClient == nil {
 		return &client.AgentAccessLookupError{
 			AgentID: agentID,

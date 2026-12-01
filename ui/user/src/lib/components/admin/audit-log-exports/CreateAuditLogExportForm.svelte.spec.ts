@@ -141,6 +141,136 @@ test('offers the admin change type with only its own filters, and sends them', a
 	await expect.element(page.getByLabelText('Resource IDs')).toHaveValue('7,12');
 });
 
+// The approval protocol of agents acting on behalf of users is recorded with the agent as the actor
+// of its requests, so an export can select it by agent, kind and action.
+test('filters admin changes by the delegation events and the agents that made them', async () => {
+	const onSubmit = vi.fn();
+	let body: Record<string, unknown> | undefined;
+	worker.use(
+		http.get('/api/agents', () =>
+			HttpResponse.json({ items: [createAgent({ id: '7', displayName: 'Build Bot' })] })
+		),
+		http.post('/api/audit-log-exports', async ({ request }) => {
+			body = (await request.json()) as Record<string, unknown>;
+			return HttpResponse.json({ ...body, id: 'export-1' });
+		})
+	);
+	await preparePageData();
+	await render(CreateAuditLogExportForm, { onCancel: vi.fn(), onSubmit, logType: 'admin' });
+
+	await page.getByRole('button', { name: 'Advanced Options' }).click();
+	await page.getByLabelText('Export Name').fill('Delegations');
+	await page.getByLabelText('Bucket Name').fill('audit-logs');
+	await pickOptions('Resource Kinds', ['Agent Delegation Request']);
+	await pickOptions('Actions', ['agent.delegation_request.redeem']);
+	await pickOptions('Actors', ['Build Bot (agent)']);
+	// Clicking the element itself always submits the form; see the first test.
+	(
+		page.getByRole('button', { name: 'Create Export', exact: true }).element() as HTMLElement
+	).click();
+
+	await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+	expect(body).toMatchObject({
+		adminFilters: {
+			resourceKinds: ['agentDelegationRequest'],
+			actors: ['agent:7'],
+			actions: ['agent.delegation_request.redeem']
+		}
+	});
+});
+
+afterEach(() => {
+	for (const key of ['actor', 'user_id', 'on_behalf_of', 'include_on_behalf_of']) {
+		(appPage.url as URL).searchParams.delete(key);
+	}
+});
+
+// Submits a form filled in with a name and a bucket, and returns what was sent.
+async function submitExport(logType: 'mcp' | 'llm') {
+	let body: Record<string, unknown> | undefined;
+	worker.use(
+		http.get('/api/mcp-audit-logs/filter-options/:filter', () =>
+			HttpResponse.json({ options: [] })
+		),
+		http.get('/api/llm-audit-logs/filter-options/:filter', () =>
+			HttpResponse.json({ options: [] })
+		),
+		http.post('/api/audit-log-exports', async ({ request }) => {
+			body = (await request.json()) as Record<string, unknown>;
+			return HttpResponse.json({ ...body, id: 'export-1' });
+		})
+	);
+	await preparePageData();
+	const onSubmit = vi.fn();
+	await render(CreateAuditLogExportForm, { onCancel: vi.fn(), onSubmit, logType });
+	await page.getByLabelText('Export Name').fill('For a user');
+	await page.getByLabelText('Bucket Name').fill('audit-logs');
+	// Clicking the element itself always submits the form; see the first test.
+	(
+		page.getByRole('button', { name: 'Create Export', exact: true }).element() as HTMLElement
+	).click();
+	await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+	return body;
+}
+
+test('carries the on-behalf-of filter from the MCP audit logs into the export', async () => {
+	(appPage.url as URL).searchParams.set('actor', 'agent:7');
+	(appPage.url as URL).searchParams.set('on_behalf_of', '3,4');
+
+	const body = await submitExport('mcp');
+
+	expect(body?.filters).toMatchObject({ actors: ['agent:7'], onBehalfOf: ['3', '4'] });
+});
+
+test('carries the on-behalf-of filter from the LLM audit logs into the export', async () => {
+	(appPage.url as URL).searchParams.set('user_id', 'agent:7');
+	(appPage.url as URL).searchParams.set('on_behalf_of', '3');
+
+	const body = await submitExport('llm');
+
+	expect(body?.llmFilters).toMatchObject({ userIDs: ['agent:7'], onBehalfOf: ['3'] });
+});
+
+test('carries the include on-behalf-of choice from the MCP audit logs into the export', async () => {
+	(appPage.url as URL).searchParams.set('actor', '3');
+	(appPage.url as URL).searchParams.set('include_on_behalf_of', 'true');
+
+	const body = await submitExport('mcp');
+
+	expect(body?.filters).toMatchObject({ actors: ['3'], includeOnBehalfOf: true });
+	await expect
+		.element(page.getByRole('checkbox', { name: 'Include actions on behalf of these users' }))
+		.toBeChecked();
+});
+
+test('carries the include on-behalf-of choice from the LLM audit logs into the export', async () => {
+	(appPage.url as URL).searchParams.set('user_id', '3');
+	(appPage.url as URL).searchParams.set('include_on_behalf_of', 'true');
+
+	const body = await submitExport('llm');
+
+	expect(body?.llmFilters).toMatchObject({ userIDs: ['3'], includeOnBehalfOf: true });
+});
+
+test('shows the include on-behalf-of choice of an export it views', async () => {
+	await preparePageData();
+	await render(CreateAuditLogExportForm, {
+		onCancel: vi.fn(),
+		onSubmit: vi.fn(),
+		mode: 'view',
+		initialData: {
+			id: 'export-1',
+			name: 'For a user',
+			bucket: 'audit-logs',
+			filters: { actors: ['3'], includeOnBehalfOf: true }
+		} as AuditLogExport
+	});
+
+	await expect
+		.element(page.getByRole('checkbox', { name: 'Include actions on behalf of these users' }))
+		.toBeChecked();
+});
+
 test('names the agents among the users it filters by', async () => {
 	// An agent's calls carry no user ID: the users filter lists it as "agent:<id>". The filter is
 	// offered only for MCP calls alone.

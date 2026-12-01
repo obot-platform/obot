@@ -13,7 +13,7 @@
 	import LlmAuditLogRouting, { servedBy } from './LlmAuditLogRouting.svelte';
 	import { CircleAlert } from '@lucide/svelte';
 
-	export type LlmAuditLogDetail = LLMAuditLog & { user: string };
+	export type LlmAuditLogDetail = LLMAuditLog & { user: string; onBehalfOfName?: string };
 	interface Props {
 		id: string;
 		auditLog: LlmAuditLogDetail;

@@ -333,7 +333,14 @@ func (h *Handler) Proxy(req api.Context) error {
 		token       string
 		tokenSource oauth2.TokenSource
 		now         = time.Now()
+		// pairCall is the call of a request that authorizes with the upstream account a user connected through an agent
+		// (usesPairToken), so that it can be answered with a tool error when the account no longer works.
+		pairCall  *mcpCall
+		pairToken = !isCompositeRequest && serverConfig.Runtime != types.RuntimeVMCP && usesPairToken(serverConfig)
 	)
+	if pairToken {
+		pairCall = peekMCPCall(req.Request)
+	}
 	if !isCompositeRequest {
 		// For aggregate runtimes, the /mcp-connect/{mcp_id} path only handles audit logs and hooks.
 		// The URL is changed to /mcp-connect-composite/{mcp_id} which comes back here and handles
@@ -349,8 +356,7 @@ func (h *Handler) Proxy(req api.Context) error {
 			}
 
 			// In order for the loopback to work, we need to authenticate as a composite MCP server.
-			tokenContext := compositeLoopbackTokenContext(req.User, compositeAudienceURL, serverConfig.MCPServerName, authorizedMCPIDs, req.PathValue("mcp_id"), now)
-			token, _, err = newCompositeLoopbackToken(req.Context(), h.tokenService, tokenContext, now)
+			token, err = compositeLoopbackToken(req.Context(), h.tokenService, req.User, compositeAudienceURL, serverConfig.MCPServerName, authorizedMCPIDs, req.PathValue("mcp_id"), now)
 			if err != nil {
 				return err
 			}
@@ -367,13 +373,26 @@ func (h *Handler) Proxy(req api.Context) error {
 			// manager selected for it, whoever's connection it is. Otherwise a user's uses the user's own token, and an
 			// agent's none (ServerConfig.OAuthTokenKey).
 			if tokenOwner, tokenMCPID, ok := serverConfig.OAuthTokenKey(); ok {
-				tokenSource, err = h.globalTokenStore.ForUserAndMCP(tokenOwner, tokenMCPID, serverConfig.URL).TokenSource(context.WithValue(h.ctx, oauth2.HTTPClient, refreshClient))
-				if err == nil && serverConfig.OAuthGrant != nil && tokenSource != nil {
+				tokenStore := h.globalTokenStore.ForUserAndMCP(tokenOwner, tokenMCPID, serverConfig.URL)
+				tokenSource, err = tokenStore.TokenSource(context.WithValue(h.ctx, oauth2.HTTPClient, refreshClient))
+				if err == nil && (serverConfig.OAuthGrant != nil || pairToken) && tokenSource != nil {
 					// Many users and agents share a vMCP's grant, so it is refreshed, if it must be, before the request
 					// is proxied: a refresh the provider refuses fails the component for everyone who uses the grant,
 					// with no one asked to authorize it but an administrator, and one that fails for a reason that may
-					// pass is a 503, not a proxy error.
+					// pass is a 503, not a proxy error. The account a user connected through an agent is refreshed first
+					// as well, so that the agent acting for them learns that it must ask the user to connect it again.
 					_, err = tokenSource.Token()
+				}
+				if pairToken && err != nil {
+					if mcp.RefusedRefresh(err) {
+						forgetRefusedPairToken(req, tokenStore, tokenOwner, tokenMCPID)
+						vmcpID, componentID := pairComponent(req, serverConfig)
+						delegatedSetupBrokenResponse(req, pairCall, vmcpID, componentID).write(req.ResponseWriter, nil)
+						return nil
+					}
+					slog.WarnContext(req.Context(), "Failed to refresh an upstream account connected through an agent", "mcpID", tokenMCPID, "error", refreshFailure(err))
+					http.Error(req.ResponseWriter, "the upstream account could not be refreshed; retry later", http.StatusServiceUnavailable)
+					return nil
 				}
 				if grant := serverConfig.OAuthGrant; grant != nil && err != nil {
 					if errors.Is(err, mcp.ErrOAuthGrantInvalid) {
@@ -431,7 +450,7 @@ func (h *Handler) Proxy(req api.Context) error {
 		}
 		sessionSpec := v1.MCPClientSessionSpec{
 			ConnectionID: connectionID,
-			UserID:       req.User.GetUID(),
+			UserID:       callerSessionOwner(req.User, req.User.GetUID()),
 			MCPServerID:  cmp.Or(serverConfig.AuditLogMetadata["mcpID"], serverConfig.MCPServerName),
 		}
 		audit, err := newProxyAudit(req.Request, serverConfig.AuditLogMetadata, h.auditLogCollector)
@@ -565,6 +584,13 @@ func (h *Handler) Proxy(req api.Context) error {
 					}
 				}
 
+				// An upstream that refuses the account a user connected through an agent answers the agent's tool call
+				// with a tool error, so that its session goes on and it asks the user to connect the account again.
+				if pairToken && pairCall != nil && pairCall.method == mcpToolsCallMethod && len(component.AuthorizationChallenges(resp)) > 0 {
+					vmcpID, componentID := pairComponent(req, serverConfig)
+					replaceMCPAuthResponse(resp, delegatedSetupBrokenResponse(req, pairCall, vmcpID, componentID))
+				}
+
 				if err := rewriteUpstreamOAuthResponse(req, resp); err != nil {
 					return err
 				}
@@ -599,7 +625,7 @@ func (h *Handler) Proxy(req api.Context) error {
 	ctx := context.WithValue(req.Context(), compositeAPIContextKey{}, req)
 	ctx = context.WithValue(ctx, upstreamCaptureConfigKey{}, serverConfig)
 	ctx = mmmcp.ContextWithConfig(ctx, cfg)
-	ctx = mmmcp.ContextWithConfigID(ctx, compositeConfigID(serverConfig))
+	ctx = mmmcp.ContextWithConfigID(ctx, compositeConfigID(serverConfig, req.User))
 	h.composite.HTTPHandler().ServeHTTP(req.ResponseWriter, req.WithContext(ctx))
 
 	return nil
@@ -607,15 +633,28 @@ func (h *Handler) Proxy(req api.Context) error {
 
 // compositeConfigID identifies a composite's configuration to mmmcp, which keeps component sessions and discovered
 // catalogs per configuration. The connection name is the caller's own vMCP instance, and UserID is the caller's encoded
-// principal, so neither two callers nor a user and an agent with the same numeric ID ever share one.
-func compositeConfigID(serverConfig mcp.ServerConfig) string {
-	return fmt.Sprintf("%s++%s", serverConfig.MCPServerName, serverConfig.UserID)
+// principal, so neither two callers nor a user and an agent with the same numeric ID ever share one. An agent acting on
+// behalf of a user uses the agent's instance, but has a configuration of its own for each user
+// (callerSessionOwner), so that what it does for one user is never done in another user's sessions.
+func compositeConfigID(serverConfig mcp.ServerConfig, caller user.Info) string {
+	return fmt.Sprintf("%s++%s", serverConfig.MCPServerName, callerSessionOwner(caller, serverConfig.UserID))
 }
 
-// NotifyToolsChanged tells the open sessions of a vMCP connection that their tool list changed. userID is the caller's
-// encoded principal.
+// NotifyToolsChanged tells the open sessions of a vMCP connection that their tool list changed. userID is whom the
+// sessions belong to: the caller's encoded principal, or for an agent acting on behalf of a user, their pair
+// (callerSessionOwner).
 func (h *Handler) NotifyToolsChanged(connectionID, userID string) {
-	h.composite.NotifyToolsChanged(compositeConfigID(mcp.ServerConfig{MCPServerName: connectionID, UserID: userID}))
+	h.composite.NotifyToolsChanged(compositeConfigID(mcp.ServerConfig{MCPServerName: connectionID, UserID: userID}, nil))
+}
+
+// callerSessionOwner returns whom the MCP sessions and composite configuration of caller belong to: owner, its encoded
+// principal, or for an agent acting on behalf of a user, the pair of the agent and the user (principal.DelegatedOwner),
+// so that the agent's sessions for one user are never used for another user, or for the agent acting for itself.
+func callerSessionOwner(caller user.Info, owner string) string {
+	if delegated, ok := principal.DelegatedOwnerOf(caller); ok {
+		return delegated.String()
+	}
+	return owner
 }
 
 // isLoopbackHost reports whether a Host header value, with or without a port,
@@ -716,7 +755,7 @@ func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, err
 		if headlessCaller(req) {
 			// An agent reaches a server only as a vMCP component, through the composite loopback, and cannot enter
 			// configuration, so it is told what is missing rather than challenged.
-			agentConfigurationRequiredResponse(mcpServer.Spec.VMCPComponentID, missingConfig).write(req.ResponseWriter, nil)
+			agentConfigurationRequiredResponse(req, mcpServer.Spec.VMCPComponentID, missingConfig).write(req.ResponseWriter, nil)
 		} else {
 			mcpAuthRequiredResponse(req, true).write(req.ResponseWriter, nil)
 		}

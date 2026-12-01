@@ -28,6 +28,8 @@
 			error?: string;
 			webhookStatuses?: Record<string, string>[];
 			user?: string;
+			// The user an agent acted on behalf of; the agent is the user field.
+			onBehalfOfName?: string;
 		};
 		onClose: () => void;
 		preRequestContent?: Snippet<[T]>;
@@ -160,6 +162,12 @@
 								<p class="grid grid-cols-2 gap-2 break-all">
 									<span class="font-medium">{m.audit_usage_audit_logs_user_label()}</span>
 									{auditLog.user}
+								</p>
+							{/if}
+							{#if auditLog.onBehalfOfName}
+								<p class="grid grid-cols-2 gap-2 break-all">
+									<span class="font-medium">{m.audit_usage_audit_logs_on_behalf_of()}:</span>
+									{auditLog.onBehalfOfName}
 								</p>
 							{/if}
 							{#if additRequestContent}

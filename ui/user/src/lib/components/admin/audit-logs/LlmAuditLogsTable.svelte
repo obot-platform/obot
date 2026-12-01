@@ -12,6 +12,7 @@
 	import { type LLMAuditLog } from '$lib/services';
 	import { formatAuditLogTableTimestamp } from '$lib/time';
 	import { throttle } from '$lib/utils';
+	import AuditLogOnBehalfOf from './AuditLogOnBehalfOf.svelte';
 	import {
 		guardrailOutcomeLabel,
 		guardrailOutcomes as getGuardrailOutcomes
@@ -152,6 +153,17 @@
 	</td>
 {/snippet}
 
+{#snippet onBehalfOfCell(userName: string | undefined)}
+	<td class="text-sm whitespace-nowrap">
+		<div class="box-content flex h-full px-6">
+			<div class="flex-1 truncate py-4">
+				<AuditLogOnBehalfOf {userName} />
+			</div>
+			{@render tdResizeHandler()}
+		</div>
+	</td>
+{/snippet}
+
 {#snippet twoLine(
 	primary: string | number | undefined,
 	secondary?: string | number,
@@ -258,6 +270,10 @@
 					<tr bind:this={headerRowElement}>
 						{@render th(m.core_col_timestamp(), { class: 'w-[28ch]', minWidth: '28ch' })}
 						{@render th(m.audit_usage_audit_logs_actor(), { class: 'w-[28ch]', minWidth: '24ch' })}
+						{@render th(m.audit_usage_audit_logs_on_behalf_of(), {
+							class: 'w-[20ch]',
+							minWidth: '14ch'
+						})}
 						{@render th(m.core_col_provider(), {
 							class: 'w-[18ch]',
 							minWidth: '18ch'
@@ -320,6 +336,12 @@
 						{:else}
 							{@render twoLine(actor)}
 						{/if}
+						<!-- The user an agent acted on behalf of has a column of their own; the agent itself is the actor. -->
+						{@render onBehalfOfCell(
+							agentId && d.onBehalfOf?.kind === 'user' && d.onBehalfOf.id
+								? getUserDisplayName(d.onBehalfOf.id)
+								: undefined
+						)}
 						{@render td(d.servedProvider || d.modelProvider)}
 						{@render modelCell(d)}
 						{@render td(d.responseStatus || '')}

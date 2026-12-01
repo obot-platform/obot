@@ -21,6 +21,7 @@ import (
 	sservices "github.com/obot-platform/obot/pkg/storage/services"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"gorm.io/gorm"
 )
 
 const (
@@ -97,6 +98,14 @@ func endpointContext(t *testing.T) context.Context {
 // newGrantTestGateway returns a gateway client over a new SQLite database.
 func newGrantTestGateway(t *testing.T) *gatewayclient.Client {
 	t.Helper()
+	gateway, _ := newGrantTestGatewayDB(t)
+	return gateway
+}
+
+// newGrantTestGatewayDB is newGrantTestGateway, with its database, for rows that no gateway client method writes on
+// their own, such as a delegation of an agent and a user that exist only as IDs.
+func newGrantTestGatewayDB(t *testing.T) (*gatewayclient.Client, *gorm.DB) {
+	t.Helper()
 	services, err := sservices.New(sservices.Config{DSN: "sqlite://:memory:"})
 	require.NoError(t, err)
 	db, err := gatewaydb.New(services.DB.DB, services.DB.SQLDB, true)
@@ -104,7 +113,7 @@ func newGrantTestGateway(t *testing.T) *gatewayclient.Client {
 	require.NoError(t, db.AutoMigrate())
 	gateway := gatewayclient.New(t.Context(), db, nil, nil, nil, time.Hour, 10, 90, 90, 90, true)
 	t.Cleanup(func() { require.NoError(t, gateway.Close()) })
-	return gateway
+	return gateway, services.DB.DB
 }
 
 // storeExpiredGrant stores a vMCP preconfigured OAuth grant whose access token has expired, issued by endpoint.
@@ -419,4 +428,33 @@ func TestSharedGrantRefreshesOfManyGrantsKeepThePool(t *testing.T) {
 	for _, endpoint := range endpoints {
 		require.EqualValues(t, 1, endpoint.refreshes.Load())
 	}
+}
+
+// TestPairTokenRefreshesOnce checks that an upstream account a user connected through an agent, which the agent uses
+// for the user in many requests at once, is refreshed once when it expires: every request but the first finds the
+// token the first stored, so that a provider that rotates refresh tokens never refuses the old one, which would read
+// as the account being revoked.
+func TestPairTokenRefreshesOnce(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := principal.DelegatedOwner{AgentID: 7, UserID: 9}.String(), "ms1vmcpi1pair-component"
+	require.NoError(t, NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL).SetTokenConfig(t.Context(), &oauth2.Config{
+		ClientID: "client",
+		Endpoint: oauth2.Endpoint{TokenURL: endpoint.server.URL, AuthStyle: oauth2.AuthStyleInParams},
+	}, &oauth2.Token{
+		AccessToken:  "access-expired",
+		RefreshToken: endpoint.current,
+		TokenType:    "Bearer",
+		Expiry:       time.Now().Add(-time.Hour),
+	}))
+
+	results := refreshConcurrently(t, []*gatewayclient.Client{gateway}, owner, mcpID, 20)
+	require.Len(t, results, 20)
+	for _, token := range results {
+		require.Equal(t, "access-b", token)
+	}
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL)
+	require.NoError(t, err)
+	require.Equal(t, "refresh-b", stored.RefreshToken)
 }

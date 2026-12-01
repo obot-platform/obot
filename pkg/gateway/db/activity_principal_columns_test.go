@@ -77,27 +77,30 @@ func testActivityPrincipalColumnsMigration(t *testing.T, database *DB, gormDB *g
 	if err := database.AutoMigrate(); err != nil {
 		t.Fatalf("failed to migrate again: %v", err)
 	}
-
+	// The indexes of the attribution columns serve agents' rows only, so that users' writes, most of them, don't
+	// maintain them: each is partial, on the column that only agents' rows set.
 	migrator := gormDB.Migrator()
-	for model, index := range map[any]string{
-		&types.LLMAuditLog{}:      "idx_llm_audit_principal",
-		&types.MCPAuditLog{}:      "idx_mcp_audit_principal",
-		&types.RunTokenActivity{}: "idx_run_token_activity_principal",
+	query := "SELECT indexdef FROM pg_indexes WHERE indexname = ?"
+	if gormDB.Name() != "postgres" {
+		query = "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?"
+	}
+	for model, indexes := range map[any]map[string]string{
+		&types.LLMAuditLog{}:      {"idx_llm_audit_principal": "principal_kind", "idx_llm_audit_on_behalf_of_created": "on_behalf_of"},
+		&types.MCPAuditLog{}:      {"idx_mcp_audit_principal": "principal_kind", "idx_mcp_audit_logs_on_behalf_of": "on_behalf_of"},
+		&types.RunTokenActivity{}: {"idx_run_token_activity_principal": "principal_kind", "idx_run_token_activity_on_behalf_of_created": "on_behalf_of"},
 	} {
-		if !migrator.HasIndex(model, index) {
-			t.Errorf("%T has no %s index", model, index)
-		}
-		// The index serves agents' rows only, so that users' writes, most of them, don't maintain it.
-		query := "SELECT indexdef FROM pg_indexes WHERE indexname = ?"
-		if gormDB.Name() != "postgres" {
-			query = "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?"
-		}
-		var definition string
-		if err := gormDB.Raw(query, index).Scan(&definition).Error; err != nil {
-			t.Fatalf("failed to read the %s index: %v", index, err)
-		}
-		if _, predicate, _ := strings.Cut(definition, "WHERE"); !strings.Contains(predicate, "principal_kind") || !strings.Contains(predicate, "'agent'") {
-			t.Errorf("%s = %q, want an index of agents' rows only", index, definition)
+		for index, column := range indexes {
+			if !migrator.HasIndex(model, index) {
+				t.Errorf("%T has no %s index", model, index)
+				continue
+			}
+			var definition string
+			if err := gormDB.Raw(query, index).Scan(&definition).Error; err != nil {
+				t.Fatalf("failed to read the %s index: %v", index, err)
+			}
+			if _, predicate, _ := strings.Cut(definition, "WHERE"); !strings.Contains(predicate, column) {
+				t.Errorf("%s = %q, want an index of the rows that set %s only", index, definition, column)
+			}
 		}
 	}
 
@@ -133,9 +136,14 @@ func testActivityPrincipalColumnsMigration(t *testing.T, database *DB, gormDB *g
 					PrincipalKind string
 					PrincipalID   string
 					UserID        string
+					OnBehalfOf    *string
 				}
 				if err := gormDB.Model(test.model).Where(where).Take(&row).Error; err != nil {
 					t.Fatalf("failed to read the row where %s: %v", where, err)
+				}
+				// The on-behalf-of column is new and nullable, so a previous row is not rewritten: it acts for no one.
+				if row.OnBehalfOf != nil {
+					t.Errorf("previous row on_behalf_of = %q, want NULL", *row.OnBehalfOf)
 				}
 				return attribution{kind: row.PrincipalKind, id: row.PrincipalID, userID: row.UserID}
 			}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -41,6 +42,10 @@ type Identity struct {
 	Principal principal.Principal
 	// Groups are the caller's auth provider groups. An agent has none.
 	Groups []string
+	// OnBehalfOf is the user an agent acts for, with the user's current groups (agentprofile.Delegation), and the zero
+	// Caller for any other caller. They are never the caller's own: an MCP guardrail filter applies when its subjects
+	// name the caller or this user, so that a user's guardrails are not avoided by going through an agent.
+	OnBehalfOf subjects.Caller
 	// ProfileIDs are the gateway profiles that apply to the caller. LLM policies apply through
 	// them.
 	ProfileIDs []string
@@ -287,6 +292,9 @@ func appliesTo(policy types.GuardrailPolicy, identity Identity) bool {
 // are everyone. They match as in vMCP profiles (pkg/subjects), so everyone never includes an agent. Filters restrict
 // rather than grant, so a caller without a recorded kind still matches everyone, though nothing else
 // (subjects.EvaluateRestriction): a filter must not be escaped by a caller it cannot identify.
+//
+// Filters accumulate for an agent acting on behalf of a user: one applies when its subjects name the agent, or the
+// user, by ID, group, Obot group or everyone, matched as the user's own requests would be.
 func subjectsMatch(policySubjects []types2.Subject, identity Identity) bool {
 	if len(policySubjects) == 0 {
 		policySubjects = []types2.Subject{{Type: types2.SubjectTypeSelector, ID: types2.SubjectWildcardID}}
@@ -295,9 +303,46 @@ func subjectsMatch(policySubjects []types2.Subject, identity Identity) bool {
 	for _, g := range identity.Groups {
 		groups.AuthProvider[g] = struct{}{}
 	}
+	onBehalfOf := identity.OnBehalfOf.Principal.Kind == types2.PrincipalKindUser && identity.OnBehalfOf.Principal.ID != ""
 	return slices.ContainsFunc(policySubjects, func(s types2.Subject) bool {
-		return subjects.EvaluateRestriction(s, identity.Principal, groups)
+		return subjects.EvaluateRestriction(s, identity.Principal, groups) ||
+			onBehalfOf && identity.OnBehalfOf.Evaluate(s)
 	})
+}
+
+// conditionHolds evaluates a policy's condition for the caller. For an agent acting on behalf of a user, an MCP guardrail
+// filter that applies because it covers the user sees user.id and user.groups as the user's own requests would, so
+// that a user's guardrails are not avoided by going through an agent. One that names the agent sees the agent's, and
+// one that does both holds when either evaluation does. principal always names the agent.
+func conditionHolds(policy types.GuardrailPolicy, target string, identity Identity, vars map[string]any) (bool, error) {
+	user := identity.OnBehalfOf.Principal
+	if policy.Target != types.GuardrailTargetMCP || user.Kind != types2.PrincipalKindUser || user.ID == "" {
+		return evalCondition(target, policy.Condition, identity, vars)
+	}
+	agentOnly := identity
+	agentOnly.OnBehalfOf = subjects.Caller{}
+	forAgent := subjectsMatch(policy.Subjects, agentOnly)
+	// The policy applies, so one that doesn't name the agent covers the user. One that names the agent has subjects, so
+	// Matches needs no default of everyone.
+	forUser := !forAgent || identity.OnBehalfOf.Matches(policy.Subjects)
+
+	var ok bool
+	var err error
+	if forAgent {
+		ok, err = evalCondition(target, policy.Condition, identity, vars)
+	}
+	if !ok && forUser {
+		asUser := identity
+		asUser.UserID = user.String()
+		asUser.Groups = slices.Sorted(maps.Keys(identity.OnBehalfOf.Groups.AuthProvider))
+		var userErr error
+		ok, userErr = evalCondition(target, policy.Condition, asUser, vars)
+		err = cmp.Or(err, userErr)
+	}
+	if ok {
+		return true, nil
+	}
+	return false, err
 }
 
 // Plan returns the policies that apply to a request's target, stage, caller and variables.
@@ -320,7 +365,7 @@ func (e *Engine) addToPlan(plan *Plan, r *compiledPolicy, target, stage string, 
 	if r.policy.Target != target || !stageMatches(r.policy.ApplyTo, stage) || !appliesTo(r.policy, identity) {
 		return
 	}
-	ok, err := evalCondition(target, r.policy.Condition, identity, vars)
+	ok, err := conditionHolds(r.policy, target, identity, vars)
 	if err != nil {
 		// A condition can fail at runtime, e.g. headers["x"] when the header is absent.
 		// Fail-closed policies block; others are skipped. Either way the failure is logged.
