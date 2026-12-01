@@ -4,7 +4,6 @@ import type * as Preset from "@docusaurus/preset-classic";
 import versions from "./versions.json";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { googleAnalyticsId } from "./src/analytics";
 
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
 
@@ -70,39 +69,10 @@ const config: Config = {
     ? [
         {
           tagName: "script",
-          attributes: { type: "text/plain", "data-category": "analytics" },
-          innerHTML: `
-        (function(c,l,a,r,i,t,y){
-            c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
-            t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
-            y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
-        })(window, document, "clarity", "script", "zluuu6dgg6");
-        window.clarity("consentv2", { analytics_Storage: "granted", ad_Storage: "denied" });
-          `,
-        },
-        {
-          tagName: "script",
-          attributes: { type: "text/plain", "data-category": "analytics" },
-          innerHTML: `
-        window.dataLayer = window.dataLayer || [];
-        window.gtag = function() { window.dataLayer.push(arguments); };
-        window.gtag("consent", "default", {
-          analytics_storage: "granted",
-          ad_storage: "denied",
-          ad_user_data: "denied",
-          ad_personalization: "denied"
-        });
-        window.gtag("js", new Date());
-        window.gtag("config", "${googleAnalyticsId}", { cookie_domain: location.hostname });
-          `,
-        },
-        {
-          tagName: "script",
           attributes: {
-            type: "text/plain",
-            "data-category": "analytics",
-            "data-src": `https://www.googletagmanager.com/gtag/js?id=${googleAnalyticsId}`,
-            async: true,
+            id: "cookieyes",
+            type: "text/javascript",
+            src: "https://cdn-cookieyes.com/client_data/5966d874b59634af6565f0f679c37b42/script.js",
           },
         },
       ]
@@ -292,9 +262,11 @@ const config: Config = {
       style: "light",
       links: [
         { html: '<a href="/llms.txt">Documentation for AI agents</a>' },
-        {
-          html: '<button type="button" class="button button--link" data-cc="show-preferencesModal">Cookie settings</button>',
-        },
+        ...(analyticsEnabled
+          ? [{
+              html: '<button type="button" class="button button--link cky-banner-element">Cookie settings</button>',
+            }]
+          : []),
         {
           label: "GitHub",
           to: "https://github.com/obot-platform/obot",
