@@ -188,6 +188,15 @@ func (k *kubernetesBackend) ensureServerDeployment(ctx context.Context, server S
 			shouldDeploy = true
 		} else if err != nil {
 			return ServerConfig{}, fmt.Errorf("failed to get deployment %s: %w", server.MCPServerName, err)
+		} else if server.SystemMCPServer {
+			// System servers reconcile platform settings automatically, even on a deployment cache hit.
+			settings, err := k.readK8sSettings(ctx)
+			if err != nil && !apierrors.IsNotFound(err) {
+				return ServerConfig{}, fmt.Errorf("failed to get Kubernetes settings: %w", err)
+			}
+			if err := k.applyDeploymentSettings(ctx, server, settings, true); err != nil {
+				return ServerConfig{}, err
+			}
 		}
 	}
 
@@ -1113,9 +1122,11 @@ func (k *kubernetesBackend) restartServer(ctx context.Context, server ServerConf
 	if id == "" {
 		return fmt.Errorf("MCPServerName is required to restart server")
 	}
-	// Fetch K8s settings once at the start
-	k8sSettings := k.getK8sSettings(ctx)
+	return k.applyDeploymentSettings(ctx, server, k.getK8sSettings(ctx), false)
+}
 
+func (k *kubernetesBackend) applyDeploymentSettings(ctx context.Context, server ServerConfig, k8sSettings v1.K8sSettingsSpec, onlyIfDrifted bool) error {
+	id := server.MCPServerName
 	effectiveImagePullSecrets, err := k.effectiveImagePullSecretNames(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get effective image pull secrets: %w", err)
@@ -1152,11 +1163,14 @@ func (k *kubernetesBackend) restartServer(ctx context.Context, server ServerConf
 			return fmt.Errorf("failed to get deployment %s: %w", id, err)
 		}
 
-		var (
-			matches bool
-			reason  string
-		)
-		if matches, reason = k.deploymentSettingsMatch(&deployment, k8sSettings, psaLevel, desiredResources, effectiveImagePullSecrets); matches {
+		if onlyIfDrifted && deployment.Annotations["obot.ai/k8s-settings-hash"] == k8sSettingsHash {
+			return nil
+		}
+
+		matches, reason := k.deploymentSettingsMatch(&deployment, k8sSettings, psaLevel, desiredResources, effectiveImagePullSecrets)
+		// Verification allows extra resources added by admission. On known drift, apply the settings
+		// even if verification passes so that removed platform limits are cleared.
+		if matches && !onlyIfDrifted {
 			slog.Debug("deployment matches desired K8s settings", "deployment", id, "patchAttempts", attempt)
 			// Settings match, now apply the hash to mark reconciliation complete
 			if err := k.patchDeploymentHash(ctx, &deployment, k8sSettingsHash); err != nil {
@@ -1170,7 +1184,7 @@ func (k *kubernetesBackend) restartServer(ctx context.Context, server ServerConf
 		}
 
 		lastMismatchReason = reason
-		slog.Debug("deployment does not match desired K8s settings before patch attempt", "deployment", id, "attempt", attempt+1, "reason", reason)
+		slog.Debug("applying desired K8s settings to deployment", "deployment", id, "attempt", attempt+1, "reason", reason)
 
 		// Build and apply the patch (without hash - hash is applied only after verification)
 		if err := k.patchDeploymentWithK8sSettings(ctx, &deployment, k8sSettings, psaLevel, desiredResources, effectiveImagePullSecrets); err != nil {
@@ -1803,16 +1817,21 @@ func (k *kubernetesBackend) effectiveImagePullSecretNames(ctx context.Context) (
 }
 
 func (k *kubernetesBackend) getK8sSettings(ctx context.Context) v1.K8sSettingsSpec {
-	var settings v1.K8sSettings
-	if err := k.obotClient.Get(ctx, kclient.ObjectKey{
-		Namespace: system.DefaultNamespace,
-		Name:      system.K8sSettingsName,
-	}, &settings); err != nil {
+	settings, err := k.readK8sSettings(ctx)
+	if err != nil {
 		slog.Warn("Failed to get K8s settings, using defaults", "error", err)
 		return v1.K8sSettingsSpec{}
 	}
+	return settings
+}
 
-	return settings.Spec
+func (k *kubernetesBackend) readK8sSettings(ctx context.Context) (v1.K8sSettingsSpec, error) {
+	var settings v1.K8sSettings
+	err := k.obotClient.Get(ctx, kclient.ObjectKey{
+		Namespace: system.DefaultNamespace,
+		Name:      system.K8sSettingsName,
+	}, &settings)
+	return settings.Spec, err
 }
 
 func deploymentPSAMismatchReason(deployment *appsv1.Deployment, level PSAEnforceLevel) string {
