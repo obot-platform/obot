@@ -156,8 +156,9 @@ Check that the Obot server is reachable from the workstation and that the device
 
 ### A tool call is unexpectedly blocked {#a-tool-call-is-unexpectedly-blocked}
 
-Open **Enforcement Decisions**, select the blocked call, and review its reason and resolved target. Confirm that an allow rule covers the reported server identity and tool. Then:
+Open **Enforcement Decisions** and find the blocked call.
 
+- If the call is there, review its reason and the server identity, and confirm that an allow rule covers that identity and tool.
 - If Obot Sentry could not identify the server, run `obot-sentry enforce resolve` on the device. See [Check how a server is identified](./enforcement.md#check-server-identification).
-- If the call does not appear, or Obot Sentry could not reach Obot, consult the `INSTRUCTIONS.md` included in the device configuration download for platform-specific diagnostics.
+- If the call doesn't appear, or Obot Sentry could not reach Obot, follow the diagnostics in the install package's `INSTRUCTIONS.md`.
 - If the hooks are missing, check `hook-install.log`. See [Hook maintenance](./enroll.md#hook-maintenance).
