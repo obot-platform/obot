@@ -23,6 +23,7 @@ import (
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/git"
 	"github.com/obot-platform/obot/pkg/gitcredential"
+	"github.com/obot-platform/obot/pkg/imageregistry"
 	"github.com/obot-platform/obot/pkg/mcp"
 	catalogvalidation "github.com/obot-platform/obot/pkg/mcpcatalog"
 	"github.com/obot-platform/obot/pkg/openapi"
@@ -68,6 +69,7 @@ type Handler struct {
 	maxRepoSizeMB             int
 	defaultCatalogPath        string
 	defaultSystemCatalogPath  string
+	imageRegistry             string
 	httpClient                *http.Client
 	gatewayClient             *gclient.Client
 	accessControlRuleHelper   *accesscontrolrule.Helper
@@ -87,7 +89,7 @@ type userInfo struct {
 // the controller schedules the next periodic sync once it starts.
 type discardResponse struct{}
 
-func New(defaultCatalogPath, defaultSystemCatalogPath string, gatewayClient *gclient.Client, accessControlRuleHelper *accesscontrolrule.Helper, mcpSessionManager *mcp.SessionManager, maxRepoSizeMB int) *Handler {
+func New(defaultCatalogPath, defaultSystemCatalogPath, imageRegistry string, gatewayClient *gclient.Client, accessControlRuleHelper *accesscontrolrule.Helper, mcpSessionManager *mcp.SessionManager, maxRepoSizeMB int) *Handler {
 	remoteURLValidationConfig := mcpSessionManager.RemoteMCPURLValidationConfig()
 	validationOptions := mcpSessionManager.ValidationOptions()
 	safeHTTPOptions := remoteURLValidationConfig.SafeHTTPOptions()
@@ -96,6 +98,7 @@ func New(defaultCatalogPath, defaultSystemCatalogPath string, gatewayClient *gcl
 		maxRepoSizeMB:             maxRepoSizeMB,
 		defaultCatalogPath:        defaultCatalogPath,
 		defaultSystemCatalogPath:  defaultSystemCatalogPath,
+		imageRegistry:             imageRegistry,
 		gatewayClient:             gatewayClient,
 		httpClient:                safehttp.NewClient(safeHTTPOptions),
 		accessControlRuleHelper:   accessControlRuleHelper,
@@ -617,6 +620,9 @@ func (h *Handler) readSystemMCPCatalog(ctx context.Context, catalogName, sourceU
 		}
 
 		catalogvalidation.NormalizeSystemManifest(&entry)
+		if entry.ContainerizedConfig != nil {
+			entry.ContainerizedConfig.Image = imageregistry.Rewrite(entry.ContainerizedConfig.Image, h.imageRegistry)
+		}
 		if err := mcp.ValidateSystemMCPServerCatalogEntryManifest(ctx, entry, mcp.ValidationOptions{}); err != nil {
 			errs = append(errs, fmt.Errorf("failed to validate system catalog entry %s: %w", entry.Name, err))
 			continue
@@ -924,7 +930,12 @@ func (h *Handler) SetUpDefaultMCPCatalog(ctx context.Context, c kclient.Client) 
 		if i := slices.IndexFunc(existing.Spec.SourceURLs, func(url string) bool {
 			return url == "https://github.com/obot-platform/mcp-catalog"
 		}); i >= 0 {
-			existing.Spec.SourceURLs[i] = h.defaultCatalogPath
+			// Without a default path, as in air-gap mode, drop the old source rather than leave an empty one.
+			if h.defaultCatalogPath == "" {
+				existing.Spec.SourceURLs = slices.Delete(existing.Spec.SourceURLs, i, i+1)
+			} else {
+				existing.Spec.SourceURLs[i] = h.defaultCatalogPath
+			}
 			// Resync now so entries do not keep reporting the old source until the hourly sync.
 			if existing.Annotations == nil {
 				existing.Annotations = make(map[string]string, 1)
@@ -967,7 +978,11 @@ func (h *Handler) SetUpDefaultSystemMCPCatalog(ctx context.Context, c kclient.Cl
 		if i := slices.IndexFunc(existing.Spec.SourceURLs, func(url string) bool {
 			return url == "https://github.com/obot-platform/system-mcp-catalog"
 		}); i >= 0 {
-			existing.Spec.SourceURLs[i] = h.defaultSystemCatalogPath
+			if h.defaultSystemCatalogPath == "" {
+				existing.Spec.SourceURLs = slices.Delete(existing.Spec.SourceURLs, i, i+1)
+			} else {
+				existing.Spec.SourceURLs[i] = h.defaultSystemCatalogPath
+			}
 			// Resync now so entries do not keep reporting the old source until the hourly sync.
 			if existing.Annotations == nil {
 				existing.Annotations = make(map[string]string, 1)

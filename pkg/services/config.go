@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -44,6 +45,7 @@ import (
 	"github.com/obot-platform/obot/pkg/guardrails"
 	"github.com/obot-platform/obot/pkg/hash"
 	"github.com/obot-platform/obot/pkg/imagepullsecrets"
+	"github.com/obot-platform/obot/pkg/imageregistry"
 	"github.com/obot-platform/obot/pkg/jwt/persistent"
 	"github.com/obot-platform/obot/pkg/license"
 	llmcoreclient "github.com/obot-platform/obot/pkg/llmcore/client"
@@ -87,6 +89,15 @@ import (
 
 const (
 	leaderElectionRequestTimeout = 15 * time.Second
+
+	mcpCatalogGitHubURL       = "https://github.com/obot-platform/mcp-catalog"
+	systemMCPCatalogGitHubURL = "https://github.com/obot-platform/system-mcp-catalog"
+
+	// systemMCPCatalogImagePath is the copy of the system MCP catalog the image ships.
+	systemMCPCatalogImagePath = "/system-mcp-catalog"
+
+	// defaultModelDataURL is LLMGatewayModelDataURL's default; keep them in sync.
+	defaultModelDataURL = "https://upgrade-server.obot.ai/v1/model-data"
 )
 
 type (
@@ -117,6 +128,8 @@ type Config struct {
 	MCPOAuthClientNativeExceptions []string              `usage:"Additional Client ID Metadata Document URLs that default to the native application type when application_type is omitted"`
 	ForceDynamicClient             bool                  `usage:"Force Dynamic Client Registration for MCP OAuth instead of Client ID Metadata Documents"`
 	ProductAnalyticsMode           producttelemetry.Mode `usage:"Product analytics mode: consent, on, or off" default:"consent" env:"OBOT_SERVER_PRODUCT_ANALYTICS_MODE"`
+	Airgap                         bool                  `usage:"Air-gapped installation: never contact Obot's services (product analytics, update checks, model price downloads, the MCP Tester model proxy, and license keys, so only a license file licenses it), and set up new installations without Obot's MCP catalog and with the system MCP catalog that ships in the image" default:"false" env:"OBOT_SERVER_AIRGAP"`
+	ImageRegistry                  string                `usage:"Registry that mirrors Obot's images, such as registry.example.com/mirror; Obot pulls the MCP base, Claude runner, Substrate worker, and system MCP catalog images under ghcr.io/obot-platform from there instead" env:"OBOT_SERVER_IMAGE_REGISTRY"`
 
 	DevMode              bool   `usage:"Enable development mode" default:"false" name:"dev-mode" env:"OBOT_DEV_MODE"`
 	DevUIPort            int    `usage:"The port on localhost running the dev instance of the UI" default:"5174"`
@@ -206,6 +219,7 @@ type Services struct {
 	AuthEnabled                 bool
 	DefaultMCPCatalogPath       string
 	DefaultSystemMCPCatalogPath string
+	ImageRegistry               string
 	MDMAssetSource              string
 	DefaultSkillRepoURL         string
 	DefaultSkillRepoRef         string
@@ -425,7 +439,59 @@ func parsePodSchedulingJSONFields(affinityJSON, tolerationsJSON, resourcesJSON, 
 	return affinity, tolerations, resources, runtimeClassNameValue, nil
 }
 
+// applyAirgap turns off everything that contacts Obot's services. license.Config.WithAirgap handles licensing.
+// The default catalogs only apply to new installations, since they're created at first startup.
+func applyAirgap(config Config) Config {
+	if !config.Airgap {
+		return config
+	}
+
+	config.ProductAnalyticsMode = producttelemetry.ModeOff
+	config.ModelProxyURL = ""
+	config.DisableUpdateCheck = true
+	// Obot bundles the model data. Keep any other URL, which is the operator's own mirror.
+	if strings.TrimRight(strings.TrimSpace(config.LLMGatewayModelDataURL), "/") == defaultModelDataURL {
+		config.LLMGatewayModelDataURL = "off"
+	}
+	if isGitHubCatalog(config.DefaultMCPCatalogPath, mcpCatalogGitHubURL) {
+		config.DefaultMCPCatalogPath = ""
+	}
+	if config.DefaultSystemMCPCatalogPath == "" || isGitHubCatalog(config.DefaultSystemMCPCatalogPath, systemMCPCatalogGitHubURL) {
+		config.DefaultSystemMCPCatalogPath = systemMCPCatalogImagePath
+	}
+	return config
+}
+
+func isGitHubCatalog(path, repoURL string) bool {
+	path = strings.TrimRight(path, "/")
+	return path == repoURL || strings.HasPrefix(path, repoURL+"/")
+}
+
+// ImageSettings returns the Config fields ending in Image. The mirror rewrite and the release's image list both use it.
+func ImageSettings() []reflect.StructField {
+	var settings []reflect.StructField
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[Config]()) {
+		if field.Type.Kind() == reflect.String && strings.HasSuffix(field.Name, "Image") {
+			settings = append(settings, field)
+		}
+	}
+	return settings
+}
+
+func applyImageRegistry(config Config) Config {
+	value := reflect.ValueOf(&config).Elem()
+	for _, setting := range ImageSettings() {
+		image := value.FieldByIndex(setting.Index)
+		image.SetString(imageregistry.Rewrite(image.String(), config.ImageRegistry))
+	}
+	return config
+}
+
 func New(ctx context.Context, config Config) (*Services, error) {
+	if err := imageregistry.Validate(config.ImageRegistry); err != nil {
+		return nil, err
+	}
+	config = applyImageRegistry(applyAirgap(config))
 	if config.GitMaxRepoSizeMB <= 0 || int64(config.GitMaxRepoSizeMB) > math.MaxInt64/(1024*1024) {
 		return nil, fmt.Errorf("git-max-repo-size-mb must be positive and no greater than %d", int64(math.MaxInt64)/(1024*1024))
 	}
@@ -939,7 +1005,7 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		return nil, err
 	}
 
-	licenseProvider, err := license.NewProvider(ctx, gatewayClient, license.Config(config.LicenseConfig))
+	licenseProvider, err := license.NewProvider(ctx, gatewayClient, license.Config(config.LicenseConfig).WithAirgap(config.Airgap))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create license provider: %w", err)
 	}
@@ -1246,6 +1312,7 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		GitMaxRepoSizeMB:               config.GitMaxRepoSizeMB,
 		MDMAssetSource:                 config.MDMAssetSource,
 		DefaultSystemMCPCatalogPath:    config.DefaultSystemMCPCatalogPath,
+		ImageRegistry:                  config.ImageRegistry,
 		DefaultSkillRepoURL:            config.DefaultSkillRepoURL,
 		DefaultSkillRepoRef:            config.DefaultSkillRepoRef,
 		MCPOAuthClientSecretExpiration: oauthClientExpiration,

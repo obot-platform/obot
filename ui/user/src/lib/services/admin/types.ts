@@ -689,6 +689,11 @@ export interface License {
 	enterprise: boolean;
 	entitlements: Entitlements;
 	manualCheckAvailableAt?: string;
+	// A license file leaves licenseKey empty.
+	licenseFile?: boolean;
+	expiresAt?: string;
+	licenseFileError?: string;
+	airgap?: boolean;
 	// A billed environment answers with its billing status instead: the entitlements and the fields below, without
 	// the license's own fields above. Usage, subscription and syncError are for admin readers.
 	usage?: EntitlementsUsage;
@@ -698,7 +703,8 @@ export interface License {
 }
 
 export interface LicenseManifest {
-	licenseKey: string;
+	licenseKey?: string;
+	licenseFile?: string;
 }
 
 export interface CommunityLicenseEnrollment {
