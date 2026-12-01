@@ -40,6 +40,19 @@ own references. Preserve existing key-based references without adding portable
 aliases. Non-portable IDs are an acceptable tradeoff because the intended
 agentic and automated workflows can discover each environment's references.
 
+For example, the proposed GitOps definition below references an existing
+Obot-managed catalog entry by its API `id`. The top-level `entryKey` identifies
+the vMCP definition, not the referenced entry.
+
+```yaml
+type: vmcp
+entryKey: research
+displayName: Research
+components:
+  - id: internal-search
+    mcpServerCatalogEntryID: default-internal-search-k7q9m
+```
+
 Consider a copy-ID button on the catalog entry details page so administrators
 can obtain the reference without extracting it from the URL.
 
@@ -62,9 +75,14 @@ administrator intent; partial service or orphaned snapshots would obscure that
 intent.
 
 Revision pinning was considered to tie deployments to configurations reviewed
-in Git, as proposed in the original draft. It was not deemed valuable enough
+in Git, as proposed in the original draft. It prevents UI changes to a catalog
+entry from affecting a Git-synced vMCP, but also prevents intentional changes
+from reaching referencing vMCPs as an administrator might expect. Following
+latest propagates those changes automatically on successful synchronization,
+matching current expectations in Obot. Pinning was not deemed valuable enough
 for the initial implementation: revision management adds complexity and can
-leave deployed entries outdated. All references follow latest.
+leave deployed entries outdated. Optional revision pinning may be considered
+separately as a follow-up.
 
 ## Consequences
 
