@@ -10,12 +10,13 @@ import (
 // toggle permits.
 //
 // Claude Code's built-ins are computer-use and claude-in-chrome, which Claude
-// Code registers itself, plus the servers the Claude desktop app runs in its
-// Claude Code sessions (Claude Browser, formerly Claude Preview, the iOS and
-// Android simulators, workspace, terminal, visualize, mcp-registry,
-// scheduled-tasks, and the ccd_ servers). The device reports one of these by
-// name alone only when the hook payload's mcp_server field gives the exact name
-// from the source that built-in is registered under (dynamic or sdk). A
+// Code registers as dynamic servers and the Claude desktop app registers as SDK
+// servers, plus the desktop app's other SDK servers (Claude Browser, formerly
+// Claude Preview, the iOS and Android simulators, workspace, terminal,
+// visualize, mcp-registry, scheduled-tasks, and the ccd_ servers). The device
+// reports one of these by name alone only when the hook payload's mcp_server
+// field gives the exact name from a source that built-in is registered under:
+// dynamic or sdk for computer-use and claude-in-chrome, sdk for the rest. A
 // configured server that shares one of these names, such as a terminal server in
 // .mcp.json, arrives under its own source and is resolved from its configuration
 // like any other server. Any Agent SDK app can register an SDK server under one
@@ -32,9 +33,9 @@ import (
 // installed by the ChatGPT app, not shipped with Codex.
 //
 // This table must agree with the copy in obot-sentry's pkg/enforce, which decides
-// which calls are reported as built-in servers at all. Membership is intentionally
-// kept out of any user-facing copy, and the evaluator's behavior does not depend
-// on the exact contents of this map.
+// which calls are reported as built-in servers at all. A name the device reports
+// as built-in but missing here is denied even with the toggle on. Membership is
+// intentionally kept out of any user-facing copy.
 var (
 	builtinAgentMCPServers = map[string]map[string]struct{}{
 		AgentClaudeCode: {
@@ -104,10 +105,12 @@ func isBuiltinAgentMCPCall(call NormalizedCall) bool {
 //
 // The normalized rung exists for Claude Code: several of its built-in names
 // contain spaces and capitals, and no tool namespace preserves either, so
-// devices that derived the server from the tool name reported "Claude Preview"
-// as something like "Claude_Preview". Current devices report the exact name from
-// the hook payload's mcp_server field, which the exact comparison matches, and
-// decision logs recorded by earlier devices still carry the namespaced form.
+// devices that derived the server from the tool name report "Claude Preview" as
+// something like "Claude_Preview". obot-sentry v0.1.14 and later report the
+// exact name from the hook payload's mcp_server field, which the exact
+// comparison matches. Devices still on earlier releases send the namespaced form
+// on live decisions, and decision logs they recorded carry it too, so the rung
+// must stay while such devices or logs exist.
 // Codex's built-ins need no such rung — the device reports their
 // exact names — and fuzzy matching would only widen what a name admits
 // (node-repl, NodeRepl, node.repl), so every other agent matches exactly.
