@@ -152,8 +152,12 @@ Creating the device configuration, changing agent or enforcement settings, and m
 
 ### Server submission fails {#server-submission-fails}
 
-Check that the Obot server is reachable from the workstation and that the API key has permission to submit device scans.
+Check that the Obot server is reachable from the workstation and that the device enrolled with a valid enrollment key.
 
 ### A tool call is unexpectedly blocked {#a-tool-call-is-unexpectedly-blocked}
 
-Open **Enforcement Decisions**, select the blocked call, and review its reason and resolved target. Confirm that an allow rule covers the reported server identity and tool. If the call does not appear, or if Obot Sentry could not identify the server or reach Obot, consult the `INSTRUCTIONS.md` included in the device configuration download for platform-specific diagnostics. To see how Obot Sentry identifies a server on the device, run `obot-sentry enforce resolve` there. See [How Obot Sentry identifies the MCP server](./enforcement.md#how-servers-are-identified). If the hooks themselves are missing, check `hook-install.log`, described in [Hook maintenance](./enroll.md#hook-maintenance).
+Open **Enforcement Decisions**, select the blocked call, and review its reason and resolved target. Confirm that an allow rule covers the reported server identity and tool. Then:
+
+- If Obot Sentry could not identify the server, run `obot-sentry enforce resolve` on the device. See [Check how a server is identified](./enforcement.md#check-server-identification).
+- If the call does not appear, or Obot Sentry could not reach Obot, consult the `INSTRUCTIONS.md` included in the device configuration download for platform-specific diagnostics.
+- If the hooks are missing, check `hook-install.log`. See [Hook maintenance](./enroll.md#hook-maintenance).

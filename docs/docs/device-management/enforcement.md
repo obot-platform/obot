@@ -25,7 +25,7 @@ Enforcement fails closed. A call is blocked when:
 - Obot cannot be reached, doesn't answer within 5 seconds of the hook starting, or returns an answer Obot Sentry cannot read.
 - The device is not enrolled.
 
-If the hook is still running 7 seconds after it started, Obot Sentry blocks the call, so the client never reaches its own hook timeout.
+Obot Sentry also blocks the call if the hook is still running 7 seconds after it started. Without this limit, the client's own hook timeout would end the hook, and some clients, including Claude Code, run the tool when a hook times out.
 
 Local tool call auditing for Visual Studio Code continues to work, but Visual Studio Code does not currently support enforcement.
 
@@ -37,57 +37,12 @@ Cover this in your MDM:
 - Decide how to handle workspace trust. Setting Kiro's `security.workspace.trust.enabled` to `false` treats every folder as trusted, so the hooks always run, but it also turns off Kiro's protection against untrusted repositories, and users can change it back. Obot Sentry does not change this setting.
 - Tell users to restart Kiro after they trust a new folder.
 
-If a user turns off an Obot Sentry hook in Kiro's Agent Hooks panel, Obot Sentry turns it back on at its next hook check. See [Hook maintenance](./enroll.md#hook-maintenance).
-
 The Kiro CLI runs these hooks only on its v3 agent engine. Sessions on the v2 engine are neither checked nor audited. Recent CLI versions use v3 for interactive sessions by default, but use v2 for `--no-interactive` or piped sessions, when resuming a v2 session, or when the user chooses it with `--v2` or the `chat.agentEngine` setting. Obot Sentry does not change the engine setting. If you set `chat.agentEngine` to `v3` through your MDM, users can still choose v2 for a single session with `--v2`.
 :::
 
 :::important
-If a device receives server-managed settings, an MDM policy, or a policy helper for Claude Code, Claude Code ignores Obot Sentry's hooks unless you set `managedSourcesBehavior` to `merge`. Obot Sentry then neither checks nor audits Claude Code calls on that device, but still reports the hooks as installed. See [Managed settings sources](#claude-code-managed-settings-sources).
+If a device receives server-managed settings, an MDM policy, or a policy helper for Claude Code, set `managedSourcesBehavior` to `merge`. Otherwise Claude Code ignores Obot Sentry's hooks. See [Managed settings sources](#claude-code-managed-settings-sources).
 :::
-
-### Claude Code managed settings {#claude-code-managed-settings}
-
-Obot Sentry installs Claude Code's hooks in Claude Code's [managed settings](https://code.claude.com/docs/en/settings) file. The file is `/Library/Application Support/ClaudeCode/managed-settings.json` on macOS and `C:\Program Files\ClaudeCode\managed-settings.json` on Windows.
-
-Enforcement of Claude Code MCP calls requires Claude Code 2.1.274 or later. That is the first release whose hooks report the server's configured name and the scope Claude Code loaded it from. Obot Sentry blocks every MCP tool call from earlier releases. Calls to built-in agent tools are unaffected.
-
-Earlier Obot Sentry releases installed Claude Code's hooks in the user's `~/.claude/settings.json`. At its first hook check after the upgrade, Obot Sentry removes those hooks and keeps any hooks the user added there.
-
-#### Plugin settings {#claude-code-plugin-settings}
-
-When enforcement is on, Obot Sentry writes two plugin settings to the managed settings file:
-
-- `disableSideloadFlags` set to `true`. This stops Claude Code from loading a plugin for a single session through `--plugin-dir`, `--plugin-url`, `CLAUDE_CODE_PLUGIN_DIRS`, or the Agent SDK. It also makes Claude Code refuse `--agents` and `--mcp-config`.
-- A `{"source": "skills-dir"}` entry in `blockedMarketplaces`. This stops Claude Code from loading plugins from `.claude/skills` folders. Skills in those folders still load, and the entry blocks no marketplace.
-
-Without these settings, a plugin loaded in one of those ways can run in place of an installed plugin with the same name. Obot Sentry would then check the installed plugin's servers while Claude Code runs the other plugin. If someone removes either setting, Obot Sentry puts it back at its next hook check. Obot Sentry replaces an existing `disableSideloadFlags` value, including `false`, and keeps any `blockedMarketplaces` entries you added.
-
-Obot Sentry leaves both settings in place when you turn enforcement off on the device or uninstall Obot Sentry, because it can't tell whether an administrator set them. To allow those plugins and flags again, set `EnforcementEnabled` to false on the device and wait for the next hook check, or uninstall Obot Sentry. Then remove both settings from the managed settings file.
-
-#### Managed settings sources {#claude-code-managed-settings-sources}
-
-Claude Code ranks its managed settings sources from highest to lowest:
-
-1. A policy helper, which is a program an administrator configures to supply settings.
-2. Server-managed settings.
-3. An MDM policy. This is the `com.anthropic.claudecode` preference domain on macOS and `HKLM\SOFTWARE\Policies\ClaudeCode` on Windows.
-4. The managed settings file and its `managed-settings.d` folder.
-
-On Windows, Claude Code also reads `HKCU\SOFTWARE\Policies\ClaudeCode`. It ranks below the managed settings file and can't override it.
-
-A higher source is any source ranked above the managed settings file. By default, Claude Code applies only the highest-ranked source that sets anything besides `managedSourcesBehavior`. If a device receives a higher source, Claude Code ignores the managed settings file, including Obot Sentry's hooks. Obot Sentry then neither checks nor audits Claude Code calls on that device, and it still reports the hooks as installed.
-
-To check a device for server-managed settings or an MDM policy, start Claude Code with `--debug-file <path>`. The log lists the keys it found in an MDM policy on a `MDM settings found` line, and says whether it loaded server-managed settings on a `Remote settings` line. You configure a policy helper yourself, so check your own deployment for one.
-
-If your organization deploys a higher source, set `managedSourcesBehavior` to `merge` in the highest-ranked source that sets anything else. Claude Code then also applies the managed settings file. With `merge`, these rules apply:
-
-- A higher source can't override the [plugin settings](#claude-code-plugin-settings) that Obot Sentry writes. It can still turn the hooks off with `"disableAllHooks": true`, so don't set that in any managed source.
-- Obot Sentry reads MCP servers from the managed settings file and not from higher sources. It blocks calls to a server that only a higher source defines.
-- If a higher source and the managed settings file define a server under the same name, Claude Code runs the higher source's definition and Obot Sentry checks the file's definition. Don't define a server under the same name in both.
-- Server-managed settings follow the claude.ai organization the user signs in to. If a user signs in to another organization, Claude Code can apply that organization's settings and ignore the managed settings file. To limit which organizations users can sign in to, set `forceLoginOrgUUID` in the highest-ranked source you deploy on the device. Don't rely on server-managed settings for this, because a user signed in to another organization never receives them.
-
-Obot Sentry's maintainers have not tested whether `forceLoginOrgUUID` stops another organization's settings from replacing the managed settings file.
 
 ### How Obot Sentry identifies the MCP server {#how-servers-are-identified}
 
@@ -108,18 +63,7 @@ For Claude Code, the hook also reports the scope Claude Code loaded the server f
 
 If `~/.claude/.config.json` exists, Claude Code reads `user` and `local` servers from it instead of `~/.claude.json`, and so does Obot Sentry.
 
-Obot Sentry can't identify these Claude Code MCP calls, so it blocks them:
-
-- Calls from Claude Code releases before 2.1.274.
-- Calls to servers passed with `--mcp-config`, registered by an Agent SDK app, or defined in an agent definition. The exception is a server whose name and scope match a [built-in agent MCP server](#allow-rules). Obot Sentry identifies that server as a built-in agent MCP server, and the **All built-in agent MCP servers** rule decides the call.
-- Calls to claude.ai connectors in the Claude desktop app. The desktop app gives Claude Code each connector under a generated ID, not its name, so a connector allow rule can't match it. In the Claude Code CLI, Obot Sentry identifies the same connectors by name.
-- Calls to plugin servers when the managed settings file lacks either of the [plugin settings](#claude-code-plugin-settings), or when Obot Sentry can't read the managed settings file or its `managed-settings.d` folder. Obot Sentry writes both settings when enforcement is on. This case happens when someone removes or overrides one, for example with a `managed-settings.d` file that sets `disableSideloadFlags` to `false`, and the next hook check hasn't run yet.
-- Calls to a plugin server that two installations of the plugin define differently. A copy of the plugin synced from claude.ai counts as an installation.
-- Calls to plugin servers when a plugin file exists but Obot Sentry can't read it.
-- Calls to `local` and `project` servers when Claude Code doesn't give the hook the folder the session started in.
-- Calls to `user` and `local` servers when `CLAUDE_CONFIG_DIR` is set. Claude Code's `env` setting can run hooks with a different `CLAUDE_CONFIG_DIR` than Claude Code used, so Obot Sentry can't tell which `.claude.json` defined the server. Obot Sentry still reads `plugin` servers from `$CLAUDE_CONFIG_DIR/plugins`. Calls to `project`, `enterprise`, `managed`, and `claudeai` servers are unaffected.
-- All MCP calls, except calls to built-in agent MCP servers, from a session whose `CLAUDE_CONFIG_DIR` is empty or a relative path. Claude Code resolves a relative path against the folder it was started in, and Obot Sentry can't determine that folder.
-- Calls to a server with a `${VAR}` reference in one of these places: its URL before any `?` or `#`, its command, its `npx` or `uvx` arguments up to and including the package, the command after `-p` or `--from`, or the name of an `env` variable. Claude Code expands these references from its own environment when it loads the server, and Obot Sentry can't see those values. Obot Sentry accepts references in other places, such as an `env` value, a header, or an argument after the package. For plugin servers, Obot Sentry substitutes `${CLAUDE_PLUGIN_ROOT}` itself.
+This section describes Obot Sentry v0.1.14 and later. Earlier releases work out the Claude Code server from the tool name and don't use the scope.
 
 Obot Sentry takes the user's home directory from the operating system's account record. It doesn't use the `HOME` environment variable, or `USERPROFILE` on Windows, because a client's settings can change that variable for the client's hooks alone. If the hook runs with a `HOME` that differs from the account's home directory, Obot Sentry can't tell which configuration the client read. It then blocks every MCP call from Codex, Cursor, and Kiro. For Claude Code, it blocks calls to `user` and `local` servers, and to `plugin` servers when `CLAUDE_CONFIG_DIR` is not set. Calls to built-in agent tools are unaffected.
 
@@ -127,7 +71,31 @@ A server name can be defined differently in two places the client could have use
 
 Because the server is identified from configuration files, an enforcement decision records the server Obot Sentry found in the configuration. It does not record the network connection or process the client actually started.
 
-To see how Obot Sentry identifies a server on a device, run `obot-sentry enforce resolve` on that device. It uses the same logic as the hook, and it prints each configuration source it reads and what it found there. Run it as the user who made the call, not with `sudo`, from the folder the session started in or with `--project-dir`. Pass the client with `--agent` and the server name from the decision with `--server`. For Claude Code, also pass the scope with `--server-source`. The decision doesn't record the scope, so pass the scope where you expect the server to be configured. For example:
+#### Claude Code calls Obot Sentry can't identify {#claude-code-unidentifiable-calls}
+
+Obot Sentry can't identify these Claude Code MCP calls, so it blocks them:
+
+- Calls from Claude Code releases before 2.1.274.
+- Calls to servers passed with `--mcp-config`, registered by an Agent SDK app, or defined in an agent definition. The exception is a server whose name and scope match a [built-in agent MCP server](#allow-rules). Obot Sentry identifies that server as a built-in agent MCP server, and the **All built-in agent MCP servers** and **Everything** rules decide the call.
+- Calls to claude.ai connectors in the Claude desktop app. The desktop app gives Claude Code each connector under a generated ID, not its name, so a connector allow rule can't match it. In the Claude Code CLI, Obot Sentry identifies the same connectors by name.
+- Calls to plugin servers when the managed settings file lacks either of the [plugin settings](#claude-code-plugin-settings), or when Obot Sentry can't read the managed settings file or its `managed-settings.d` folder. Because Obot Sentry writes both settings when enforcement is on, this happens only after someone removes or overrides a setting and before the next hook check. For example, a `managed-settings.d` file can set `disableSideloadFlags` to `false`.
+- Calls to a plugin server that two installations of the plugin define differently. A copy of the plugin synced from claude.ai counts as an installation.
+- Calls to plugin servers when a plugin file exists but Obot Sentry can't read it.
+- Calls to `local` and `project` servers when Claude Code doesn't give the hook the folder the session started in.
+- Calls to `user` and `local` servers when `CLAUDE_CONFIG_DIR` is set. Claude Code's `env` setting can run hooks with a different `CLAUDE_CONFIG_DIR` than Claude Code used, so Obot Sentry can't tell which `.claude.json` defined the server. Obot Sentry still reads `plugin` servers from `$CLAUDE_CONFIG_DIR/plugins`. Calls to `project`, `enterprise`, `managed`, and `claudeai` servers are unaffected.
+- All MCP calls, except calls to built-in agent MCP servers, from a session whose `CLAUDE_CONFIG_DIR` is empty or a relative path. Claude Code resolves a relative path against the folder it was started in, and Obot Sentry can't determine that folder.
+- Calls to a server with a `${VAR}` reference in one of these places: its URL before any `?` or `#`, its command, its `npx` or `uvx` arguments up to and including the package, the command after `-p` or `--from`, or the name of an `env` variable. Claude Code expands these references from its own environment when it loads the server, and Obot Sentry can't see those values. Obot Sentry accepts references in other places, such as an `env` value, a header, or an argument after the package. For plugin servers, Obot Sentry substitutes `${CLAUDE_PLUGIN_ROOT}` itself.
+
+#### Check how a server is identified {#check-server-identification}
+
+`obot-sentry enforce resolve` uses the same logic as the hook. It prints each configuration source it reads and what it found there. To run it:
+
+1. Sign in to the device as the user who made the call. Don't use `sudo`.
+2. Change to the folder where the session started. You can pass that folder instead, with `--project-dir` for Claude Code or `--cwd` for other clients.
+3. Run `obot-sentry enforce resolve` with the client in `--agent` and the server name from the decision in `--server`.
+4. For Claude Code, also pass the scope in `--server-source`. The decision has no scope field, but the reason for an unidentified server often names the scope.
+
+For example:
 
 ```sh
 obot-sentry enforce resolve --agent claude-code --server linear --server-source project
@@ -137,7 +105,7 @@ obot-sentry enforce resolve --agent claude-code --server linear --server-source 
 
 In **Administration > Device Management > Devices**, open the **Configuration** view and find **Tool Call Enforcement**.
 
-1. Review the rules under **Allow**. When enforcement is enabled for the first time with an empty allowlist, Obot starts with Obot-hosted MCP servers, built-in agent tools, and built-in agent MCP servers allowed.
+1. Review the rules under **Allow**. When you turn on enforcement with an empty allowlist, Obot starts with Obot-hosted MCP servers, built-in agent tools, and built-in agent MCP servers allowed.
 2. Add any other MCP servers and tools your users need.
 3. Turn on **Enforce tool calls on enrolled devices**, then save the configuration.
 4. Download the updated install package and follow its included `INSTRUCTIONS.md` to apply the change to devices. The included instructions contain the setup steps for the selected operating system and deployment method.
@@ -145,6 +113,8 @@ In **Administration > Device Management > Devices**, open the **Configuration** 
 Consider starting with a few devices, then fill in the allowlist from their [enforcement decisions](#review-enforcement-decisions) before rolling out more widely.
 
 Changing the allowlist takes effect on devices that already have enforcement set up without reinstalling Obot Sentry. Turning enforcement off in Obot stops blocking immediately and stops recording new enforcement decisions. Follow the package's included instructions if you also want to remove enforcement from devices. Until then, devices keep running the enforcement hook, and Obot allows every call it checks.
+
+Each device also has its own enforcement setting, which comes from the install package. It decides whether Obot Sentry installs the enforcement hook and the Claude Code [plugin settings](#claude-code-plugin-settings). Devices pick up a change to **Enforce tool calls on enrolled devices** only after they receive the new value. See [Settings and updates](./enroll.md#settings-and-updates).
 
 ### Allow rules {#allow-rules}
 
@@ -154,7 +124,7 @@ The broad allow rules are:
 |------|----------------|
 | All Obot-hosted MCP servers | Any MCP server hosted by this Obot instance. |
 | All built-in agent tools | The client's own tools, such as reading and writing files, running shell commands, and starting tasks. |
-| All built-in agent MCP servers | MCP servers that ship as part of a supported AI client. These are Claude Code's built-in servers, the servers the Claude desktop app runs in its Claude Code sessions, such as its browser, terminal, and device simulators, and the JavaScript REPLs that the Codex app's built-in browser and computer use run on, including in the ChatGPT desktop app. |
+| All built-in agent MCP servers | MCP servers that ship as part of a supported AI client. These include Claude Code's built-in servers and the servers the Claude desktop app runs in its Claude Code sessions, such as its browser, terminal, and device simulators. They also include the JavaScript REPLs that the Codex app's built-in browser and computer use run on, including in the ChatGPT desktop app. |
 | Everything | Every call that Obot Sentry can identify. All other allow rules are ignored while this is selected. |
 
 You can also allow an individual MCP server by:
@@ -166,11 +136,11 @@ You can also allow an individual MCP server by:
 | Package | Matches an npm package launched with `npx` or a Python package launched with `uvx`. You can allow any version or require a specific version. |
 | Connector | Matches a connector by display name, such as a claude.ai connector. A connector rule can't match connectors in the Claude desktop app. See [How Obot Sentry identifies the MCP server](#how-servers-are-identified). |
 
-An allow rule for a URL, hostname, package, or connector never matches a built-in agent MCP server. Only the **All built-in agent MCP servers** rule allows built-in agent MCP servers, and it allows all of them or none.
+An allow rule for a URL, hostname, package, or connector never matches a built-in agent MCP server. Only **All built-in agent MCP servers** and **Everything** allow built-in agent MCP servers, and each allows all of them or none.
 
-When you first enable enforcement with an empty allowlist, Obot turns this rule on. Turn it off if users run Agent SDK apps you don't trust. See [What a determined user can get around](#what-a-determined-user-can-get-around).
+Turn off **All built-in agent MCP servers** if users run Agent SDK apps you don't trust. See [What a determined user can get around](#what-a-determined-user-can-get-around).
 
-When a Claude release adds a desktop app server, Obot Sentry blocks the server until you update both Obot and Obot Sentry. Devices running Obot Sentry releases before v0.1.14 recognize only five built-in names, `computer-use`, `claude-in-chrome`, `Claude Browser`, `Claude Preview`, and `workspace`, and block the desktop app's other servers.
+When a Claude release adds a desktop app server, Obot Sentry blocks the server until you update both Obot and Obot Sentry. Obot Sentry releases before v0.1.14 recognize only five built-in names: `computer-use`, `claude-in-chrome`, `Claude Browser`, `Claude Preview`, and `workspace`. Devices running those releases block the desktop app's other servers.
 
 For each server, leave **Tools** empty to allow all of its tools, or list the specific tool names to allow. Enforcement matches tool names, not the arguments passed to a tool.
 
@@ -189,6 +159,48 @@ Open a decision to see:
 
 For an identified, blocked MCP call, an administrator can add an allow rule directly from the decision. Depending on the identity available, the rule can allow the hostname, all tools on that server, or only the tool in that decision. The new rule applies to matching calls from every device using the configuration; it does not change the historical decision.
 
+### Claude Code managed settings {#claude-code-managed-settings}
+
+Obot Sentry installs Claude Code's hooks in Claude Code's [managed settings](https://code.claude.com/docs/en/settings) file. The file is `/Library/Application Support/ClaudeCode/managed-settings.json` on macOS and `C:\Program Files\ClaudeCode\managed-settings.json` on Windows.
+
+Enforcement of Claude Code MCP calls requires Claude Code 2.1.274 or later. That is the first release whose hooks report the server's configured name and the scope Claude Code loaded it from. Obot Sentry blocks every MCP tool call from earlier releases. Calls to built-in agent tools are unaffected.
+
+Earlier Obot Sentry releases installed Claude Code's hooks in the user's `~/.claude/settings.json`. At its first hook check after Obot Sentry is upgraded, Obot Sentry removes those hooks and keeps any hooks the user added there.
+
+#### Plugin settings {#claude-code-plugin-settings}
+
+When enforcement is on, Obot Sentry writes two plugin settings to the managed settings file:
+
+- `disableSideloadFlags` set to `true`. This stops Claude Code from loading a plugin for a single session through `--plugin-dir`, `--plugin-url`, `CLAUDE_CODE_PLUGIN_DIRS`, or the Agent SDK. It also makes Claude Code refuse `--agents` and `--mcp-config`.
+- A `{"source": "skills-dir"}` entry in `blockedMarketplaces`. This stops Claude Code from loading plugins from `.claude/skills` folders. Skills in those folders still load, and the entry blocks no marketplace.
+
+Without these settings, a plugin loaded in one of those ways can run in place of an installed plugin with the same name. Obot Sentry would then check the installed plugin's servers while Claude Code runs the other plugin. If someone removes either setting, Obot Sentry puts it back at its next hook check. Obot Sentry replaces an existing `disableSideloadFlags` value, including `false`, and keeps any `blockedMarketplaces` entries you added.
+
+Obot Sentry leaves both settings in place when the device enforcement setting is turned off or Obot Sentry is uninstalled, because it can't tell whether an administrator set them. To allow those plugins and flags again, turn off **Enforce tool calls on enrolled devices**, deliver the change to devices as described in [Settings and updates](./enroll.md#settings-and-updates), and wait for the next hook check. You can also uninstall Obot Sentry instead. Then remove both settings from the managed settings file.
+
+#### Managed settings sources {#claude-code-managed-settings-sources}
+
+Claude Code ranks its managed settings sources from highest to lowest:
+
+1. A policy helper, which is a program an administrator configures to supply settings.
+2. Server-managed settings.
+3. An MDM policy. This is the `com.anthropic.claudecode` preference domain on macOS and `HKLM\SOFTWARE\Policies\ClaudeCode` on Windows.
+4. The managed settings file and its `managed-settings.d` folder.
+
+On Windows, Claude Code also reads `HKCU\SOFTWARE\Policies\ClaudeCode`. It ranks below the managed settings file and can't override it.
+
+A higher source is any source ranked above the managed settings file. By default, Claude Code applies only the highest-ranked source that sets anything besides `managedSourcesBehavior`. If a device receives a higher source, Claude Code ignores the managed settings file, including Obot Sentry's hooks. Obot Sentry then neither checks nor audits Claude Code calls on that device, and it still reports the hooks as installed.
+
+To check a device for server-managed settings or an MDM policy, start Claude Code with `--debug-file <path>`. In the log, an `MDM settings found` line lists the keys Claude Code found in an MDM policy. A `Remote settings` line says whether Claude Code loaded server-managed settings. You configure a policy helper yourself, so check your own deployment for one.
+
+If your organization deploys a higher source, set `managedSourcesBehavior` to `merge` in the highest-ranked source that contains other settings. Claude Code then also applies the managed settings file. With `merge`, these rules apply:
+
+- A higher source can't override the [plugin settings](#claude-code-plugin-settings) that Obot Sentry writes. It can still turn the hooks off with `"disableAllHooks": true`, so don't set that in any managed source.
+- Obot Sentry reads MCP servers from the managed settings file and not from higher sources. It blocks calls to a server that only a higher source defines.
+- If a higher source and the managed settings file define a server under the same name, Claude Code runs the higher source's definition and Obot Sentry checks the file's definition. Don't define a server under the same name in both.
+
+Server-managed settings follow the claude.ai organization the user signs in to. If a user signs in to another organization, Claude Code can apply that organization's settings and ignore the managed settings file. To limit which organizations users can sign in to, set `forceLoginOrgUUID` in the highest-ranked source you deploy on the device. Claude Code reads it from the managed settings file only when no higher source contains other settings, or when the highest one sets `merge`. Don't rely on server-managed settings for this, because a user signed in to another organization never receives them. Obot Sentry's maintainers have not tested whether `forceLoginOrgUUID` stops another organization's settings from replacing the managed settings file.
+
 ## Limitations {#limitations}
 
 ### What a determined user can get around {#what-a-determined-user-can-get-around}
@@ -197,10 +209,16 @@ Enforcement depends on files and settings that the user can change on their own 
 
 - **Removing the hooks.** Kiro hooks are installed in the user's home directory, so the user can edit or delete them until Obot Sentry's next hook check puts them back. See [Hook maintenance](./enroll.md#hook-maintenance). Claude Code, Codex, and Cursor hooks are installed in machine-wide files, so they are only as protected as those files' permissions. Use your MDM to check that the hook files are in place and to report devices where they're missing as out of compliance.
 - **Relocating Kiro's configuration.** When the `KIRO_HOME` environment variable is set, Kiro reads its settings, sessions, agents, and hooks from that directory. A user who starts Kiro with `KIRO_HOME` pointing at another directory loads neither the enforcement hook nor the audit hook, so the session's tool calls run unchecked and are not logged.
-- **Shadowing an allowed server.** A client can load MCP configuration from places Obot Sentry doesn't read. A user can define a server there under the same name as an allowed one. Obot Sentry then checks the allowed server while the client runs the other. Claude Code reports the scope each server came from, and Obot Sentry blocks servers from scopes it can't read, such as `dynamic`. With enforcement on, Claude Code also refuses `--mcp-config`. See [Plugin settings](#claude-code-plugin-settings). Some other clients don't report the scope. Check each client you allow. If a client lets users load MCP configuration from places Obot Sentry doesn't read, enforcement for that client is incomplete. For Claude Code, a [managed MCP configuration](https://code.claude.com/docs/en/managed-mcp) also stops Claude Code from loading any server that isn't in it.
+- **Shadowing an allowed server.** A client can load MCP configuration from places Obot Sentry doesn't read, and a user can define a server there under an allowed server's name. Obot Sentry then checks the allowed server while the client runs the other. Claude Code reports each server's scope, so Obot Sentry blocks scopes it can't read, such as `dynamic`. With enforcement on, Claude Code also refuses `--mcp-config`. Other clients don't all report the scope, so check each client you allow.
 - **Replacing the package runner.** Obot Sentry treats a configuration entry that changes `PATH` or other package-resolution settings as unidentifiable and blocks it. It can't see which `npx` or `uvx` the user's own shell finds first, so a different executable earlier on the user's `PATH` can run anything under an allowed package name. Tools such as asdf, mise, Volta, and Corepack can also change which `npx` or `uvx` runs.
-- **Replacing an allowed package with project files.** Obot Sentry identifies an `npx` server by the package name in its configuration. It doesn't check the folder the server starts in, which for Claude Code is the folder where the session started. npm uses files a project ships before it uses the registry package. In that folder or a folder above it, any of these files can make an allowed package name run the project's own code: an executable in `node_modules/.bin`, a copy of the package in `node_modules`, a `bin` entry in `package.json`, or a `.npmrc` that changes the registry. Obot Sentry blocks package versions that are an alias or a URL, such as `pkg@npm:other`, `file:`, or `github:`. It can't detect every version that names local files in another way, such as `pkg@.` or `pkg@./local.tgz` for npm, or `pkg@x` for `uvx` when `x` is not a version. Allowing a server by URL avoids all of these cases.
-- **Registering a built-in server name.** An Agent SDK app can register a server under the name of a Claude desktop app server, and Obot Sentry can't tell the two apart. If the **All built-in agent MCP servers** rule is on, Obot allows that server's calls.
+- **Replacing an allowed package with local code.** Obot Sentry identifies an `npx` or `uvx` server by the package name in its configuration. It doesn't check the folder the server starts in, which for Claude Code is the folder where the session started. Obot Sentry can't detect these ways of running local code under an allowed package name:
+  - npm uses files a project ships before the registry package. In the start folder or a folder above it, this includes an executable in `node_modules/.bin`, a copy of the package in `node_modules`, a `bin` entry in `package.json`, and a `.npmrc` that changes the registry.
+  - A project's agent settings can pass `PREFIX`, `DESTDIR`, or an `npm_config_*` variable to the server.
+  - Some versions name local files, such as `pkg@.` or `pkg@./local.tgz` for npm, or `pkg@x` for `uvx` when `x` is not a version.
+  - A `uvx -p` value that isn't a version, such as `venv` or `python3.11`, can name a local interpreter.
+
+  Obot Sentry does block versions that are an alias or a URL, such as `pkg@npm:other`, `file:`, or `github:`. Allowing a server by URL avoids all of these cases.
+- **Registering a built-in server name.** An Agent SDK app can register a server under the name of a Claude desktop app server, and Obot Sentry can't tell the two apart. If **All built-in agent MCP servers** or **Everything** is on, Obot allows that server's calls.
 - **Changing configuration around the check.** Anything that runs as the user, including the user's own hooks, can change a client's configuration files between the time Obot Sentry reads them and the time the client uses them.
 
 ### What it can block by mistake {#what-it-can-block-by-mistake}

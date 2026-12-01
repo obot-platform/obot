@@ -50,22 +50,28 @@ The available settings also vary by Obot Sentry release. The current release has
 
 Use **Check for updates** to pick up new Obot Sentry releases. If an Update available badge appears, save the agent settings to rebuild your downloads with the new release.
 
-Obot builds these settings into the install package. To change a setting on devices that already have Obot Sentry, change it in the agent settings and download the updated package. Then deliver the new values to devices as the package's `INSTRUCTIONS.md` describes. On macOS, upload the updated configuration profile. On Windows, push the registry values, because an installed app keeps its old values until it upgrades.
+Obot builds these settings, and the **Enforce tool calls on enrolled devices** setting, into the install package. To change them on devices that already have Obot Sentry, change them in Obot and download the updated package. Then deliver the new values as the package's `INSTRUCTIONS.md` describes:
+
+- With Intune or Jamf Pro on macOS, upload the updated configuration profile.
+- With Do it Yourself on macOS, rerun the `defaults write` commands.
+- On Windows, set the registry values listed in `INSTRUCTIONS.md`, through your MDM or by hand. An installed MSI keeps its original values until it is upgraded.
+
+On Windows, keep `ENFORCEMENT=1` in the install command you use for upgrades while enforcement is on. An upgrade command without it turns enforcement off on the device.
 
 ### Hook maintenance {#hook-maintenance}
 
-The MSI, `.intunewin`, and `.pkg` installers register a scheduled job that runs as SYSTEM on Windows and as root on macOS. The job runs at startup and every 5 minutes. On Windows, it also runs at each sign-in. Each run checks the hooks if a check is due and exits otherwise.
+The MSI, `.intunewin`, and `.pkg` installers register a scheduled job that runs as SYSTEM on Windows and as root on macOS. The job runs at startup and every 5 minutes. On Windows, it also runs 1 minute after each sign-in. The standalone binaries register no job, so nothing checks hooks installed with them. Each run checks the hooks if a check is due and exits otherwise.
 
 A check is due when the hook check interval has passed since the last check. A check is also due on the next run after any of these events:
 
 - The device restarted.
 - A user profile was added or removed.
-- The device's enforcement setting changed. This setting comes from the install package, so changing **Enforce tool calls on enrolled devices** in Obot changes it only after devices receive the new value. See [Settings and updates](#settings-and-updates).
+- The device enforcement setting changed. See [Configure enforcement](./enforcement.md#configure-enforcement).
 - Obot Sentry was upgraded.
 - The last check failed.
 
 A check restores missing or modified Obot Sentry hooks, and the Claude Code [plugin settings](./enforcement.md#claude-code-plugin-settings) when enforcement is on. It covers the machine-wide client files and the client files of every user profile on the device, including users who aren't signed in. On macOS, it skips an account that doesn't own its home folder. It leaves other hooks in place.
 
-Obot Sentry refuses to change a user's client file that is larger than 4 MiB, isn't a regular file, or has extra hard links. On macOS, it also refuses a file the user doesn't own. Obot Sentry then can't install that user's hooks, and it records a failure in `hook-install.log` on every check until you fix the file.
+Obot Sentry refuses to change a user's client file that is larger than 4 MiB, isn't a regular file, or has extra hard links. On macOS, it also refuses a file the user doesn't own. Obot Sentry then can't install that user's hooks, and it records a failure in `hook-install.log` on every check until the file meets these conditions.
 
-Each check records the hooks it changed and any failures in `hook-install.log`, and keeps its schedule in `schedule.json`. Both files are in `/Library/Application Support/obot/obot-sentry-hook-install` on macOS and `C:\Program Files\Obot\obot-sentry\hook-install` on Windows. Only administrators can write to that folder.
+Each check records the hooks it changed and any failures in `hook-install.log`, and keeps its schedule in `schedule.json`. The log rotates at 10 MiB and keeps one older copy. Both files are in `/Library/Application Support/obot/obot-sentry-hook-install` on macOS and `C:\Program Files\Obot\obot-sentry\hook-install` on Windows. Only administrators can write to that folder.
