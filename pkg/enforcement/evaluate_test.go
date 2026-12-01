@@ -86,9 +86,9 @@ func TestEvaluate(t *testing.T) {
 			wantAllow: true,
 		},
 		{
-			// Several of Claude Code's built-in names contain spaces and capitals, and
-			// no tool namespace preserves either, so decision logs from devices that
-			// derived the name from the tool name fall back to the normalized name.
+			// obot-sentry releases before v0.1.14 derived the name from the tool
+			// namespace, which preserves no spaces or capitals. Their live decisions
+			// and decision logs fall back to the normalized name.
 			name:      "builtin agent mcp allows a member whose name no namespace preserves",
 			call:      NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: "Claude_Preview"},
 			allowlist: types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true},
@@ -941,11 +941,27 @@ func TestEvaluateClaudeCodeBuiltinMCPServers(t *testing.T) {
 		})
 	}
 
+	// The test list and the table must match in both directions.
+	if got, want := len(builtinAgentMCPServers[AgentClaudeCode]), len(names); got != want {
+		t.Fatalf("builtinAgentMCPServers[AgentClaudeCode] has %d names, want %d", got, want)
+	}
+
 	// A desktop app server that obot-sentry does not list, such as one added in a
-	// later release, is denied.
-	call := NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: "ccd_something_new"}
-	if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); got.Allow {
-		t.Fatalf("Evaluate() allowed an unlisted server %q on the built-in toggle", call.ServerName)
+	// later release, is denied. So is a variant spelling of a name added in
+	// v0.1.14: only the five legacy names fall back to the normalized form.
+	for _, name := range []string{"ccd_something_new", "Terminal", "ccd-pr", "Scheduled Tasks", "mcp_registry"} {
+		call := NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: name}
+		if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); got.Allow {
+			t.Fatalf("Evaluate() allowed %q on the built-in toggle", name)
+		}
+	}
+
+	// Older devices report the legacy names in their namespaced form.
+	for _, name := range []string{"Claude_Preview", "Claude_Browser", "claude_in_chrome", "computer_use", "Workspace"} {
+		call := NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: name}
+		if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); !got.Allow {
+			t.Fatalf("Evaluate() denied legacy built-in form %q (reason: %q)", name, got.Reason)
+		}
 	}
 }
 

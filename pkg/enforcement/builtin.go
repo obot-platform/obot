@@ -12,11 +12,14 @@ import (
 // Claude Code's built-ins are computer-use and claude-in-chrome, which Claude
 // Code registers as dynamic servers and the Claude desktop app registers as SDK
 // servers, plus the desktop app's other SDK servers (Claude Browser, formerly
-// Claude Preview, the iOS and Android simulators, workspace, terminal,
-// visualize, mcp-registry, scheduled-tasks, and the ccd_ servers). The device
-// reports one of these by name alone only when the hook payload's mcp_server
-// field gives the exact name from a source that built-in is registered under:
-// dynamic or sdk for computer-use and claude-in-chrome, sdk for the rest. A
+// Claude Preview, Claude Code iOS Simulator, Claude Code Android Emulator,
+// workspace, terminal, visualize, mcp-registry, scheduled-tasks, and the ccd_
+// servers). obot-sentry v0.1.14 and later report one of these by name alone only
+// when the hook payload's mcp_server field gives the exact name from a source
+// that built-in is registered under: dynamic or sdk for computer-use and
+// claude-in-chrome, sdk for the rest. Earlier releases knew only the five names
+// in legacyClaudeCodeBuiltinMCPServers and reported any other server they could
+// not find in configuration as unresolved. A
 // configured server that shares one of these names, such as a terminal server in
 // .mcp.json, arrives under its own source and is resolved from its configuration
 // like any other server. Any Agent SDK app can register an SDK server under one
@@ -68,6 +71,17 @@ var (
 		},
 	}
 
+	// legacyClaudeCodeBuiltinMCPServers are the Claude Code built-ins that
+	// obot-sentry releases before v0.1.14 reported, by a name derived from the
+	// tool namespace. Only these names are matched by normalized form.
+	legacyClaudeCodeBuiltinMCPServers = map[string]struct{}{
+		"workspace":        {},
+		"claude-in-chrome": {},
+		"computer-use":     {},
+		"Claude Preview":   {},
+		"Claude Browser":   {},
+	}
+
 	builtinAgentToolKinds = map[string]struct{}{
 		KindShell:   {},
 		KindRead:    {},
@@ -100,20 +114,18 @@ func isBuiltinAgentMCPCall(call NormalizedCall) bool {
 }
 
 // isBuiltinAgentMCP reports whether serverName is a built-in MCP server for the
-// given agent, matching exactly first and then, for Claude Code only, by
-// normalized name.
+// given agent, matching exactly first and then, for Claude Code's legacy
+// built-ins only, by normalized name.
 //
-// The normalized rung exists for Claude Code: several of its built-in names
-// contain spaces and capitals, and no tool namespace preserves either, so
-// devices that derived the server from the tool name report "Claude Preview" as
-// something like "Claude_Preview". obot-sentry v0.1.14 and later report the
-// exact name from the hook payload's mcp_server field, which the exact
-// comparison matches. Devices still on earlier releases send the namespaced form
-// on live decisions, and decision logs they recorded carry it too, so the rung
-// must stay while such devices or logs exist.
-// Codex's built-ins need no such rung — the device reports their
-// exact names — and fuzzy matching would only widen what a name admits
-// (node-repl, NodeRepl, node.repl), so every other agent matches exactly.
+// The normalized rung exists for obot-sentry releases before v0.1.14, which
+// derived the server from the tool name. No tool namespace preserves spaces or
+// capitals, so those devices report "Claude Preview" as something like
+// "Claude_Preview", on live decisions and in the decision logs they recorded.
+// They only ever report the five names in legacyClaudeCodeBuiltinMCPServers, so
+// the rung is limited to those. v0.1.14 and later report the exact name from the
+// hook payload's mcp_server field, which the exact comparison matches. Fuzzy
+// matching any other name would only widen what it admits (Terminal, ccd-pr,
+// node-repl), so every other name, and every other agent, matches exactly.
 func isBuiltinAgentMCP(agent, serverName string) bool {
 	if serverName == "" {
 		return false
@@ -132,7 +144,7 @@ func isBuiltinAgentMCP(agent, serverName string) bool {
 	if target == "" {
 		return false
 	}
-	for name := range servers {
+	for name := range legacyClaudeCodeBuiltinMCPServers {
 		if normalizedServerName(name) == target {
 			return true
 		}
