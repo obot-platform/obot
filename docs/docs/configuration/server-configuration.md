@@ -532,7 +532,7 @@ Force Dynamic Client Registration when Obot authenticates to remote MCP servers,
 
 The source for MDM assets. Can be a local directory, a tar archive path, or an HTTP(S) tarball URL.
 
-**Default:** `https://github.com/obot-platform/obot-sentry/releases/download/v0.1.13/mdm-assets.tar.gz`
+**Default:** `https://github.com/obot-platform/obot-sentry/releases/download/v0.1.14/mdm-assets.tar.gz`
 
 ## Skills {#skills}
 

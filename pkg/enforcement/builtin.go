@@ -9,9 +9,17 @@ import (
 // to one of these is what the "Allow all built-in agent MCP servers" coarse
 // toggle permits.
 //
-// Claude Code's names are sound to match on alone: it publishes a hardcoded
-// list and will not let a configured server take one of those names, so a
-// built-in name can never also be a configuration key on the device side.
+// Claude Code's built-ins are computer-use and claude-in-chrome, which Claude
+// Code registers itself, plus the servers the Claude desktop app runs in its
+// Claude Code sessions (Claude Browser, formerly Claude Preview, the iOS and
+// Android simulators, workspace, terminal, visualize, mcp-registry,
+// scheduled-tasks, and the ccd_ servers). The device reports one of these by
+// name alone only when the hook payload's mcp_server field gives the exact name
+// from the source that built-in is registered under (dynamic or sdk). A
+// configured server that shares one of these names, such as a terminal server in
+// .mcp.json, arrives under its own source and is resolved from its configuration
+// like any other server. Any Agent SDK app can register an SDK server under one
+// of these names, and the device cannot tell it apart from the desktop app's.
 //
 // Codex has two, node_repl and cua_repl: the JavaScript REPLs that Codex Desktop
 // (now part of the ChatGPT app) runs its built-in browser and computer use on.
@@ -30,11 +38,28 @@ import (
 var (
 	builtinAgentMCPServers = map[string]map[string]struct{}{
 		AgentClaudeCode: {
-			"workspace":        {},
-			"claude-in-chrome": {},
-			"computer-use":     {},
-			"Claude Preview":   {},
-			"Claude Browser":   {},
+			"computer-use":                 {},
+			"claude-in-chrome":             {},
+			"Claude Browser":               {},
+			"Claude Preview":               {},
+			"Claude Code iOS Simulator":    {},
+			"Claude Code Android Emulator": {},
+			"workspace":                    {},
+			"terminal":                     {},
+			"visualize":                    {},
+			"mcp-registry":                 {},
+			"scheduled-tasks":              {},
+			"ccd_connectors":               {},
+			"ccd_directory":                {},
+			"ccd_host":                     {},
+			"ccd_pr":                       {},
+			"ccd_session":                  {},
+			"ccd_session_mgmt":             {},
+			"ccd_settings":                 {},
+			"ccd_sidebar":                  {},
+			"ccd_turn":                     {},
+			"ccd_view":                     {},
+			"ccd_window":                   {},
 		},
 		AgentCodex: {
 			"node_repl": {},
@@ -77,11 +102,13 @@ func isBuiltinAgentMCPCall(call NormalizedCall) bool {
 // given agent, matching exactly first and then, for Claude Code only, by
 // normalized name.
 //
-// The normalized rung is required for Claude Code: two of its five built-in
-// names contain spaces and capitals, and no tool namespace preserves either, so
-// "Claude Preview" reaches a device-side hook as something like "Claude_Preview"
-// and an exact-only comparison would miss it every time. The device applies the
-// same ladder. Codex's built-ins need no such rung — the device reports their
+// The normalized rung exists for Claude Code: several of its built-in names
+// contain spaces and capitals, and no tool namespace preserves either, so
+// devices that derived the server from the tool name reported "Claude Preview"
+// as something like "Claude_Preview". Current devices report the exact name from
+// the hook payload's mcp_server field, which the exact comparison matches, and
+// decision logs recorded by earlier devices still carry the namespaced form.
+// Codex's built-ins need no such rung — the device reports their
 // exact names — and fuzzy matching would only widen what a name admits
 // (node-repl, NodeRepl, node.repl), so every other agent matches exactly.
 func isBuiltinAgentMCP(agent, serverName string) bool {
