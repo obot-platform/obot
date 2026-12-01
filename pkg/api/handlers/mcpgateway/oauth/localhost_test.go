@@ -10,14 +10,13 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	gatewayclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaydb "github.com/obot-platform/obot/pkg/gateway/db"
-	sservices "github.com/obot-platform/obot/pkg/storage/services"
-	"golang.org/x/oauth2"
-	"k8s.io/apiserver/pkg/authentication/user"
-
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	sservices "github.com/obot-platform/obot/pkg/storage/services"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
+	"k8s.io/apiserver/pkg/authentication/user"
 )
 
 func TestLocalhostRedirectURL(t *testing.T) {
@@ -96,7 +95,7 @@ func TestLocalhostRedirectURL(t *testing.T) {
 }
 
 func TestLocalCallbackDoesNotUseHostedClientMetadata(t *testing.T) {
-	f := NewMCPOAuthHandlerFactory("https://obot.example", nil, nil, nil, nil, "", false)
+	f := NewMCPOAuthHandlerFactory("https://obot.example", nil, nil, nil, nil, "", false, nil)
 	require.NotEmpty(t, f.clientMetadataForRedirect("https://obot.example/oauth/mcp/callback"))
 	require.Empty(t, f.clientMetadataForRedirect("http://localhost:1234/oauth/callback"))
 }

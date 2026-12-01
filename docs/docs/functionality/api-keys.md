@@ -1,27 +1,31 @@
 ---
 displayed_sidebar: sidebar
-title: Agent Authorization Scopes
+title: API Keys
 ---
 
 For the current task-based instructions, see [Credentials and encryption](../security/credentials.md). This page preserves existing bookmarks and specialized reference material.
 
-Agent authorization scopes provide programmatic access to Obot from scripts, automation tools, external MCP clients, and compatible LLM clients. Instead of using interactive browser-based OAuth authentication, you can create scopes that generate API keys with only the capabilities each integration needs.
+:::note
+These keys act as their user, and are under **Identity & Access > API Keys**. They used to be called agent authorization scopes, and the tab used to be called **Agents**. For automation with its own identity, keys and audit trail, independent of any user, see [Agent identities](../security/agent-identities.md).
+:::
+
+API keys provide programmatic access to Obot from scripts, automation tools, external MCP clients, and compatible LLM clients. Instead of using interactive browser-based OAuth authentication, you can create API keys with only the capabilities each integration needs.
 
 ## Overview {#overview}
 
 
-API keys for agent authorization scopes are designed for machine-to-machine access to Obot. Each scope:
+API keys are designed for machine-to-machine access to Obot. Each key:
 
 - Can be scoped to specific MCP servers (or all servers)
 - Can include optional capabilities for Obot API access, LLM proxy access, skill access, and device scan access
 - Can have an optional expiration date
 - Is still limited by the owning user's permissions and access policies
 
-The API keys generated for a scope use the format `ok1-<userId>-<keyId>-<secret>` and are passed as Bearer tokens in the Authorization header.
+API keys use the format `ok1-<userId>-<keyId>-<secret>` and are passed as Bearer tokens in the Authorization header.
 
-## Creating an Agent Authorization Scope {#creating-an-agent-authorization-scope}
+## Creating an API Key {#creating-an-agent-authorization-scope}
 
-Continue to [Creating an Agent Authorization Scope](../security/credentials.md#agent-auth-scopes-creating-an-agent-authorization-scope).
+Continue to [Creating an API key](../security/credentials.md#agent-auth-scopes-creating-an-agent-authorization-scope).
 
 ## Using an API Key {#using-an-api-key}
 
@@ -160,34 +164,34 @@ agent = create_agent("openai:gpt-4.1", tools)
 response = await agent.ainvoke({"messages": "your message here"})
 ```
 
-## Managing Agent Authorization Scopes {#managing-agent-authorization-scopes}
+## Managing API Keys {#managing-agent-authorization-scopes}
 
-Continue to [Managing Agent Authorization Scopes](../security/credentials.md#agent-auth-scopes-managing-agent-authorization-scopes).
+Continue to [Managing API keys](../security/credentials.md#agent-auth-scopes-managing-agent-authorization-scopes).
 
-### Viewing Your Agent Authorization Scopes {#viewing-your-agent-authorization-scopes}
+### Viewing Your API Keys {#viewing-your-agent-authorization-scopes}
 
-Continue to [Viewing Your Agent Authorization Scopes](../security/credentials.md#agent-auth-scopes-viewing-your-agent-authorization-scopes).
+Continue to [Viewing your API keys](../security/credentials.md#agent-auth-scopes-viewing-your-agent-authorization-scopes).
 
-### Deleting an Agent Authorization Scope {#deleting-an-agent-authorization-scope}
+### Deleting an API Key {#deleting-an-agent-authorization-scope}
 
-Continue to [Deleting an Agent Authorization Scope](../security/credentials.md#agent-auth-scopes-deleting-an-agent-authorization-scope).
+Continue to [Deleting an API key](../security/credentials.md#agent-auth-scopes-deleting-an-agent-authorization-scope).
 
 ## MCP Server Access {#mcp-server-access}
 
 
-When you create an agent authorization scope with specific MCP servers, its API keys can connect only to those servers. If you select **All MCP Servers**, its API keys can access:
+When you create an API key with specific MCP servers, it can connect only to those servers. If you select **All MCP Servers**, it can access:
 
 - All MCP servers you currently have access to
 - Any servers you gain access to in the future
 
-Access is still subject to your user permissions. If you lose access to an MCP server (for example, if it's removed from a registry you can access), API keys generated for the authorization scope can no longer connect to that server, even if it was explicitly included when the scope was created.
+Access is still subject to your user permissions. If you lose access to an MCP server (for example, if it's removed from a registry you can access), the API key can no longer connect to that server, even if it was explicitly included when the key was created.
 
-MCP server access is independent of the optional capabilities. For example, you can create an authorization scope that grants access only to MCP servers, only to the LLM proxy, or to MCP servers and other capabilities.
+MCP server access is independent of the optional capabilities. For example, you can create an API key that grants access only to MCP servers, only to the LLM proxy, or to MCP servers and other capabilities.
 
-## Creating an Agent Authorization Scope with the CLI {#creating-an-agent-authorization-scope-with-the-cli}
+## Creating an API Key with the CLI {#creating-an-agent-authorization-scope-with-the-cli}
 
 
-The `obot login` command creates an agent authorization scope through the browser-based login flow and stores its API key. By default, it requests the `llm`, `skills`, and `device-scans` scopes. The generated key therefore cannot call general Obot API endpoints unless you request the `api` scope explicitly:
+The `obot login` command creates an API key through the browser-based login flow and stores it. By default, it requests the `llm`, `skills`, and `device-scans` scopes. The generated key therefore cannot call general Obot API endpoints unless you request the `api` scope explicitly:
 
 ```bash
 obot login --url https://obot.example.com
@@ -200,12 +204,12 @@ obot login --url https://obot.example.com --scope llm --print-token
 obot login --url https://obot.example.com --scope all-mcp --scope skills --print-token
 ```
 
-Valid values for `--scope` are `api`, `llm`, `skills`, `device-scans`, and `all-mcp`. Passing `--scope` replaces the defaults rather than adding to them, so list every scope the key needs. You can also set a recognizable name and description for the generated authorization scope:
+Valid values for `--scope` are `api`, `llm`, `skills`, `device-scans`, and `all-mcp`. Passing `--scope` replaces the defaults rather than adding to them, so list every scope the key needs. You can also set a recognizable name and description for the generated API key:
 
 ```bash
 obot login \
   --url https://obot.example.com \
-  --token-name "CI gateway scope" \
+  --token-name "CI gateway key" \
   --token-description "Used by nightly automation" \
   --scope llm \
   --print-token
@@ -214,33 +218,33 @@ obot login \
 ## Admin Management {#admin-management}
 
 
-Administrators can manage agent authorization scopes across all users.
+Administrators can manage API keys across all users.
 
-### Viewing All Agent Authorization Scopes {#viewing-all-agent-authorization-scopes}
-
-
-1. Navigate to **Identity & Access > Agents** in the admin sidebar.
-2. View all agent authorization scopes in the system with their associated users.
-
-The admin view includes the same information as the user view, plus a **Created By** column showing which user owns each scope.
-
-### Deleting Any Agent Authorization Scope {#deleting-any-agent-authorization-scope}
+### Viewing All API Keys {#viewing-all-agent-authorization-scopes}
 
 
-Administrators can delete any user's agent authorization scope:
+1. Navigate to **Identity & Access > API Keys** in the admin sidebar.
+2. View all users' API keys in the system with their associated users. Keys of [agent identities](../security/agent-identities.md) aren't listed here: manage them on each agent's page under **Identity & Access > Agents**.
 
-1. Navigate to **Identity & Access > Agents**.
-2. Click the three-dot menu for the authorization scope.
+The admin view includes the same information as the user view, plus a **Created By** column showing which user owns each key.
+
+### Deleting Any API Key {#deleting-any-agent-authorization-scope}
+
+
+Administrators can delete any user's API key:
+
+1. Navigate to **Identity & Access > API Keys**.
+2. Click the three-dot menu for the API key.
 3. Select **Delete**.
 4. Confirm the deletion.
 
 ## Security Best Practices {#security-best-practices}
 
 
-- **Use descriptive names**: Name authorization scopes based on their purpose (e.g., "CI/CD Pipeline", "Monitoring Script") to easily identify and manage them
+- **Use descriptive names**: Name API keys based on their purpose (e.g., "CI/CD Pipeline", "Monitoring Script") to easily identify and manage them
 - **Set expiration dates**: For temporary use cases, always set an expiration date
-- **Use least privilege**: Enable only the capabilities each authorization scope needs
-- **Scope to specific servers**: When possible, limit authorization scopes to only the MCP servers they need rather than using "All MCP Servers"
+- **Use least privilege**: Enable only the capabilities each API key needs
+- **Scope to specific servers**: When possible, limit API keys to only the MCP servers they need rather than using "All MCP Servers"
 - **Rotate keys regularly**: Delete old keys and create new ones periodically
 - **Never share keys**: Each integration should have its own API key
 - **Delete unused keys**: Remove keys that are no longer needed

@@ -1,5 +1,5 @@
 import * as navigation from '$lib/navigation';
-import { onOAuthCompletion } from '$lib/services/mcp/oauth-completion';
+import { onOAuthCompletion, onOAuthFailure } from '$lib/services/mcp/oauth-completion';
 import Complete from './Complete.svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
@@ -41,5 +41,26 @@ describe('OAuth complete page', () => {
 			expect(navigation.navigateTo).toHaveBeenCalledWith('/oauth/complete/request-1')
 		);
 		expect(announced).not.toHaveBeenCalled();
+	});
+
+	it('tells the waiting page that an authorization failed, and shows nothing from its URL', async () => {
+		const announced = listen();
+		const failed = vi.fn();
+		const stopFailure = onOAuthFailure(failed);
+		try {
+			// A link anyone could craft: the code is passed on as is, for the waiting page to map, and
+			// never shown here.
+			const failure = { vmcpID: 'vmcp-1', componentID: 'github', code: 'call 555-0100' };
+			render(Complete, { redirectURL: '', failure });
+
+			await expect
+				.element(page.getByRole('heading', { name: 'Authentication Failed' }))
+				.toBeVisible();
+			await expect.element(page.getByText(/call 555-0100/)).not.toBeInTheDocument();
+			await vi.waitFor(() => expect(failed).toHaveBeenCalledWith(failure));
+			expect(announced).not.toHaveBeenCalled();
+		} finally {
+			stopFailure();
+		}
 	});
 });

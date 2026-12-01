@@ -139,10 +139,10 @@ func testCapturedOAuthFlow(t *testing.T, componentCount int, checkPendingURL, du
 			MCPRuntimeBackend: mcp.RuntimeBackendKubernetes,
 			MCPNamespace:      "mcp",
 		}, nil,
-		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil)
+		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil, nil, nil)
 	require.NoError(t, err)
 
-	factory := NewMCPOAuthHandlerFactory("http://obot.example", manager, storage, gateway, tokens, "", true)
+	factory := NewMCPOAuthHandlerFactory("http://obot.example", manager, storage, gateway, tokens, "", true, nil)
 	factory.resolveOAuthClient = func(context.Context, kclient.Client, string) (v1.OAuthClient, error) {
 		return v1.OAuthClient{Spec: v1.OAuthClientSpec{Manifest: types.OAuthClientManifest{ClientName: "test-client"}}}, nil
 	}

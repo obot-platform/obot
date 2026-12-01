@@ -1,10 +1,19 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { toAuditLogFilterSelectOption, toStringFilterSelectOptions } from '$lib/auditlogs';
+	import {
+		auditLogActorKindLabel,
+		toAuditLogFilterSelectOption,
+		toStringFilterSelectOptions
+	} from '$lib/auditlogs';
 	import Select from '$lib/components/Select.svelte';
+	import AdminExportFilters, {
+		toAdminAuditEventExportFilters,
+		toAdminExportFilterValues
+	} from '$lib/components/admin/audit-log-exports/AdminExportFilters.svelte';
 	import {
 		ALL_SOURCE_TYPES,
 		clearSourceScopedFilters,
+		defaultExportKeyPrefix,
 		COMMON_FILTER_KEYS,
 		eventTypeParamFromSourceTypes,
 		filterVisibleExportFields,
@@ -16,9 +25,11 @@
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
 	import { parseMultiValue, serializeMultiValue } from '$lib/multiValue';
+	import { createAgentLookup } from '$lib/runes/agentLookup.svelte';
 	import {
 		type LLMAuditLogURLFilters,
 		type AuditLogFilterOption,
+		type AuditLogType,
 		type OrgUser,
 		type ScheduledAuditLogExport,
 		AdminService,
@@ -26,10 +37,11 @@
 		UserService,
 		type AuditLogURLFilters
 	} from '$lib/services';
+	import { agentDisplayName, parseAgentActor } from '$lib/services/agent-identities/helpers';
 	import { profile } from '$lib/stores';
 	import { getUserDisplayName, withDisabledMarker } from '$lib/utils';
 	import { TriangleAlert, GlobeIcon, ChevronDown, ChevronUp } from '@lucide/svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { slide } from 'svelte/transition';
 
@@ -38,7 +50,7 @@
 		onSubmit: (result?: ScheduledAuditLogExport) => void;
 		mode?: 'create' | 'view' | 'edit';
 		initialData?: ScheduledAuditLogExport;
-		logType?: 'mcp' | 'llm';
+		logType?: AuditLogType;
 	}
 
 	let { onCancel, onSubmit, mode = 'create', initialData, logType = 'mcp' }: Props = $props();
@@ -46,7 +58,7 @@
 	let defaultTimezone = $state(Intl.DateTimeFormat().resolvedOptions().timeZone);
 	let showAdvancedOptions = $state(false);
 	let isViewMode = $derived(mode === 'view');
-	let defaultKeyPrefix = $derived(logType === 'llm' ? 'llm-audit-logs' : 'mcp-audit-logs');
+	let defaultKeyPrefix = $derived(defaultExportKeyPrefix(logType));
 
 	// Form state. Every log source starts selected so a new schedule covers everything by default;
 	// the user narrows it by unchecking.
@@ -73,6 +85,7 @@
 			tool: '',
 			client: '',
 			user_id: '',
+			actor_kind: '',
 			mcp_id: '',
 			mcp_server_display_name: '',
 			mcp_server_catalog_entry_name: '',
@@ -97,6 +110,10 @@
 			query: ''
 		} as Partial<AuditLogURLFilters & LLMAuditLogURLFilters>
 	});
+
+	// The admin change audit has its own filters, with fixed options, so they are kept apart from
+	// the MCP and LLM ones.
+	let adminFilters = $state(toAdminExportFilterValues(untrack(() => initialData?.adminFilters)));
 
 	let creating = $state(false);
 	let error = $state('');
@@ -128,11 +145,17 @@
 			}
 
 			// Populate filters if they exist
+			if (logType === 'admin') {
+				showAdvancedOptions = true;
+				return;
+			}
+
 			if (logType === 'llm' && initialData.llmFilters) {
 				const filters = initialData.llmFilters;
 				form.filters = {
 					api_key_id: filters.apiKeyIDs?.join(',') ?? '',
 					user_id: filters.userIDs ? filters.userIDs.join(',') : '',
+					actor_kind: filters.actorKinds?.join(',') ?? '',
 					model_provider: filters.modelProviders ? filters.modelProviders.join(',') : '',
 					target_model: filters.targetModels ? filters.targetModels.join(',') : '',
 					request_path: filters.requestPaths ? filters.requestPaths.join(',') : '',
@@ -157,6 +180,7 @@
 					outcome: filters.outcomes?.join(',') ?? '',
 					client: filters.clients?.join(',') ?? '',
 					user_id: filters.userIDs ? filters.userIDs.join(',') : '',
+					actor_kind: filters.actorKinds?.join(',') ?? '',
 					mcp_id: filters.mcpIDs ? filters.mcpIDs.join(',') : '',
 					mcp_server_display_name: filters.mcpServerDisplayNames
 						? filters.mcpServerDisplayNames.join(',')
@@ -180,7 +204,7 @@
 				};
 				showAdvancedOptions = true;
 			}
-		} else if (mode === 'create') {
+		} else if (mode === 'create' && logType !== 'admin') {
 			// Populate from URL parameters for create mode
 			const params = page.url.searchParams;
 			if (logType === 'mcp') {
@@ -197,6 +221,7 @@
 					? ({
 							api_key_id: 'api_key_id',
 							user_id: 'user_id',
+							actor_kind: 'actor_kind',
 							user_agent: 'user_agent',
 							client_session_id: 'client_session_id',
 							model_provider: 'model_provider',
@@ -215,6 +240,7 @@
 							outcome: 'outcome',
 							client: 'client',
 							user_id: 'user_id',
+							actor_kind: 'actor_kind',
 							mcp_id: 'mcp_id',
 							mcp_server_display_name: 'mcp_server_display_name',
 							mcp_server_catalog_entry_name: 'mcp_server_catalog_entry_name',
@@ -259,6 +285,7 @@
 		'api_key_id',
 		'mcp_id',
 		'user_id',
+		'actor_kind',
 		'mcp_server_catalog_entry_name',
 		'mcp_server_display_name',
 		'call_identifier',
@@ -277,6 +304,7 @@
 	let llmFiltersIds = [
 		'api_key_id',
 		'user_id',
+		'actor_kind',
 		'user_agent',
 		'client_session_id',
 		'model_provider',
@@ -285,10 +313,19 @@
 		'response_status',
 		'target_model'
 	];
-	let filtersIds = $derived(logType === 'llm' ? llmFiltersIds : mcpFiltersIds);
+	// The filters whose options are read from the audit log. The admin filters' options are fixed.
+	let filtersIds = $derived(
+		logType === 'llm' ? llmFiltersIds : logType === 'admin' ? [] : mcpFiltersIds
+	);
 
 	let usersMap = new SvelteMap<string, OrgUser>();
 	let filtersOptions: Record<string, AuditLogFilterOption[]> = $state({});
+	// The users filter lists agents as "agent:<id>", which are named from the agents, and only loaded when listed.
+	const agents = createAgentLookup(() =>
+		(filtersOptions['user_id'] ?? []).some(
+			(option) => typeof option === 'string' && Boolean(parseAgentActor(option))
+		)
+	);
 
 	$effect(() => {
 		UserService.listUsersIncludeDeleted().then((res) => {
@@ -334,6 +371,7 @@
 			| 'tool'
 			| 'client'
 			| 'user_id'
+			| 'actor_kind'
 			| 'mcp_id'
 			| 'mcp_server_display_name'
 			| 'call_type'
@@ -359,10 +397,14 @@
 	};
 
 	let auditScheduleAdvancedFilterRows = $derived.by((): AuditScheduleAdvancedFilterRow[] => {
-		const resolveUserDisplayName = (id: string) =>
-			usersMap.has(id)
+		const resolveUserDisplayName = (id: string) => {
+			// An "agent:<id>" option names an agent, which is never looked up as a user.
+			const agentId = parseAgentActor(id);
+			if (agentId) return agentDisplayName(agents.current, agentId);
+			return usersMap.has(id)
 				? withDisabledMarker(getUserDisplayName(usersMap, id), usersMap.get(id))
 				: id;
+		};
 		const sameLabel = (d: AuditLogFilterOption) =>
 			toAuditLogFilterSelectOption(d, resolveUserDisplayName);
 		if (logType === 'llm') {
@@ -380,6 +422,13 @@
 					label: m.audit_usage_exports_filter_title_users(),
 					description: m.audit_usage_exports_filter_desc_csv_user_ids(),
 					options: toStringFilterSelectOptions(filtersOptions['user_id'], resolveUserDisplayName)
+				},
+				{
+					fieldId: 'actor_kind',
+					filterKey: 'actor_kind',
+					label: m.audit_usage_actor_kind(),
+					description: m.audit_usage_exports_filter_desc_list_actor_kinds(),
+					options: toStringFilterSelectOptions(filtersOptions['actor_kind'], auditLogActorKindLabel)
 				},
 				{
 					fieldId: 'model_provider',
@@ -529,6 +578,13 @@
 				options: toStringFilterSelectOptions(filtersOptions['user_id'], resolveUserDisplayName)
 			},
 			{
+				fieldId: 'actor_kind',
+				filterKey: 'actor_kind',
+				label: m.audit_usage_actor_kind(),
+				description: m.audit_usage_exports_filter_desc_list_actor_kinds(),
+				options: toStringFilterSelectOptions(filtersOptions['actor_kind'], auditLogActorKindLabel)
+			},
+			{
 				fieldId: 'mcp_id',
 				filterKey: 'mcp_id',
 				label: m.audit_usage_exports_filter_title_server_ids(),
@@ -614,6 +670,27 @@
 					.map((s) => Number(s))
 					.filter((n) => !Number.isNaN(n));
 
+			if (logType === 'admin') {
+				const request = {
+					name: form.name,
+					type: 'admin' as const,
+					bucket: form.bucket,
+					keyPrefix: form.keyPrefix,
+					enabled: form.enabled,
+					schedule: form.schedule,
+					retentionPeriodInDays: form.retentionPeriodInDays,
+					adminFilters: toAdminAuditEventExportFilters(adminFilters)
+				};
+				const result =
+					mode === 'edit' && initialData?.id
+						? await AdminService.updateScheduledAuditLogExport(initialData.id, request, {
+								dontLogErrors: true
+							})
+						: await AdminService.createScheduledAuditLogExport(request, { dontLogErrors: true });
+				onSubmit(result);
+				return;
+			}
+
 			if (logType === 'llm') {
 				const request = {
 					name: form.name,
@@ -626,6 +703,7 @@
 					llmFilters: {
 						apiKeyIDs: splitNumbers(form.filters.api_key_id),
 						userIDs: split(form.filters.user_id),
+						actorKinds: split(form.filters.actor_kind),
 						modelProviders: split(form.filters.model_provider),
 						targetModels: split(form.filters.target_model),
 						requestPaths: split(form.filters.request_path),
@@ -674,6 +752,7 @@
 					outcomes: split(form.filters.outcome),
 					clients: split(form.filters.client),
 					userIDs: form.filters.user_id ? form.filters.user_id.split(',').map((s) => s.trim()) : [],
+					actorKinds: split(form.filters.actor_kind),
 					mcpIDs: form.filters.mcp_id ? form.filters.mcp_id.split(',').map((s) => s.trim()) : [],
 					mcpServerDisplayNames: form.filters.mcp_server_display_name
 						? form.filters.mcp_server_display_name.split(',').map((s) => s.trim())
@@ -751,6 +830,8 @@
 	const selectRootClass = 'w-full md:max-w-xs';
 	const commonScheduleFilterKeys = new Set<string>(COMMON_FILTER_KEYS);
 	const mcpScheduleFilterKeys = new Set([
+		// Local agent tool calls have no actor kind.
+		'actor_kind',
 		'mcp_id',
 		'mcp_server_display_name',
 		'mcp_server_catalog_entry_name',
@@ -795,7 +876,8 @@
 			handleSubmit();
 		}}
 	>
-		{#if !isViewMode && !hasAuditorPermissions}
+		<!-- The admin change audit records no request or response content to withhold. -->
+		{#if !isViewMode && !hasAuditorPermissions && logType !== 'admin'}
 			<div class="flex items-start gap-3 rounded-md border border-warning bg-warning/10 p-4">
 				<TriangleAlert class="size-5 text-warning" />
 				<div class="text-sm">
@@ -1075,52 +1157,56 @@
 						{m.audit_usage_export_schedules_leave_filters_empty()}
 					</p>
 
-					<div class="flex flex-col gap-1">
-						<label class="text-sm font-medium" for="query"
-							>{m.audit_usage_exports_search_query()}</label
-						>
-						<input
-							id="query"
-							class="input-text-filled"
-							bind:value={form.filters.query}
-							placeholder={m.audit_usage_exports_search_placeholder()}
-							readonly={isViewMode}
-							disabled={isViewMode}
-						/>
-						<p class="text-muted-content text-xs">
-							{m.audit_usage_export_schedules_search_help()}
-						</p>
-					</div>
-
-					{#snippet auditScheduleAdvancedFilterField(row: AuditScheduleAdvancedFilterRow)}
+					{#if logType === 'admin'}
+						<AdminExportFilters bind:values={adminFilters} users={usersMap} disabled={isViewMode} />
+					{:else}
 						<div class="flex flex-col gap-1">
-							<label class="text-sm font-medium" for={row.fieldId}>{row.label}</label>
-							<Select
-								id={row.fieldId}
-								classes={{
-									root: 'w-full',
-									clear: 'hover:bg-base-400 bg-transparent'
-								}}
-								options={row.options}
-								bind:selected={
-									() => form.filters[row.filterKey] ?? '',
-									(v) => {
-										form.filters[row.filterKey] = v ?? '';
-									}
-								}
+							<label class="text-sm font-medium" for="query"
+								>{m.audit_usage_exports_search_query()}</label
+							>
+							<input
+								id="query"
+								class="input-text-filled"
+								bind:value={form.filters.query}
+								placeholder={m.audit_usage_exports_search_placeholder()}
+								readonly={isViewMode}
 								disabled={isViewMode}
-								multiple
-								valueFormat={row.filterKey === 'mcp_server' ? 'json' : 'comma-separated'}
 							/>
-							<p class="text-muted-content text-xs">{row.description}</p>
+							<p class="text-muted-content text-xs">
+								{m.audit_usage_export_schedules_search_help()}
+							</p>
 						</div>
-					{/snippet}
 
-					<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-						{#each visibleScheduleFilterRows as row (row.fieldId)}
-							{@render auditScheduleAdvancedFilterField(row)}
-						{/each}
-					</div>
+						{#snippet auditScheduleAdvancedFilterField(row: AuditScheduleAdvancedFilterRow)}
+							<div class="flex flex-col gap-1">
+								<label class="text-sm font-medium" for={row.fieldId}>{row.label}</label>
+								<Select
+									id={row.fieldId}
+									classes={{
+										root: 'w-full',
+										clear: 'hover:bg-base-400 bg-transparent'
+									}}
+									options={row.options}
+									bind:selected={
+										() => form.filters[row.filterKey] ?? '',
+										(v) => {
+											form.filters[row.filterKey] = v ?? '';
+										}
+									}
+									disabled={isViewMode}
+									multiple
+									valueFormat={row.filterKey === 'mcp_server' ? 'json' : 'comma-separated'}
+								/>
+								<p class="text-muted-content text-xs">{row.description}</p>
+							</div>
+						{/snippet}
+
+						<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+							{#each visibleScheduleFilterRows as row (row.fieldId)}
+								{@render auditScheduleAdvancedFilterField(row)}
+							{/each}
+						</div>
+					{/if}
 				</div>
 			{/if}
 		</div>

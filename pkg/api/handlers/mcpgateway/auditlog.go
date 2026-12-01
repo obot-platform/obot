@@ -25,6 +25,7 @@ import (
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/obot-platform/obot/pkg/utils"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"k8s.io/apimachinery/pkg/fields"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -74,6 +75,7 @@ var (
 	// defaultFilterOptions (a fixed enum); the rest resolve to distinct values across both sources.
 	unifiedFilterOptions = map[string]struct{}{
 		"actor":      {},
+		"actor_kind": {},
 		"operation":  {},
 		"mcp_server": {},
 		"tool":       {},
@@ -214,6 +216,7 @@ func parseAuditLogOpts(query url.Values) gateway.MCPAuditLogOptions {
 	opts := gateway.MCPAuditLogOptions{
 		APIKeyID:                  api.ParseUintList(query["api_key_id"]),
 		UserID:                    parseMultiValueParam(query, "user_id"),
+		ActorKind:                 parseMultiValueParam(query, "actor_kind"),
 		MCPID:                     parseMultiValueParam(query, "mcp_id"),
 		MCPServerDisplayName:      parseMultiValueParam(query, "mcp_server_display_name"),
 		MCPServerCatalogEntryName: parseMultiValueParam(query, "mcp_server_catalog_entry_name"),
@@ -748,21 +751,33 @@ func (h *AuditLogHandler) attributeMCPAuditLogAPIKey(ctx context.Context, auditL
 		return nil
 	}
 
-	ownerUserID, keyID, err := gateway.ParseRedactedAPIKey(mcpFields.APIKey)
+	ownerKind, ownerID, keyID, err := gateway.ParseRedactedAPIKey(mcpFields.APIKey)
 	if err != nil {
 		return nil
 	}
 
-	apiKey, err := h.gatewayClient.GetAPIKey(ctx, ownerUserID, keyID)
+	// The key is looked up as a key of the owner its prefix names, so an agent's key is never attributed to the
+	// user with the same ID, or the other way around.
+	var (
+		owner  principal.Principal
+		apiKey *gatewaytypes.APIKey
+	)
+	if ownerKind == types.PrincipalKindAgent {
+		owner = principal.Agent(ownerID)
+		apiKey, err = h.gatewayClient.GetAgentAPIKey(ctx, ownerID, keyID)
+	} else {
+		owner = principal.User(ownerID)
+		apiKey, err = h.gatewayClient.GetAPIKey(ctx, ownerID, keyID)
+	}
 	var attribution principal.APIKeyAttribution
 	if err == nil {
-		attribution = principal.NewAPIKeyAttribution(apiKey.ID, apiKey.UserID, apiKey.Name)
+		attribution = principal.NewAPIKeyAttribution(apiKey.ID, owner, apiKey.Name)
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		// Older keys may no longer have metadata. Preserve the stable ID and
 		// safe display fallback anyway.
-		attribution = principal.NewAPIKeyAttribution(keyID, ownerUserID, "")
+		attribution = principal.NewAPIKeyAttribution(keyID, owner, "")
 	} else {
-		return fmt.Errorf("get API key %d for user %d: %w", keyID, ownerUserID, err)
+		return fmt.Errorf("get API key %d for %s %d: %w", keyID, ownerKind, ownerID, err)
 	}
 
 	auditLog.APIKeyID = &attribution.ID
@@ -780,29 +795,53 @@ func convertMCPAuditLog(auditLog *auditLogInput) {
 	if auditLog.SourceType == "" {
 		auditLog.SourceType = types.AuditLogSourceTypeMCP
 	}
+	// The subject arrives as the storage encoding of the caller, as the MCP server was given it, so it is decoded
+	// into the row's attribution here rather than from a UserInfo. An agent's call has no user ID.
+	actor := gatewaytypes.ActorForOwner(auditLog.UserID)
+	auditLog.UserID, auditLog.PrincipalKind, auditLog.PrincipalID = actor.UserID, actor.PrincipalKind, actor.PrincipalID
 	if apiKeyID, err := strconv.ParseUint(auditLog.Metadata[principal.APIKeyIDExtra], 10, 0); err == nil && apiKeyID > 0 {
 		id := uint(apiKeyID)
 		auditLog.APIKeyID = &id
 		auditLog.APIKeyName = auditLog.Metadata[principal.APIKeyNameExtra]
 	}
 
-	mcp := auditLog.MCP()
-	if mcp == nil {
+	fields := auditLog.MCP()
+	if fields == nil {
 		return
 	}
 
-	if mcp.MCPID == "" {
-		mcp.MCPID = auditLog.Metadata["mcpID"]
+	if fields.MCPID == "" {
+		fields.MCPID = auditLog.Metadata["mcpID"]
 	}
-	if mcp.MCPServerCatalogEntryName == "" {
-		mcp.MCPServerCatalogEntryName = auditLog.Metadata["mcpServerCatalogEntryName"]
+	if fields.MCPServerCatalogEntryName == "" {
+		fields.MCPServerCatalogEntryName = auditLog.Metadata["mcpServerCatalogEntryName"]
 	}
-	if mcp.PowerUserWorkspaceID == "" {
-		mcp.PowerUserWorkspaceID = auditLog.Metadata["powerUserWorkspaceID"]
+	if fields.PowerUserWorkspaceID == "" {
+		fields.PowerUserWorkspaceID = auditLog.Metadata["powerUserWorkspaceID"]
 	}
-	if mcp.MCPServerDisplayName == "" {
-		mcp.MCPServerDisplayName = auditLog.Metadata["mcpServerDisplayName"]
+	if fields.MCPServerDisplayName == "" {
+		fields.MCPServerDisplayName = auditLog.Metadata["mcpServerDisplayName"]
 	}
+	if fields.VMCPID == "" {
+		fields.VMCPID = auditLog.Metadata[mcp.AuditLogVMCPID]
+	}
+	if fields.VMCPComponentID == "" {
+		fields.VMCPComponentID = auditLog.Metadata[mcp.AuditLogComponentID]
+	}
+	if len(fields.ProfileIDs) == 0 {
+		fields.ProfileIDs = auditProfileIDs(auditLog.Metadata[mcp.AuditLogProfiles])
+	}
+}
+
+// auditProfileIDs decodes the comma-separated profile IDs of audit metadata. Profile IDs never contain commas.
+func auditProfileIDs(value string) datatypes.JSONSlice[string] {
+	var ids datatypes.JSONSlice[string]
+	for id := range strings.SplitSeq(value, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // Close releases resources owned by the handler. AuditLogHandler currently owns no independent

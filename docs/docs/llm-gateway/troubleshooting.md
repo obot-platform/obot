@@ -8,7 +8,7 @@ Start with the request's Obot provider endpoint, requested model, user, and time
 
 Confirm that the client sends an Obot API key with **LLM proxy access**, using the authentication format documented for that client. An upstream provider key does not authenticate the client to Obot. An expired or deleted authorization scope no longer grants access.
 
-Check the key against `/api/me` as described in [Testing an API key](../functionality/agent-auth-scopes.md#testing-an-api-key). A successful result verifies the key's identity; it does not prove the key has LLM proxy access or that its owner has model grants.
+Check the key against `/api/me` as described in [Testing an API key](../functionality/api-keys.md#testing-an-api-key). A successful result verifies the key's identity; it does not prove the key has LLM proxy access or that its owner has model grants.
 
 ## No models appear or a model is denied
 

@@ -188,6 +188,13 @@ const config: Config = {
           },
         ],
         createRedirects(existingPath: string) {
+          if (existingPath.endsWith("/functionality/api-keys/")) {
+            return existingPath.replace(
+              "/functionality/api-keys/",
+              "/functionality/agent-auth-scopes/",
+            );
+          }
+          // Versioned docs still have the page under its old name.
           if (existingPath.endsWith("/functionality/agent-auth-scopes/")) {
             return existingPath.replace(
               "/functionality/agent-auth-scopes/",

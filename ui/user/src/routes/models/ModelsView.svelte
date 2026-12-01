@@ -210,7 +210,7 @@
 		<div class="flex @lg:w-fit w-full">
 			<a
 				class="btn btn-secondary btn-soft btn-sm text-base-content border-base-400 shrink-0 text-no-wrap @lg:w-fit grow rounded-r-none!"
-				href={resolve('/identity-access?view=agents')}
+				href={resolve('/identity-access?view=api-keys')}
 			>
 				{m.models_gateway_manage_api_keys()}
 			</a>
