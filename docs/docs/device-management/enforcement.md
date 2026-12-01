@@ -170,7 +170,7 @@ For Claude Code, the hook also reports the scope Claude Code loaded the server f
 
 If `~/.claude/.config.json` exists, Claude Code reads `user` and `local` servers from it instead of `~/.claude.json`, and so does Obot Sentry.
 
-Obot Sentry reads the user's home directory from the operating system's account, not from `HOME` or, on Windows, `USERPROFILE`. A client's settings can set a different `HOME` for its hooks without changing where the client reads its own configuration. When the hook's `HOME` differs from the account's home directory, Obot Sentry blocks every MCP call from Codex, Cursor, and Kiro. For Claude Code, it blocks calls to `user` and `local` servers, and to `plugin` servers when `CLAUDE_CONFIG_DIR` is not set. Calls to Claude Code's built-in agent MCP servers, and to built-in agent tools, are unaffected.
+Obot Sentry reads the user's home directory from the operating system's account, not from `HOME` or, on Windows, `USERPROFILE`. A client's settings can set a different `HOME` for its hooks without changing where the client reads its own configuration. When the hook's `HOME` (on Windows, `USERPROFILE`) differs from the account's home directory, Obot Sentry blocks every MCP call from Codex, Cursor, and Kiro. For Claude Code, it blocks calls to `user` and `local` servers, and to `plugin` servers when `CLAUDE_CONFIG_DIR` is not set. Calls to Claude Code's built-in agent MCP servers, and to built-in agent tools, are unaffected.
 
 A server name can be defined differently in two places the client could have used. If Obot Sentry can't tell which definition the client used, it blocks the call, and the decision asks you to rename one of them.
 
@@ -183,7 +183,7 @@ Obot Sentry can't identify these Claude Code MCP calls, so it blocks them:
 - Calls from Claude Code releases before 2.1.274.
 - Calls to servers passed with `--mcp-config`, registered by an Agent SDK app, or defined in an agent definition. The exception is a server whose name and scope match a [built-in agent MCP server](#allow-rules). Obot Sentry identifies that server as a built-in agent MCP server, and the **All built-in agent MCP servers** and **Everything** rules decide the call.
 - Calls to claude.ai connectors in the Claude desktop app. The desktop app gives Claude Code each connector under a generated ID, not its name, so a connector allow rule can't match it. In the Claude Code CLI, Obot Sentry identifies the same connectors by name.
-- Calls to plugin servers when the managed settings lack one or both of the [plugin settings](#claude-code-plugin-settings), or when Obot Sentry can't read the managed settings file or its `managed-settings.d` folder. If someone removes a setting from the managed settings file, this lasts until the next hook check restores it. A `managed-settings.d` file that sets `disableSideloadFlags` to `false` overrides the managed settings file, and hook checks don't correct it, so plugin calls stay blocked until you remove that setting.
+- Calls to plugin servers when the managed settings lack one or both of the [plugin settings](#claude-code-plugin-settings), or when Obot Sentry can't read the managed settings file or a file in its `managed-settings.d` folder. If someone removes a setting from the managed settings file, this lasts until the next hook check restores it. A `managed-settings.d` file that sets `disableSideloadFlags` to `false` overrides the managed settings file, and hook checks don't correct it, so plugin calls stay blocked until you remove that setting.
 - Calls to a plugin server that two installations of the plugin define differently. A copy of the plugin synced from claude.ai counts as an installation.
 - Calls to plugin servers when a plugin file exists but Obot Sentry can't read it.
 - Calls to `local` and `project` servers when Claude Code doesn't give the hook the folder the session started in.
@@ -233,7 +233,7 @@ Enforcement fails closed, so anything Obot Sentry can't identify is blocked, inc
 
 - Servers defined only in configuration Obot Sentry doesn't read.
 - The cases in [Claude Code calls Obot Sentry can't identify](#claude-code-unidentifiable-calls), such as releases before 2.1.274, claude.ai connectors in the Claude desktop app, and calls to `user` and `local` servers in sessions with `CLAUDE_CONFIG_DIR` set.
-- Some MCP calls when the hook runs with a `HOME` that differs from the account's home directory. See [How Obot Sentry identifies the MCP server](#how-servers-are-identified).
+- Some MCP calls when the hook runs with a `HOME` (on Windows, `USERPROFILE`) that differs from the account's home directory. See [How Obot Sentry identifies the MCP server](#how-servers-are-identified).
 - Local servers launched from an executable or script path rather than `npx` or `uvx`.
 - Packages with a version that is an alias or a URL, such as `pkg@npm:other`, `file:`, or `github:`.
 - Package version ranges that need a space, such as `>=1.2 <2` or `1 || 2`. Write the range without spaces, such as `1||2`, or pin a version.
