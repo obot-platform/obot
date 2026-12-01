@@ -22,7 +22,7 @@ var (
 )
 
 func main() {
-	tag := flag.String("tag", "", "the release tag, such as v0.29.0, to list the Obot server images for")
+	tag := flag.String("tag", "", "the release tag, such as v0.29.0, to list the Obot server image for")
 	chart := flag.String("chart", "chart", "the Helm chart to list the images of, rendered with helm; empty skips it")
 	systemCatalog := flag.String("system-catalog", "", "a checkout of the system MCP catalog to list the images of; empty skips it")
 	out := flag.String("out", "", "the file to write the list to (default stdout)")

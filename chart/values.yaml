@@ -46,8 +46,7 @@ dev:
   useEmbeddedDb: false
 
 image:
-  # image.repository -- The name of the docker repository for Obot. `ghcr.io/obot-platform/obot` for open-source or `ghcr.io/obot-platform/obot-enterprise` for enterprise.
-  # Please note that for enterprise you will need to set an `imagePullSecret`
+  # image.repository -- The name of the docker repository for Obot, with or without an enterprise license. `ghcr.io/obot-platform/obot-enterprise` is the same build.
   repository: ghcr.io/obot-platform/obot
   # image.tag -- The docker tag to pull for obot. If blank, will default to the chart appVersion
   tag: ""

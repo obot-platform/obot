@@ -94,7 +94,7 @@ every image setting, and on each sync to the containerized images of system cata
 `ghcr.io/obot-platform/`, and every image in admins' own MCP catalogs and servers, are used as written.
 
 **Release image list.** [`tools/list-images`](../tools/list-images/main.go) runs in the release build and lists the
-Obot server images for the release tag, the default of every server setting named `*Image`, the images in the system
+Obot server image for the release tag, the default of every server setting named `*Image`, the images in the system
 MCP catalog commit the image ships, and the images the Helm chart deploys with Substrate on, which it
 finds by rendering the chart and scanning for image keys, including the worker image the chart passes to Obot. The
 release publishes the list as `images.txt`, for scripts that mirror Obot's images to

@@ -225,7 +225,7 @@ To run Obot without internet access:
 ### Mirror Obot's images {#mirror-obots-images}
 
 Each Obot release, starting with v0.29.0, publishes `images.txt` with its assets on GitHub. It lists every image the
-release pulls by default: the Obot server images, the MCP base images, the Claude runner image, the images in the
+release pulls by default: the Obot server image, the MCP base images, the Claude runner image, the images in the
 system MCP catalog, and the images the Helm chart deploys with Substrate.
 
 Copy Obot's images, the ones under `ghcr.io/obot-platform/`, into your registry under the same path without
@@ -243,7 +243,8 @@ Then set `OBOT_SERVER_IMAGE_REGISTRY=registry.example.com/mirror`, starting with
 images from the mirror instead of `ghcr.io`: the MCP base images, the Claude runner and Substrate worker images, and the
 images of system MCP catalog entries. It uses every other image as written, including all images in your MCP catalogs.
 `OBOT_SERVER_IMAGE_REGISTRY` doesn't change the Obot server image itself, so set it where you deploy Obot: the
-`image.repository` Helm value, or the image in your `docker run` command.
+`image.repository` Helm value, or the image in your `docker run` command. Mirror and run `obot` whether or not you
+have an enterprise license. `obot-enterprise:<tag>` is the same build as `obot:<tag>`, so `images.txt` doesn't list it.
 
 The Helm chart, not Obot, deploys Substrate's own components, so `OBOT_SERVER_IMAGE_REGISTRY` doesn't reach them. If
 you enable Substrate, point the chart at your mirror too, using the kubectl image's tag and digest from `images.txt`:
@@ -299,7 +300,8 @@ You need on both machines:
 
 Each image keeps every platform it's built for and its digest. An image listed with a tag and a digest is pushed by
 its tag, and one listed by digest alone is pushed by digest. Point the Obot server image at the mirror too, for
-example `image.repository: registry.example.com/mirror/obot-platform/obot` in Helm.
+example `image.repository: registry.example.com/mirror/obot-platform/obot` in Helm. Use `obot` with an enterprise
+license too, since `obot-enterprise` is the same build.
 
 Setting a URL variable to an empty string doesn't turn the feature off, except for `OBOT_SERVER_MODEL_PROXY_URL`: Obot
 ignores empty values and uses the default. Point the variable at an internal mirror instead, or at a local path where
