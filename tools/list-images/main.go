@@ -69,14 +69,14 @@ func main() {
 }
 
 // listImages returns the sorted images a release pulls:
-// - The Obot and Obot Enterprise server images for tag, when it's set
+// - The Obot server image for tag, when it's set
 // - The default of every image setting; see services.ImageSettings
 // - catalogImages, the system MCP catalog's images; see systemCatalogImages
 // - The images in chart, the Helm chart's rendered manifests; see chartImages
 func listImages(tag string, catalogImages []string, chart []byte) []string {
 	images := slices.Clone(catalogImages)
 	if tag != "" {
-		images = append(images, "ghcr.io/obot-platform/obot:"+tag, "ghcr.io/obot-platform/obot-enterprise:"+tag)
+		images = append(images, "ghcr.io/obot-platform/obot:"+tag)
 	}
 
 	for _, setting := range services.ImageSettings() {

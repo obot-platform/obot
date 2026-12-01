@@ -33,7 +33,6 @@ func TestListImages(t *testing.T) {
 	for _, want := range []string{
 		"ghcr.io/obot-platform/obot:v0.29.0",
 		"ghcr.io/obot-platform/substrate/atelet:v0.2.1",
-		"ghcr.io/obot-platform/obot-enterprise:v0.29.0",
 		"ghcr.io/obot-platform/pii-filter:v0.5.6",
 	} {
 		if !slices.Contains(images, want) {
