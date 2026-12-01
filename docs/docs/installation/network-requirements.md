@@ -238,9 +238,9 @@ done
 
 If no machine reaches both the internet and your registry, [carry the images in with `airgap-images.sh`](#carry-images-into-an-air-gap) instead.
 
-Then set `OBOT_SERVER_IMAGE_REGISTRY=registry.example.com/mirror`. Obot pulls these images from the mirror instead of
-`ghcr.io`: the MCP base images, the Claude runner and Substrate worker images, and the images of system MCP catalog
-entries. It uses every other image as written, including all images in your MCP catalogs.
+Then set `OBOT_SERVER_IMAGE_REGISTRY=registry.example.com/mirror`, starting with the registry's host. Obot pulls these
+images from the mirror instead of `ghcr.io`: the MCP base images, the Claude runner and Substrate worker images, and the
+images of system MCP catalog entries. It uses every other image as written, including all images in your MCP catalogs.
 `OBOT_SERVER_IMAGE_REGISTRY` doesn't change the Obot server image itself, so set it where you deploy Obot: the
 `image.repository` Helm value, or the image in your `docker run` command.
 

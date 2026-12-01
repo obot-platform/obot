@@ -57,3 +57,60 @@ func TestRewrite(t *testing.T) {
 		})
 	}
 }
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name     string
+		registry string
+		wantErr  bool
+	}{
+		{
+			name:     "empty",
+			registry: "",
+		},
+		{
+			name:     "host",
+			registry: "registry.example.com",
+		},
+		{
+			name:     "host, port, and path",
+			registry: "registry.example.com:5000/mirror/",
+		},
+		{
+			name:     "localhost",
+			registry: "localhost/mirror",
+		},
+		{
+			name:     "single-label host with port",
+			registry: "mirror:5000",
+		},
+		{
+			name:     "no host",
+			registry: "registry/example",
+			wantErr:  true,
+		},
+		{
+			name:     "single-label host without port",
+			registry: "mirror",
+			wantErr:  true,
+		},
+		{
+			name:     "uppercase path",
+			registry: "registry.example.com/Mirror",
+			wantErr:  true,
+		},
+		{
+			name:     "scheme",
+			registry: "https://registry.example.com",
+			wantErr:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := Validate(tt.registry); (err != nil) != tt.wantErr {
+				t.Errorf("Validate(%q) = %v, want error %t", tt.registry, err, tt.wantErr)
+			}
+		})
+	}
+}

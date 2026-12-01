@@ -68,7 +68,7 @@ For [air-gapped installations](../installation/network-requirements.md#restricte
 
 ### `OBOT_SERVER_IMAGE_REGISTRY` {#obot_server_image_registry}
 
-A registry that [mirrors Obot's images](../installation/network-requirements.md#mirror-obots-images), with an optional path, such as `registry.example.com/mirror`. Obot pulls the MCP base images, the Claude runner and Substrate worker images, and system MCP catalog images under `ghcr.io/obot-platform/` from there instead, keeping their path, tag, and digest. Requires Obot v0.29.0 or later.
+A registry that [mirrors Obot's images](../installation/network-requirements.md#mirror-obots-images), with an optional path, such as `registry.example.com/mirror`. Obot pulls the MCP base images, the Claude runner and Substrate worker images, and system MCP catalog images under `ghcr.io/obot-platform/` from there instead, keeping their path, tag, and digest. It must start with the registry's host, such as `registry.example.com` or `mirror:5000`, or Obot doesn't start. Requires Obot v0.29.0 or later.
 
 **Default:** not set
 

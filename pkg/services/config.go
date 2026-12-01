@@ -492,6 +492,9 @@ func applyImageRegistry(config Config) Config {
 }
 
 func New(ctx context.Context, config Config) (*Services, error) {
+	if err := imageregistry.Validate(config.ImageRegistry); err != nil {
+		return nil, err
+	}
 	config = applyImageRegistry(applyAirgap(config))
 	if config.GitMaxRepoSizeMB <= 0 || int64(config.GitMaxRepoSizeMB) > math.MaxInt64/(1024*1024) {
 		return nil, fmt.Errorf("git-max-repo-size-mb must be positive and no greater than %d", int64(math.MaxInt64)/(1024*1024))
