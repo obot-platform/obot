@@ -46,5 +46,6 @@ Persisting or distributing MMMCP's live client and component connections would r
 
 ## References
 
+- [ADR: Inspect vMCP tool calls on their owner replica](2026-12-01-inspect-vmcp-tools-on-owner.md)
 - [ADR: Transparently proxy MCP traffic through the gateway](2026-08-17-transparently-proxy-mcp-traffic.md)
 - [Rancher remotedialer](https://github.com/rancher/remotedialer)
