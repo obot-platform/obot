@@ -12,8 +12,8 @@ declare global {
     [googleAnalyticsDisabled]?: boolean;
     [googleDataLayer]?: unknown[][];
     clarity?: Clarity;
+    obotDocsCookieYesReady?: boolean;
     getCkyConsent?: () => {
-      activeLaw: string;
       isUserActionCompleted: boolean;
       categories?: { analytics?: boolean };
     };
@@ -112,16 +112,11 @@ function initConsent() {
   let lastConsent = readConsentCookie();
 
   const syncConsent = () => {
+    if (!window.obotDocsCookieYesReady) return;
     const consent = window.getCkyConsent?.();
     lastConsent = readConsentCookie();
 
-    // CookieYes can report analytics as allowed by default under an opt-out
-    // banner, even if the visitor did not explicitly opt in to analytics.
-    if (
-      consent?.activeLaw === "gdpr" &&
-      consent.isUserActionCompleted === true &&
-      consent.categories?.analytics === true
-    ) {
+    if (consent?.categories?.analytics === true) {
       if (!analyticsStarted) {
         analyticsStarted = true;
         startAnalytics();
@@ -134,8 +129,9 @@ function initConsent() {
     }
   };
 
-  // CookieYes loads asynchronously and exposes the current choice even if the
-  // hosted banner initialized before Docusaurus's client module.
+  // The head listener records readiness even if CookieYes finishes before
+  // this client module loads. Before that event, the API can expose defaults
+  // before CookieYes resolves the applicable banner rules.
   document.addEventListener("cookieyes_banner_load", syncConsent);
   document.addEventListener("cookieyes_consent_update", () => {
     syncConsent();

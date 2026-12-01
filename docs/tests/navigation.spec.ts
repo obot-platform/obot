@@ -4,7 +4,7 @@ import versions from '../versions.json';
 
 const olderVersionPrefixes = versions.slice(1).map(version => `/${version}`);
 
-test('analytics run only after opt-in and stop in both tabs after withdrawal', async ({ page, context }) => {
+test('analytics follow the published CookieYes rules and stop in both tabs after withdrawal', async ({ page, context }) => {
   const analyticsRequests: string[] = [];
   await context.route(
     /^https:\/\/www\.(clarity\.ms\/tag\/|googletagmanager\.com\/gtag\/js)/,
@@ -16,11 +16,14 @@ test('analytics run only after opt-in and stop in both tabs after withdrawal', a
   await context.route('https://cdn-cookieyes.com/client_data/*/script.js', route => route.fulfill({
     contentType: 'application/javascript',
     body: `
+      const mode = location.search.slice(1);
       const savedConsent = () => document.cookie.match(/(?:^|; )cookieyes-consent=([^;]+)/)?.[1];
       window.getCkyConsent = () => ({
-        activeLaw: location.search.includes('opt-out') ? 'ccpa' : 'gdpr',
         isUserActionCompleted: savedConsent() !== undefined,
-        categories: { analytics: savedConsent() !== 'rejected' },
+        categories: {
+          analytics: savedConsent() === 'accepted' ||
+            (savedConsent() === undefined && mode !== ''),
+        },
       });
       document.addEventListener('DOMContentLoaded', () => {
         const prompt = document.createElement('dialog');
@@ -39,11 +42,22 @@ test('analytics run only after opt-in and stop in both tabs after withdrawal', a
         document.addEventListener('click', event => {
           if (event.target.closest('.cky-banner-element')) prompt.showModal();
         });
-        if (savedConsent() === undefined) prompt.showModal();
-        document.dispatchEvent(new CustomEvent('cookieyes_banner_load', { detail: getCkyConsent() }));
+        if (savedConsent() === undefined && mode === '') prompt.showModal();
+        if (mode !== 'pending') {
+          document.dispatchEvent(new CustomEvent('cookieyes_banner_load', { detail: getCkyConsent() }));
+        }
       });
     `,
   }));
+
+  await page.goto('/?pending');
+  expect(await page.evaluate(() => typeof window.obotDocsAnalyticsDataLayer)).toBe('undefined');
+  expect(analyticsRequests).toHaveLength(0);
+  for (const mode of ['opt-out', 'no-banner']) {
+    await page.goto(`/?${mode}`);
+    await expect.poll(() => analyticsRequests.length).toBe(2);
+    analyticsRequests.length = 0;
+  }
 
   await page.goto('/');
   const settings = page.getByRole('contentinfo').getByRole('button', { name: 'Cookie settings' });
@@ -66,10 +80,6 @@ test('analytics run only after opt-in and stop in both tabs after withdrawal', a
   expect(analyticsRequests).toHaveLength(2);
 
   const secondTab = await context.newPage();
-  await secondTab.goto('/next/?opt-out');
-  await secondTab.getByRole('contentinfo').getByRole('button', { name: 'Cookie settings' }).click();
-  await expect(secondTab.getByRole('dialog', { name: 'Cookie preferences' })).toBeVisible();
-  expect(analyticsRequests).toHaveLength(2);
   await secondTab.goto('/next/');
   await expect.poll(() => analyticsRequests.length).toBe(4);
   await expect(secondTab.getByRole('dialog', { name: 'Cookie preferences' })).toBeHidden();

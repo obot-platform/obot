@@ -69,6 +69,15 @@ const config: Config = {
     ? [
         {
           tagName: "script",
+          attributes: {},
+          innerHTML: `
+            document.addEventListener("cookieyes_banner_load", () => {
+              window.obotDocsCookieYesReady = true;
+            }, { once: true });
+          `,
+        },
+        {
+          tagName: "script",
           attributes: {
             id: "cookieyes",
             type: "text/javascript",
