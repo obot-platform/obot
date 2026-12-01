@@ -39,10 +39,25 @@ function isAllowedSrc(url: string): boolean {
 const MEDIA_TAG_REGEX = /<(iframe|video)(\s[^<>]*)><\/\1>/g;
 const SRC_ATTR_REGEX = /\ssrc="([^"]*)"/;
 
+function iframeSandbox(src: string): string {
+	// allow-scripts: Embedded video players (YouTube, Vimeo, etc.) need scripts and their
+	// own origin's storage to play
+	// allow-presentation: Casting or presenting is still allowed.
+	const tokens = ['allow-scripts', 'allow-presentation'];
+	if (new URL(src, document.baseURI).origin !== window.location.origin) {
+		// allow-same-origin: Players need it for their own cookies and storage.
+		// But we don't want the sandbox to be removable via same-origin script
+		// so only pass this when the src is not same-origin.
+		tokens.push('allow-same-origin');
+	}
+	return tokens.join(' ');
+}
+
 function createMediaElement(tag: 'iframe' | 'video', src: string): HTMLElement {
 	if (tag === 'iframe') {
 		const iframe = document.createElement('iframe');
 		iframe.src = src;
+		iframe.setAttribute('sandbox', iframeSandbox(src));
 		iframe.setAttribute('frameborder', '0');
 		iframe.setAttribute('allowfullscreen', 'true');
 		return iframe;
