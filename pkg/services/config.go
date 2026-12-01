@@ -90,12 +90,10 @@ import (
 const (
 	leaderElectionRequestTimeout = 15 * time.Second
 
-	// mcpCatalogGitHubURL and systemMCPCatalogGitHubURL are Obot's catalogs, which the image configures as the defaults.
 	mcpCatalogGitHubURL       = "https://github.com/obot-platform/mcp-catalog"
 	systemMCPCatalogGitHubURL = "https://github.com/obot-platform/system-mcp-catalog"
 
-	// systemMCPCatalogImagePath is the copy of the system MCP catalog that the image ships, for air-gapped
-	// installations to read instead of the one on GitHub.
+	// systemMCPCatalogImagePath is the copy of the system MCP catalog the image ships.
 	systemMCPCatalogImagePath = "/system-mcp-catalog"
 )
 
@@ -438,12 +436,8 @@ func parsePodSchedulingJSONFields(affinityJSON, tolerationsJSON, resourcesJSON, 
 	return affinity, tolerations, resources, runtimeClassNameValue, nil
 }
 
-// applyAirgap configures an air-gapped installation, which never contacts Obot's services:
-// - Product analytics, update checks, and the MCP Tester model proxy are off, overriding their own settings.
-// - License keys aren't used, since checking one contacts Keygen; license.Config.WithAirgap takes care of that.
-// - The default MCP catalog doesn't include Obot's MCP catalog from GitHub, so admins configure their own.
-// - The default system MCP catalog is the copy the image ships instead of the one on GitHub.
-// Air-gap mode is for new installations: the default catalogs are created once, at first startup.
+// applyAirgap turns off everything that contacts Obot's services. license.Config.WithAirgap handles licensing.
+// The default catalogs only apply to new installations, since they're created at first startup.
 func applyAirgap(config Config) Config {
 	if !config.Airgap {
 		return config
@@ -461,15 +455,12 @@ func applyAirgap(config Config) Config {
 	return config
 }
 
-// isGitHubCatalog reports whether path is the catalog repository at repoURL, or one of its branches.
 func isGitHubCatalog(path, repoURL string) bool {
 	path = strings.TrimRight(path, "/")
 	return path == repoURL || strings.HasPrefix(path, repoURL+"/")
 }
 
-// ImageSettings returns the settings that name an image Obot pulls: the string fields of Config whose name ends in
-// Image. The mirror registry rewrite and the release's image list both go by it, so a new image setting is covered by
-// both.
+// ImageSettings returns the Config fields ending in Image. The mirror rewrite and the release's image list both use it.
 func ImageSettings() []reflect.StructField {
 	var settings []reflect.StructField
 	for _, field := range reflect.VisibleFields(reflect.TypeFor[Config]()) {
@@ -480,8 +471,6 @@ func ImageSettings() []reflect.StructField {
 	return settings
 }
 
-// applyImageRegistry points Obot's own images at config.ImageRegistry, in every image setting.
-// Images that aren't Obot's are left alone; see imageregistry.Rewrite.
 func applyImageRegistry(config Config) Config {
 	value := reflect.ValueOf(&config).Elem()
 	for _, setting := range ImageSettings() {

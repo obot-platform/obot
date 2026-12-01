@@ -21,7 +21,6 @@
 
 	let resolveLicenseDialog = $state<ReturnType<typeof LicenseResolveDialog>>();
 	let licenseInstalled = $derived(hasLicense(license.current));
-	// An expired license file is why the violations appear, so the banner says so rather than "invalid".
 	let licenseFileExpired = $derived(
 		Boolean(license.current.licenseFile) &&
 			tokenExpiryState(license.current.expiresAt) === 'expired'

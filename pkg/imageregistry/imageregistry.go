@@ -9,12 +9,10 @@ import (
 )
 
 const (
-	// obotImagePrefix is where Obot publishes its images.
 	obotImagePrefix = "ghcr.io/obot-platform/"
 )
 
-// Validate returns an error unless registry is empty or a registry host with an optional path.
-// Without a host, such as registry/example, every rewritten image would resolve to Docker Hub.
+// Validate requires registry to start with a host. Without one, such as registry/example, images resolve to Docker Hub.
 func Validate(registry string) error {
 	registry = strings.TrimRight(registry, "/")
 	if registry == "" {
@@ -30,10 +28,7 @@ func Validate(registry string) error {
 	return nil
 }
 
-// Rewrite returns image pulled from registry instead of ghcr.io when it's one of Obot's images, keeping its path and tag
-// or digest: with registry.example.com/mirror, ghcr.io/obot-platform/x:v1 becomes
-// registry.example.com/mirror/obot-platform/x:v1.
-// Other images, and every image when registry is empty, are returned as they are.
+// Rewrite points Obot's ghcr.io images at registry: ghcr.io/obot-platform/x:v1 becomes <registry>/obot-platform/x:v1.
 func Rewrite(image, registry string) string {
 	registry = strings.TrimRight(registry, "/")
 	if registry == "" || !strings.HasPrefix(image, obotImagePrefix) {

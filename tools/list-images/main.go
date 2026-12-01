@@ -1,7 +1,4 @@
-// Command list-images writes the images an Obot release pulls, one per line, for mirroring into a private registry. It
-// lists the Obot server images for -tag, the default of every image setting, the images in the system MCP catalog
-// checked out at -system-catalog, and the images the Helm chart in -chart deploys with Substrate on, which it renders
-// with helm. The release build runs it and publishes the list as images.txt.
+// Command list-images writes the images an Obot release pulls, one per line. The release publishes it as images.txt.
 package main
 
 import (
@@ -20,8 +17,7 @@ import (
 )
 
 var (
-	// chartImageLine matches a manifest line that sets an image: a key named image, or ending in Image or _IMAGE, such as
-	// a container's image, a subchart's pauseImage, or OBOT_SERVER_SUBSTRATE_WORKER_IMAGE in Obot's configuration.
+	// Matches keys such as image, pauseImage, and OBOT_SERVER_SUBSTRATE_WORKER_IMAGE.
 	chartImageLine = regexp.MustCompile(`^\s*(?:-\s+)?[A-Za-z0-9_]*(?:image|Image|_IMAGE):\s+"?([^"\s]+)"?\s*$`)
 )
 
@@ -68,11 +64,6 @@ func main() {
 	fmt.Printf("listed %d images in %s\n", len(images), *out)
 }
 
-// listImages returns the sorted images a release pulls:
-// - The Obot server image for tag, when it's set
-// - The default of every image setting; see services.ImageSettings
-// - catalogImages, the system MCP catalog's images; see systemCatalogImages
-// - The images in chart, the Helm chart's rendered manifests; see chartImages
 func listImages(tag string, catalogImages []string, chart []byte) []string {
 	images := slices.Clone(catalogImages)
 	if tag != "" {
@@ -91,8 +82,7 @@ func listImages(tag string, catalogImages []string, chart []byte) []string {
 	return slices.Compact(images)
 }
 
-// systemCatalogImages returns the containerized images of the entries in the system MCP catalog checked out at dir.
-// Unlike a catalog sync, which skips invalid files, it fails on any, so the list never misses part of the catalog.
+// systemCatalogImages fails on an invalid file, unlike a catalog sync, so the list never misses an image.
 func systemCatalogImages(dir string) ([]string, error) {
 	files, err := mcpcatalog.WalkCatalogFiles(dir)
 	if err != nil {
@@ -116,8 +106,7 @@ func systemCatalogImages(dir string) ([]string, error) {
 	return images, nil
 }
 
-// chartImages returns the images set in rendered manifests. It scans lines rather than decoding them, so it also finds
-// images in configuration files that the manifests embed as strings.
+// chartImages scans lines rather than decoding YAML, so it also finds images in embedded configuration files.
 func chartImages(rendered []byte) []string {
 	var images []string
 	for line := range strings.Lines(string(rendered)) {
@@ -128,8 +117,7 @@ func chartImages(rendered []byte) []string {
 	return images
 }
 
-// renderChart renders the Helm chart at chart with Substrate on, so its images are included, and with tag as Obot's
-// image tag when it's set. The other values are placeholders the chart requires.
+// renderChart turns Substrate on so its images are included. The other values are placeholders the chart requires.
 func renderChart(chart, tag string) ([]byte, error) {
 	args := []string{
 		"template", "obot", chart,

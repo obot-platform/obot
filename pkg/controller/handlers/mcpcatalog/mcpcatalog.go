@@ -620,7 +620,6 @@ func (h *Handler) readSystemMCPCatalog(ctx context.Context, catalogName, sourceU
 		}
 
 		catalogvalidation.NormalizeSystemManifest(&entry)
-		// Pull Obot's images from the mirror, when one's configured, instead of ghcr.io.
 		if entry.ContainerizedConfig != nil {
 			entry.ContainerizedConfig.Image = imageregistry.Rewrite(entry.ContainerizedConfig.Image, h.imageRegistry)
 		}

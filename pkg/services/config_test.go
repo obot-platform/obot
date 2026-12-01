@@ -601,7 +601,6 @@ func TestApplyAirgap(t *testing.T) {
 func TestApplyImageRegistry(t *testing.T) {
 	const obotImage = "ghcr.io/obot-platform/example:v1"
 
-	// Every image setting is rewritten, including the ones this test doesn't name.
 	settings := ImageSettings()
 	if !slices.ContainsFunc(settings, func(setting reflect.StructField) bool { return setting.Name == "MCPBaseImage" }) {
 		t.Fatalf("ImageSettings() = %v, want it to include MCPBaseImage", settings)
@@ -618,7 +617,6 @@ func TestApplyImageRegistry(t *testing.T) {
 		}
 	}
 
-	// Without a registry, and for images that aren't Obot's, nothing changes.
 	config = Config{
 		MCPBaseImage:    obotImage,
 		MCPOpenAPIImage: "registry.example.com/openapi:v1",

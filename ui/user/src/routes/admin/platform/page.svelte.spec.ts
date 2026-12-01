@@ -406,7 +406,6 @@ describe('Platform Page', () => {
 			const uploadButton = () =>
 				page.getByRole('button', { name: 'Upload License File', exact: true });
 
-			// dropFile drops a file on the page the way a drag from the desktop does.
 			function dropFile(file: File) {
 				const dataTransfer = new DataTransfer();
 				dataTransfer.items.add(file);

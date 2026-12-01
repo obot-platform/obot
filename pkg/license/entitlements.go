@@ -127,8 +127,7 @@ func (p *Provider) Entitlements(ctx context.Context) (types.Entitlements, error)
 	return entitlements, nil
 }
 
-// resourceLimit adds up the OBOT_ENTERPRISE_<number><entitlementSuffix> entitlements in current. OBOT_ENTERPRISE
-// without any is unlimited, and a license with neither gets defaultMaximum.
+// resourceLimit sums OBOT_ENTERPRISE_<n><suffix> entitlements. OBOT_ENTERPRISE alone is unlimited.
 func resourceLimit(current map[keygen.EntitlementCode]struct{}, entitlementSuffix string, defaultMaximum int64) *int64 {
 	var maximum int64
 	var isEnterpriseEdition bool

@@ -60,8 +60,7 @@ jobs:
         with:
           syft-version: v1.42.3
 
-      # tools/list-images lists the images of the Helm chart, which it renders, and of the system MCP catalog commit
-      # the image ships.
+      # tools/list-images renders the Helm chart.
       - name: Set up Helm
         uses: azure/setup-helm@v4
 

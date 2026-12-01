@@ -46,7 +46,6 @@
 
 	let updateLicenseDialog = $state<ReturnType<typeof ResponsiveDialog>>();
 	let updateLicenseKey = $state('');
-	// Why the last dropped or uploaded license file wasn't installed.
 	let licenseFileError = $state('');
 	let licenseFileInput = $state<HTMLInputElement>();
 	let updating = $state(false);
@@ -68,7 +67,7 @@
 		}
 	);
 	let hasLicenseKey = $derived(Boolean(license.licenseKey) && !isCommunityEdition);
-	// A license key or file an administrator installed, which a registered Community key isn't.
+	// A registered Community key doesn't count.
 	let hasOwnLicense = $derived(hasLicenseKey || Boolean(license.licenseFile));
 	let canManage = $derived(
 		billing &&
@@ -313,13 +312,11 @@
 		updateLicenseDialog?.open();
 	}
 
-	// Without this the browser opens a dropped file instead of handing it to the page.
-	// Only an air-gapped installation takes a dropped license file.
+	// Without this the browser opens a dropped file itself.
 	function allowLicenseFileDrop(event: DragEvent) {
 		if (license.airgap && event.dataTransfer?.types.includes('Files')) event.preventDefault();
 	}
 
-	// dropLicenseFile installs a license file dropped anywhere on the page of an air-gapped installation.
 	async function dropLicenseFile(event: DragEvent) {
 		const file = event.dataTransfer?.files?.[0];
 		if (!license.airgap || !file) return;
@@ -328,17 +325,13 @@
 		await installLicenseFile(file);
 	}
 
-	// uploadLicenseFile installs the license file picked with Upload License File, the way to install one without
-	// dragging. It clears the input so the same file can be picked again.
 	async function uploadLicenseFile(event: Event & { currentTarget: HTMLInputElement }) {
 		const file = event.currentTarget.files?.[0];
 		event.currentTarget.value = '';
 		if (file) await installLicenseFile(file);
 	}
 
-	// installLicenseFile sends a license file to the server, which only accepts one that verifies and is in effect, so
-	// there's nothing to confirm first. A refused file leaves the license unchanged and shows why on the license card.
-	// On success, reload so every view picks up the new license and its entitlements, not just this one.
+	// Reload on success so every view picks up the new entitlements.
 	async function installLicenseFile(file: File) {
 		if (license.locked) {
 			licenseFileError = m.platform_license_locked();
@@ -549,7 +542,6 @@
 						{m.platform_billing_manage()}
 					</button>
 				{:else}
-					<!-- An air-gapped installation can't check a license key, so it takes a license file instead. -->
 					{#if license.airgap}
 						<div
 							use:tooltip={{

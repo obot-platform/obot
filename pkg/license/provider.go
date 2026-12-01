@@ -31,9 +31,7 @@ const (
 	// at registration, so deleting a license key that replaced it falls back to it.
 	CommunityLicenseKeyPropertyKey = "obot-community-license-key"
 
-	// LicenseFilePropertyKey is the database property key used to persist an uploaded license file.
-	// It's separate from LicenseKeyPropertyKey so releases without license file support never read a file as a key,
-	// and so a stored key stays underneath to fall back to.
+	// LicenseFilePropertyKey is separate from LicenseKeyPropertyKey so older releases never read a file as a key.
 	LicenseFilePropertyKey = "obot-license-file"
 
 	// LicenseMachineIDPropertyKey is the database property key used to persist the Keygen machine fingerprint.
@@ -80,17 +78,12 @@ var (
 	// ErrLicenseCheckFailed indicates Keygen didn't give a verdict on a license key.
 	ErrLicenseCheckFailed = errors.New("failed to check license key")
 
-	// ErrLicenseFileAsKey indicates a license file was given as a license key.
 	ErrLicenseFileAsKey = errors.New("license key is a license file")
 
-	// ErrAirgap indicates a license key was given to an air-gapped installation, which never contacts Keygen.
 	ErrAirgap = errors.New("air-gapped installations are licensed with a license file, not a license key")
 
-	// ErrNotAirgap indicates a license file was given to an installation that isn't air-gapped, which is licensed with a
-	// license key.
 	ErrNotAirgap = errors.New("license files are only used by air-gapped installations; set OBOT_SERVER_AIRGAP=true")
 
-	// errLicenseFileExpired refuses the upload of a license file that verifies but has already expired.
 	errLicenseFileExpired = &FileError{Message: "the license file has expired; ask Obot for a new one"}
 )
 
@@ -99,7 +92,7 @@ type Config struct {
 	LicenseKey  string `usage:"Keygen license key for this Obot installation"`
 	LicenseFile string `usage:"Contents of a Keygen license file for this air-gapped Obot installation"`
 
-	// airgap is set with WithAirgap rather than a flag of its own, since the server's air-gap setting decides it.
+	// Set by WithAirgap from the server's OBOT_SERVER_AIRGAP.
 	airgap bool
 }
 
@@ -113,24 +106,16 @@ type Provider struct {
 	configuredLicenseKey string
 	keygenAPIURL         string
 
-	// airgap means the installation never contacts Keygen: only license files license it, and license keys, stored
-	// or new, are ignored or refused. An installation that isn't air-gapped never uses a license file.
-	airgap bool
-
-	// configuredLicenseFile is the license file from configuration, set once at startup; file is set when there is one.
+	airgap                bool
 	configuredLicenseFile licenseKeySnapshot
 
-	// licenseFile is the verified license file in effect, cached alongside licenseKeySnapshot.
-	// It's nil while a license key is in effect, and when the license file in effect couldn't be read or verified.
-	// licenseFileErr then says why, in words that are safe to show an administrator.
+	// licenseFile is the verified license file in effect. When a file is in effect but didn't verify, it's nil and
+	// licenseFileErr says why.
 	licenseFile    *licenseFile
 	licenseFileErr string
 
-	// licenseFilePublicKey is the key license files must be signed with; tests swap in their own.
 	licenseFilePublicKey ed25519.PublicKey
-
-	// now is the clock license files are checked against on every read; tests swap in their own.
-	now func() time.Time
+	now                  func() time.Time
 }
 
 // licenseKeySnapshot identifies the license in effect: a license key, or a license file's contents when file is set.
@@ -163,21 +148,14 @@ func (s licenseKeySnapshot) equal(other licenseKeySnapshot) bool {
 		s.updatedAt.Equal(other.updatedAt)
 }
 
-// WithAirgap returns the config for an air-gapped installation, which is licensed only by license files and never
-// contacts Keygen.
+// WithAirgap licenses the installation only with license files, which never contact Keygen.
 func (c Config) WithAirgap(airgap bool) Config {
 	c.airgap = airgap
 	return c
 }
 
-// NewProvider creates a Keygen-backed license provider. An air-gapped installation is licensed only by license files,
-// verified offline, and any other only by license keys.
-// It refuses to start only for settings that contradict each other:
-// - A license file is configured for an installation that isn't air-gapped
-// - The configured license key is a license file
-// - A license key is configured for an air-gapped installation
-// A configured license file that can't be verified starts the installation unlicensed instead, and LicenseFileError
-// says why, rather than a damaged copy or a rotated key keeping Obot from starting.
+// NewProvider creates a Keygen-backed license provider. It refuses contradictory settings, but a configured license file
+// that doesn't verify starts Obot unlicensed instead; see LicenseFileError.
 func NewProvider(ctx context.Context, gatewayClient *client.Client, config Config) (*Provider, error) {
 	return newProvider(ctx, gatewayClient, config, keygenAPIURL, productionLicenseFilePublicKey())
 }
@@ -188,7 +166,6 @@ func newProvider(ctx context.Context, gatewayClient *client.Client, config Confi
 	case configuredLicenseFile != "" && !config.airgap:
 		return nil, fmt.Errorf("a license file is configured: %w", ErrNotAirgap)
 	case isLicenseFile(configuredLicenseKey):
-		// Never send a license file to Keygen as a key.
 		return nil, fmt.Errorf("%w, configure it as the license file instead", ErrLicenseFileAsKey)
 	case configuredLicenseKey != "" && config.airgap:
 		return nil, fmt.Errorf("a license key is configured: %w", ErrAirgap)
@@ -214,7 +191,7 @@ func newProvider(ctx context.Context, gatewayClient *client.Client, config Confi
 	}
 
 	if configuredLicenseFile != "" {
-		// The first refresh verifies it. A file that doesn't verify stays the configured license and grants nothing.
+		// The first refresh verifies it.
 		k.configuredLicenseFile = licenseKeySnapshot{
 			key:              normalizeLicenseFile(configuredLicenseFile),
 			file:             true,
@@ -247,9 +224,7 @@ func ensureMachineFingerprint(ctx context.Context, gatewayClient *client.Client)
 	return property.Value, nil
 }
 
-// LicenseKey returns the license key in effect.
-// It returns nothing while a license file is in effect, so callers that send the key to Keygen or Obot services have
-// nothing to send.
+// LicenseKey returns the license key in effect, or nothing while a license file is in effect.
 func (p *Provider) LicenseKey(ctx context.Context) (string, error) {
 	snapshot, err := p.loadLicense(ctx)
 	if err != nil || snapshot.file {
@@ -258,8 +233,7 @@ func (p *Provider) LicenseKey(ctx context.Context) (string, error) {
 	return snapshot.key, nil
 }
 
-// LicenseFile reports whether a license file is in effect and, when it verified, its effective expiry.
-// A license file that couldn't be read or verified is still in effect, it just grants nothing; see LicenseFileError.
+// LicenseFile reports whether a license file is in effect and, if it verified, its expiry.
 func (p *Provider) LicenseFile(ctx context.Context) (bool, *time.Time, error) {
 	if err := p.refresh(ctx, false); err != nil {
 		return false, nil, err
@@ -273,15 +247,13 @@ func (p *Provider) LicenseFile(ctx context.Context) (bool, *time.Time, error) {
 	return true, p.licenseFile.Expiry, nil
 }
 
-// LicenseFileError returns why the license file in effect grants nothing, when it couldn't be read or verified.
-// It goes by the state LicenseFile last refreshed, and is safe to show an administrator.
+// LicenseFileError says why the license file in effect didn't verify, as of the last refresh.
 func (p *Provider) LicenseFileError() string {
 	p.lock.RLock()
 	defer p.lock.RUnlock()
 	return p.licenseFileErr
 }
 
-// Airgap reports whether the installation is air-gapped, so only license files license it.
 func (p *Provider) Airgap() bool {
 	return p.airgap
 }
@@ -291,14 +263,12 @@ func (p *Provider) MachineFingerprint() string {
 	return p.machineFingerprint
 }
 
-// LicenseKeyViaConfiguration reports whether configuration supplies the license, as a key or a file, so it can't be
-// changed through the API.
+// LicenseKeyViaConfiguration reports whether configuration sets the license key or file.
 func (p *Provider) LicenseKeyViaConfiguration() bool {
 	return p.configuredLicenseKey != "" || p.configuredLicenseFile.file
 }
 
-// loadLicense returns the license in effect. An air-gapped installation is licensed by the configured license file, else
-// the stored one. Any other by the license key in effect; see loadLicenseKey.
+// loadLicense returns the license in effect: a license file when air-gapped, else a license key.
 func (p *Provider) loadLicense(ctx context.Context) (licenseKeySnapshot, error) {
 	switch {
 	case !p.airgap:
@@ -381,7 +351,6 @@ func (p *Provider) setLicenseKey(ctx context.Context, licenseKey string, communi
 	}
 	licenseKey = strings.TrimSpace(licenseKey)
 	if isLicenseFile(licenseKey) {
-		// Never send a license file to Keygen as a key, it goes through SetLicenseFile.
 		return ErrLicenseFileAsKey
 	}
 
@@ -431,9 +400,7 @@ func (p *Provider) setLicenseKey(ctx context.Context, licenseKey string, communi
 	return nil
 }
 
-// SetLicenseFile stores a license file after verifying it, which licenses an air-gapped installation.
-// It returns ErrNotAirgap for any other installation, and a *FileError when the file fails verification or has expired;
-// then nothing is stored. It never contacts Keygen.
+// SetLicenseFile verifies and stores a license file. It returns a *FileError when the file doesn't verify or has expired.
 func (p *Provider) SetLicenseFile(ctx context.Context, contents string) error {
 	if !p.airgap {
 		return ErrNotAirgap
@@ -447,7 +414,6 @@ func (p *Provider) SetLicenseFile(ctx context.Context, contents string) error {
 	if err != nil {
 		return err
 	}
-	// Refuse a file that would grant nothing as soon as it's stored.
 	if file.expired(p.now()) {
 		return errLicenseFileExpired
 	}
@@ -456,7 +422,7 @@ func (p *Provider) SetLicenseFile(ctx context.Context, contents string) error {
 		return fmt.Errorf("failed to persist license file: gateway client is not configured")
 	}
 
-	// Serialize the stored value and its cached state with refresh, the same as setLicenseKey.
+	// Serialize with refresh, like setLicenseKey.
 	p.refreshLock.Lock()
 	defer p.refreshLock.Unlock()
 
@@ -464,7 +430,7 @@ func (p *Provider) SetLicenseFile(ctx context.Context, contents string) error {
 		return err
 	}
 
-	// Cache the file as read back, so this replica doesn't verify it again. Other replicas verify it on their next read.
+	// Cache it so this replica doesn't verify it again.
 	if snapshot, err := p.loadLicense(ctx); err == nil && snapshot.key == contents {
 		p.setCachedState(snapshot, nil, &file, "")
 	}
@@ -511,8 +477,8 @@ func (p *Provider) Validate(ctx context.Context) error {
 	return p.refresh(ctx, true)
 }
 
-// RemoveLicenseKey removes the license in effect: the stored license file of an air-gapped installation, else the license
-// key. Removing a license key that replaced a registered Community key falls back to the Community key, and removing the
+// RemoveLicenseKey removes the stored license file or key in effect.
+// Removing a license key that replaced a registered Community key falls back to the Community key, and removing the
 // Community key itself leaves the installation unregistered.
 func (p *Provider) RemoveLicenseKey(ctx context.Context) error {
 	if p.LicenseKeyViaConfiguration() {
@@ -532,8 +498,7 @@ func (p *Provider) RemoveLicenseKey(ctx context.Context) error {
 	return nil
 }
 
-// deleteLicenseKey deletes the license in effect: an air-gapped installation's stored license file, or a key from every
-// property that holds it.
+// deleteLicenseKey deletes the stored license file, or the key from every property that holds it.
 func (p *Provider) deleteLicenseKey(ctx context.Context) error {
 	removed, err := p.loadLicense(ctx)
 	if err != nil || removed.propertyKey == "" {
@@ -769,8 +734,7 @@ func (p *Provider) HasValidLicense(ctx context.Context) (bool, error) {
 	return p.currentEntitlements() != nil, nil
 }
 
-// currentEntitlements returns the cached entitlements of the license in effect.
-// A license file's entitlements count only until its expiry at p.now(), so a file expires without a restart.
+// currentEntitlements returns the cached entitlements. A license file's entitlements end at its expiry.
 func (p *Provider) currentEntitlements() map[keygen.EntitlementCode]struct{} {
 	p.lock.RLock()
 	defer p.lock.RUnlock()
@@ -820,7 +784,7 @@ func (p *Provider) setCachedState(snapshot licenseKeySnapshot, entitlements map[
 
 // refresh checks the license key with Keygen and caches its entitlements, unless force is false and the key hasn't
 // changed since the last check.
-// A license file is verified locally instead, and only when it changes, even when forced. It never contacts Keygen.
+// A license file is verified locally instead, only when it changes.
 // When Keygen doesn't give a verdict, it falls back to the entitlements Keygen last accepted for the key, unless the
 // license has expired since, and a forced check also returns the ErrLicenseCheckFailed error.
 func (p *Provider) refresh(ctx context.Context, force bool) error {
@@ -828,7 +792,6 @@ func (p *Provider) refresh(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
-	// A license file can't change without the stored value changing, so there's nothing to recheck.
 	force = force && !snapshot.file
 	if !force && p.cachedSnapshotMatches(snapshot) {
 		return nil
@@ -847,7 +810,6 @@ func (p *Provider) refresh(ctx context.Context, force bool) error {
 	}
 
 	if snapshot.file {
-		// A file that fails verification leaves the replica unlicensed, with no fallback to a key or Keygen.
 		file, err := p.loadLicenseFile(snapshot.key)
 		p.setCachedState(snapshot, nil, file, licenseFileErrorMessage(err))
 		return nil
@@ -880,8 +842,7 @@ func (p *Provider) refresh(ctx context.Context, force bool) error {
 	return nil
 }
 
-// loadLicenseFile verifies a license file against the provider's public key and logs the outcome.
-// The log carries the file's id, expiry, status, and entitlements, never its contents, since it embeds the license key.
+// loadLicenseFile verifies a license file and logs the outcome. Never log its contents: they include the license key.
 func (p *Provider) loadLicenseFile(contents string) (*licenseFile, error) {
 	file, err := verifyLicenseFile(contents, p.licenseFilePublicKey)
 	if err != nil {
@@ -901,7 +862,6 @@ func (p *Provider) loadLicenseFile(contents string) (*licenseFile, error) {
 	return &file, nil
 }
 
-// licenseFileErrorMessage returns the message of a license file error, which is safe to show an administrator.
 func licenseFileErrorMessage(err error) string {
 	if err == nil {
 		return ""

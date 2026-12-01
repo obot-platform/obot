@@ -181,7 +181,6 @@ func TestConfiguredLicenseFile(t *testing.T) {
 	tampered := issuer.envelope(dataset, licenseFileAlgorithm)
 	tampered["sig"] = issuer.envelope([]byte("{}"), licenseFileAlgorithm)["sig"]
 
-	// A configured file that can't be read or verified starts the installation unlicensed and says why.
 	for _, tt := range []struct {
 		name      string
 		contents  string
@@ -360,7 +359,6 @@ func TestSetLicenseFile(t *testing.T) {
 			}
 		}
 
-		// Every replica uses the stored file from its next read.
 		for _, expiry := range []time.Time{now.Add(time.Hour), now.Add(2 * time.Hour)} {
 			if err := replicaOne.SetLicenseFile(ctx, runtimeLicenseFile(issuer, now.Add(-time.Hour), expiry)); err != nil {
 				t.Fatalf("SetLicenseFile() error = %v", err)
@@ -377,7 +375,6 @@ func TestSetLicenseFile(t *testing.T) {
 			t.Fatalf("LicenseKey() = %q, %v, want none while a license file is in effect", licenseKey, err)
 		}
 
-		// Removing the file leaves the installation unlicensed; the stored key still isn't used.
 		if err := replicaOne.RemoveLicenseKey(ctx); err != nil {
 			t.Fatalf("RemoveLicenseKey() error = %v", err)
 		}

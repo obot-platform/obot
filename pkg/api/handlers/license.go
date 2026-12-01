@@ -60,10 +60,8 @@ type LicenseStatus struct {
 	ManualCheckAvailableAt *time.Time            `json:"manualCheckAvailableAt,omitempty"`
 	LicenseFile            bool                  `json:"licenseFile"`
 	ExpiresAt              *time.Time            `json:"expiresAt,omitempty"`
-	// LicenseFileError is why the license file in effect grants nothing, for admins.
-	LicenseFileError string `json:"licenseFileError,omitempty"`
-	// Airgap is set for an air-gapped installation, which only license files license.
-	Airgap bool `json:"airgap,omitempty"`
+	LicenseFileError       string                `json:"licenseFileError,omitempty"`
+	Airgap                 bool                  `json:"airgap,omitempty"`
 }
 
 type LicenseUpdate struct {
@@ -93,7 +91,6 @@ func (h *LicenseHandler) Update(req api.Context) error {
 	}
 	input.LicenseKey = strings.TrimSpace(input.LicenseKey)
 	input.LicenseFile = strings.TrimSpace(input.LicenseFile)
-	// A license key is checked with Keygen and a license file is verified locally, so the caller picks one.
 	if (input.LicenseKey == "") == (input.LicenseFile == "") {
 		return apitypes.NewErrBadRequest("exactly one of licenseKey or licenseFile is required")
 	}
@@ -106,7 +103,6 @@ func (h *LicenseHandler) Update(req api.Context) error {
 	}
 	if err != nil {
 		if fileErr, ok := errors.AsType[*license.FileError](err); ok {
-			// The message is safe to return, it never includes material from the file.
 			return apitypes.NewErrBadRequest("%s", fileErr.Message)
 		}
 		if errors.Is(err, license.ErrLicenseKeyViaConfiguration) {

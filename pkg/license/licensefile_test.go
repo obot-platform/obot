@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	// licenseFileAlgorithm is the algorithm of the unencrypted, Ed25519-signed license files Obot issues.
 	licenseFileAlgorithm = "base64+ed25519"
 
 	testLicenseFileID        = "6f1c3b0e-2d4a-4c55-9a7e-000000000001"
@@ -31,8 +30,7 @@ const (
 	testLicenseFileExpiry    = "2027-11-13T00:00:00.000Z"
 )
 
-// testLicenseFileIssuer stands in for a Keygen account, signing license files with a key derived from a seed.
-// verifyKey is its public key, publicKey the same key in hex as Keygen shows it, and publicKeyPEM in PEM.
+// testLicenseFileIssuer stands in for a Keygen account.
 type testLicenseFileIssuer struct {
 	key          ed25519.PrivateKey
 	verifyKey    ed25519.PublicKey
@@ -52,7 +50,6 @@ func newTestLicenseFileIssuer(seed string) testLicenseFileIssuer {
 	}
 }
 
-// mustMarshalPublicKeyPEM encodes key as a PEM "PUBLIC KEY" block.
 func mustMarshalPublicKeyPEM(key any) []byte {
 	der, err := x509.MarshalPKIXPublicKey(key)
 	if err != nil {
@@ -61,7 +58,6 @@ func mustMarshalPublicKeyPEM(key any) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 }
 
-// envelope signs dataset the way Keygen does and returns the envelope's members, for tests to change before armoring.
 func (i testLicenseFileIssuer) envelope(dataset []byte, alg string) map[string]string {
 	enc := base64.StdEncoding.EncodeToString(dataset)
 	sig := ed25519.Sign(i.key, []byte(keygen.LicenseFileSigningPrefix+enc))
@@ -72,7 +68,6 @@ func (i testLicenseFileIssuer) envelope(dataset []byte, alg string) map[string]s
 	}
 }
 
-// sign returns a complete license file for dataset.
 func (i testLicenseFileIssuer) sign(dataset []byte) string {
 	return armorTestLicenseFile(mustMarshalJSON(i.envelope(dataset, licenseFileAlgorithm)))
 }
@@ -85,7 +80,6 @@ func armorTestLicenseFile(envelope []byte) string {
 	return armorTestLicenseFileBody(base64.StdEncoding.EncodeToString(envelope))
 }
 
-// armorTestLicenseFileBody wraps a base64 body at 80 columns between the armor lines.
 func armorTestLicenseFileBody(body string) string {
 	return licenseFileBeginArmor + "\n" + strings.Join(splitEvery(body, 80), "\n") + "\n" + licenseFileEndArmor + "\n"
 }
@@ -116,11 +110,7 @@ func testRelationship(resourceType, id string) map[string]any {
 	}
 }
 
-// testLicenseFileDataset returns a valid dataset shaped like the ones Keygen issues.
-// Besides what the verifier reads, it has:
-// - Members the verifier ignores, including the license key it must never leak
-// - A duplicate OBOT_ENTERPRISE entitlement
-// - An included resource that isn't an entitlement but has a code
+// testLicenseFileDataset returns a dataset shaped like Keygen's, including the license key it must never leak.
 func testLicenseFileDataset() map[string]any {
 	return map[string]any{
 		"data": map[string]any{
@@ -159,17 +149,14 @@ func testLicenseFileDataset() map[string]any {
 	}
 }
 
-// setAttribute returns a mutation that sets a license attribute.
 func setAttribute(name string, value any) func(map[string]any) {
 	return func(d map[string]any) { datasetObject(d, "data", "attributes")[name] = value }
 }
 
-// setMeta returns a mutation that sets a member of the dataset's meta.
 func setMeta(name string, value any) func(map[string]any) {
 	return func(d map[string]any) { datasetObject(d, "meta")[name] = value }
 }
 
-// datasetObject returns the object at path in dataset, for tests to change in place.
 func datasetObject(dataset map[string]any, path ...string) map[string]any {
 	for _, name := range path {
 		dataset = dataset[name].(map[string]any)
@@ -206,15 +193,12 @@ func TestVerifyLicenseFile(t *testing.T) {
 	if want := mustParseTime(testLicenseFileExpiry); got.Expiry == nil || !got.Expiry.Equal(want) {
 		t.Errorf("Expiry = %v, want %v", got.Expiry, want)
 	}
-	// Duplicates collapse, and an included resource that isn't an entitlement is skipped.
 	want := []keygen.EntitlementCode{"OBOT_ENTERPRISE", "OBOT_ENTERPRISE_250_USERS", "OBOT_ENTERPRISE_AUTH_PROVIDERS", "OBOT_FUTURE_FEATURE"}
 	if codes := slices.Sorted(maps.Keys(got.Entitlements)); !slices.Equal(codes, want) {
 		t.Errorf("Entitlements = %v, want %v", codes, want)
 	}
 }
 
-// A file checked out without its entitlements is still a valid license, like a license key with none: it grants no
-// features.
 func TestVerifyLicenseFileWithoutEntitlements(t *testing.T) {
 	issuer := newTestLicenseFileIssuer("no entitlements")
 	dataset := testLicenseFileDataset()
@@ -450,7 +434,7 @@ func TestVerifyLicenseFileExpiry(t *testing.T) {
 			want:       mustParseTime("2026-12-13T10:29:06.000Z"),
 		},
 		{
-			// keygen-go reports these two against the host's clock; the provider's clock decides instead.
+			// The provider's clock decides these, not keygen-go's.
 			name:          "file already expired",
 			licenseExpiry: testLicenseFileExpiry,
 			fileExpiry:    "2020-01-02T00:00:00.000Z",
@@ -490,7 +474,6 @@ func TestVerifyLicenseFileExpiry(t *testing.T) {
 	}
 }
 
-// A license with no expiry, checked out without a TTL, gives a file that never expires.
 func TestVerifyLicenseFileWithoutExpiry(t *testing.T) {
 	issuer := newTestLicenseFileIssuer("no expiry")
 	dataset := testLicenseFileDataset()
@@ -505,8 +488,7 @@ func TestVerifyLicenseFileWithoutExpiry(t *testing.T) {
 	}
 }
 
-// FuzzVerifyLicenseFile checks that no input makes verification panic, since keygen-go panics on some, and that a
-// refusal is always a *FileError, whose message is safe to show.
+// FuzzVerifyLicenseFile checks that no input panics, as keygen-go can, and every refusal is a *FileError.
 func FuzzVerifyLicenseFile(f *testing.F) {
 	issuer := newTestLicenseFileIssuer("fuzz")
 	dataset := mustMarshalJSON(testLicenseFileDataset())
