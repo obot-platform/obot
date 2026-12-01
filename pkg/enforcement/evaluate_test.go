@@ -87,8 +87,8 @@ func TestEvaluate(t *testing.T) {
 		},
 		{
 			// obot-sentry releases before v0.1.14 derived the name from the tool
-			// namespace, which preserves no spaces or capitals. Their live decisions
-			// and decision logs fall back to the normalized name.
+			// namespace, which replaces spaces with underscores. Their live
+			// decisions and decision logs fall back to the normalized name.
 			name:      "builtin agent mcp allows a member whose name no namespace preserves",
 			call:      NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: "Claude_Preview"},
 			allowlist: types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true},

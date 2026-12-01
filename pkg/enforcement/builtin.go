@@ -118,9 +118,10 @@ func isBuiltinAgentMCPCall(call NormalizedCall) bool {
 // built-ins only, by normalized name.
 //
 // The normalized rung exists for obot-sentry releases before v0.1.14, which
-// derived the server from the tool name. No tool namespace preserves spaces or
-// capitals, so those devices report "Claude Preview" as something like
-// "Claude_Preview", on live decisions and in the decision logs they recorded.
+// derived the server from the tool name. Claude Code's tool namespace replaces
+// spaces and other punctuation with underscores, so those devices report
+// "Claude Preview" as "Claude_Preview", on live decisions and in the decision
+// logs they recorded.
 // They only ever report the five names in legacyClaudeCodeBuiltinMCPServers, so
 // the rung is limited to those. v0.1.14 and later report the exact name from the
 // hook payload's mcp_server field, which the exact comparison matches. Fuzzy

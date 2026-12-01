@@ -58,7 +58,7 @@ In **Administration > Device Management > Devices**, open the **Configuration** 
 
 Consider starting with a few devices, then fill in the allowlist from their [enforcement decisions](#review-enforcement-decisions) before rolling out more widely.
 
-Changing the allowlist takes effect on devices that already have enforcement set up without reinstalling Obot Sentry. Turning enforcement off in Obot stops blocking immediately and stops recording new enforcement decisions.
+Changing the allowlist takes effect on devices that already have enforcement set up without reinstalling Obot Sentry. Turning enforcement off in Obot makes Obot allow every call immediately and stops recording new enforcement decisions.
 
 Each device also has a device enforcement setting, which Obot builds into the install package from **Enforce tool calls on enrolled devices**. The device enforcement setting decides whether Obot Sentry installs the enforcement hook and the Claude Code [plugin settings](#claude-code-plugin-settings). To change it on enrolled devices, deliver the new value as described in [Settings and updates](./enroll.md#settings-and-updates). Until a device receives the new value, it keeps running the enforcement hook. Obot allows every call the hook checks, but the hook still blocks calls when it can't get an answer from Obot, as described in [Fail-closed behavior and client support](#fail-closed-behavior).
 
@@ -170,7 +170,7 @@ For Claude Code, the hook also reports the scope Claude Code loaded the server f
 
 If `~/.claude/.config.json` exists, Claude Code reads `user` and `local` servers from it instead of `~/.claude.json`, and so does Obot Sentry.
 
-Obot Sentry reads the user's home directory from the operating system's account, not from `HOME` or, on Windows, `USERPROFILE`. A client's settings can set a different `HOME` for its hooks without changing where the client reads its own configuration. When the hook's `HOME` differs from the account's home directory, Obot Sentry blocks every MCP call from Codex, Cursor, and Kiro. For Claude Code, it blocks calls to `user` and `local` servers, and to `plugin` servers when `CLAUDE_CONFIG_DIR` is not set. Calls to built-in agent MCP servers and built-in agent tools are unaffected.
+Obot Sentry reads the user's home directory from the operating system's account, not from `HOME` or, on Windows, `USERPROFILE`. A client's settings can set a different `HOME` for its hooks without changing where the client reads its own configuration. When the hook's `HOME` differs from the account's home directory, Obot Sentry blocks every MCP call from Codex, Cursor, and Kiro. For Claude Code, it blocks calls to `user` and `local` servers, and to `plugin` servers when `CLAUDE_CONFIG_DIR` is not set. Calls to Claude Code's built-in agent MCP servers, and to built-in agent tools, are unaffected.
 
 A server name can be defined differently in two places the client could have used. If Obot Sentry can't tell which definition the client used, it blocks the call, and the decision asks you to rename one of them.
 
