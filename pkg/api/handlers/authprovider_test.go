@@ -444,7 +444,7 @@ func TestDeconfigureAuthProviderRefusesToRemoveTheLastWayIn(t *testing.T) {
 		Name:      "staged-auth-provider",
 		Namespace: system.DefaultNamespace,
 	}
-	storage := newAuthProviderTestStorage(activeProvider, otherProvider, stagedProvider)
+	storage, watching := providerChangeWatchTestStorage(newAuthProviderTestStorage(activeProvider, otherProvider, stagedProvider))
 	gatewayClient := newHandlerTestGateway(t)
 	require.NoError(t, gatewayClient.UpsertCredential(t.Context(), gatewaytypes.Credential{
 		Context: activeProvider.Name,
@@ -492,6 +492,22 @@ func TestDeconfigureAuthProviderRefusesToRemoveTheLastWayIn(t *testing.T) {
 	assert.Equal(t, v1.ProviderDesiredStateDeconfigured, change.Spec.DesiredState)
 	assert.Equal(t, otherProvider.Name, change.Spec.ProviderName)
 
-	require.NoError(t, storage.Delete(t.Context(), &change))
-	require.NoError(t, <-errC)
+	// Deconfigure only sees the deletion if it is already watching, so wait for that before deleting, as the
+	// controller would; and bound the wait for it to return, so that a regression fails rather than hangs.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	select {
+	case <-watching:
+	case err := <-errC:
+		t.Fatalf("deconfigure returned before watching the change: %v", err)
+	case <-ctx.Done():
+		t.Fatal("deconfigure did not start watching the change: ", ctx.Err())
+	}
+	require.NoError(t, storage.Delete(ctx, &change))
+	select {
+	case err := <-errC:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("deconfigure did not observe the deletion of the change: ", ctx.Err())
+	}
 }
