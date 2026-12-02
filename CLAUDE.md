@@ -157,6 +157,10 @@ Users with Power User role (or higher) have their own PowerUserWorkspace for cre
 
 REST API handlers are in `/pkg/api/handlers/`. Each handler file corresponds to a resource type (agents, assistants, threads, credentials, etc.). The API server runs on port 8080 by default.
 
+## Generated Go Code
+
+Do not edit generated Go files by hand, such as `zz_generated.*.go` and `pkg/storage/openapi/generated/openapi_generated.go`. After changing the types they are generated from (for example, in `pkg/storage/apis/obot.obot.ai/v1/` or `apiclient/types/`), run `go generate` from the repository root (or `make generate`) to regenerate them.
+
 ## Go Testing Conventions
 
 - In table-driven tests, initialize struct fields using field names (not positional literals), with each field on its own line.
