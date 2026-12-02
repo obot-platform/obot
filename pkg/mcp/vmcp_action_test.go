@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
@@ -108,5 +109,36 @@ func TestServerForActionWithConnectIDResolvesVMCPWithoutWrapper(t *testing.T) {
 	require.NoError(t, storageClient.List(t.Context(), &servers))
 	for _, server := range servers.Items {
 		require.NotEqual(t, vmcpID, server.Name, "resolving a vMCP must not create a wrapper MCPServer")
+	}
+}
+
+// A server that must update its URL is missing configuration. Both lookups report it as a
+// bad request the gateway can recognize, whether by server name or through a connection.
+func TestServerForActionReportsNeedsURLAsMissingConfiguration(t *testing.T) {
+	const userID = "user-1"
+	server := &v1.MCPServer{
+		Name:      "ms1needsurl",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerSpec{
+			UserID:   userID,
+			NeedsURL: true,
+			Manifest: types.MCPServerManifest{Runtime: types.RuntimeRemote, RemoteConfig: &types.RemoteRuntimeConfig{}},
+		},
+	}
+	connection := &v1.MCPServerInstance{
+		Name:      "msi1needsurl",
+		Namespace: system.DefaultNamespace,
+		Spec:      v1.MCPServerInstanceSpec{UserID: userID, MCPServerName: server.Name},
+	}
+	sm := &SessionManager{storageClient: newVMCPTestStorage(server, connection)}
+
+	for _, id := range []string{server.Name, connection.Name} {
+		t.Run(id, func(t *testing.T) {
+			_, _, err := sm.ServerForAction(t.Context(), id, &kuser.DefaultInfo{UID: userID})
+			require.ErrorIs(t, err, ErrMissingRequiredConfig)
+			var httpErr *types.ErrHTTP
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusBadRequest, httpErr.Code)
+		})
 	}
 }

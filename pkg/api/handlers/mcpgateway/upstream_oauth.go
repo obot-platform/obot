@@ -66,6 +66,7 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 	}
 
 	matched := make([]bool, len(challenges))
+	needsConfiguration := false
 
 	// Walk configuration order, not goroutine completion order, to keep the UI stable.
 	for _, target := range cfg.Components {
@@ -79,6 +80,13 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 			matched[i] = true
 			server, current, err := manager.ServerForAction(req.Context(), target.ConnectID(), req.User)
 			if err != nil {
+				// A component that lacks required configuration answers with a 401 too. That is
+				// not an upstream OAuth challenge; it is answered below, once every challenge is
+				// known to belong to this connection.
+				if errors.Is(err, mcp.ErrMissingRequiredConfig) {
+					needsConfiguration = true
+					continue
+				}
 				return nil, err
 			}
 
@@ -124,6 +132,13 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 
 	if slices.Contains(matched, false) {
 		return nil, fmt.Errorf("upstream challenge does not belong to this connection")
+	}
+
+	// Configuration comes first: the client reauthorizes through consent, which collects the
+	// missing values, and any upstream OAuth that is still needed is challenged on the next
+	// request rather than recorded against a connection that cannot start yet.
+	if needsConfiguration {
+		return mcpAuthRequiredResponse(req, true), nil
 	}
 
 	if len(batch.Requirements) == 0 {

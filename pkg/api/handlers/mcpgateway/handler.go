@@ -662,7 +662,11 @@ func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, err
 		return h.ensureSystemServerIsDeployed(req, mcpID)
 	}
 	if system.IsVMCPID(mcpID) || system.IsVMCPInstanceID(mcpID) {
-		return h.mcpSessionManager.ServerConfigForVMCP(req.Context(), mcpID, req.User)
+		serverConfig, err := h.mcpSessionManager.ServerConfigForVMCP(req.Context(), mcpID, req.User)
+		if err != nil {
+			return mcp.ServerConfig{}, err
+		}
+		return requireVMCPConfiguration(req, serverConfig)
 	}
 
 	mcpID, mcpServer, mcpServerConfig, missingConfig, err := h.mcpSessionManager.ServerForActionWithConnectIDAllowMissingConfig(req.Context(), mcpID, req.User)
@@ -671,7 +675,7 @@ func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, err
 	}
 	if mcpServerConfig.Runtime == types.RuntimeVMCP {
 		// Legacy slugs can resolve to vMCPs, which have no deployment of their own.
-		return mcpServerConfig, nil
+		return requireVMCPConfiguration(req, mcpServerConfig)
 	}
 	if mcpServer.Spec.Template {
 		return mcp.ServerConfig{}, apierrors.NewNotFound(schema.GroupResource{Group: "obot.obot.ai", Resource: "mcpserver"}, mcpID)
@@ -687,6 +691,22 @@ func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, err
 	}
 
 	return mcpServerConfig, nil
+}
+
+// requireVMCPConfiguration answers with a configuration 401 when the vMCP connection lacks
+// values its user must supply. Components cannot start without them, so the client is asked
+// to reauthorize the same way a single server's is; consent collects the values.
+//
+// Claude environments cannot reauthorize interactively. Their composite defers component
+// authorization instead (compositeConfig), keeping the session connected and linking the
+// user to Obot to configure the vMCP, so they pass through. Their loopback token carries
+// the same group, so the composite request passes through too.
+func requireVMCPConfiguration(req api.Context, serverConfig mcp.ServerConfig) (mcp.ServerConfig, error) {
+	if len(serverConfig.MissingUserConfiguration) > 0 && !authz.IsClaudeEnvironment(req.User) {
+		mcpAuthRequiredResponse(req, true).write(req.ResponseWriter, nil)
+		return mcp.ServerConfig{}, errMCPServerRequiresConfiguration
+	}
+	return serverConfig, nil
 }
 
 func mcpAuthChallenge(req api.Context) string {

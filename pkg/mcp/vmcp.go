@@ -217,6 +217,8 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 		InjectObotHeaders:    slices.Collect(maps.Keys(injectObotHeaders)),
 		Webhooks:             webhooks,
 		StartupTimeout:       types.DefaultStartupTimeoutSeconds * time.Second,
+		// waitForVMCPInstanceConfiguration ensured this status reflects the user's saved values.
+		MissingUserConfiguration: slices.Clone(instance.Status.MissingRequiredConfiguration),
 		AuditLogMetadata: map[string]string{
 			"mcpID":                vmcp.Name,
 			"mcpServerDisplayName": vmcp.Spec.Manifest.DisplayName,

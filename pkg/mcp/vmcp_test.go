@@ -611,6 +611,34 @@ func TestServerConfigForVMCPOmitsDisabledComponents(t *testing.T) {
 	}
 }
 
+func TestServerConfigForVMCPReportsMissingUserConfiguration(t *testing.T) {
+	const userID = "1"
+	vmcp := &v1.VMCP{Name: "vmcp1missing", Namespace: system.DefaultNamespace, Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{
+		Components: []types.VMCPComponent{{ID: "component", Name: "component"}},
+	}}}
+	server := vmcpComponentServer("ms1component", "", "", "component", "component", "https://component.example.com/mcp")
+	server.Spec.VMCPID = vmcp.Name
+	missing := []string{vmcpaccess.ConfigurationKey("component", "__url")}
+	instance := syncedVMCPInstance(&v1.VMCPInstance{
+		Name: "vmcpi1user", Namespace: system.DefaultNamespace,
+		Spec:   v1.VMCPInstanceSpec{UserID: userID, Manifest: types.VMCPInstanceManifest{VMCPID: vmcp.Name}},
+		Status: v1.VMCPInstanceStatus{MissingRequiredConfiguration: missing},
+	}, vmcp)
+	connection := syncedVMCPConnection(t, &v1.MCPServerInstance{
+		Name: "msi1component", Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerInstanceSpec{UserID: userID, VMCPInstanceID: instance.Name, VMCPComponentID: "component", MCPServerName: server.Name},
+	}, vmcp, instance)
+	manager := &SessionManager{storageClient: newVMCPTestStorage(vmcp, instance, server, connection)}
+
+	cfg, err := manager.ServerConfigForVMCP(t.Context(), vmcp.Name, &kuser.DefaultInfo{UID: userID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.MissingUserConfiguration, missing) {
+		t.Fatalf("MissingUserConfiguration = %v, want %v", cfg.MissingUserConfiguration, missing)
+	}
+}
+
 func TestServerConfigForVMCPRejectsEmptyBeforeCreatingInstance(t *testing.T) {
 	vmcp := &v1.VMCP{
 		Name:      "vmcp1empty",
