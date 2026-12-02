@@ -299,6 +299,17 @@ func TestCompositeCapturePersistsOriginalConnectionAndRewritesAtGateway(t *testi
 	challenge.URL = "https://unrelated.test/mcp"
 	_, err = upstreamOAuthResponse(req, cfg, manager, []*mmmcpcomponent.AuthorizationError{challenge})
 	require.ErrorContains(t, err, "does not belong to this connection")
+
+	// A challenge records the token the user held for the component, so refresh can tell when
+	// the user authorizes the component again.
+	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "42", component.Name, upstream.URL, "", &oauth2.Config{}, &oauth2.Token{AccessToken: "rejected-token"}))
+	captured, err := upstreamOAuthResponse(req, cfg, manager, []*mmmcpcomponent.AuthorizationError{{URL: upstream.URL, StatusCode: http.StatusUnauthorized}})
+	require.NoError(t, err)
+	scope = mmmcpcomponent.AuthorizationChallenges(&http.Response{StatusCode: captured.status, Header: captured.headers})[0].Scope
+	batch, err = gateway.ClaimMCPOAuthChallenge(t.Context(), strings.TrimPrefix(scope, client.UpstreamOAuthScopePrefix), "42", system.DefaultNamespace, "vmcpi1original", "downstream-client", "https://obot.example/mcp-connect/vmcpi1original", "oar1fingerprint")
+	require.NoError(t, err)
+	require.Len(t, batch.Requirements, 1)
+	require.Equal(t, client.MCPOAuthTokenFingerprint("rejected-token"), batch.Requirements[0].TokenFingerprint)
 }
 
 func TestCompositeLoopbackChallengeWithoutTicketRemainsUnauthorized(t *testing.T) {

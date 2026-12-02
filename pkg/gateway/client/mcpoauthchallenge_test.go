@@ -180,3 +180,67 @@ func TestMCPOAuthChallengePersistenceFailure(t *testing.T) {
 
 	require.True(t, errors.Is(err, context.Canceled))
 }
+
+func TestMCPOAuthChallengePending(t *testing.T) {
+	c := newTestClient(t)
+	newBatch := func(clientID string) *types.MCPOAuthChallenge {
+		batch := &types.MCPOAuthChallenge{
+			UserID:    "user",
+			Namespace: "namespace",
+			MCPID:     "vmcp",
+			ClientID:  clientID,
+			Resource:  "https://obot/mcp-connect/vmcp",
+		}
+		require.NoError(t, c.CreateMCPOAuthChallenge(t.Context(), batch))
+		return batch
+	}
+	pending := func(clientID string) bool {
+		t.Helper()
+		challenges, err := c.PendingMCPOAuthChallenges(t.Context(), "user", "namespace", "vmcp", clientID, "https://obot/mcp-connect/vmcp")
+		require.NoError(t, err)
+		return len(challenges) > 0
+	}
+
+	require.False(t, pending("client"))
+	batch := newBatch("client")
+	require.True(t, pending("client"))
+	// Another client of the same connection is not affected, and neither is a client-less challenge.
+	require.False(t, pending("other"))
+	newBatch("")
+	require.False(t, pending("other"))
+	for _, other := range []struct {
+		name                           string
+		user, namespace, mcp, resource string
+	}{
+		{name: "user", user: "other", namespace: "namespace", mcp: "vmcp", resource: batch.Resource},
+		{name: "namespace", user: "user", namespace: "other", mcp: "vmcp", resource: batch.Resource},
+		{name: "connection", user: "user", namespace: "namespace", mcp: "other", resource: batch.Resource},
+		{name: "resource", user: "user", namespace: "namespace", mcp: "vmcp", resource: "https://obot/mcp-connect/other"},
+	} {
+		challenges, err := c.PendingMCPOAuthChallenges(t.Context(), other.user, other.namespace, other.mcp, "client", other.resource)
+		require.NoError(t, err)
+		require.Empty(t, challenges, other.name)
+	}
+
+	// An authorization that claims the challenge is under way, so it is no longer pending.
+	_, err := c.ClaimMCPOAuthChallenge(t.Context(), batch.ID, "user", "namespace", "vmcp", "client", batch.Resource, "request")
+	require.NoError(t, err)
+	require.False(t, pending("client"))
+
+	// Expired challenges are inert.
+	expired := newBatch("client")
+	require.NoError(t, c.db.WithContext(t.Context()).Model(expired).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	require.False(t, pending("client"))
+
+	// Completing an authorization clears the client's unclaimed challenges and nothing else.
+	newBatch("client")
+	require.True(t, pending("client"))
+	require.NoError(t, c.DeletePendingMCPOAuthChallenges(t.Context(), "user", "namespace", "vmcp", "client", batch.Resource))
+	require.False(t, pending("client"))
+	claimed, err := c.ClaimMCPOAuthChallenge(t.Context(), batch.ID, "user", "namespace", "vmcp", "client", batch.Resource, "request")
+	require.NoError(t, err, "a claimed challenge survives")
+	require.Equal(t, "request", claimed.AuthRequestID)
+	var clientless int64
+	require.NoError(t, c.db.WithContext(t.Context()).Model(&types.MCPOAuthChallenge{}).Where("client_id = ''").Count(&clientless).Error)
+	require.EqualValues(t, 1, clientless)
+}

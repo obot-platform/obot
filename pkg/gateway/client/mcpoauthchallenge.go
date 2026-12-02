@@ -3,6 +3,8 @@ package client
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -61,6 +63,42 @@ func (c *Client) ClaimMCPOAuthChallenge(ctx context.Context, id, userID, namespa
 	batch.AuthRequestID = requestID
 
 	return &batch, nil
+}
+
+// pendingMCPOAuthChallenges selects the unclaimed challenges issued to one OAuth client
+// for one connection.
+func (c *Client) pendingMCPOAuthChallenges(ctx context.Context, userID, namespace, mcpID, clientID, resource string) *gorm.DB {
+	// Struct conditions skip empty fields, so an empty client ID would match every client.
+	return c.db.WithContext(ctx).Model(&types.MCPOAuthChallenge{}).
+		Where(&types.MCPOAuthChallenge{UserID: userID, Namespace: namespace, MCPID: mcpID, Resource: resource}).
+		Where("client_id = ? AND auth_request_id = ''", clientID)
+}
+
+// PendingMCPOAuthChallenges returns the upstream authorization challenges issued to an OAuth client
+// on a connection that have not expired or been claimed by an authorization.
+func (c *Client) PendingMCPOAuthChallenges(ctx context.Context, userID, namespace, mcpID, clientID, resource string) ([]types.MCPOAuthChallenge, error) {
+	var challenges []types.MCPOAuthChallenge
+	err := c.pendingMCPOAuthChallenges(ctx, userID, namespace, mcpID, clientID, resource).
+		Where("expires_at > ?", time.Now()).
+		Find(&challenges).Error
+
+	return challenges, err
+}
+
+// MCPOAuthTokenFingerprint identifies an upstream access token without storing it; empty for no token.
+func MCPOAuthTokenFingerprint(accessToken string) string {
+	if accessToken == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(accessToken))
+	return hex.EncodeToString(sum[:])
+}
+
+// DeletePendingMCPOAuthChallenges removes an OAuth client's unclaimed challenges for a
+// connection once it completes a new authorization, which checks upstream authorization itself.
+func (c *Client) DeletePendingMCPOAuthChallenges(ctx context.Context, userID, namespace, mcpID, clientID, resource string) error {
+	return c.pendingMCPOAuthChallenges(ctx, userID, namespace, mcpID, clientID, resource).
+		Delete(&types.MCPOAuthChallenge{}).Error
 }
 
 func (c *Client) DeleteClaimedMCPOAuthChallenge(ctx context.Context, id, requestID string) error {
