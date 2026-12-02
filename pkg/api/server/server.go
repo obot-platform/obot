@@ -88,6 +88,7 @@ type responseWriter struct {
 	http.ResponseWriter
 	auditEntry  audit.LogEntry
 	auditLogger audit.Logger
+	logged      bool
 }
 
 // tracingResponseWriter retains the writer below OTel's error-discarding Flush hook.
@@ -423,6 +424,8 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 			}
 			rw = auditRW
 			req = req.WithContext(audit.WithEntry(req.Context(), &auditRW.auditEntry))
+			// Audit net/http's implicit 200 for handlers that write nothing.
+			defer auditRW.finish()
 		}
 		if isAPI {
 			// SCIM routes are outside /api/, so a SCIM connection's requests are never recorded as user activity.
@@ -659,12 +662,45 @@ func isPageLoad(req *http.Request) bool {
 }
 
 func (rw *responseWriter) WriteHeader(code int) {
-	rw.auditEntry.ResponseCode = code
+	rw.log(code)
 	rw.ResponseWriter.WriteHeader(code)
+}
 
+func (rw *responseWriter) Write(p []byte) (int, error) {
+	if !rw.logged {
+		rw.WriteHeader(http.StatusOK)
+	}
+	return rw.ResponseWriter.Write(p)
+}
+
+// log writes the request's single audit entry.
+func (rw *responseWriter) log(code int) {
+	if rw.logged {
+		return
+	}
+	rw.logged = true
+	rw.auditEntry.ResponseCode = code
 	if err := rw.auditLogger.LogEntry(rw.auditEntry); err != nil {
 		slog.Error("Failed to log audit entry", "error", err)
 	}
+}
+
+// finish audits a request that wrote nothing; a panic counts as 500.
+func (rw *responseWriter) finish() {
+	if r := recover(); r != nil {
+		rw.log(http.StatusInternalServerError)
+		panic(r)
+	}
+	rw.log(http.StatusOK)
+}
+
+// Hijack audits as 101; /api/ hijacks only upgrade the protocol.
+func (rw *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, buf, err := http.NewResponseController(rw.ResponseWriter).Hijack()
+	if err == nil {
+		rw.log(http.StatusSwitchingProtocols)
+	}
+	return conn, buf, err
 }
 
 func (rw *responseWriter) Flush() {
@@ -673,6 +709,9 @@ func (rw *responseWriter) Flush() {
 
 // FlushError keeps delivery failures visible through the API audit wrapper.
 func (rw *responseWriter) FlushError() error {
+	if !rw.logged {
+		rw.WriteHeader(http.StatusOK)
+	}
 	return http.NewResponseController(rw.ResponseWriter).Flush()
 }
 

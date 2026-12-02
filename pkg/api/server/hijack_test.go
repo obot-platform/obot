@@ -47,13 +47,13 @@ func TestResponseWritersStayHijackable(t *testing.T) {
 		{
 			name: "audit",
 			wrap: func(rw http.ResponseWriter) http.ResponseWriter {
-				return &responseWriter{ResponseWriter: rw}
+				return &responseWriter{ResponseWriter: rw, auditLogger: &recordingAuditLogger{}}
 			},
 		},
 		{
 			name: "audit over headers",
 			wrap: func(rw http.ResponseWriter) http.ResponseWriter {
-				return &responseWriter{ResponseWriter: &headersResponseWriter{ResponseWriter: rw}}
+				return &responseWriter{ResponseWriter: &headersResponseWriter{ResponseWriter: rw}, auditLogger: &recordingAuditLogger{}}
 			},
 		},
 	} {
@@ -75,7 +75,7 @@ func TestTracedResponseWritersStayHijackable(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			recorder := &hijackableRecorder{ResponseRecorder: httptest.NewRecorder()}
 			handler := traced(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				wrapped := &responseWriter{ResponseWriter: &headersResponseWriter{ResponseWriter: w}}
+				wrapped := &responseWriter{ResponseWriter: &headersResponseWriter{ResponseWriter: w}, auditLogger: &recordingAuditLogger{}}
 				if _, _, err := http.NewResponseController(wrapped).Hijack(); err != nil {
 					t.Fatalf("hijack through tracing: %v", err)
 				}
