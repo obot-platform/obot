@@ -9,7 +9,7 @@ import (
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
-	"github.com/obot-platform/obot/pkg/api/authz"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -89,7 +89,7 @@ func (h *Handler) PruneUnauthorizedComponents(req router.Request, _ router.Respo
 			return err
 		}
 
-		allowed, err := authz.UserCanReadCatalogEntry(req.Ctx, owner, &entry, h.acrHelper)
+		allowed, err := operations.CanReadCatalogEntry(req.Ctx, owner, &entry, h.acrHelper)
 		if err != nil {
 			return fmt.Errorf("check VMCP owner access to entry %q: %w", entry.Name, err)
 		}

@@ -73,3 +73,19 @@ func IsAdminOrOwner(user kuser.Info) bool {
 	return slices.Contains(user.GetGroups(), types.GroupAdmin) ||
 		slices.Contains(user.GetExtra()["obot_groups"], types.GroupAdmin)
 }
+
+// EffectiveRoleGroups prefers the current role supplied by authentication over credential groups.
+func EffectiveRoleGroups(caller kuser.Info) []string {
+	if caller == nil {
+		return nil
+	}
+	if groups, ok := caller.GetExtra()["obot_groups"]; ok {
+		return groups
+	}
+	return caller.GetGroups()
+}
+
+// CanViewAdmin applies the existing admin read permission to role groups.
+func CanViewAdmin(groups []string) bool {
+	return slices.Contains(groups, types.GroupAdminReadonly) || slices.Contains(groups, types.GroupAuditor)
+}

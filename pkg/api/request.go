@@ -15,6 +15,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
+	"github.com/obot-platform/obot/pkg/principal"
 	"github.com/obot-platform/obot/pkg/storage"
 	"github.com/obot-platform/obot/pkg/system"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -225,7 +226,7 @@ func (r *Context) UserCanReadAsAdmin() bool {
 // UserCanViewAdmin reports whether the user may read the admin area: owners, admins, admin read-only users and
 // auditors. It grants no change; check UserIsAdmin for that.
 func (r *Context) UserCanViewAdmin() bool {
-	return r.UserCanReadAsAdmin() || r.UserIsAuditor()
+	return principal.CanViewAdmin(r.User.GetGroups())
 }
 
 func (r *Context) UserIsPowerUser() bool {

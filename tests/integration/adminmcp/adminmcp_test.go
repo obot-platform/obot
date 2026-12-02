@@ -178,8 +178,9 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	memberClient := connect(t, member, vmcp.ID, endpoint)
 	tools, err = memberClient.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Empty(t, tools.Tools)
-	requireToolUnavailable(t, memberClient, tool.Name)
+	require.Len(t, tools.Tools, 1)
+	require.Equal(t, tool.Name, tools.Tools[0].Name)
+	requireCatalogListingDenied(t, memberClient, tool.Name)
 
 	var user types.User
 	member.Get(t, "/api/me", &user)
@@ -193,8 +194,8 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 
 	status, body = owner.Request(t, http.MethodPatch, rolePath, types.User{Role: types.RoleBasic | types.RoleAdminReadonly})
 	require.Equal(t, http.StatusOK, status, body)
-	// A token and session opened as an Admin cannot keep access after demotion.
-	requireToolUnavailable(t, adminClient, tool.Name)
+	// The open session now uses Read-Only Admin visibility.
+	requireCatalogListing(t, adminClient, tool.Name, entry.ID, builtin.ID)
 	for _, allEntries := range []string{defaultEntries, "/api/all-mcps/entries"} {
 		member.Get(t, allEntries+"?all=true", &entries)
 		require.NotContains(t, entryIDs(entries), builtin.ID)
@@ -205,6 +206,39 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 		status, body = member.Request(t, http.MethodPost, preview, nil)
 		require.Equal(t, http.StatusForbidden, status, body)
 	}
+
+	status, body = owner.Request(t, http.MethodPatch, rolePath, types.User{Role: types.RoleBasic | types.RoleAuditor})
+	require.Equal(t, http.StatusOK, status, body)
+	requireCatalogListing(t, adminClient, tool.Name, entry.ID, builtin.ID)
+
+	status, body = owner.Request(t, http.MethodPatch, rolePath, types.User{Role: types.RoleBasic})
+	require.Equal(t, http.StatusOK, status, body)
+	// The same OAuth session loses catalog access when administrative read access is removed.
+	requireCatalogListingDenied(t, adminClient, tool.Name)
+}
+
+func requireCatalogListing(t *testing.T, session *mcp.ClientSession, toolName, entryID, hiddenID string) {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: toolName})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	require.Len(t, result.Content, 1)
+	message, ok := result.Content[0].(*mcp.TextContent)
+	require.True(t, ok)
+	require.Contains(t, message.Text, entryID)
+	require.NotContains(t, message.Text, hiddenID)
+}
+
+func requireCatalogListingDenied(t *testing.T, session *mcp.ClientSession, name string) {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Nil(t, result.StructuredContent)
+	require.Len(t, result.Content, 1)
+	message, ok := result.Content[0].(*mcp.TextContent)
+	require.True(t, ok)
+	require.Equal(t, "administrative read access is required to list MCP catalog entries", message.Text)
 }
 
 func requireToolUnavailable(t *testing.T, session *mcp.ClientSession, name string) {

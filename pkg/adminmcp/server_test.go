@@ -8,7 +8,6 @@ import (
 	"github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
-	"k8s.io/apiserver/pkg/authentication/user"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -35,49 +34,4 @@ func TestEnsureCatalogEntry(t *testing.T) {
 	require.NoError(t, client.Get(ctx, key, &persisted))
 	require.Equal(t, entry.Spec, persisted.Spec)
 	require.Equal(t, entry.ResourceVersion, persisted.ResourceVersion)
-}
-
-func TestHasAdminRole(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		user user.Info
-		want bool
-	}{
-		{
-			name: "anonymous",
-		},
-		{
-			name: "browser admin",
-			user: &user.DefaultInfo{Groups: []string{types.GroupAdmin}},
-			want: true,
-		},
-		{
-			name: "browser owner",
-			user: &user.DefaultInfo{Groups: []string{types.GroupOwner}},
-			want: true,
-		},
-		{
-			name: "effective role on loopback",
-			user: &user.DefaultInfo{
-				Groups: []string{types.GroupCompositeMCP},
-				Extra:  map[string][]string{"obot_groups": {types.GroupAdmin}},
-			},
-			want: true,
-		},
-		{
-			name: "effective role overrides a stale admin claim",
-			user: &user.DefaultInfo{
-				Groups: []string{types.GroupAdmin},
-				Extra:  map[string][]string{"obot_groups": {types.GroupBasic}},
-			},
-		},
-		{
-			name: "read-only admin",
-			user: &user.DefaultInfo{Groups: []string{types.GroupAdminReadonly}},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			require.Equal(t, test.want, HasAdminRole(test.user))
-		})
-	}
 }

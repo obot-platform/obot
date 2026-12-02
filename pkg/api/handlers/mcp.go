@@ -17,9 +17,8 @@ import (
 	nahbackend "github.com/obot-platform/nah/pkg/backend"
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
-	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/api"
-	"github.com/obot-platform/obot/pkg/api/authz"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -150,7 +149,7 @@ func (m *MCPHandler) GetEntryFromAllSources(req api.Context) error {
 
 	// Check if entry is from default catalog or workspace
 	if (entry.Spec.MCPCatalogName != system.DefaultCatalog && entry.Spec.PowerUserWorkspaceID == "") ||
-		(entry.Spec.Manifest.Runtime == types.RuntimeBuiltin && !adminmcp.HasAdminRole(req.User)) {
+		!operations.CatalogEntryVisibleTo(req.User, entry.Spec.Manifest.Runtime) {
 		return types.NewErrNotFound("MCP catalog entry not found")
 	}
 
@@ -172,7 +171,7 @@ func (m *MCPHandler) ListEntriesFromAllSources(req api.Context) error {
 	if req.UserCanViewAdmin() && req.URL.Query().Get("all") == "true" {
 		entries := make([]types.MCPServerCatalogEntry, 0, len(list.Items))
 		for _, entry := range list.Items {
-			if entry.Spec.Manifest.Runtime != types.RuntimeBuiltin || adminmcp.HasAdminRole(req.User) {
+			if operations.CatalogEntryVisibleTo(req.User, entry.Spec.Manifest.Runtime) {
 				entries = append(entries, convertEntry(entry))
 			}
 		}
@@ -182,7 +181,7 @@ func (m *MCPHandler) ListEntriesFromAllSources(req api.Context) error {
 	// Apply ACR filtering for regular users and for admins without ?all=true
 	entries := make([]types.MCPServerCatalogEntry, 0, len(list.Items))
 	for _, entry := range list.Items {
-		hasAccess, err := authz.UserCanReadCatalogEntry(req.Context(), req.User, &entry, m.acrHelper)
+		hasAccess, err := operations.CanReadCatalogEntry(req.Context(), req.User, &entry, m.acrHelper)
 		if err != nil {
 			return err
 		}
@@ -190,7 +189,7 @@ func (m *MCPHandler) ListEntriesFromAllSources(req api.Context) error {
 		if hasAccess {
 			// Hide entries that require OAuth credentials that haven't been configured (non-admins only).
 			// Workspace owners can always see their own entries (they need to configure the OAuth credentials).
-			if !req.UserIsAdmin() && entryRequiresStaticOAuthCreds(entry) {
+			if !req.UserIsAdmin() && operations.CatalogEntryRequiresStaticOAuthCredentials(entry) {
 				// Check if this is a workspace entry owned by the current user
 				if entry.Spec.PowerUserWorkspaceID != system.GetPowerUserWorkspaceID(req.User.GetUID()) {
 					// Either the entry is not in a workspace, or it's in a workspace not owned by the user. Omit it.

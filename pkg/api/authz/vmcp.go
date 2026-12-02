@@ -11,7 +11,7 @@ import (
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
-	"github.com/obot-platform/obot/pkg/adminmcp"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	vmcpaccess "github.com/obot-platform/obot/pkg/vmcp"
@@ -20,7 +20,7 @@ import (
 
 // CheckVMCPComponentAccess restricts personal vMCP components to accessible entries.
 func CheckVMCPComponentAccess(ctx context.Context, u kuser.Info, ownerID string, entry *v1.MCPServerCatalogEntry, helper *accesscontrolrule.Helper, userInfo func(context.Context, uint) (kuser.Info, error)) error {
-	if entry.Spec.Manifest.Runtime == types.RuntimeBuiltin && !adminmcp.HasAdminRole(u) {
+	if !operations.CatalogEntryVisibleTo(u, entry.Spec.Manifest.Runtime) {
 		return types.NewErrForbidden("only admins and owners can add Obot Admin")
 	}
 	if ownerID == "" {
@@ -38,7 +38,7 @@ func CheckVMCPComponentAccess(ctx context.Context, u kuser.Info, ownerID string,
 			return fmt.Errorf("get VMCP owner %q: %w", ownerID, err)
 		}
 	}
-	allowed, err := UserCanReadCatalogEntry(ctx, u, entry, helper)
+	allowed, err := operations.CanReadCatalogEntry(ctx, u, entry, helper)
 	if err != nil {
 		return err
 	}

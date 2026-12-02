@@ -208,31 +208,3 @@ func TestInstanceGrant(t *testing.T) {
 		})
 	}
 }
-
-func TestEnabledComponentsRestrictsBuiltinToAdmins(t *testing.T) {
-	remote := types.VMCPComponent{ID: "remote"}
-	builtin := types.VMCPComponent{
-		ID: "builtin",
-		CatalogEntry: types.MCPServerCatalogEntrySnapshot{
-			Manifest: types.MCPServerCatalogEntryManifest{Runtime: types.RuntimeBuiltin},
-		},
-	}
-	vmcp := v1.VMCP{Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{
-		Profiles: []types.VMCPProfile{{
-			Subjects:    []types.Subject{{Type: types.SubjectTypeSelector, ID: "*"}},
-			Permissions: types.VMCPProfilePermissions{AllowAllComponents: true},
-		}},
-	}}}
-	member := &kuser.DefaultInfo{UID: "1", Groups: []string{types.GroupBasic}}
-	admin := &kuser.DefaultInfo{UID: "1", Groups: []string{types.GroupAdmin}}
-	for _, owner := range []string{"", member.UID} {
-		vmcp.Spec.UserID = owner
-		components := []types.VMCPComponent{builtin, remote}
-		if got := EnabledComponents(member, vmcp, components); len(got) != 1 || got[0].ID != remote.ID {
-			t.Fatalf("owner %q: member's enabled components = %+v, want only remote", owner, got)
-		}
-		if got := EnabledComponents(admin, vmcp, components); len(got) != 2 || got[0].ID != builtin.ID {
-			t.Fatalf("owner %q: admin's enabled components = %+v, want builtin and remote", owner, got)
-		}
-	}
-}

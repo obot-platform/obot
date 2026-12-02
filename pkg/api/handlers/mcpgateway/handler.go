@@ -643,20 +643,20 @@ func rewriteProxyRequest(r *httputil.ProxyRequest, upstreamURL *url.URL) {
 	r.Out.URL.RawQuery = upstreamQuery.Encode()
 }
 
-// deploymentError is what a client is told when its server can't be deployed. A plan without room for the server is
-// said as storage said it, since the client shows the message to its user.
 func (h *Handler) serveAdminMCP(req api.Context, config mcp.ServerConfig, scopedComponent bool) {
 	_, apiKey := principal.APIKeyAttributionFromUser(req.User)
 	if !scopedComponent || !config.ComponentMCPServer || apiKey ||
-		config.MCPCatalogEntryName != adminmcp.EntryID || !adminmcp.HasAdminRole(req.User) {
-		http.Error(req.ResponseWriter, "Obot Admin requires vMCP access as an admin or owner", http.StatusForbidden)
+		config.MCPCatalogEntryName != adminmcp.EntryID {
+		http.Error(req.ResponseWriter, "Obot Admin requires a vMCP component connection", http.StatusForbidden)
 		return
 	}
 
 	// The outer vMCP request applies hooks and records the audit entry.
-	h.adminMCP.ServeHTTP(req.ResponseWriter, adminmcp.WithStorage(req.Request, req.Storage))
+	h.adminMCP.ServeHTTP(req.ResponseWriter, adminmcp.WithRequestAccess(req.Request, req.User, req.Storage))
 }
 
+// deploymentError is what a client is told when its server can't be deployed. A plan without room for the server is
+// said as storage said it, since the client shows the message to its user.
 func deploymentError(err error) error {
 	if _, ok := mcp.ComputeLimitRefusal(err); ok {
 		refusal, _ := errors.AsType[*apierrors.StatusError](err)
