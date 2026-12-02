@@ -257,14 +257,15 @@ func (m *Manager) ForwardComposite(w http.ResponseWriter, r *http.Request, key, 
 	if err != nil {
 		return fmt.Errorf("failed to parse composite loopback URL: %w", err)
 	}
+	publicRequest := strings.HasPrefix(r.URL.Path, "/mcp-connect/")
 	targetURL.Path = "/mcp-connect-composite/" + mcpServerName
-	if strings.HasPrefix(r.URL.Path, "/mcp-connect/") {
+	if publicRequest {
 		targetURL.Path = r.URL.Path
 	}
 	targetURL.RawQuery = r.URL.RawQuery
 	header := r.Header.Clone()
 	stripCompositeControlHeaders(header)
-	if strings.HasPrefix(r.URL.Path, "/mcp-connect/") && header.Get("X-Forwarded-For") == "" {
+	if publicRequest && header.Get("X-Forwarded-For") == "" {
 		// Retain the ingress caller's IP for auditing, without its connection port.
 		clientIP := r.RemoteAddr
 		if host, _, err := net.SplitHostPort(clientIP); err == nil {
