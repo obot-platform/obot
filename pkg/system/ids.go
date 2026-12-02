@@ -23,6 +23,7 @@ const (
 	MCPServerInstancePrefix       = "msi1"
 	VMCPPrefix                    = "vmcp1"
 	VMCPInstancePrefix            = "vmcpi1"
+	VMCPUpdatePrefix              = "vmcpu1"
 	ImagePullSecretPrefix         = "ips1"
 	GitCredentialPrefix           = "gc1"
 	SystemCatalogPrefix           = "smcat1"

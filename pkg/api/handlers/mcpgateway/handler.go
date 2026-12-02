@@ -563,10 +563,20 @@ func (h *Handler) Proxy(req api.Context) error {
 	ctx := context.WithValue(req.Context(), compositeAPIContextKey{}, req)
 	ctx = context.WithValue(ctx, upstreamCaptureConfigKey{}, serverConfig)
 	ctx = mmmcp.ContextWithConfig(ctx, cfg)
-	ctx = mmmcp.ContextWithConfigID(ctx, fmt.Sprintf("%s++%s", serverConfig.MCPServerName, serverConfig.UserID))
+	ctx = mmmcp.ContextWithConfigID(ctx, compositeConfigID(serverConfig.MCPServerName, serverConfig.UserID))
 	h.composite.HTTPHandler().ServeHTTP(req.ResponseWriter, req.WithContext(ctx))
 
 	return nil
+}
+
+// compositeConfigID identifies a vMCP connection's composite sessions for one user.
+func compositeConfigID(connectionID, userID string) string {
+	return fmt.Sprintf("%s++%s", connectionID, userID)
+}
+
+// NotifyToolsChanged tells the open sessions of a vMCP connection that their tool list changed.
+func (h *Handler) NotifyToolsChanged(connectionID, userID string) {
+	h.composite.NotifyToolsChanged(compositeConfigID(connectionID, userID))
 }
 
 // isLoopbackHost reports whether a Host header value, with or without a port,

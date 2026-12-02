@@ -198,7 +198,10 @@ type Services struct {
 	LocalServerURL    string
 	MCPSessionManager *mcp.SessionManager
 	TunnelManager     *tunnel.Manager
-	OAuthServerConfig handlers.OAuthAuthorizationServerConfig
+	// NotifyVMCPToolsChanged tells the open sessions of a vMCP connection that their tools changed.
+	// The API router sets it once the MCP gateway exists; it is nil before then.
+	NotifyVMCPToolsChanged func(connectionID, userID string)
+	OAuthServerConfig      handlers.OAuthAuthorizationServerConfig
 
 	// Global token storage client for MCP OAuth
 	MCPOAuthTokenStorage         mcp.GlobalTokenStore

@@ -69,6 +69,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	if err != nil {
 		return nil, err
 	}
+	services.NotifyVMCPToolsChanged = mcpGateway.NotifyToolsChanged
 
 	models := handlers.NewModelHandler(services.ModelAccessPolicyHelper)
 	// Capacity is shown against the entitlements' memory and CPU when they limit either.

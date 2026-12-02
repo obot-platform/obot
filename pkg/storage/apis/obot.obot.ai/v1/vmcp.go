@@ -58,6 +58,8 @@ type VMCPSpec struct {
 type VMCPStatus struct {
 	Ready      bool                  `json:"ready,omitempty"`
 	Components []VMCPComponentStatus `json:"components,omitempty"`
+	// ToolsNotifiedHash is the digest of the manifest that open connections were last told about.
+	ToolsNotifiedHash string `json:"toolsNotifiedHash,omitempty"`
 }
 
 type VMCPComponentStatus struct {
