@@ -22,9 +22,12 @@ Run Obot Admin in Obot's process as a built-in vMCP component. An Admin or Owner
 adds it to a vMCP in the Obot UI and gives the vMCP URL to a coding agent. The
 agent connects using the existing browser OAuth flow.
 
-The component requires the caller's current Admin or Owner role independently
-of the vMCP's profile grants. It exposes one read-only tool that lists MCP
-catalog entries. Obot records the tool call in the existing vMCP MCP audit log.
+The vMCP profile controls access to the component and its tools. The first
+release exposes one read-only tool that lists entries in the default MCP
+catalog. It uses the same administrative read permissions and entry visibility
+as the catalog API's admin view. Admins, Owners, Read-Only Admins, and auditors
+can call it when their vMCP grant includes it. Obot records the call in the
+existing MCP audit log.
 
 ### Catalog discovery and storage
 
@@ -41,20 +44,23 @@ drift detection paths.
 
 Each Obot process constructs one Admin MCP handler when its MCP gateway starts.
 The gateway dispatches to it directly on the existing component route after
-checking the signed vMCP loopback, component membership, and the caller's
-current Admin or Owner role. The outer vMCP applies its tool grants and records
-the call in the MCP audit log. Clients connect to the vMCP's existing URL.
+checking the signed vMCP loopback and component membership. It passes the
+authenticated caller to the handler so each tool can enforce its own access
+policy. Clients connect to the vMCP's existing URL.
 
-The built-in handler uses stateless Streamable HTTP with JSON responses. Each
-tool call reads current catalog metadata from shared Obot storage. The enclosing
-vMCP owns the coding agent's MCP session and event streams.
+The built-in handler uses stateless Streamable HTTP with JSON responses. The
+tool reuses the catalog query and entry visibility logic from the REST catalog
+list handler, shared through `pkg/catalogentries`. It returns compact entry
+metadata. The enclosing vMCP owns the coding agent's MCP session and event
+streams.
 
 ## Rationale
 
 Reusing vMCPs preserves the existing access and audit model. A separate public
 endpoint would duplicate those controls, and a separate deployment would add
 infrastructure and credential handling. The independent role check prevents
-a broad vMCP grant from conferring administrative access.
+a broad vMCP grant from conferring administrative access. Checking the role
+for the catalog operation leaves room for future tools with user-level permissions.
 
 A stored entry lets the designer, snapshot loader, and drift detector resolve
 the same catalog record through their existing lookups.
