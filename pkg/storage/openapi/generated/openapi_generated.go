@@ -27987,6 +27987,13 @@ func schema_storage_apis_obotobotai_v1_UpstreamOAuthRequirement(ref common.Refer
 							Format: "",
 						},
 					},
+					"tokenFingerprint": {
+						SchemaProps: spec.SchemaProps{
+							Description: "TokenFingerprint identifies the upstream token the user held for the component when challenged, empty when there was none, so a later token shows the requirement was met.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 					"started": {
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"boolean"},

@@ -19,10 +19,12 @@ import (
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/authz"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
+	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/jwt/persistent"
 	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/storage/selectors"
+	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -263,6 +265,12 @@ func (h *handler) doAuthorizationCode(req api.Context, oauthClient v1.OAuthClien
 		return err
 	}
 
+	// This authorization checked the connection's upstream authorization itself, so challenges
+	// issued to the client before it would only make the new grant's refresh fail.
+	if err := req.GatewayClient.DeletePendingMCPOAuthChallenges(req.Context(), userID, req.Namespace(), oauthAuthRequest.Spec.MCPID, oauthClient.Name, oauthAuthRequest.Spec.Resource); err != nil {
+		slog.Warn("Failed to clear pending upstream authorization challenges", "client", oauthClient.Name, "mcpID", oauthAuthRequest.Spec.MCPID, "error", err)
+	}
+
 	slog.Info("Issued OAuth access and refresh token via authorization_code", "client", oauthClient.Name, "userID", oauthAuthRequest.Spec.UserID, "mcpID", oauthAuthRequest.Spec.MCPID)
 
 	return req.Write(types.OAuthToken{
@@ -272,6 +280,55 @@ func (h *handler) doAuthorizationCode(req api.Context, oauthClient v1.OAuthClien
 		RefreshToken: refreshToken,
 		Scope:        tknCtx.OAuthScope,
 	})
+}
+
+// connectionNeedsAuthorization reports whether a token's vMCP connection waits on something only
+// a new authorization collects from the user: an upstream authorization challenge issued to the
+// token's OAuth client that is not yet claimed or met, or configuration the user has not supplied.
+func connectionNeedsAuthorization(req api.Context, token v1.OAuthToken, userID string) (bool, error) {
+	challenges, err := req.GatewayClient.PendingMCPOAuthChallenges(req.Context(), userID, req.Namespace(), token.Spec.MCPID, token.Spec.ClientID, token.Spec.Resource)
+	if err != nil {
+		return false, err
+	}
+	for _, challenge := range challenges {
+		if unmet, err := challengeUnmet(req, challenge, userID); err != nil || unmet {
+			return unmet, err
+		}
+	}
+
+	vmcp, instance, err := vmcpconfig.ResolveConnectID(req.Context(), req.Storage, token.Spec.MCPID, userID)
+	if err != nil || vmcp == nil {
+		return false, err
+	}
+	if instance == nil {
+		if instance, err = vmcpconfig.FindInstance(req.Context(), req.Storage, vmcp.Namespace, vmcp.Name, userID); err != nil || instance == nil {
+			return false, err
+		}
+	}
+
+	return len(instance.Status.MissingRequiredConfiguration) > 0, nil
+}
+
+// challengeUnmet reports whether any of a challenge's requirements still lacks the upstream
+// authorization it asked for. A requirement is met once the user holds a different token for the
+// component than when it was challenged, for example after authorizing it in another client.
+func challengeUnmet(req api.Context, challenge gatewaytypes.MCPOAuthChallenge, userID string) (bool, error) {
+	if len(challenge.Requirements) == 0 {
+		return true, nil
+	}
+	for _, requirement := range challenge.Requirements {
+		upstream, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), userID, requirement.ConnectID, requirement.URL)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return true, nil
+		} else if err != nil {
+			return false, err
+		}
+		// The same token was rejected or lacked a scope when the challenge was issued.
+		if upstream.AccessToken == "" || gateway.MCPOAuthTokenFingerprint(upstream.AccessToken) == requirement.TokenFingerprint {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // revokeIfUserDenied checks the owner again before delivering tokens. A disable
@@ -366,6 +423,15 @@ func (h *handler) doRefreshTokenAttempt(req api.Context, oauthClient v1.OAuthCli
 
 	if !allowed {
 		return invalidGrant("invalid MCP server")
+	}
+
+	// A client that refreshes instead of answering a component's authorization challenge, or a
+	// connection's configuration request, would otherwise retry with a new token forever. Only a
+	// new authorization asks the user for them, so the client must start one.
+	if needed, err := connectionNeedsAuthorization(req, oauthToken, user.GetUID()); err != nil {
+		return newOAuthError(ErrServerError, fmt.Sprintf("failed to check the vMCP connection: %v", err), "")
+	} else if needed {
+		return invalidGrant("the vMCP connection requires authorization or configuration; authorize again")
 	}
 
 	// For backwards compatibility, if the Audience field isn't set on the oauthToken, then set it from the Resource field.

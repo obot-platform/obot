@@ -2,6 +2,7 @@ package mcpgateway
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	"gorm.io/gorm"
 )
 
 type upstreamCaptureConfigKey struct{}
@@ -103,6 +105,14 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 			}
 			if requirement.TargetHash == "" {
 				return nil, fmt.Errorf("invalid upstream target configuration")
+			}
+			// Remember the token the challenge was issued against, so a later token shows the user authorized since.
+			token, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), requirement.ConnectID, requirement.URL)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, fmt.Errorf("failed to read upstream token: %w", err)
+			}
+			if token != nil {
+				requirement.TokenFingerprint = client.MCPOAuthTokenFingerprint(token.AccessToken)
 			}
 
 			duplicate := slices.ContainsFunc(batch.Requirements, func(existing v1.UpstreamOAuthRequirement) bool { return existing == requirement })
