@@ -187,8 +187,9 @@ func TestGetOAuthMetadataPathAndRootFallbackUsesMetadataScope(t *testing.T) {
 
 func TestGetOAuthMetadataAddsOfflineAccessWhenRefreshSupported(t *testing.T) {
 	tests := []struct {
-		name          string
-		asScopes      string
+		name     string
+		asScopes string
+		// asGrantTypes is omitted from the authorization server metadata when empty.
 		asGrantTypes  string
 		expectedScope string
 	}{
@@ -210,10 +211,26 @@ func TestGetOAuthMetadataAddsOfflineAccessWhenRefreshSupported(t *testing.T) {
 			asGrantTypes:  `["authorization_code","refresh_token"]`,
 			expectedScope: "openid",
 		},
+		{
+			// Microsoft Entra ID advertises offline_access but omits grant_types_supported.
+			name:          "offline_access supported and grant types omitted",
+			asScopes:      `["openid","profile","email","offline_access"]`,
+			expectedScope: "openid offline_access",
+		},
+		{
+			name:          "offline_access not supported and grant types omitted",
+			asScopes:      `["openid"]`,
+			expectedScope: "openid",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			var grantTypes string
+			if tt.asGrantTypes != "" {
+				grantTypes = `,"grant_types_supported":` + tt.asGrantTypes
+			}
+
 			var serverURL string
 			server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 				switch req.URL.Path {
@@ -228,7 +245,7 @@ func TestGetOAuthMetadataAddsOfflineAccessWhenRefreshSupported(t *testing.T) {
 					})
 				case "/.well-known/oauth-authorization-server/issuer":
 					rw.Header().Set("Content-Type", "application/json")
-					_, _ = rw.Write(fmt.Appendf(nil, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"registration_endpoint":%q,"response_types_supported":["code"],"scopes_supported":%s,"grant_types_supported":%s}`, serverURL+"/issuer", serverURL+"/authorize", serverURL+"/token", serverURL+"/register", tt.asScopes, tt.asGrantTypes))
+					_, _ = rw.Write(fmt.Appendf(nil, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"registration_endpoint":%q,"response_types_supported":["code"],"scopes_supported":%s%s}`, serverURL+"/issuer", serverURL+"/authorize", serverURL+"/token", serverURL+"/register", tt.asScopes, grantTypes))
 				default:
 					http.NotFound(rw, req)
 				}

@@ -560,22 +560,28 @@ func discoverOAuthMetadata(ctx context.Context, client *http.Client, baseURL, re
 		return oauthMetadataDiscovery{}, false, nil
 	}
 
-	// Some servers (e.g. Vercel) only issue refresh tokens for offline_access but leave it out of the
-	// resource's scopes, so request it whenever the authorization server supports refreshing.
-	// An empty scope is left alone so the server's default scopes still apply.
-	if scope != "" && !slices.Contains(strings.Fields(scope), "offline_access") &&
-		slices.Contains(authorizationServerMetadata.ScopesSupported, "offline_access") &&
-		slices.Contains(authorizationServerMetadata.GrantTypesSupported, "refresh_token") {
-		scope += " offline_access"
-	}
-
+	// The parsed metadata defaults omitted fields, so check the raw document for what the server advertised.
 	var rawAuthorizationServerMetadata struct {
-		RegistrationEndpoint string `json:"registration_endpoint"`
+		RegistrationEndpoint string   `json:"registration_endpoint"`
+		GrantTypesSupported  []string `json:"grant_types_supported"`
 	}
 	if len(authorizationServerMetadataJSON) > 0 {
 		if err := json.Unmarshal(authorizationServerMetadataJSON, &rawAuthorizationServerMetadata); err != nil {
 			return oauthMetadataDiscovery{}, false, fmt.Errorf("failed to parse authorization server metadata: %w", err)
 		}
+	}
+
+	// Some servers (e.g. Vercel) only issue refresh tokens for offline_access but leave it out of the
+	// resource's scopes, so request it whenever the authorization server supports refreshing.
+	// Advertising offline_access is the OpenID Connect signal for refresh token support; OpenID
+	// providers such as Microsoft Entra ID omit grant_types_supported, so only an explicit list
+	// without refresh_token rules it out. An empty scope is left alone so the server's default
+	// scopes still apply.
+	refreshSupported := len(rawAuthorizationServerMetadata.GrantTypesSupported) == 0 ||
+		slices.Contains(rawAuthorizationServerMetadata.GrantTypesSupported, "refresh_token")
+	if scope != "" && !slices.Contains(strings.Fields(scope), "offline_access") &&
+		slices.Contains(authorizationServerMetadata.ScopesSupported, "offline_access") && refreshSupported {
+		scope += " offline_access"
 	}
 
 	return oauthMetadataDiscovery{
