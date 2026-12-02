@@ -9,9 +9,21 @@ import (
 // to one of these is what the "Allow all built-in agent MCP servers" coarse
 // toggle permits.
 //
-// Claude Code's names are sound to match on alone: it publishes a hardcoded
-// list and will not let a configured server take one of those names, so a
-// built-in name can never also be a configuration key on the device side.
+// Claude Code's built-ins are computer-use and claude-in-chrome, which Claude
+// Code registers as dynamic servers and the Claude desktop app registers as SDK
+// servers, plus the desktop app's other SDK servers (Claude Browser, formerly
+// Claude Preview, Claude Code iOS Simulator, Claude Code Android Emulator,
+// workspace, terminal, visualize, mcp-registry, scheduled-tasks, and the ccd_
+// servers). obot-sentry v0.1.14 and later report one of these by name alone only
+// when the hook payload's mcp_server field gives the exact name from a source
+// that built-in is registered under: dynamic or sdk for computer-use and
+// claude-in-chrome, sdk for the rest. Earlier releases knew only the five names
+// in legacyClaudeCodeBuiltinMCPServers and reported any other server they could
+// not find in configuration as unresolved. A
+// configured server that shares one of these names, such as a terminal server in
+// .mcp.json, arrives under its own source and is resolved from its configuration
+// like any other server. Any Agent SDK app can register an SDK server under one
+// of these names, and the device cannot tell it apart from the desktop app's.
 //
 // Codex has two, node_repl and cua_repl: the JavaScript REPLs that Codex Desktop
 // (now part of the ChatGPT app) runs its built-in browser and computer use on.
@@ -24,22 +36,50 @@ import (
 // installed by the ChatGPT app, not shipped with Codex.
 //
 // This table must agree with the copy in obot-sentry's pkg/enforce, which decides
-// which calls are reported as built-in servers at all. Membership is intentionally
-// kept out of any user-facing copy, and the evaluator's behavior does not depend
-// on the exact contents of this map.
+// which calls are reported as built-in servers at all. A name the device reports
+// as built-in but missing here is denied even with the toggle on. Membership is
+// intentionally kept out of any user-facing copy.
 var (
 	builtinAgentMCPServers = map[string]map[string]struct{}{
 		AgentClaudeCode: {
-			"workspace":        {},
-			"claude-in-chrome": {},
-			"computer-use":     {},
-			"Claude Preview":   {},
-			"Claude Browser":   {},
+			"computer-use":                 {},
+			"claude-in-chrome":             {},
+			"Claude Browser":               {},
+			"Claude Preview":               {},
+			"Claude Code iOS Simulator":    {},
+			"Claude Code Android Emulator": {},
+			"workspace":                    {},
+			"terminal":                     {},
+			"visualize":                    {},
+			"mcp-registry":                 {},
+			"scheduled-tasks":              {},
+			"ccd_connectors":               {},
+			"ccd_directory":                {},
+			"ccd_host":                     {},
+			"ccd_pr":                       {},
+			"ccd_session":                  {},
+			"ccd_session_mgmt":             {},
+			"ccd_settings":                 {},
+			"ccd_sidebar":                  {},
+			"ccd_turn":                     {},
+			"ccd_view":                     {},
+			"ccd_window":                   {},
 		},
 		AgentCodex: {
 			"node_repl": {},
 			"cua_repl":  {},
 		},
+	}
+
+	// legacyClaudeCodeBuiltinMCPServers are the Claude Code built-ins that
+	// obot-sentry releases before v0.1.14 reported, by a name derived from the
+	// tool namespace. Only these names are matched by normalized form.
+	legacyClaudeCodeBuiltinMCPServers = map[string]struct{}{
+		"workspace":        {},
+		"claude-in-chrome": {},
+		"computer-use":     {},
+		"Claude Preview":   {},
+		"Claude Browser":   {},
 	}
 
 	builtinAgentToolKinds = map[string]struct{}{
@@ -74,16 +114,19 @@ func isBuiltinAgentMCPCall(call NormalizedCall) bool {
 }
 
 // isBuiltinAgentMCP reports whether serverName is a built-in MCP server for the
-// given agent, matching exactly first and then, for Claude Code only, by
-// normalized name.
+// given agent, matching exactly first and then, for Claude Code's legacy
+// built-ins only, by normalized name.
 //
-// The normalized rung is required for Claude Code: two of its five built-in
-// names contain spaces and capitals, and no tool namespace preserves either, so
-// "Claude Preview" reaches a device-side hook as something like "Claude_Preview"
-// and an exact-only comparison would miss it every time. The device applies the
-// same ladder. Codex's built-ins need no such rung — the device reports their
-// exact names — and fuzzy matching would only widen what a name admits
-// (node-repl, NodeRepl, node.repl), so every other agent matches exactly.
+// The normalized rung exists for obot-sentry releases before v0.1.14, which
+// derived the server from the tool name. Claude Code's tool namespace keeps
+// case, letters, digits, hyphens, and underscores, and replaces every other
+// character with an underscore, so those devices report "Claude Preview" as
+// "Claude_Preview", on live decisions and in the decision logs they recorded.
+// They only ever report the five names in legacyClaudeCodeBuiltinMCPServers, so
+// the rung is limited to those. v0.1.14 and later report the exact name from the
+// hook payload's mcp_server field, which the exact comparison matches. Fuzzy
+// matching any other name would only widen what it admits (Terminal, ccd-pr,
+// node-repl), so every other name, and every other agent, matches exactly.
 func isBuiltinAgentMCP(agent, serverName string) bool {
 	if serverName == "" {
 		return false
@@ -102,7 +145,7 @@ func isBuiltinAgentMCP(agent, serverName string) bool {
 	if target == "" {
 		return false
 	}
-	for name := range servers {
+	for name := range legacyClaudeCodeBuiltinMCPServers {
 		if normalizedServerName(name) == target {
 			return true
 		}

@@ -86,9 +86,9 @@ func TestEvaluate(t *testing.T) {
 			wantAllow: true,
 		},
 		{
-			// Two of Claude Code's five built-in names contain spaces and capitals, and
-			// no tool namespace preserves either, so the comparison falls back to the
-			// normalized name.
+			// obot-sentry releases before v0.1.14 derived the name from the tool
+			// namespace, which replaces spaces with underscores. Their live
+			// decisions and decision logs fall back to the normalized name.
 			name:      "builtin agent mcp allows a member whose name no namespace preserves",
 			call:      NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: "Claude_Preview"},
 			allowlist: types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true},
@@ -891,6 +891,79 @@ func TestEvaluate(t *testing.T) {
 				t.Errorf("Evaluate() returned an empty reason")
 			}
 		})
+	}
+}
+
+// TestEvaluateClaudeCodeBuiltinMCPServers pins the Claude Code built-ins that
+// obot-sentry reports by name alone (its claudeBuiltinSources), including the
+// Claude desktop app's servers. A name missing here is denied even with the
+// built-in toggle on.
+func TestEvaluateClaudeCodeBuiltinMCPServers(t *testing.T) {
+	names := []string{
+		"computer-use",
+		"claude-in-chrome",
+		"Claude Browser",
+		"Claude Preview",
+		"Claude Code iOS Simulator",
+		"Claude Code Android Emulator",
+		"workspace",
+		"terminal",
+		"visualize",
+		"mcp-registry",
+		"scheduled-tasks",
+		"ccd_connectors",
+		"ccd_directory",
+		"ccd_host",
+		"ccd_pr",
+		"ccd_session",
+		"ccd_session_mgmt",
+		"ccd_settings",
+		"ccd_sidebar",
+		"ccd_turn",
+		"ccd_view",
+		"ccd_window",
+	}
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			call := NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: name}
+			if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); !got.Allow {
+				t.Fatalf("Evaluate() denied built-in %q with the toggle on (reason: %q)", name, got.Reason)
+			}
+			if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentTools: true}); got.Allow {
+				t.Fatalf("Evaluate() allowed built-in %q without the built-in MCP toggle", name)
+			}
+			// A configured server that shares a built-in's name is resolved to an
+			// identity, and the name alone does not admit it.
+			call.Server = ServerIdentity{URL: "https://mcp.example.com/mcp", Hostname: "mcp.example.com"}
+			if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); got.Allow {
+				t.Fatalf("Evaluate() allowed a configured server named %q on the built-in toggle", name)
+			}
+		})
+	}
+
+	// The test list and the table must match in both directions.
+	if got, want := len(builtinAgentMCPServers[AgentClaudeCode]), len(names); got != want {
+		t.Fatalf("builtinAgentMCPServers[AgentClaudeCode] has %d names, want %d", got, want)
+	}
+
+	// A desktop app server that obot-sentry does not list, such as one added in a
+	// later release, is denied. So is a variant spelling of a name added in
+	// v0.1.14: only the five legacy names fall back to the normalized form.
+	for _, name := range []string{"ccd_something_new", "Terminal", "ccd-pr", "Scheduled Tasks", "mcp_registry"} {
+		call := NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: name}
+		if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); got.Allow {
+			t.Fatalf("Evaluate() allowed %q on the built-in toggle", name)
+		}
+	}
+
+	// Older devices report Claude Preview and Claude Browser as Claude_Preview
+	// and Claude_Browser. The other entries check that the fallback ignores case
+	// and punctuation for the five legacy names.
+	for _, name := range []string{"Claude_Preview", "Claude_Browser", "claude_in_chrome", "computer_use", "Workspace"} {
+		call := NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: name}
+		if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); !got.Allow {
+			t.Fatalf("Evaluate() denied legacy built-in form %q (reason: %q)", name, got.Reason)
+		}
 	}
 }
 
