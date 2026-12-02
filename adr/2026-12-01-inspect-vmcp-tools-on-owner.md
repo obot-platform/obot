@@ -15,7 +15,7 @@ The composite owner serves `search_tools` and executes tool calls, but ingress p
 
 ## Decision
 
-Extend existing owner affinity to public vMCP requests before gateway inspection. Preserve the public connect path and caller credentials so the owner runs normal authentication, authorization, tool-specific hooks, guardrails, and auditing. MMMCP still validates the original tool reference before downstream execution.
+Extend existing owner affinity to public requests for vMCPs with tool search enabled, before gateway inspection. Preserve the public connect path and caller credentials so the owner runs normal authentication, authorization, tool-specific hooks, guardrails, and auditing. MMMCP still validates the original tool reference before downstream execution. With tool search disabled, the public gateway runs on ingress and internal execution still routes to the owner.
 
 Ingress applies the request's rate limit once. The owner skips a second charge only after verifying the private forwarding capability. The gateway validates and strips private control headers before configuration lookup and rejects an owner-forwarded request that resolves to a non-vMCP runtime. Owner routing failures return `503`; requests do not fall back to executing against ingress's catalog.
 
@@ -27,8 +27,8 @@ We considered executing tool calls directly on the owner after inspection to eli
 
 ## Consequences
 
-- Public requests gain an owner-forwarding hop, including when ingress is the owner.
-- Gateway processing for one resolved vMCP instance runs on its owner; different instances can have different owners. Ownership remains keyed by the resolved `MCPServerName`.
+- Public requests for tool search vMCPs gain an owner-forwarding hop, including when ingress is the owner.
+- Gateway processing for a resolved tool search vMCP instance runs on its owner. Different instances can have different owners, keyed by the resolved `MCPServerName`.
 - Stale owner references remain rejected. Owner failure can return `503` and require clients to initialize a new session.
 - Rate limits remain per replica at ingress; this does not introduce a cluster-wide quota.
 

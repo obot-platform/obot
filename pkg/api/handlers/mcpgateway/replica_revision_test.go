@@ -268,15 +268,21 @@ func TestPublicVMCPRejectsForgedOwnerMarker(t *testing.T) {
 }
 
 func TestVMCPWithoutTunnelManagerReturnsUnavailable(t *testing.T) {
-	for _, internal := range []bool{false, true} {
-		req := mustMCPHookRequest(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call"}`)
-		w := httptest.NewRecorder()
-		handler := &Handler{ctx: t.Context()}
-		require.True(t, handler.forwardToCompositeOwner(api.Context{Request: req, ResponseWriter: w}, obotmcp.ServerConfig{
-			Runtime:       types.RuntimeVMCP,
-			MCPServerName: "vmcpi1test",
-		}, internal, false), "a missing manager must not fall back to local execution")
-		require.Equal(t, http.StatusServiceUnavailable, w.Code)
-		require.Contains(t, w.Body.String(), "composite owner is unavailable")
+	for _, toolSearch := range []bool{false, true} {
+		for _, internal := range []bool{false, true} {
+			req := mustMCPHookRequest(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call"}`)
+			w := httptest.NewRecorder()
+			handler := &Handler{ctx: t.Context()}
+			handled := handler.forwardToCompositeOwner(api.Context{Request: req, ResponseWriter: w}, obotmcp.ServerConfig{
+				Runtime:       types.RuntimeVMCP,
+				MCPServerName: "vmcpi1test",
+				ToolSearch:    toolSearch,
+			}, internal, false)
+			require.Equal(t, internal || toolSearch, handled, "internal=%t toolSearch=%t", internal, toolSearch)
+			if handled {
+				require.Equal(t, http.StatusServiceUnavailable, w.Code)
+				require.Contains(t, w.Body.String(), "composite owner is unavailable")
+			}
+		}
 	}
 }

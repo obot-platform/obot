@@ -834,7 +834,8 @@ func (h *Handler) forwardToCompositeOwner(req api.Context, serverConfig mcp.Serv
 
 		return true
 	}
-	if !isCompositeRequest && serverConfig.Runtime != types.RuntimeVMCP {
+	needsOwnerInspection := serverConfig.Runtime == types.RuntimeVMCP && serverConfig.ToolSearch
+	if !isCompositeRequest && !needsOwnerInspection {
 		return false
 	}
 
