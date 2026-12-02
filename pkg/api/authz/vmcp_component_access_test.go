@@ -87,3 +87,29 @@ func TestCheckVMCPComponentAccessUsesOwner(t *testing.T) {
 		require.ErrorIs(t, err, lookupErr)
 	})
 }
+
+func TestBuiltinCatalogEntryAccess(t *testing.T) {
+	entry := &v1.MCPServerCatalogEntry{
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: system.DefaultCatalog,
+			Manifest:       types.MCPServerCatalogEntryManifest{Runtime: types.RuntimeBuiltin},
+		},
+	}
+	for _, role := range []string{types.GroupBasic, types.GroupAdminReadonly, types.GroupAdmin, types.GroupOwner} {
+		t.Run(role, func(t *testing.T) {
+			caller := &user.DefaultInfo{UID: "1", Groups: []string{role}}
+			want := role == types.GroupAdmin || role == types.GroupOwner
+			allowed, err := UserCanReadCatalogEntry(t.Context(), caller, entry, nil)
+			require.NoError(t, err)
+			require.Equal(t, want, allowed)
+
+			// An empty owner ID is the shared vMCP path, which ordinarily skips catalog restrictions.
+			err = CheckVMCPComponentAccess(t.Context(), caller, "", entry, nil, nil)
+			if want {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "only admins and owners can add Obot Admin")
+			}
+		})
+	}
+}

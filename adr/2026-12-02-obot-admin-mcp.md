@@ -1,6 +1,6 @@
 # 2026-12-02: Initial Obot Admin MCP server
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
 - **Supersedes:** None
 - **Superseded by:** None

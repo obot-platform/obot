@@ -1183,6 +1183,31 @@ describe('VMcpDesigner.svelte', () => {
 			});
 		});
 
+		it('adds the Obot Admin catalog entry from the designer on mobile', async () => {
+			responsive.isMobile = true;
+			const builtin = createMCPCatalogEntry({
+				id: 'builtin-obot-admin',
+				name: 'Obot Admin',
+				runtime: 'builtin',
+				manifest: { shortDescription: 'List the MCP catalog entries configured in Obot.' }
+			});
+			const vmcp = createIssueTrackerVMcp();
+			const update = vi.fn();
+			mockUpdateVMcp(vmcp, update);
+			mockEntryDetails(builtin);
+			await renderDesigner([componentEntry, builtin], vmcp);
+
+			await page.getByRole('button', { name: 'Click to view Obot Admin' }).click();
+			const details = page.getByRole('dialog').filter({ hasText: 'Obot Admin' });
+			await details.getByRole('button', { name: 'Add to vMCP' }).click();
+
+			await vi.waitFor(() => expect(update).toHaveBeenCalled());
+			expect(componentsFrom(update.mock.calls[0][0]).at(-1)).toMatchObject({
+				mcpServerCatalogEntryID: builtin.id,
+				name: 'Obot Admin'
+			});
+		});
+
 		async function dropGitHubOnVMcp(pointerId: number) {
 			const { el } = await pressCard(panelCard('GitHub'), pointerId);
 			const to = centerOf(await vmcpCard().element());

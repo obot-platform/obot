@@ -84,6 +84,7 @@
 		workspaceID,
 		hideActions
 	}: Props = $props();
+	let isBuiltin = $derived(entry?.manifest.runtime === 'builtin');
 	let connectToServerDialog = $state<ReturnType<typeof ConnectToServer>>();
 	let editExistingDialog = $state<ReturnType<typeof EditExistingDeployment>>();
 	let selectServerDialog = $state<ReturnType<typeof McpSelectServerDeployment>>();
@@ -270,6 +271,7 @@
 	}
 
 	export function connect() {
+		if (isBuiltin) return;
 		connectToServerDialog?.open({
 			entry,
 			server,
@@ -279,6 +281,7 @@
 
 	$effect(() => {
 		if (
+			!isBuiltin &&
 			promptInitialLaunch &&
 			!launchPromptHandled &&
 			(isMultiUserCatalogEntry(entry) || isMultiUserServer(server))
@@ -294,7 +297,7 @@
 	});
 
 	$effect(() => {
-		if (promptOAuthConfig && !oauthConfigPromptHandled) {
+		if (!isBuiltin && promptOAuthConfig && !oauthConfigPromptHandled) {
 			oauthConfigPromptHandled = true;
 			void openOAuthConfig();
 
@@ -331,7 +334,7 @@
 </script>
 
 <!-- Use class:hidden to avoid Svelte 5 production build with conditional DOM cleanup -->
-<div class="contents" class:hidden={hideActions}>
+<div class="contents" class:hidden={hideActions || isBuiltin}>
 	<button
 		class="btn btn-primary flex w-full items-center gap-1 text-sm disabled:cursor-not-allowed disabled:opacity-50 md:w-fit"
 		class:hidden={!showConnectButton}

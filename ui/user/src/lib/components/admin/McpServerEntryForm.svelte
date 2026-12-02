@@ -96,7 +96,7 @@
 		entity = 'catalog',
 		type,
 		initialOpenAPIImport,
-		readonly,
+		readonly: readonlyProp,
 		disableAddFromTools,
 		disableAddFromToolsLabel,
 		onAddFromTools,
@@ -113,6 +113,7 @@
 	}: Props = $props();
 
 	let entry = $state(untrack(() => initialEntry));
+	let readonly = $derived(readonlyProp || entry?.manifest.runtime === 'builtin');
 	let lastSyncedInitialEntry: MCPCatalogEntry | MCPCatalogServer | undefined = undefined;
 
 	$effect(() => {

@@ -239,6 +239,8 @@
 						isDialogView
 					/>
 				{/if}
+			{:else if catalogEntry?.manifest.runtime === 'builtin'}
+				<p>{catalogEntry.manifest.shortDescription}</p>
 			{:else if catalogEntry}
 				<McpServerEntryForm
 					hideTitleBarAction

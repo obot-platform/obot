@@ -735,6 +735,8 @@ func ServerToServerConfig(mcpServer v1.MCPServer, audiences []string, userID, sc
 
 	// Handle runtime-specific configuration
 	switch mcpServer.Spec.Manifest.Runtime {
+	case types.RuntimeBuiltin:
+		// The gateway handles this runtime in-process.
 	case types.RuntimeOpenAPI:
 		missingRequiredNames, err = configureOpenAPIRuntime(&serverConfig, mcpServer.Spec.Manifest.OpenAPIConfig, mcpServer.Spec.Manifest.Config, runtimeCredEnv, devMode)
 		if err != nil {
