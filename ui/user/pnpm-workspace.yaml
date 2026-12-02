@@ -1,6 +1,6 @@
 overrides:
   ip-address: 10.7.4
-  minimatch: 11.0.3
+  minimatch: 11.0.10
   devalue: 5.9.4
   fast-uri: 3.1.9
   proxy-addr: 2.0.8
