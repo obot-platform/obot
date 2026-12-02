@@ -7519,6 +7519,11 @@ func (in *VMCP) DeepCopyInto(out *VMCP) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.ConnectionURLComponents != nil {
+		in, out := &in.ConnectionURLComponents, &out.ConnectionURLComponents
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.Adopted != nil {
 		in, out := &in.Adopted, &out.Adopted
 		*out = new(bool)

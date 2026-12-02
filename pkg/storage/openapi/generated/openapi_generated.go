@@ -18504,6 +18504,20 @@ func schema_obot_platform_obot_apiclient_types_VMCP(ref common.ReferenceCallback
 							},
 						},
 					},
+					"connectionURLComponents": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ConnectionURLComponents lists the IDs of components whose URL the requesting user's connection supplies (as the __url configuration value).",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
 					"legacySlug": {
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"string"},
@@ -18547,7 +18561,7 @@ func schema_obot_platform_obot_apiclient_types_VMCP(ref common.ReferenceCallback
 						},
 					},
 				},
-				Required: []string{"created", "displayName", "components", "localhostCallbackPaths"},
+				Required: []string{"created", "displayName", "components", "localhostCallbackPaths", "connectionURLComponents"},
 			},
 		},
 		Dependencies: []string{

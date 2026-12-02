@@ -581,6 +581,34 @@ describe('ConnectVMcp.svelte', () => {
 		await expect.element(page.getByRole('button', { name: 'Update', exact: true })).toBeVisible();
 	});
 
+	it('asks for the URL of a hostname-constrained remote component', async () => {
+		const vmcp = createVMCP({ id: 'vmcp1hostname', displayName: 'GitMCP vMCP' });
+		vmcp.components![0].catalogEntry.manifest.runtime = 'remote';
+		vmcp.components![0].catalogEntry.manifest.remoteConfig = { hostname: 'gitmcp.io' };
+		const existing: VMCPInstance = {
+			id: 'vmcpi-hostname',
+			vmcpID: vmcp.id,
+			userID: getProfileResponse.id,
+			created: '2026-01-01T00:00:00Z',
+			status: {
+				configured: false,
+				missingRequiredConfiguration: ['component-entry-default.__url']
+			}
+		};
+		worker.use(
+			http.post('/api/vmcp-instances/vmcpi-hostname/reveal', () =>
+				HttpResponse.json({ components: {} })
+			)
+		);
+
+		await preparePageData();
+		await vmcpInstances.refresh();
+		const result = await render(ConnectVMcp, { reconciliationRetryMs: 100 });
+		await result.component.openEditConfiguration(vmcp, existing);
+
+		await expect.element(page.getByLabelText('Server URL')).toBeVisible();
+	});
+
 	it('refreshes instance status after editing configuration when configure returns stale missing fields', async () => {
 		const vmcp = configurableVMcp();
 		const existing: VMCPInstance = {
