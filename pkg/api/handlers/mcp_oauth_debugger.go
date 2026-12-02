@@ -244,6 +244,11 @@ func (m *MCPHandler) validateOAuthDebuggerServer(req api.Context, server v1.MCPS
 	if server.Status.OAuthMetadata == nil {
 		return types.NewErrBadRequest("OAuth metadata has not been discovered for this MCP server")
 	}
+	// Discovery records authorization server metadata only when the server requires OAuth, so
+	// metadata without it means the server (e.g. one using API keys or no auth) does not use OAuth.
+	if len(server.Status.OAuthMetadata.AuthorizationServerMetadata.Raw) == 0 {
+		return types.NewErrBadRequest("this MCP server does not use OAuth, so there is no OAuth flow to troubleshoot")
+	}
 	return nil
 }
 

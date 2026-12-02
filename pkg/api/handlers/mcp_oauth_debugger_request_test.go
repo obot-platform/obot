@@ -477,6 +477,30 @@ func TestOAuthDebuggerRequestsRejectStateFromAnotherUserOrServer(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestOAuthDebuggerRequestsRejectServerWithoutOAuth(t *testing.T) {
+	handlers := map[string]func(*MCPHandler, api.Context) error{
+		"register":          (*MCPHandler).RegisterOAuthDebuggerClient,
+		"authorization-url": (*MCPHandler).GetOAuthDebuggerAuthorizationURL,
+		"token":             (*MCPHandler).ExchangeOAuthDebuggerToken,
+	}
+
+	authServer := newOAuthDebuggerAuthServer(t)
+	for handlerName, handler := range handlers {
+		t.Run(handlerName, func(t *testing.T) {
+			server := newOAuthDebuggerTestServer(t, "ms1debugger", oauthDebuggerRouteScope{}, authServer)
+			// A server that initializes without an OAuth challenge is recorded with empty metadata.
+			server.Status.OAuthMetadata = &v1.OAuthMetadata{}
+			h := newOAuthDebuggerRequestHarness(t, server)
+
+			_, err := h.do(t, handler, oauthDebuggerTestUserID, server.Name, oauthDebuggerRouteScope{}, nil)
+			var httpErr *types.ErrHTTP
+			require.ErrorAs(t, err, &httpErr)
+			assert.Equal(t, http.StatusBadRequest, httpErr.Code)
+			assert.Contains(t, httpErr.Message, "does not use OAuth")
+		})
+	}
+}
+
 func assertOAuthDebuggerNotFound(t *testing.T, err error) {
 	t.Helper()
 	var httpErr *types.ErrHTTP
