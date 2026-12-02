@@ -483,3 +483,7 @@ func webhookServerName(webhook Webhook, replacer *strings.Replacer) string {
 	}
 	return name
 }
+
+func deploysNothing(runtime types.Runtime) bool {
+	return runtime == types.RuntimeRemote || runtime == types.RuntimeVMCP || runtime == types.RuntimeBuiltin
+}

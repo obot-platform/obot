@@ -17,7 +17,9 @@ import (
 	nahbackend "github.com/obot-platform/nah/pkg/backend"
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
+	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/api"
+	"github.com/obot-platform/obot/pkg/api/authz"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -150,7 +152,8 @@ func (m *MCPHandler) GetEntryFromAllSources(req api.Context) error {
 	}
 
 	// Check if entry is from default catalog or workspace
-	if entry.Spec.MCPCatalogName != system.DefaultCatalog && entry.Spec.PowerUserWorkspaceID == "" {
+	if (entry.Spec.MCPCatalogName != system.DefaultCatalog && entry.Spec.PowerUserWorkspaceID == "") ||
+		(entry.Spec.Manifest.Runtime == types.RuntimeBuiltin && !adminmcp.HasAdminRole(req.User)) {
 		return types.NewErrNotFound("MCP catalog entry not found")
 	}
 
@@ -172,7 +175,9 @@ func (m *MCPHandler) ListEntriesFromAllSources(req api.Context) error {
 	if req.UserCanViewAdmin() && req.URL.Query().Get("all") == "true" {
 		entries := make([]types.MCPServerCatalogEntry, 0, len(list.Items))
 		for _, entry := range list.Items {
-			entries = append(entries, convertEntry(entry))
+			if entry.Spec.Manifest.Runtime != types.RuntimeBuiltin || adminmcp.HasAdminRole(req.User) {
+				entries = append(entries, convertEntry(entry))
+			}
 		}
 		return req.Write(types.MCPServerCatalogEntryList{Items: entries})
 	}
@@ -180,16 +185,7 @@ func (m *MCPHandler) ListEntriesFromAllSources(req api.Context) error {
 	// Apply ACR filtering for regular users and for admins without ?all=true
 	entries := make([]types.MCPServerCatalogEntry, 0, len(list.Items))
 	for _, entry := range list.Items {
-		var (
-			err       error
-			hasAccess bool
-		)
-
-		if entry.Spec.MCPCatalogName != "" {
-			hasAccess, err = m.acrHelper.UserHasAccessToMCPServerCatalogEntryInCatalog(req.User, entry.Name, entry.Spec.MCPCatalogName)
-		} else if entry.Spec.PowerUserWorkspaceID != "" {
-			hasAccess, err = m.acrHelper.UserHasAccessToMCPServerCatalogEntryInWorkspace(req.Context(), req.User, entry.Name, entry.Spec.PowerUserWorkspaceID)
-		}
+		hasAccess, err := authz.UserCanReadCatalogEntry(req.Context(), req.User, &entry, m.acrHelper)
 		if err != nil {
 			return err
 		}

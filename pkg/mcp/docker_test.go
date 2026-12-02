@@ -12,8 +12,8 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 )
 
-func TestDockerDeployServerSkipsRemoteAndVMCP(t *testing.T) {
-	for _, runtime := range []types.Runtime{types.RuntimeRemote, types.RuntimeVMCP} {
+func TestDockerDeployServerSkipsRuntimesWithoutDeployments(t *testing.T) {
+	for _, runtime := range []types.Runtime{types.RuntimeRemote, types.RuntimeVMCP, types.RuntimeBuiltin} {
 		t.Run(string(runtime), func(t *testing.T) {
 			// These runtimes must not use a Docker client or deploy a container.
 			backend := &dockerBackend{}

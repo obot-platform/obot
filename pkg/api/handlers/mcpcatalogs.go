@@ -14,7 +14,9 @@ import (
 	"github.com/obot-platform/nah/pkg/name"
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
+	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/api"
+	"github.com/obot-platform/obot/pkg/api/authz"
 	mcpcataloghandler "github.com/obot-platform/obot/pkg/controller/handlers/mcpcatalog"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
@@ -241,7 +243,9 @@ func (h *MCPCatalogHandler) ListEntries(req api.Context) error {
 	if req.UserCanViewAdmin() && req.URL.Query().Get("all") == "true" {
 		entries := make([]types.MCPServerCatalogEntry, 0, len(list.Items))
 		for _, entry := range list.Items {
-			entries = append(entries, convertMCPServerCatalogEntryForList(entry, workspaceID, powerUserID, minimal))
+			if entry.Spec.Manifest.Runtime != types.RuntimeBuiltin || adminmcp.HasAdminRole(req.User) {
+				entries = append(entries, convertMCPServerCatalogEntryForList(entry, workspaceID, powerUserID, minimal))
+			}
 		}
 		return req.Write(types.MCPServerCatalogEntryList{Items: entries})
 	}
@@ -249,18 +253,7 @@ func (h *MCPCatalogHandler) ListEntries(req api.Context) error {
 	// Apply ACR filtering for regular users and for admins without ?all=true
 	entries := make([]types.MCPServerCatalogEntry, 0, len(list.Items))
 	for _, entry := range list.Items {
-		var (
-			err       error
-			hasAccess bool
-		)
-
-		// Check default catalog entries
-		if entry.Spec.MCPCatalogName != "" {
-			hasAccess, err = h.acrHelper.UserHasAccessToMCPServerCatalogEntryInCatalog(req.User, entry.Name, entry.Spec.MCPCatalogName)
-		} else if entry.Spec.PowerUserWorkspaceID != "" {
-			// Check workspace-scoped entries
-			hasAccess, err = h.acrHelper.UserHasAccessToMCPServerCatalogEntryInWorkspace(req.Context(), req.User, entry.Name, entry.Spec.PowerUserWorkspaceID)
-		}
+		hasAccess, err := authz.UserCanReadCatalogEntry(req.Context(), req.User, &entry, h.acrHelper)
 		if err != nil {
 			return err
 		}
@@ -303,6 +296,10 @@ func (h *MCPCatalogHandler) GetEntry(req api.Context) error {
 
 	if err := validateEntryVisibleFromScope(entry, catalogName, workspaceID); err != nil {
 		return err
+	}
+
+	if entry.Spec.Manifest.Runtime == types.RuntimeBuiltin && !adminmcp.HasAdminRole(req.User) {
+		return types.NewErrNotFound("MCP catalog entry not found")
 	}
 
 	// For workspace entries, include powerUserId in the response
@@ -680,7 +677,8 @@ func (h *MCPCatalogHandler) GetEntryCapacity(req api.Context) error {
 	if entry.Spec.MCPCatalogName != catalogName {
 		return types.NewErrBadRequest("entry does not belong to catalog")
 	}
-	if entry.Spec.Manifest.Runtime == types.RuntimeRemote || entry.Spec.Manifest.Runtime == types.RuntimeComposite {
+	switch entry.Spec.Manifest.Runtime {
+	case types.RuntimeRemote, types.RuntimeComposite, types.RuntimeBuiltin:
 		return types.NewErrBadRequest("capacity is only supported for hosted catalog entries")
 	}
 
@@ -912,6 +910,13 @@ func (h *MCPCatalogHandler) GenerateToolPreviews(req api.Context) error {
 		return types.NewErrBadRequest("entry is not editable")
 	}
 
+	if entry.Spec.Manifest.Runtime == types.RuntimeBuiltin {
+		if !adminmcp.HasAdminRole(req.User) {
+			return types.NewErrNotFound("MCP catalog entry not found")
+		}
+		return req.Write(ConvertMCPServerCatalogEntry(entry))
+	}
+
 	if entry.Spec.Manifest.Runtime == types.RuntimeComposite {
 		return types.NewErrBadRequest("composite catalog entries are no longer supported")
 	}
@@ -1081,6 +1086,9 @@ func (h *MCPCatalogHandler) GenerateVMCPComponentToolPreviews(req api.Context) e
 		return err
 	}
 
+	if serverConfig.Runtime == types.RuntimeBuiltin {
+		return h.writeVMCPComponentToolPreview(req, vmcp, component, adminmcp.ToolPreview())
+	}
 	if serverConfig.Runtime == types.RuntimeRemote {
 		oauthURL, err := h.oauthChecker.CheckForMCPToolAuth(req, server, serverConfig, "system", server.Name, "")
 		if err != nil {
@@ -1143,6 +1151,13 @@ func (h *MCPCatalogHandler) vmcpComponentToolPreviewConfig(req api.Context) (v1.
 	}
 	if component == nil {
 		return vmcp, types.VMCPComponent{}, v1.MCPServer{}, mcp.ServerConfig{}, types.NewErrNotFound("vMCP component not found")
+	}
+
+	if component.CatalogEntry.Manifest.Runtime == types.RuntimeBuiltin {
+		if !adminmcp.HasAdminRole(req.User) {
+			return vmcp, *component, v1.MCPServer{}, mcp.ServerConfig{}, types.NewErrForbidden("only admins and owners can use Obot Admin")
+		}
+		return vmcp, *component, v1.MCPServer{}, mcp.ServerConfig{Runtime: types.RuntimeBuiltin}, nil
 	}
 
 	manifest := component.CatalogEntry.Manifest.DeepCopy()

@@ -48,7 +48,7 @@ export function getMCPDisplayName(
 
 export function supportsMCPBackendDetails(item?: { manifest?: { runtime?: string } }): boolean {
 	const runtime = item?.manifest?.runtime;
-	return runtime !== 'remote';
+	return runtime !== 'remote' && runtime !== 'builtin';
 }
 
 export function isValidMcpConfig(mcpConfig: MCPServerInfo): boolean {
@@ -266,6 +266,7 @@ const MCP_VALUE_LABELS: Record<string, () => string> = {
 	Connected: m.core_mcp_value_connected,
 	'Requires OAuth Config': m.core_mcp_value_requires_oauth_config,
 	'Configuration Required': m.core_mcp_value_configuration_required,
+	'Built-in': m.mcps_filters_kind_builtin,
 	Hosted: m.core_mcp_value_hosted,
 	Remote: m.core_mcp_value_remote,
 	Deployment: m.core_mcp_value_deployment,
@@ -398,7 +399,7 @@ export function convertEntriesToTableData(
 							0
 						)
 					: (entry.userCount ?? 0),
-				editable: !entry.sourceURL,
+				editable: entry.manifest.runtime !== 'builtin' && !entry.sourceURL,
 				type: getServerTypeLabel(entry),
 				created: entry.created,
 				registry,
@@ -510,6 +511,7 @@ export function getServerTypeLabel(server?: MCPCatalogServer | MCPCatalogEntry) 
 
 	const runtime = server.manifest.runtime;
 	if (runtime === 'remote') return 'Remote';
+	if (runtime === 'builtin') return 'Built-in';
 
 	return 'Hosted';
 }
