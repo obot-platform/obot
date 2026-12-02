@@ -619,6 +619,7 @@
 	"mcps_oauth_metadata_discovered": "Discovered",
 	"mcps_oauth_metadata_none_discovered": "No metadata discovered",
 	"mcps_oauth_metadata_none_returned": "No OAuth metadata was returned by this MCP server.",
+	"mcps_oauth_metadata_oauth_not_supported": "This MCP server does not use OAuth, so there is no OAuth flow to troubleshoot.",
 	"mcps_oauth_metadata_not_reconciled": "OAuth metadata has not been reconciled yet.",
 	"mcps_oauth_metadata_title": "OAuth Metadata",
 	"mcps_oauth_not_advertised": "Not advertised",

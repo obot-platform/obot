@@ -619,6 +619,7 @@
 	"mcps_oauth_metadata_discovered": "已发现",
 	"mcps_oauth_metadata_none_discovered": "未发现元数据",
 	"mcps_oauth_metadata_none_returned": "此 MCP 服务器未返回 OAuth 元数据。",
+	"mcps_oauth_metadata_oauth_not_supported": "此 MCP 服务器未使用 OAuth，因此没有可排查的 OAuth 流程。",
 	"mcps_oauth_metadata_not_reconciled": "OAuth 元数据尚未同步。",
 	"mcps_oauth_metadata_title": "OAuth 元数据",
 	"mcps_oauth_not_advertised": "未声明",

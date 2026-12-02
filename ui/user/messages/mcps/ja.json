@@ -619,6 +619,7 @@
 	"mcps_oauth_metadata_discovered": "検出済み",
 	"mcps_oauth_metadata_none_discovered": "メタデータは検出されませんでした",
 	"mcps_oauth_metadata_none_returned": "この MCP サーバーから OAuth メタデータが返されませんでした。",
+	"mcps_oauth_metadata_oauth_not_supported": "この MCP サーバーは OAuth を使用していないため、トラブルシューティングする OAuth フローはありません。",
 	"mcps_oauth_metadata_not_reconciled": "OAuth メタデータはまだ反映されていません。",
 	"mcps_oauth_metadata_title": "OAuth メタデータ",
 	"mcps_oauth_not_advertised": "公開されていません",
