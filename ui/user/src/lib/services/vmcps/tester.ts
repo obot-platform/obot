@@ -1,7 +1,8 @@
 import type { MCPCatalogServer, VMCP, VMCPInstance } from '$lib/services';
+import { vmcpComponentsForConnection } from './utils';
 
 export function userAllowedConfigurationKeys(vmcp: VMCP): string[] {
-	return (vmcp.components ?? []).flatMap((component) => {
+	return vmcpComponentsForConnection(vmcp).flatMap((component) => {
 		const componentID = component.id || component.mcpServerCatalogEntryID || '';
 		return (component.configuration ?? [])
 			.filter((field) => field.policy === 'userAllowed')

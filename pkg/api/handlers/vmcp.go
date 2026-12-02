@@ -734,9 +734,17 @@ func convertVMCPForInstance(req api.Context, vmcp v1.VMCP, instance *v1.VMCPInst
 	components = vmcpconfig.EnabledComponents(req.User, vmcp, components)
 	result := convertVMCP(vmcpForUser(req, vmcp))
 	result.LocalhostCallbackPaths = []string{}
+	result.ConnectionURLComponents = []string{}
 	for _, component := range components {
 		remote := component.CatalogEntry.Manifest.RemoteConfig
-		if remote == nil || !remote.LocalhostCallbackEnabled {
+		if remote == nil {
+			continue
+		}
+		// Same rule ComponentsForInstance uses to require __url, applied to the effective snapshots.
+		if remote.FixedURL == "" && remote.Hostname != "" {
+			result.ConnectionURLComponents = append(result.ConnectionURLComponents, component.ID)
+		}
+		if !remote.LocalhostCallbackEnabled {
 			continue
 		}
 		path := remote.LocalhostCallbackPath

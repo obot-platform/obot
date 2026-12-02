@@ -20,6 +20,8 @@
 		catalogConfigurationFields,
 		configureOAuthPath,
 		handleConfigureOAuth,
+		VMCP_COMPONENT_URL_KEY,
+		vmcpComponentForConnection,
 		vmcpMissingStaticOAuthComponent,
 		type OAuthReturnParam
 	} from '$lib/services/vmcps/utils';
@@ -84,25 +86,14 @@
 			: undefined
 	);
 	const userFields = $derived.by(() => {
-		if (!configuringEntry) return [];
-		const fields = [...catalogConfigurationFields(configuringEntry)];
-		const remote = configuringEntry.manifest.remoteConfig;
-		const requiresURL = remote?.hostname && !remote.fixedURL;
-		if (requiresURL && !fields.some((field) => field.key === '__url')) {
-			fields.push({
-				key: '__url',
-				name: m.vmcps_server_url(),
-				description: m.vmcps_url_must_have_hostname({ hostname: remote.hostname ?? '' }),
-				usage: 'interpolated',
-				required: true,
-				sensitive: false,
-				value: ''
-			});
-		}
-		return fields.filter((field) => {
-			const policy = component?.configuration?.find((policy) => policy.key === field.key);
-			return policy ? policy.policy === 'userAllowed' : requiresURL && field.key === '__url';
-		});
+		if (!component) return [];
+		// Includes the URL a hostname-constrained remote asks each connection for.
+		const connection = vmcpComponentForConnection(component);
+		return catalogConfigurationFields(connection.catalogEntry).filter((field) =>
+			connection.configuration?.some(
+				(policy) => policy.key === field.key && policy.policy === 'userAllowed'
+			)
+		);
 	});
 	const needsLiveTools = $derived(refresh || tools.length === 0 || userFields.length > 0);
 	const missingConfiguration = $derived(
@@ -470,7 +461,7 @@
 						{:else}
 							<input
 								id={`preview-${field.key}`}
-								type={field.key === '__url' ? 'url' : 'text'}
+								type={field.key === VMCP_COMPONENT_URL_KEY ? 'url' : 'text'}
 								class="input-text-filled w-full"
 								bind:value={previewConfig[field.key]}
 								required={field.required}

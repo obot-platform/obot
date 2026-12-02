@@ -2143,6 +2143,74 @@ func TestVMCPTriggerUpdatePublishesBeforeReleasingConnectionSnapshots(t *testing
 	require.False(t, concurrentStatusWrite)
 }
 
+func TestVMCPConnectionURLComponentsUseRequestingUsersEffectiveSnapshots(t *testing.T) {
+	vmcp := &v1.VMCP{Name: "vmcp1urls", Namespace: system.DefaultNamespace}
+	vmcp.Spec.Manifest.Profiles = []types.VMCPProfile{{
+		Name:        "default",
+		Subjects:    []types.Subject{{Type: types.SubjectTypeSelector, ID: "*"}},
+		Permissions: types.VMCPProfilePermissions{AllowAllComponents: true},
+	}}
+	component := types.VMCPComponent{ID: "provider"}
+	component.CatalogEntry.Manifest.RemoteConfig = &types.RemoteCatalogConfig{Hostname: "gitmcp.io"}
+	vmcp.Spec.Manifest.Components = []types.VMCPComponent{component}
+	// A migrated connection retains the URL it was deployed with.
+	legacy := *component.DeepCopy()
+	legacy.SourceDigest = utils.Digest([]any{component, ""})
+	legacy.CatalogEntry.Manifest.RemoteConfig.FixedURL = "https://gitmcp.io/docs"
+	instance := &v1.VMCPInstance{Name: "vmcpi1urls", Namespace: system.DefaultNamespace}
+	instance.Spec.Manifest.VMCPID = vmcp.Name
+	instance.Spec.UserID = "owner"
+	instance.Spec.LegacyComponents = []types.VMCPComponent{legacy}
+	for _, tc := range []struct {
+		name     string
+		userID   string
+		disabled bool
+		want     []string
+	}{
+		{
+			name:   "retained snapshot has a fixed URL",
+			userID: "owner",
+			want:   []string{},
+		},
+		{
+			name:   "other users supply the URL",
+			userID: "other",
+			want:   []string{"provider"},
+		},
+		{
+			name:     "disabled components need no URL",
+			userID:   "other",
+			disabled: true,
+			want:     []string{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			connection := instance.DeepCopy()
+			connections := []kclient.Object{vmcp, connection}
+			if tc.disabled {
+				other := &v1.VMCPInstance{Name: "vmcpi2urls", Namespace: system.DefaultNamespace}
+				other.Spec.Manifest.VMCPID = vmcp.Name
+				other.Spec.UserID = "other"
+				other.Spec.LegacyDisabledComponents = []string{component.ID}
+				connections = append(connections, other)
+			}
+			req := api.Context{
+				Request: httptest.NewRequest(http.MethodGet, "/api/vmcps/"+vmcp.Name, nil),
+				Storage: newVMCPTestStorage(connections...),
+				User:    &user.DefaultInfo{UID: tc.userID},
+			}
+			resolved, err := vmcpconfig.FindInstance(req.Context(), req.Storage, vmcp.Namespace, vmcp.Name, req.User.GetUID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := convertVMCPForInstance(req, *vmcp, resolved)
+			if !reflect.DeepEqual(got.ConnectionURLComponents, tc.want) {
+				t.Fatalf("connection URL components = %v, want %v", got.ConnectionURLComponents, tc.want)
+			}
+		})
+	}
+}
+
 func TestVMCPCallbackPathsUseRequestingUsersEffectiveSnapshots(t *testing.T) {
 	vmcp := &v1.VMCP{Name: "vmcp1paths", Namespace: system.DefaultNamespace}
 	vmcp.Spec.Manifest.Profiles = []types.VMCPProfile{{
@@ -2349,6 +2417,7 @@ func TestVMCPHandlerListMinimal(t *testing.T) {
 			for _, obj := range tc.want {
 				expected := convertVMCP(vmcpForUser(api.Context{User: tc.user}, *obj))
 				expected.LocalhostCallbackPaths = []string{}
+				expected.ConnectionURLComponents = []string{}
 				fullItems = append(fullItems, convertVMCP(*obj))
 				if tc.minimal {
 					minimizeVMCP(&expected)

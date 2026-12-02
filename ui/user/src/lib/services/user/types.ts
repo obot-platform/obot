@@ -731,6 +731,8 @@ export interface VMCPComponentStatus {
 
 export interface VMCP extends VMCPManifest {
 	localhostCallbackPaths?: string[];
+	/** IDs of components whose URL the requesting user's connection supplies. */
+	connectionURLComponents?: string[];
 	created: string;
 	creatorUserID?: string;
 	deleted?: string;

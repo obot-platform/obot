@@ -21,7 +21,9 @@
 		handleConfigureOAuth,
 		resolveVMcpComponents,
 		vmcpComponentId,
+		vmcpComponentsForConnection,
 		vmcpConnectURL,
+		vmcpHasUserAllowedConfiguration,
 		vmcpMissingStaticOAuthComponent,
 		type OAuthReturnParam
 	} from '$lib/services/vmcps/utils';
@@ -94,11 +96,7 @@
 		)
 	);
 	let missingOAuthComponent = $derived(vmcp ? vmcpMissingStaticOAuthComponent(vmcp) : undefined);
-	let hasUserConfiguration = $derived(
-		vmcp?.components?.some((component) =>
-			component.configuration?.find((field) => field.policy === 'userAllowed')
-		)
-	);
+	let hasUserConfiguration = $derived(vmcp ? vmcpHasUserAllowedConfiguration(vmcp) : false);
 	let hasConfiguredInstance = $derived.by(() => {
 		if (!vmcp) return false;
 		const candidates = instance ? [instance] : vmcpInstances.current.items;
@@ -276,7 +274,7 @@
 		connectDialog?.close();
 		const revealed = await revealedInstanceConfiguration();
 		const componentConfigs: CompositeLaunchFormData['componentConfigs'] = {};
-		for (const component of vmcp.components ?? []) {
+		for (const component of vmcpComponentsForConnection(vmcp)) {
 			const id = vmcpComponentId(component);
 			if (!id) continue;
 			const allowed = (component.configuration ?? []).filter(
