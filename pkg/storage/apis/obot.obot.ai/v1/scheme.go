@@ -62,6 +62,8 @@ func AddToSchemeWithGV(scheme *runtime.Scheme, schemeGroupVersion schema.GroupVe
 		&ProviderSyncList{},
 		&UserRoleChange{},
 		&UserRoleChangeList{},
+		&VMCPUpdate{},
+		&VMCPUpdateList{},
 		&UserGroupChange{},
 		&UserGroupChangeList{},
 		&GroupRoleChange{},

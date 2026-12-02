@@ -185,6 +185,8 @@ func (c *Controller) setupRoutes() {
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcpHandler.SyncStatus)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcphandler.EnsureMCPServers)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcphandler.DetectDrift)
+	root.Type(&v1.VMCP{}).HandlerFunc(vmcphandler.RecordUpdate)
+	root.Type(&v1.VMCPUpdate{}).HandlerFunc(vmcphandler.CleanupUpdate)
 	root.Type(&v1.VMCP{}).FinalizeFunc(v1.VMCPFinalizer, credentialCleanup.RemoveVMCPStaticConfigurationCredentials)
 
 	// VMCPInstance

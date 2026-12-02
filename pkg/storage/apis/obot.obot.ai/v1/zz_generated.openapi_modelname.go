@@ -1044,3 +1044,18 @@ func (in VMCPSpec) OpenAPIModelName() string {
 func (in VMCPStatus) OpenAPIModelName() string {
 	return "com.github.obot-platform.obot.pkg.storage.apis.obot.obot.ai.v1.VMCPStatus"
 }
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in VMCPUpdate) OpenAPIModelName() string {
+	return "com.github.obot-platform.obot.pkg.storage.apis.obot.obot.ai.v1.VMCPUpdate"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in VMCPUpdateList) OpenAPIModelName() string {
+	return "com.github.obot-platform.obot.pkg.storage.apis.obot.obot.ai.v1.VMCPUpdateList"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in VMCPUpdateSpec) OpenAPIModelName() string {
+	return "com.github.obot-platform.obot.pkg.storage.apis.obot.obot.ai.v1.VMCPUpdateSpec"
+}
