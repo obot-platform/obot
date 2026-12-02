@@ -61,6 +61,10 @@ type ServerConfig struct {
 	Components []ComponentServer `json:"components"`
 	ConfigHash string            `json:"configHash"`
 	ToolSearch bool              `json:"toolSearch,omitempty"`
+	// MissingUserConfiguration lists the required values the vMCP connection's user has not
+	// supplied. The gateway asks the client to reauthorize, which leads to the consent page
+	// where the user can supply them, instead of connecting to components that cannot start.
+	MissingUserConfiguration []string `json:"missingUserConfiguration,omitempty"`
 
 	Scope                string `json:"scope"`
 	UserID               string `json:"userID"`

@@ -27,7 +27,25 @@ const (
 
 var (
 	actionEnvVarRegex = regexp.MustCompile(`\${([^}]+)}`)
+
+	// ErrMissingRequiredConfig matches the error returned when a server lacks required
+	// configuration, so callers can ask the user for it rather than fail.
+	ErrMissingRequiredConfig = errors.New("missing required config")
 )
+
+// missingRequiredConfigError keeps the underlying error, and so its message and HTTP status,
+// while letting errors.Is match ErrMissingRequiredConfig.
+type missingRequiredConfigError struct {
+	err error
+}
+
+func (e missingRequiredConfigError) Error() string {
+	return e.err.Error()
+}
+
+func (e missingRequiredConfigError) Unwrap() []error {
+	return []error{e.err, ErrMissingRequiredConfig}
+}
 
 func (sm *SessionManager) ServerForActionWithConnectID(ctx context.Context, id string, user kuser.Info) (string, v1.MCPServer, ServerConfig, error) {
 	id, server, config, _, err := sm.serverForActionWithConnectID(ctx, id, user, false)
@@ -191,7 +209,7 @@ func (sm *SessionManager) serverFromMCPServerInstance(ctx context.Context, insta
 		if allowMissingConfig {
 			return server, ServerConfig{}, []string{"URL"}, nil
 		}
-		return server, ServerConfig{}, nil, fmt.Errorf("mcp server %s needs to update its URL", server.Name)
+		return server, ServerConfig{}, nil, missingRequiredConfigError{err: types.NewErrBadRequest("mcp server %s needs to update its URL", server.Name)}
 	}
 
 	addExtractedEnvVars(&server)
@@ -259,7 +277,7 @@ func (sm *SessionManager) serverFromMCPServerInstance(ctx context.Context, insta
 		if allowMissingConfig {
 			return server, serverConfig, missingConfig, nil
 		}
-		return server, ServerConfig{}, missingConfig, types.NewErrBadRequest("missing required config: %s", strings.Join(missingConfig, ", "))
+		return server, ServerConfig{}, missingConfig, missingRequiredConfigError{err: types.NewErrBadRequest("missing required config: %s", strings.Join(missingConfig, ", "))}
 	}
 
 	sm.updateLastRequestTime(ctx, &server)
@@ -278,7 +296,7 @@ func (sm *SessionManager) serverConfigForAction(ctx context.Context, server v1.M
 		if allowMissingConfig {
 			return ServerConfig{}, []string{"URL"}, nil
 		}
-		return ServerConfig{}, nil, types.NewErrBadRequest("mcp server %s needs to update its URL", server.Name)
+		return ServerConfig{}, nil, missingRequiredConfigError{err: types.NewErrBadRequest("mcp server %s needs to update its URL", server.Name)}
 	}
 
 	var scope string
@@ -332,7 +350,7 @@ func (sm *SessionManager) serverConfigForAction(ctx context.Context, server v1.M
 		if serverName == "" {
 			serverName = server.Name
 		}
-		return ServerConfig{}, missingConfig, types.NewErrBadRequest("missing required config for server %q: %s", serverName, strings.Join(missingConfig, ", "))
+		return ServerConfig{}, missingConfig, missingRequiredConfigError{err: types.NewErrBadRequest("missing required config for server %q: %s", serverName, strings.Join(missingConfig, ", "))}
 	}
 
 	sm.updateLastRequestTime(ctx, &server)
