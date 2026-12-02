@@ -50,7 +50,7 @@ policy. Clients connect to the vMCP's existing URL.
 
 The built-in handler uses stateless Streamable HTTP with JSON responses. The
 tool reuses the catalog query and entry visibility logic from the REST catalog
-list handler, shared through `pkg/catalogentries`. It returns compact entry
+list handler, shared through `pkg/api/operations`. It returns compact entry
 metadata. The enclosing vMCP owns the coding agent's MCP session and event
 streams.
 
