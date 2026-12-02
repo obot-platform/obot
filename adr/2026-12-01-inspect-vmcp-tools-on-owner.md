@@ -23,6 +23,8 @@ Ingress applies the request's rate limit once. The owner skips a second charge o
 
 Reusing owner routing keeps inspection and execution in the same catalog domain without distributing snapshots or adding an owner-resolution API. Refreshing ingress after a mismatch cannot guarantee that it discovers the owner's definition. An owner-resolution API would keep policies on ingress but require another internal protocol and request exchange.
 
+We considered executing tool calls directly on the owner after inspection to eliminate the internal execution roundtrip. That would require consolidating the gateway and execution paths while preserving scoped authentication, session handling, and streaming. We deferred that refactor to keep this fix focused on catalog consistency.
+
 ## Consequences
 
 - Public requests gain an owner-forwarding hop, including when ingress is the owner.
