@@ -53,9 +53,9 @@ func TestAdminMCPGatewayDispatch(t *testing.T) {
 			wantStatus: http.StatusForbidden,
 		},
 		{
-			name:       "member on a scoped component",
+			name:       "scoped member reaches tool authorization",
 			role:       types.GroupBasic,
-			wantStatus: http.StatusForbidden,
+			wantStatus: http.StatusNoContent,
 		},
 		{
 			name:       "owner API key",

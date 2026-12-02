@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/obot-platform/obot/pkg/version"
@@ -21,7 +21,7 @@ const displayName = "Obot Admin"
 
 var listTool = mcp.Tool{
 	Name:        "list_mcp_catalog_entries",
-	Description: "List the MCP catalog entries configured in Obot.",
+	Description: "List entries in the default MCP catalog.",
 	Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 }
 
@@ -52,18 +52,6 @@ func ToolPreview() []types.MCPServerTool {
 	}}
 }
 
-// HasAdminRole checks the effective role supplied by authentication, including on scoped loopback tokens.
-func HasAdminRole(user kuser.Info) bool {
-	if user == nil {
-		return false
-	}
-	groups, ok := user.GetExtra()["obot_groups"]
-	if !ok {
-		groups = user.GetGroups()
-	}
-	return slices.Contains(groups, types.GroupAdmin) || slices.Contains(groups, types.GroupOwner)
-}
-
 type entry struct {
 	ID          string        `json:"id"`
 	CatalogID   string        `json:"catalogID"`
@@ -76,12 +64,16 @@ type catalogEntries struct {
 	Items []entry `json:"items"`
 }
 
-type storageKey struct{}
+type requestAccessKey struct{}
+
+type requestAccess struct {
+	caller  kuser.Info
+	storage kclient.Reader
+}
 
 func NewHandler() http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: displayName, Version: version.Get().String()}, nil)
-	tool := listTool
-	mcp.AddTool(server, &tool, listCatalogEntries)
+	mcp.AddTool(server, &listTool, listCatalogEntries)
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless:    true,
 		JSONResponse: true,
@@ -90,20 +82,27 @@ func NewHandler() http.Handler {
 	})
 }
 
-func WithStorage(r *http.Request, storage kclient.Client) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), storageKey{}, storage))
+// WithRequestAccess carries the authenticated loopback caller to the tool's authorization check.
+func WithRequestAccess(r *http.Request, caller kuser.Info, storage kclient.Reader) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), requestAccessKey{}, requestAccess{
+		caller:  caller,
+		storage: storage,
+	}))
 }
 
 func listCatalogEntries(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, catalogEntries, error) {
-	storage := ctx.Value(storageKey{}).(kclient.Client)
-	var entries v1.MCPServerCatalogEntryList
-	if err := storage.List(ctx, &entries, kclient.InNamespace(system.DefaultNamespace)); err != nil {
+	access, _ := ctx.Value(requestAccessKey{}).(requestAccess)
+	entries, err := operations.ListDefaultCatalogEntriesForAdmin(ctx, access.storage, access.caller)
+	if err != nil {
+		if status, ok := errors.AsType[*types.ErrHTTP](err); ok && status.Code == http.StatusForbidden {
+			return nil, catalogEntries{}, errors.New(status.Message)
+		}
 		return nil, catalogEntries{}, errors.New("failed to list MCP catalog entries")
 	}
 
-	result := catalogEntries{Items: make([]entry, 0, len(entries.Items))}
-	for _, item := range entries.Items {
-		if item.Spec.MCPCatalogName == "" || !item.DeletionTimestamp.IsZero() {
+	result := catalogEntries{Items: make([]entry, 0, len(entries))}
+	for _, item := range entries {
+		if !item.DeletionTimestamp.IsZero() {
 			continue
 		}
 		result.Items = append(result.Items, entry{

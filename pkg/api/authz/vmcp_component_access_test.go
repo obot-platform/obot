@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
@@ -99,7 +100,7 @@ func TestBuiltinCatalogEntryAccess(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			caller := &user.DefaultInfo{UID: "1", Groups: []string{role}}
 			want := role == types.GroupAdmin || role == types.GroupOwner
-			allowed, err := UserCanReadCatalogEntry(t.Context(), caller, entry, nil)
+			allowed, err := operations.CanReadCatalogEntry(t.Context(), caller, entry, nil)
 			require.NoError(t, err)
 			require.Equal(t, want, allowed)
 

@@ -16,7 +16,7 @@ import (
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
 	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/api"
-	"github.com/obot-platform/obot/pkg/api/authz"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	mcpcataloghandler "github.com/obot-platform/obot/pkg/controller/handlers/mcpcatalog"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
@@ -208,65 +208,16 @@ func (h *MCPCatalogHandler) ListEntries(req api.Context) error {
 	catalogName := req.PathValue("catalog_id")
 	workspaceID := req.PathValue("workspace_id")
 	minimal := req.URL.Query().Get("minimal") == "true"
-	var powerUserID string
+	all := req.URL.Query().Get("all") == "true"
 
-	// Verify the scope exists
-	if catalogName != "" {
-		if err := req.Get(&v1.MCPCatalog{}, catalogName); err != nil {
-			return fmt.Errorf("failed to get catalog: %w", err)
-		}
-	} else if workspaceID != "" {
-		var workspace v1.PowerUserWorkspace
-		if err := req.Get(&workspace, workspaceID); err != nil {
-			return fmt.Errorf("failed to get workspace: %w", err)
-		}
-		powerUserID = workspace.Spec.UserID
-	} else {
-		return types.NewErrBadRequest("either catalog_id or workspace_id is required")
+	list, powerUserID, err := operations.ListCatalogEntries(req.Context(), req.Storage, req.User, catalogName, workspaceID, all, h.acrHelper)
+	if err != nil {
+		return err
 	}
-
-	var fieldSelector kclient.MatchingFields
-	if catalogName != "" {
-		fieldSelector = kclient.MatchingFields{"spec.mcpCatalogName": catalogName}
-	} else if workspaceID != "" {
-		fieldSelector = kclient.MatchingFields{"spec.powerUserWorkspaceID": workspaceID}
-	} else {
-		return types.NewErrBadRequest("either catalog_id or workspace_id is required")
+	entries := make([]types.MCPServerCatalogEntry, 0, len(list))
+	for _, entry := range list {
+		entries = append(entries, convertMCPServerCatalogEntryForList(entry, workspaceID, powerUserID, minimal))
 	}
-
-	var list v1.MCPServerCatalogEntryList
-	if err := req.List(&list, fieldSelector); err != nil {
-		return fmt.Errorf("failed to list entries: %w", err)
-	}
-
-	// Allow admins/auditors to bypass ACR filtering with ?all=true
-	if req.UserCanViewAdmin() && req.URL.Query().Get("all") == "true" {
-		entries := make([]types.MCPServerCatalogEntry, 0, len(list.Items))
-		for _, entry := range list.Items {
-			if entry.Spec.Manifest.Runtime != types.RuntimeBuiltin || adminmcp.HasAdminRole(req.User) {
-				entries = append(entries, convertMCPServerCatalogEntryForList(entry, workspaceID, powerUserID, minimal))
-			}
-		}
-		return req.Write(types.MCPServerCatalogEntryList{Items: entries})
-	}
-
-	// Apply ACR filtering for regular users and for admins without ?all=true
-	entries := make([]types.MCPServerCatalogEntry, 0, len(list.Items))
-	for _, entry := range list.Items {
-		hasAccess, err := authz.UserCanReadCatalogEntry(req.Context(), req.User, &entry, h.acrHelper)
-		if err != nil {
-			return err
-		}
-
-		if hasAccess {
-			// Hide catalog entries that require OAuth credentials that haven't been configured (non-admins only).
-			if !req.UserIsAdmin() && entryRequiresStaticOAuthCreds(entry) {
-				continue
-			}
-			entries = append(entries, convertMCPServerCatalogEntryForList(entry, workspaceID, powerUserID, minimal))
-		}
-	}
-
 	return req.Write(types.MCPServerCatalogEntryList{Items: entries})
 }
 
@@ -298,7 +249,7 @@ func (h *MCPCatalogHandler) GetEntry(req api.Context) error {
 		return err
 	}
 
-	if entry.Spec.Manifest.Runtime == types.RuntimeBuiltin && !adminmcp.HasAdminRole(req.User) {
+	if !operations.CatalogEntryVisibleTo(req.User, entry.Spec.Manifest.Runtime) {
 		return types.NewErrNotFound("MCP catalog entry not found")
 	}
 
@@ -911,7 +862,7 @@ func (h *MCPCatalogHandler) GenerateToolPreviews(req api.Context) error {
 	}
 
 	if entry.Spec.Manifest.Runtime == types.RuntimeBuiltin {
-		if !adminmcp.HasAdminRole(req.User) {
+		if !operations.CatalogEntryVisibleTo(req.User, entry.Spec.Manifest.Runtime) {
 			return types.NewErrNotFound("MCP catalog entry not found")
 		}
 		return req.Write(ConvertMCPServerCatalogEntry(entry))
@@ -1154,7 +1105,7 @@ func (h *MCPCatalogHandler) vmcpComponentToolPreviewConfig(req api.Context) (v1.
 	}
 
 	if component.CatalogEntry.Manifest.Runtime == types.RuntimeBuiltin {
-		if !adminmcp.HasAdminRole(req.User) {
+		if !operations.CatalogEntryVisibleTo(req.User, component.CatalogEntry.Manifest.Runtime) {
 			return vmcp, *component, v1.MCPServer{}, mcp.ServerConfig{}, types.NewErrForbidden("only admins and owners can use Obot Admin")
 		}
 		return vmcp, *component, v1.MCPServer{}, mcp.ServerConfig{Runtime: types.RuntimeBuiltin}, nil
@@ -1441,18 +1392,6 @@ func normalizeMCPCatalogEntryName(name string) string {
 		name = strings.TrimRight(name, "-")
 	}
 	return name
-}
-
-// entryRequiresStaticOAuthCreds checks if a catalog entry requires OAuth credentials
-// that haven't been configured yet. Returns true if the entry should be hidden from non-admin users.
-func entryRequiresStaticOAuthCreds(entry v1.MCPServerCatalogEntry) bool {
-	// Check if the entry requires static OAuth
-	if entry.Spec.Manifest.RemoteConfig == nil || !entry.Spec.Manifest.RemoteConfig.StaticOAuthRequired {
-		return false
-	}
-
-	// Use the cached status field instead of doing a credential lookup
-	return !entry.Status.OAuthCredentialConfigured
 }
 
 // verifyOAuthCredentialAccess verifies that:

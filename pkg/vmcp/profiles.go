@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/obot-platform/obot/apiclient/types"
-	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/subjects"
@@ -151,12 +150,6 @@ func ProfileGrantsComponent(profile types.VMCPProfile, componentID string) bool 
 // Disabled components need no connection, configuration, or OAuth. Profiles do
 // not apply to personal VMCPs.
 func EnabledComponents(u kuser.Info, vmcp v1.VMCP, components []types.VMCPComponent) []types.VMCPComponent {
-	// Apply the built-in role check before a personal or wildcard profile can grant every component.
-	if !adminmcp.HasAdminRole(u) {
-		components = slices.DeleteFunc(slices.Clone(components), func(component types.VMCPComponent) bool {
-			return component.CatalogEntry.Manifest.Runtime == types.RuntimeBuiltin
-		})
-	}
 	if vmcp.Spec.UserID != "" {
 		return components
 	}
