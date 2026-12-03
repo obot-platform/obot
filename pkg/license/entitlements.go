@@ -25,7 +25,6 @@ const (
 var (
 	entitlementPathsToGate = []string{
 		"/mcp-connect/{mcp_id}",
-		"/mcp-connect/{mcp_id}/",
 		"GET /oauth/authorize",
 		"GET /oauth/authorize/",
 		"GET /oauth/consent/",

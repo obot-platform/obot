@@ -625,13 +625,6 @@ func rewriteProxyRequest(r *httputil.ProxyRequest, upstreamURL *url.URL) {
 	r.Out.URL.Scheme = upstreamURL.Scheme
 	r.Out.URL.Host = upstreamURL.Host
 	r.Out.URL.Path = upstreamURL.Path
-	if rest := r.In.PathValue("rest"); rest != "" {
-		if strings.HasPrefix(rest, "/") {
-			r.Out.URL.Path = rest
-		} else {
-			r.Out.URL.Path = "/" + rest
-		}
-	}
 
 	// Merge query parameters from the incoming request and the upstream URL.
 	// Preserve all values; if a key exists in both, both values will be present.

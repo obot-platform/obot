@@ -110,9 +110,6 @@ var (
 			"GET    /mcp-connect/{mcp_id}",
 			"POST   /mcp-connect/{mcp_id}",
 			"DELETE /mcp-connect/{mcp_id}",
-			"GET    /mcp-connect/{mcp_id}/",
-			"POST   /mcp-connect/{mcp_id}/",
-			"DELETE /mcp-connect/{mcp_id}/",
 		},
 		types.GroupClaudeEnvironment: {
 			// Runners poll component OAuth with the same current-user and MCP scope checks as connecting.
