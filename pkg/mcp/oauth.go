@@ -560,28 +560,22 @@ func discoverOAuthMetadata(ctx context.Context, client *http.Client, baseURL, re
 		return oauthMetadataDiscovery{}, false, nil
 	}
 
-	// The parsed metadata defaults omitted fields, so check the raw document for what the server advertised.
+	// Some servers (e.g. Vercel) only issue refresh tokens for offline_access but leave it out of the
+	// resource's scopes, so request it whenever the authorization server supports refreshing.
+	// An empty scope is left alone so the server's default scopes still apply.
+	if scope != "" && !slices.Contains(strings.Fields(scope), "offline_access") &&
+		slices.Contains(authorizationServerMetadata.ScopesSupported, "offline_access") &&
+		refreshTokenSupported(authorizationServerMetadata, scope) {
+		scope += " offline_access"
+	}
+
 	var rawAuthorizationServerMetadata struct {
-		RegistrationEndpoint string   `json:"registration_endpoint"`
-		GrantTypesSupported  []string `json:"grant_types_supported"`
+		RegistrationEndpoint string `json:"registration_endpoint"`
 	}
 	if len(authorizationServerMetadataJSON) > 0 {
 		if err := json.Unmarshal(authorizationServerMetadataJSON, &rawAuthorizationServerMetadata); err != nil {
 			return oauthMetadataDiscovery{}, false, fmt.Errorf("failed to parse authorization server metadata: %w", err)
 		}
-	}
-
-	// Some servers (e.g. Vercel) only issue refresh tokens for offline_access but leave it out of the
-	// resource's scopes, so request it whenever the authorization server supports refreshing.
-	// Advertising offline_access is the OpenID Connect signal for refresh token support; OpenID
-	// providers such as Microsoft Entra ID omit grant_types_supported, so only an explicit list
-	// without refresh_token rules it out. An empty scope is left alone so the server's default
-	// scopes still apply.
-	refreshSupported := len(rawAuthorizationServerMetadata.GrantTypesSupported) == 0 ||
-		slices.Contains(rawAuthorizationServerMetadata.GrantTypesSupported, "refresh_token")
-	if scope != "" && !slices.Contains(strings.Fields(scope), "offline_access") &&
-		slices.Contains(authorizationServerMetadata.ScopesSupported, "offline_access") && refreshSupported {
-		scope += " offline_access"
 	}
 
 	return oauthMetadataDiscovery{
@@ -1015,13 +1009,11 @@ func parseAuthorizationServerMetadata(reader io.Reader) (AuthorizationServerMeta
 		return metadata, fmt.Errorf("response_types_supported is required but not provided")
 	}
 
-	// Set default values for optional fields if not provided
+	// Set default values for optional fields if not provided. grant_types_supported gets no
+	// default: OpenID providers often omit it even when they issue refresh tokens, so an omitted
+	// list must stay distinguishable from an explicit one.
 	if len(metadata.ResponseModesSupported) == 0 {
 		metadata.ResponseModesSupported = []string{"query", "fragment"}
-	}
-
-	if len(metadata.GrantTypesSupported) == 0 {
-		metadata.GrantTypesSupported = []string{"authorization_code", "implicit"}
 	}
 
 	if len(metadata.TokenEndpointAuthMethodsSupported) == 0 {
@@ -1266,7 +1258,7 @@ func AuthServerMetadataToClientRegistration(authServer AuthorizationServerMetada
 		merged.TokenEndpointAuthMethod = "client_secret_basic"
 	}
 
-	merged.GrantTypes = supportedClientGrantTypes(authServer.GrantTypesSupported)
+	merged.GrantTypes = supportedClientGrantTypes(authServer, scope)
 
 	// response_types: default is "code" if not specified
 	if len(authServer.ResponseTypesSupported) > 0 {
@@ -1288,20 +1280,37 @@ func AuthServerMetadataToClientRegistration(authServer AuthorizationServerMetada
 	return merged
 }
 
-func supportedClientGrantTypes(grantTypesSupported []string) []string {
-	supported := make(map[string]struct{}, len(grantTypesSupported))
-	for _, grantType := range grantTypesSupported {
-		supported[grantType] = struct{}{}
-	}
-
+// supportedClientGrantTypes returns the grant types the client registers: authorization_code and
+// refresh_token, each only when the authorization server supports it. authServer is the
+// authorization server's metadata as the server published it, and scope is the space-separated
+// scope the client requests.
+func supportedClientGrantTypes(authServer AuthorizationServerMetadata, scope string) []string {
 	var grantTypes []string
-	for _, grantType := range []string{"authorization_code", "refresh_token"} {
-		if _, ok := supported[grantType]; ok {
-			grantTypes = append(grantTypes, grantType)
-		}
+	// An omitted grant_types_supported defaults to authorization_code and implicit (RFC 8414).
+	if len(authServer.GrantTypesSupported) == 0 || slices.Contains(authServer.GrantTypesSupported, "authorization_code") {
+		grantTypes = append(grantTypes, "authorization_code")
+	}
+	if refreshTokenSupported(authServer, scope) {
+		grantTypes = append(grantTypes, "refresh_token")
 	}
 
 	return grantTypes
+}
+
+// refreshTokenSupported reports whether the authorization server issues refresh tokens.
+// authServer is the authorization server's metadata as the server published it, so an empty
+// GrantTypesSupported means the server omitted the list. scope is the space-separated scope the
+// client requests, which includes offline_access when the protected resource asks for it.
+//
+// An explicit grant_types_supported list decides. OpenID providers such as Microsoft Entra ID omit
+// the list and signal refresh token support with offline_access (OpenID Connect Core 1.0 §11), so
+// without a list, offline_access in the server's scopes_supported or in scope is enough.
+func refreshTokenSupported(authServer AuthorizationServerMetadata, scope string) bool {
+	if len(authServer.GrantTypesSupported) > 0 {
+		return slices.Contains(authServer.GrantTypesSupported, "refresh_token")
+	}
+	return slices.Contains(authServer.ScopesSupported, "offline_access") ||
+		slices.Contains(strings.Fields(scope), "offline_access")
 }
 
 // parseClientRegistrationResponse parses OAuth 2.0 Dynamic Client Registration Response
