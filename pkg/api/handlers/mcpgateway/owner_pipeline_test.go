@@ -81,6 +81,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		},
 	}
 	var current atomic.Pointer[gomcp.Server]
+	var upstreamServers []*gomcp.Server
 	var executed atomic.Int32
 	setSchema := func(writeSchema map[string]any) {
 		component := gomcp.NewServer(&gomcp.Implementation{Name: "records", Version: "1"}, nil)
@@ -93,6 +94,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 				return &gomcp.CallToolResult{}, nil
 			})
 		}
+		upstreamServers = append(upstreamServers, component)
 		current.Store(component)
 	}
 	setSchema(map[string]any{"type": "object"})
@@ -347,7 +349,8 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	missingOAuthResponse := browserRequest(http.MethodPost, "/mcp-connect/"+missingOAuth.Name, initialize, map[string]string{
 		"X-API-Key": apiKey,
 	})
-	require.Equal(t, http.StatusBadRequest, missingOAuthResponse.StatusCode)
+	// The refusal answers the client's call, as a deployment failure does.
+	require.Equal(t, http.StatusOK, missingOAuthResponse.StatusCode)
 	require.Contains(t, readBody(t, missingOAuthResponse.Body), "requires administrator static OAuth configuration")
 	created, err := vmcpaccess.FindInstance(ctx, storage, missingOAuth.Namespace, missingOAuth.Name, userID)
 	require.NoError(t, err)
@@ -487,6 +490,15 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	}()
 
 	require.NoError(t, session.Close())
+	// The owner ends its component sessions after the client's, through its own listener.
+	require.Eventually(t, func() bool {
+		for _, server := range upstreamServers {
+			for range server.Sessions() {
+				return false
+			}
+		}
+		return true
+	}, 5*time.Second, 10*time.Millisecond)
 	// Leave the peer exchange registered while making its owner HTTP listener unreachable.
 	require.NoError(t, second.Listener.Close())
 	http.DefaultTransport.(*http.Transport).CloseIdleConnections()

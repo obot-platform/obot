@@ -279,17 +279,19 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 		instance, err = vmcpaccess.FindInstance(req.Context(), req.Storage, vmcp.Namespace, vmcp.Name, userID)
 		if err == nil && instance == nil {
 			if len(vmcp.Spec.Manifest.Components) == 0 {
-				finishAtIngress()
-				return types.NewErrBadRequest("cannot connect to a VMCP without components")
+				err = types.NewErrBadRequest("cannot connect to a VMCP without components")
+			} else if err = mcp.CheckVMCPStaticOAuth(vmcp, nil, req.User); err == nil {
+				instance, err = mcp.CreateVMCPConnection(req.Context(), req.Storage, vmcp, userID)
 			}
-			if err := mcp.CheckVMCPStaticOAuth(vmcp, nil, req.User); err != nil {
-				finishAtIngress()
-				return err
-			}
-			instance, err = mcp.CreateVMCPConnection(req.Context(), req.Storage, vmcp, userID)
 		}
 		if err != nil {
 			finishAtIngress()
+			// Answer as the owner's deployment would, so a plan refusal reaches the client as a JSON-RPC error.
+			err = deploymentError(err)
+			if response := mcpJSONRPCErrorResponse(req.Request, err); response != nil {
+				response.write(req.ResponseWriter, nil)
+				return nil
+			}
 			return err
 		}
 	}
