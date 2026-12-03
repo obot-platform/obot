@@ -293,6 +293,11 @@ const sidebars = {
 					"type": "doc",
 					"id": "security/audit-data",
 					"label": "Audit data and retention"
+				},
+				{
+					"type": "doc",
+					"id": "configuration/product-analytics",
+					"label": "Product analytics"
 				}
 			]
 		},
