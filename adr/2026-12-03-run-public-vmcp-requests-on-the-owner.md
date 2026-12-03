@@ -67,11 +67,13 @@ owner enforce policy without a second credential lookup or session refresh.
 - Concurrent first requests can create duplicate instances. The request
   that selects the noncanonical instance can return `503`; a retry uses the
   canonical instance.
-- Owner registrations use a new versioned key, so replicas that predate the
-  public handoff never own a connection for newer replicas, whose peer
-  address they refuse. During a rolling upgrade a connection can have one
-  owner of each version. A client that moves between them starts a new MCP
-  session, as it does when an old owner terminates.
+- Public handoffs use their own owner key, so replicas that predate the
+  handoff, which refuse its peer address, never own a connection that newer
+  replicas forward. Scoped composite traffic keeps the original key, so an
+  older replica's loopback reaches one owner whichever replica receives it.
+  During a rolling upgrade a connection can have both a public and a scoped
+  owner. A client that moves between them starts a new MCP session, as it
+  does when an old owner terminates.
 - The two-replica regression covers catalog divergence, forged handoffs,
   failure audit, and browser credentials, CORS, cookies, sessions, and quota.
 

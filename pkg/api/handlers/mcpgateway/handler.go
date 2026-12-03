@@ -297,7 +297,7 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 		}
 	}
 
-	key := tunnel.CompositeSessionKey(instance.Name)
+	key := tunnel.PublicCompositeSessionKey(instance.Name)
 	var err error
 	operation := "claim"
 	if !h.tunnelManager.HasCompositeSession(key) {

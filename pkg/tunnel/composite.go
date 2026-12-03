@@ -63,11 +63,22 @@ type compositePublicCaller struct {
 // composite MCP server. Only the resolved MCP server name participates in the
 // key so aliases that resolve to the same server share one owner.
 //
-// The version keeps replicas that predate the public handoff from owning keys
-// that newer replicas use, since they refuse its peer address. Change it when
-// owners stop accepting what newer ingress replicas send.
+// Every version derives the same key, so scoped composite traffic from any
+// replica reaches one owner during a rolling upgrade.
 func CompositeSessionKey(mcpServerName string) string {
-	digest := sha256.Sum256([]byte("obot-mcp-composite-v2\x00" + mcpServerName))
+	return compositeSessionKey("obot-mcp-composite", mcpServerName)
+}
+
+// PublicCompositeSessionKey derives the owner key for public vMCP handoffs.
+// It differs from CompositeSessionKey so replicas that predate the handoff,
+// which refuse its peer address, never own a connection newer replicas
+// forward to.
+func PublicCompositeSessionKey(instance string) string {
+	return compositeSessionKey("obot-mcp-composite-public", instance)
+}
+
+func compositeSessionKey(namespace, name string) string {
+	digest := sha256.Sum256([]byte(namespace + "\x00" + name))
 	return compositeSessionKeyPrefix + base64.RawURLEncoding.EncodeToString(digest[:])
 }
 
@@ -240,7 +251,7 @@ func (c compositeOwnerRoundTripper) RoundTrip(req *http.Request) (*http.Response
 	stripCompositeControlHeaders(outbound.Header)
 	if c.public {
 		id, ok := strings.CutPrefix(outbound.URL.Path, "/mcp-connect-composite/")
-		if !ok || id == "" || strings.Contains(id, "/") || CompositeSessionKey(id) != c.key || public == "" {
+		if !ok || id == "" || strings.Contains(id, "/") || PublicCompositeSessionKey(id) != c.key || public == "" {
 			return nil, compositeUndeliveredError{errors.New("invalid public composite exchange")}
 		}
 		outbound.Header.Set(compositePublicHeader, public)
