@@ -3,7 +3,6 @@ package server
 import (
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -104,35 +103,13 @@ func (s *Server) rejectCrossOrigin(req *http.Request) bool {
 // cookieAuthenticated reports whether req can be authenticated only by a browser cookie: it carries Obot's session or
 // bootstrap cookie and no header credential.
 func cookieAuthenticated(req *http.Request) bool {
-	if hasHeaderCredential(req) {
+	if auth.HasHeaderCredential(req) {
 		return false
 	}
 	for _, name := range obotCookies {
 		if _, err := req.Cookie(name); err == nil {
 			return true
 		}
-	}
-	return false
-}
-
-// hasHeaderCredential reports whether req carries a credential in a header that a client sets itself. An Authorization
-// header with a scheme other than Bearer, such as Basic, is not one: a browser attaches it on its own from cached HTTP
-// authentication.
-//
-// The other credential headers count wherever they appear, even on a path that does not authenticate them, such as
-// X-Obot-Api-Key outside the LLM proxy. What makes the exemption safe is not that the header authenticates the request,
-// but that a cross-origin page cannot send it with cookies at all (see rejectCrossOrigin).
-func hasHeaderCredential(req *http.Request) bool {
-	const bearerPrefix = "Bearer "
-	for _, header := range auth.CredentialHeaders {
-		value := req.Header.Get(header)
-		if value == "" {
-			continue
-		}
-		if header == "Authorization" && (len(value) <= len(bearerPrefix) || !strings.EqualFold(value[:len(bearerPrefix)], bearerPrefix)) {
-			continue
-		}
-		return true
 	}
 	return false
 }

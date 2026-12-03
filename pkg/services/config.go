@@ -1134,7 +1134,11 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		// Token Auth + OAuth auth
 		authenticators = union.NewFailOnError(authenticators, proxyManager)
 		// Add gateway user info
-		authenticators = client.NewUserDecorator(authenticators, gatewayClient, entitlementProvider)
+		authenticators = authn.NewSessionChain(
+			union.NewFailOnError(proxyManager.VerificationLegs(), client.NewUserDecorator(proxyManager.VerificationAuthenticator(), gatewayClient, entitlementProvider)),
+			nil,
+			client.NewUserDecorator(authenticators, gatewayClient, entitlementProvider),
+		)
 		// Tunnel credentials are non-user principals and must be handled after
 		// the user decorator. Authorization restricts them to tunnel setup only.
 		authenticators = union.New(authenticators, tunnel.NewTunnelAuthenticator(storageClient))

@@ -68,3 +68,19 @@ func OriginOf(rawURL string) string {
 	}
 	return u.Scheme + "://" + host
 }
+
+// HasHeaderCredential reports whether req has a credential header a browser can't add on its own.
+func HasHeaderCredential(req *http.Request) bool {
+	const bearerPrefix = "Bearer "
+	for _, header := range CredentialHeaders {
+		value := req.Header.Get(header)
+		if value == "" {
+			continue
+		}
+		if header == "Authorization" && (len(value) <= len(bearerPrefix) || !strings.EqualFold(value[:len(bearerPrefix)], bearerPrefix)) {
+			continue
+		}
+		return true
+	}
+	return false
+}

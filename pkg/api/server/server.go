@@ -309,6 +309,11 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 				return
 			}
 
+			// Clear a failed verification.
+			if _, ok := authenticationError[*authn.VerificationError](err); ok {
+				auth.ClearAuthProviderVerifyCookie(rw)
+			}
+
 			if errors.Is(err, proxy.ErrInvalidSession) {
 				// The session is invalid, so tell the browser to delete the cookie so that it won't try it again.
 				http.SetCookie(rw, &http.Cookie{
