@@ -62,8 +62,12 @@ type compositePublicCaller struct {
 // CompositeSessionKey derives the opaque remotedialer session key for a
 // composite MCP server. Only the resolved MCP server name participates in the
 // key so aliases that resolve to the same server share one owner.
+//
+// The version keeps replicas that predate the public handoff from owning keys
+// that newer replicas use, since they refuse its peer address. Change it when
+// owners stop accepting what newer ingress replicas send.
 func CompositeSessionKey(mcpServerName string) string {
-	digest := sha256.Sum256([]byte("obot-mcp-composite\x00" + mcpServerName))
+	digest := sha256.Sum256([]byte("obot-mcp-composite-v2\x00" + mcpServerName))
 	return compositeSessionKeyPrefix + base64.RawURLEncoding.EncodeToString(digest[:])
 }
 
