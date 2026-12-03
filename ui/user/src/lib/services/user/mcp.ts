@@ -926,6 +926,7 @@ export const convertServerRuntimeFormDataToManifest = (
 			if (baseData.remoteServerConfig) {
 				serverManifest.manifest.remoteConfig = {
 					url: baseData.remoteServerConfig.url,
+					scopes: baseData.remoteServerConfig.scopes,
 					localhostCallbackEnabled: baseData.remoteServerConfig.localhostCallbackEnabled,
 					localhostCallbackPath:
 						baseData.remoteServerConfig.localhostCallbackPath?.trim() || undefined,

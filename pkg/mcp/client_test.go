@@ -121,7 +121,7 @@ func TestOAuthHandlerForClientUsesConfiguredClientIDMetadataDocument(t *testing.
 				ClientName:                    "test-client",
 				TokenStorage:                  &recordingTokenStorage{},
 				OAuthClientIDMetadataDocument: tt.document,
-			})
+			}, nil)
 
 			oauthHandler, ok := handler.(*oauth)
 			if !ok {

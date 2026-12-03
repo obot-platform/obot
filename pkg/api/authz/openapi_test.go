@@ -12,7 +12,7 @@ import (
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-func TestOpenAPIImportAuthorization(t *testing.T) {
+func TestRemotePreviewAuthorization(t *testing.T) {
 	storage := clientfake.NewClientBuilder().WithScheme(storagescheme.Scheme).Build()
 	authorizer := NewAuthorizer(nil, storage, storage, false, nil, nil, nil)
 	for _, test := range []struct {
@@ -49,11 +49,15 @@ func TestOpenAPIImportAuthorization(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			principal := &user.DefaultInfo{Name: test.name, UID: test.name, Groups: test.role.Groups()}
-			request := httptest.NewRequest(http.MethodPost, "/api/openapi-import", nil)
-			require.Equal(t, test.allowed, authorizer.Authorize(request, principal))
+			for _, path := range []string{"/api/openapi-import", "/api/remote-oauth-scopes"} {
+				request := httptest.NewRequest(http.MethodPost, path, nil)
+				require.Equal(t, test.allowed, authorizer.Authorize(request, principal), path)
+			}
 		})
 	}
 
 	anonymous := &user.DefaultInfo{Name: "anonymous", Groups: []string{UnauthenticatedGroup}}
-	require.False(t, authorizer.Authorize(httptest.NewRequest(http.MethodPost, "/api/openapi-import", nil), anonymous))
+	for _, path := range []string{"/api/openapi-import", "/api/remote-oauth-scopes"} {
+		require.False(t, authorizer.Authorize(httptest.NewRequest(http.MethodPost, path, nil), anonymous), path)
+	}
 }

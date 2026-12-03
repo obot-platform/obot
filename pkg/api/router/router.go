@@ -307,6 +307,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 
 	// OpenAPI schema import (PowerUser and higher only)
 	mux.HandleFunc("POST /api/openapi-import", mcpCatalogs.ImportOpenAPI)
+	mux.HandleFunc("POST /api/remote-oauth-scopes", mcpCatalogs.QueryOAuthScopes)
 
 	// Workspace-scoped MCP Server Catalog Entries (PowerUser and higher only)
 	mux.HandleFunc("GET /api/workspaces/{workspace_id}/entries", mcpCatalogs.ListEntries)

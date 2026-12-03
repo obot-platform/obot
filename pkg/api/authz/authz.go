@@ -42,6 +42,7 @@ var (
 		"/api/claude-environments",
 		"/api/claude-environments/",
 		"POST /api/openapi-import",
+		"POST /api/remote-oauth-scopes",
 		"/api/model-proxy",
 		"/api/model-proxy/",
 		"/api/mcp-tunnels",

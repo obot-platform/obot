@@ -1,6 +1,7 @@
 package types
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -465,6 +466,7 @@ func TestMapCatalogEntryToServer_RemoteFixedURL(t *testing.T) {
 		RemoteConfig: &RemoteCatalogConfig{
 			FixedURL:   "https://api.example.com/mcp",
 			TunnelName: "mcptunnel-office",
+			Scopes:     []string{"channels:read"},
 		},
 	}
 
@@ -483,6 +485,9 @@ func TestMapCatalogEntryToServer_RemoteFixedURL(t *testing.T) {
 
 	if result.RemoteConfig.URL != "https://api.example.com/mcp" {
 		t.Errorf("Expected URL 'https://api.example.com/mcp', got '%s'", result.RemoteConfig.URL)
+	}
+	if !slices.Equal(result.RemoteConfig.Scopes, catalogEntry.RemoteConfig.Scopes) {
+		t.Fatalf("Unexpected OAuth scopes: %v", result.RemoteConfig.Scopes)
 	}
 	if result.RemoteConfig.TunnelName != "mcptunnel-office" {
 		t.Errorf("Expected tunnel name 'mcptunnel-office', got %q", result.RemoteConfig.TunnelName)

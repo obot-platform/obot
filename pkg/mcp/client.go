@@ -184,14 +184,16 @@ func (sm *SessionManager) loadSession(ctx context.Context, server ServerConfig, 
 	// A tunneled server is reached through a bridge URL on Obot's own host, but its OAuth
 	// metadata names its real URL, so validate the metadata against the server's URL.
 	resourceCheckURL := url
+	var oauthScopes []string
 	if directConnect {
+		oauthScopes = server.OAuthScopes
 		resourceCheckURL = server.URL
 	}
 	oauthClient, err := sm.OAuthClientForServer(server)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create OAuth client: %w", err)
 	}
-	oauthHandler := sm.oauthHandlerForClient(oauthClient, server.MCPServerName, resourceCheckURL, clientOpts)
+	oauthHandler := sm.oauthHandlerForClient(oauthClient, server.MCPServerName, resourceCheckURL, clientOpts, oauthScopes)
 
 	result, err := newRecoveringClient(ctx, c, gomcp.StreamableClientTransport{
 		Endpoint:             url,
@@ -224,7 +226,7 @@ func (sm *SessionManager) loadSession(ctx context.Context, server ServerConfig, 
 	return result, nil
 }
 
-func (sm *SessionManager) oauthHandlerForClient(oauthClient *http.Client, serverName, serverURL string, clientOpts ClientOption) auth.OAuthHandler {
+func (sm *SessionManager) oauthHandlerForClient(oauthClient *http.Client, serverName, serverURL string, clientOpts ClientOption, scopes []string) auth.OAuthHandler {
 	if clientOpts.TokenStorage == nil {
 		return authorizationErrorOAuthHandler{}
 	}
@@ -243,5 +245,6 @@ func (sm *SessionManager) oauthHandlerForClient(oauthClient *http.Client, server
 		oauthClientName,
 		cmp.Or(clientOpts.OAuthRedirectURL, sm.baseURL+"/oauth/mcp/callback"),
 		clientOpts.OAuthClientIDMetadataDocument,
+		scopes,
 	)
 }

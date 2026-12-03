@@ -18,6 +18,7 @@
 	import CustomConfigurationOptions from './CustomConfigurationOptions.svelte';
 	import InjectObotHeaders from './InjectObotHeaders.svelte';
 	import LocalhostCallbackForm from './LocalhostCallbackForm.svelte';
+	import OAuthScopesForm from './OAuthScopesForm.svelte';
 	import SecretBindingPicker from './SecretBindingPicker.svelte';
 	import { Plus, Trash2, Info, Settings, TriangleAlert } from '@lucide/svelte';
 	import { untrack, type Snippet } from 'svelte';
@@ -35,6 +36,8 @@
 		onConfigureOAuth?: () => void;
 		canConfigureOAuthCredentials?: boolean;
 		disableStaticOAuth?: boolean;
+		canQueryScopes?: boolean;
+		advertisedScopes?: unknown;
 		disableHostnameOption?: boolean;
 		secretBindingTargets?: MCPAllowedSecretBindingTarget[];
 		tunnels?: MCPTunnel[];
@@ -55,6 +58,8 @@
 		onConfigureOAuth,
 		canConfigureOAuthCredentials = true,
 		disableStaticOAuth,
+		canQueryScopes = false,
+		advertisedScopes,
 		disableHostnameOption,
 		secretBindingTargets,
 		tunnels,
@@ -75,6 +80,7 @@
 				((tunnels !== undefined || tunnelsLoading) &&
 					(config as RemoteCatalogConfigAdmin).tunnelName) ||
 				(config.headers && config.headers.length > 0) ||
+				config.scopes?.length ||
 				(config as RemoteCatalogConfigAdmin).staticOAuthRequired ||
 				config.localhostCallbackEnabled
 			)
@@ -90,6 +96,14 @@
 				  (config as RemoteCatalogConfigAdmin).hostname!.length > 0
 				? 'hostname'
 				: 'fixedURL'
+	);
+
+	let queryURL = $derived(
+		variant === 'server'
+			? (config as RemoteRuntimeConfigAdmin).url?.trim()
+			: selectedType === 'fixedURL'
+				? (config as RemoteCatalogConfigAdmin).fixedURL?.trim()
+				: ''
 	);
 
 	let tunnelOptions = $derived.by(() => {
@@ -663,6 +677,18 @@
 {/if}
 
 {#if showAdvanced}
+	{#if !disableStaticOAuth}
+		{#key config}
+			<OAuthScopesForm
+				bind:scopes={config.scopes}
+				{readonly}
+				{canQueryScopes}
+				{advertisedScopes}
+				{queryURL}
+				tunnelName={config.tunnelName}
+			/>
+		{/key}
+	{/if}
 	<LocalhostCallbackForm bind:config {readonly} />
 	{#if injectObotHeaders !== undefined}
 		<InjectObotHeaders bind:selected={injectObotHeaders} {readonly} />
@@ -681,6 +707,7 @@
 				injectObotHeaders = [];
 			}
 			const catalogConfig = config as RemoteCatalogConfigAdmin;
+			catalogConfig.scopes = undefined;
 			catalogConfig.hostname = undefined;
 			catalogConfig.tunnelName = undefined;
 			catalogConfig.urlTemplate = undefined;
