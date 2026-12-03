@@ -706,10 +706,15 @@ func IsMCPRegistryRequest(req *http.Request) bool {
 }
 
 func (a *Authorizer) Authorize(req *http.Request, userInfo user.Info) bool {
+	return a.AuthorizeWithResources(req, userInfo, nil)
+}
+
+// AuthorizeWithResources also returns the resources selected by the authorizing rule.
+func (a *Authorizer) AuthorizeWithResources(req *http.Request, userInfo user.Info, resolved *ResourcesAuthorized) bool {
 	// An agent is confined to the routes agents may reach, whatever groups its principal has. This comes first, so
 	// that no rule for users, internal principals, any caller, or the UI ever applies to an agent.
 	if principal.ClaimsAgent(userInfo) {
-		return a.authorizeAgent(req, userInfo)
+		return a.authorizeAgent(req, userInfo, resolved)
 	}
 
 	// No vMCP instance route reaches what a user set up through an agent, for anyone, administrators included.
@@ -776,7 +781,7 @@ func (a *Authorizer) Authorize(req *http.Request, userInfo user.Info) bool {
 		}
 	}
 
-	return a.authorizeAPIResources(req, user) || a.authorizeAgentDelegationApproval(req, user) || a.authorizeAgentDelegationRequestSetup(req, user) || a.checkOAuthClient(req) || a.checkUI(req, user)
+	return a.authorizeAPIResources(req, user, resolved) || a.authorizeAgentDelegationApproval(req, user) || a.authorizeAgentDelegationRequestSetup(req, user) || a.checkOAuthClient(req) || a.checkUI(req, user)
 }
 
 func (a *Authorizer) get(ctx context.Context, key kclient.ObjectKey, obj kclient.Object) error {

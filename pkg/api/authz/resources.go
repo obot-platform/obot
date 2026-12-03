@@ -172,7 +172,7 @@ type ResourcesAuthorized struct {
 	Skill                 *v1.Skill
 }
 
-func (a *Authorizer) evaluateResources(req *http.Request, vars GetVar, user User) (bool, error) {
+func (a *Authorizer) evaluateResources(req *http.Request, vars GetVar, user User, resolved *ResourcesAuthorized) (bool, error) {
 	resources := Resources{
 		MCPServerID:             vars("mcpserver_id"),
 		MCPServerInstanceID:     vars("mcp_server_instance_id"),
@@ -235,6 +235,9 @@ func (a *Authorizer) evaluateResources(req *http.Request, vars GetVar, user User
 	if ok, err := a.checkOAuthAuthRequest(req, &resources, user); !ok || err != nil {
 		return false, err
 	}
+	if resolved != nil {
+		*resolved = resources.Authorizated
+	}
 
 	if ok, err := a.checkAgentDelegation(req, &resources, user); !ok || err != nil {
 		return false, err
@@ -243,14 +246,14 @@ func (a *Authorizer) evaluateResources(req *http.Request, vars GetVar, user User
 	return true, nil
 }
 
-func (a *Authorizer) authorizeAPIResources(req *http.Request, user User) bool {
+func (a *Authorizer) authorizeAPIResources(req *http.Request, user User, resolved *ResourcesAuthorized) bool {
 	for _, group := range user.GetGroups() {
 		vars, matches := a.apiResources[group].Match(req)
 		if !matches {
 			continue
 		}
 
-		ok, err := a.evaluateResources(req, vars, user)
+		ok, err := a.evaluateResources(req, vars, user, resolved)
 		if err == nil && ok {
 			return true
 		}

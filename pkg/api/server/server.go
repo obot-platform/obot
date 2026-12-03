@@ -31,6 +31,8 @@ import (
 	"github.com/obot-platform/obot/pkg/proxy"
 	"github.com/obot-platform/obot/pkg/scim"
 	"github.com/obot-platform/obot/pkg/storage"
+	"github.com/obot-platform/obot/pkg/system"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
@@ -148,6 +150,38 @@ func (s *Server) HandleFunc(pattern string, f api.HandlerFunc) {
 		f = middleware(f)
 	}
 	s.mux.Handle(pattern, s.Wrap(f))
+}
+
+func (s *Server) HandleMCPConnect(pattern string, f api.HandlerFunc) {
+	for _, middleware := range slices.Backward(s.middleware) {
+		f = middleware(f)
+	}
+	s.mux.Handle(pattern, s.wrap(f, true))
+}
+
+func (s *Server) HandleCompositeMCP(pattern string, manager *tunnel.Manager, f api.HandlerFunc) {
+	for _, middleware := range slices.Backward(s.middleware) {
+		f = middleware(f)
+	}
+	scoped := s.Wrap(f)
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		public, present, err := manager.ConsumePublicComposite(r)
+		if err != nil {
+			http.Error(w, "invalid composite forwarding", http.StatusForbidden)
+			return
+		}
+		if present {
+			_, publicPattern := s.mux.Handler(public)
+			if publicPattern != "/mcp-connect/{mcp_id}" && publicPattern != "/mcp-connect/{mcp_id}/{rest...}" {
+				http.Error(w, "invalid composite forwarding", http.StatusForbidden)
+				return
+			}
+			// Re-match the public path so authorization and OAuth see the client's connection ID.
+			s.mux.ServeHTTP(w, public)
+			return
+		}
+		scoped.ServeHTTP(w, r)
+	})
 }
 
 // WithMiddleware shares the server's mux and services, applying middleware only to
@@ -269,6 +303,10 @@ func (w *tracingResponseWriter) Push(target string, opts *http.PushOptions) erro
 }
 
 func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
+	return s.wrap(f, false)
+}
+
+func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 	return func(rw http.ResponseWriter, req *http.Request) {
 		req = req.WithContext(i18n.WithLocale(req.Context(), i18n.Locale(req.Header.Get("Accept-Language"))))
 		if strings.HasPrefix(req.URL.Path, "/api/") {
@@ -301,7 +339,12 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		user, err := s.authenticator.Authenticate(req)
+		user, _ := tunnel.PublicCompositeCaller(req)
+		forwarded := user != nil
+		var err error
+		if !forwarded {
+			user, err = s.authenticator.Authenticate(req)
+		}
 		if err != nil {
 			if isSCIM {
 				writeSCIMAuthenticationError(rw, err)
@@ -397,9 +440,22 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 		// The admission check let the principal through, so work done for the request can trust its recorded status.
 		req = req.WithContext(principal.WithAdmittedPrincipal(req.Context(), user))
 
+		authenticated := !slices.Contains(user.GetGroups(), authz.UnauthenticatedGroup)
+		var forwarding, checkedAccess, canAccess bool
+		var resources authz.ResourcesAuthorized
+		mcpID := req.PathValue("mcp_id")
+		if publicMCP && !forwarded && authenticated && !system.IsSystemMCPServerID(mcpID) && !authz.IsCompositeMCPRequest(user, mcpID) {
+			checkedAccess = true
+			canAccess = s.authorizer.AuthorizeWithResources(req, user, &resources)
+			forwarding = canAccess && resources.VMCP != nil && cmp.Or(user.GetExtra()["password_change_required"]...) != "true"
+			if !forwarding {
+				resources = authz.ResourcesAuthorized{}
+			}
+		}
+
 		// Skip rate limiting for static assets (JS chunks, CSS, images) to avoid
 		// hitting limits during page load when many assets are fetched in parallel.
-		if !isStaticAssetPath(req.URL.Path) {
+		if !forwarding && !isStaticAssetPath(req.URL.Path) {
 			if err := s.rateLimiter.ApplyLimit(user, rw, req); err != nil {
 				if errors.Is(err, ratelimiter.ErrRateLimitExceeded) {
 					// The user has exceeded their rate limit.
@@ -417,7 +473,6 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 			}
 		}
 
-		authenticated := !slices.Contains(user.GetGroups(), authz.UnauthenticatedGroup)
 		isAPI := strings.HasPrefix(req.URL.Path, "/api/") && req.URL.Path != "/api/healthz"
 		if isAPI || isSCIM {
 			// Setup a new response writer for audit logging. Its entries never include the query string or the
@@ -447,7 +502,7 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 			}
 		}
 
-		if user.GetExtra()["set-cookies"] != nil {
+		if !forwarding {
 			for _, setCookie := range user.GetExtra()["set-cookies"] {
 				rw.Header().Add("Set-Cookie", setCookie)
 			}
@@ -466,9 +521,14 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 		}
 
 		var shouldLogError bool
-		err = s.providerEntitlementGate.Check(req)
+		if !forwarding {
+			err = s.providerEntitlementGate.Check(req)
+		}
 		if err == nil {
-			if !s.authorizer.Authorize(req, user) {
+			if !checkedAccess {
+				canAccess = s.authorizer.AuthorizeWithResources(req, user, &resources)
+			}
+			if !canAccess {
 				if _, err := req.Cookie(auth.ObotAccessTokenCookie); err == nil && req.URL.Path == "/api/me" {
 					// Tell the browser to delete the obot_access_token cookie.
 					// If the user tried to access this path and was unauthorized, then something is wrong with their token.
@@ -506,14 +566,16 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 			}
 
 			err = f(api.Context{
-				ResponseWriter: rw,
-				Request:        req,
-				Storage:        s.storageClient,
-				GatewayClient:  s.gatewayClient,
-				User:           user,
-				APIBaseURL:     s.baseURL,
-				LocalK8sClient: s.localK8sClient,
-				ObotNamespace:  s.obotNamespace,
+				ResponseWriter:         rw,
+				Request:                req,
+				Storage:                s.storageClient,
+				GatewayClient:          s.gatewayClient,
+				User:                   user,
+				APIBaseURL:             s.baseURL,
+				LocalK8sClient:         s.localK8sClient,
+				ObotNamespace:          s.obotNamespace,
+				AuthorizedVMCP:         resources.VMCP,
+				AuthorizedVMCPInstance: resources.VMCPInstance,
 			})
 		}
 		writeError := httpError

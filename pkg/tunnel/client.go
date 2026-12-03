@@ -322,6 +322,7 @@ func (c *clientForwarder) serve(ctx context.Context, connection net.Conn) error 
 	response.Header.Del(forwardTargetHeader)
 	response.Header.Del(forwardErrorHeader)
 	response.Header.Del(tunnelNameHeader)
+	response.Header.Del(compositeUndelivered)
 	removeHopHeaders(response.Header)
 	response.Close = true
 	return response.Write(connection)
@@ -340,6 +341,9 @@ func (c *clientForwarder) writeError(connection net.Conn, cause error) error {
 		Close:         true,
 	}
 	response.Header.Set(forwardErrorHeader, base64.RawURLEncoding.EncodeToString([]byte(cause.Error())))
+	if _, undelivered := errors.AsType[compositeUndeliveredError](cause); undelivered {
+		response.Header.Set(compositeUndelivered, "1")
+	}
 	return response.Write(connection)
 }
 

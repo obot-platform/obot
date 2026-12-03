@@ -126,7 +126,7 @@ func authorizeDelegatedRoute(req *http.Request, userInfo user.Info, groups []str
 // GroupSkills, MCP connections with GroupMCP (and internal composite connections with GroupCompositeMCP), the API key
 // webhook, and with its own API key, the agent delegation routes, and nothing else. An agent acting on behalf of a
 // user reaches only the first three (authorizeDelegatedRoute).
-func (a *Authorizer) authorizeAgent(req *http.Request, userInfo user.Info) bool {
+func (a *Authorizer) authorizeAgent(req *http.Request, userInfo user.Info, resolved *ResourcesAuthorized) bool {
 	// A principal that claims to be an agent but is not a well-formed one, such as one whose UID and recorded kind
 	// disagree, reaches nothing. Nor does one with a group that no agent is granted, such as GroupAPI or the group of a
 	// role: no authenticator of agents grants one, so such a principal was not built by one.
@@ -167,7 +167,7 @@ func (a *Authorizer) authorizeAgent(req *http.Request, userInfo user.Info) bool 
 		if system.IsSystemMCPServerID(vars("mcp_id")) {
 			continue
 		}
-		if ok, err := a.evaluateResources(req, vars, agent); err == nil && ok {
+		if ok, err := a.evaluateResources(req, vars, agent, resolved); err == nil && ok {
 			return true
 		}
 	}
