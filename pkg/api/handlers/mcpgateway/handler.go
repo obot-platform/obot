@@ -285,16 +285,21 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 
 	key := tunnel.CompositeSessionKey(instance.Name)
 	var err error
+	operation := "claim"
 	if !h.tunnelManager.HasCompositeSession(key) {
 		err = h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key)
 	}
 	var mayHaveReachedOwner bool
 	if err == nil {
+		operation = "forward"
 		mayHaveReachedOwner, err = h.tunnelManager.ForwardPublicComposite(req.ResponseWriter, req.Request, key, instance.Name, req.User)
 	}
 	if err == nil {
 		return nil
 	}
+	slog.WarnContext(req.Context(), "vMCP owner forwarding failed",
+		"operation", operation, "vmcp_id", vmcp.Name, "instance_id", instance.Name,
+		"method", req.Method, "may_have_reached_owner", mayHaveReachedOwner)
 	if !mayHaveReachedOwner {
 		finishAtIngress()
 		if h.auditLogCollector != nil {
@@ -401,6 +406,8 @@ func (h *Handler) Proxy(req api.Context) error {
 		key := compositeSessionKey(serverConfig)
 		if !h.tunnelManager.HasCompositeSession(key) {
 			if err := h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key); err != nil {
+				slog.WarnContext(req.Context(), "scoped composite owner forwarding failed",
+					"operation", "claim", "server_id", serverConfig.MCPServerName, "method", req.Method)
 				http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
 
 				return nil
@@ -408,6 +415,8 @@ func (h *Handler) Proxy(req api.Context) error {
 		}
 
 		if err := h.tunnelManager.ForwardComposite(req.ResponseWriter, req.Request, key, serverConfig.MCPServerName); err != nil {
+			slog.WarnContext(req.Context(), "scoped composite owner forwarding failed",
+				"operation", "forward", "server_id", serverConfig.MCPServerName, "method", req.Method)
 			http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
 		}
 
