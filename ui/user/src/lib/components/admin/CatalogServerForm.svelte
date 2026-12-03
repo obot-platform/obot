@@ -1081,9 +1081,13 @@
 			/>
 		{:else if formData.runtime === 'remote' && type === 'multi' && formData.remoteServerConfig}
 			<RemoteRuntimeForm
+				canQueryScopes={Boolean(profile.current?.isAdmin?.())}
 				bind:config={formData.remoteServerConfig}
 				bind:injectObotHeaders={formData.injectObotHeaders}
 				variant="server"
+				advertisedScopes={entry && 'oauthMetadata' in entry
+					? entry.oauthMetadata?.protectedResourceMetadata?.scopes_supported
+					: undefined}
 				{readonly}
 				{showRequired}
 				{showInvalid}
@@ -1108,6 +1112,7 @@
 			</RemoteRuntimeForm>
 		{:else if formData.runtime === 'remote' && formData.remoteConfig}
 			<RemoteRuntimeForm
+				canQueryScopes={Boolean(profile.current?.isAdmin?.())}
 				bind:config={formData.remoteConfig}
 				bind:injectObotHeaders={formData.injectObotHeaders}
 				hideHeaders={type !== 'multi'}

@@ -36,6 +36,8 @@
 		onConfigureOAuth?: () => void;
 		canConfigureOAuthCredentials?: boolean;
 		disableStaticOAuth?: boolean;
+		canQueryScopes?: boolean;
+		advertisedScopes?: unknown;
 		disableHostnameOption?: boolean;
 		secretBindingTargets?: MCPAllowedSecretBindingTarget[];
 		tunnels?: MCPTunnel[];
@@ -56,6 +58,8 @@
 		onConfigureOAuth,
 		canConfigureOAuthCredentials = true,
 		disableStaticOAuth,
+		canQueryScopes = false,
+		advertisedScopes,
 		disableHostnameOption,
 		secretBindingTargets,
 		tunnels,
@@ -92,6 +96,14 @@
 				  (config as RemoteCatalogConfigAdmin).hostname!.length > 0
 				? 'hostname'
 				: 'fixedURL'
+	);
+
+	let queryURL = $derived(
+		variant === 'server'
+			? (config as RemoteRuntimeConfigAdmin).url?.trim()
+			: selectedType === 'fixedURL'
+				? (config as RemoteCatalogConfigAdmin).fixedURL?.trim()
+				: ''
 	);
 
 	let tunnelOptions = $derived.by(() => {
@@ -667,7 +679,14 @@
 {#if showAdvanced}
 	{#if !disableStaticOAuth}
 		{#key config}
-			<OAuthScopesForm bind:scopes={config.scopes} {readonly} />
+			<OAuthScopesForm
+				bind:scopes={config.scopes}
+				{readonly}
+				{canQueryScopes}
+				{advertisedScopes}
+				{queryURL}
+				tunnelName={config.tunnelName}
+			/>
 		{/key}
 	{/if}
 	<LocalhostCallbackForm bind:config {readonly} />

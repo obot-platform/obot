@@ -2516,3 +2516,16 @@ export async function listAllVMCPInstances(opts?: {
 	const response = (await doGet('/vmcp-instances?all=true', opts)) as ItemsResponse<VMCPInstance>;
 	return response.items ?? [];
 }
+
+export async function queryRemoteOAuthScopes(
+	url: string,
+	tunnelName?: string,
+	signal?: AbortSignal
+): Promise<string[]> {
+	const result = (await doPost(
+		'/remote-oauth-scopes',
+		{ url, tunnelName },
+		{ signal, dontLogErrors: true }
+	)) as { scopes: string[] };
+	return result.scopes;
+}

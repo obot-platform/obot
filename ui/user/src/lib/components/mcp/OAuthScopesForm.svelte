@@ -1,12 +1,76 @@
 <script lang="ts">
 	import { m } from '$lib/i18n';
+	import Loading from '$lib/icons/Loading.svelte';
+	import { AdminService } from '$lib/services';
 	import { untrack } from 'svelte';
 
-	let { scopes = $bindable(), readonly }: { scopes?: string[]; readonly?: boolean } = $props();
+	interface Props {
+		scopes?: string[];
+		readonly?: boolean;
+		canQueryScopes?: boolean;
+		advertisedScopes?: unknown;
+		queryURL?: string;
+		tunnelName?: string;
+	}
+	let {
+		scopes = $bindable(),
+		readonly,
+		canQueryScopes,
+		advertisedScopes,
+		queryURL,
+		tunnelName
+	}: Props = $props();
 	const scopeFieldId = $props.id();
 	const savedOptions = untrack(() => [...new Set(scopes)]);
 	let checkedScopes = $state([...savedOptions]);
 	let customRows = $state([{ value: '' }]);
+
+	let cachedOptions = $derived(
+		Array.isArray(advertisedScopes)
+			? [...new Set(advertisedScopes.filter((scope): scope is string => typeof scope === 'string'))]
+			: []
+	);
+
+	let queryTarget = $derived(JSON.stringify([queryURL, tunnelName]));
+	const originalTarget = untrack(() => queryTarget);
+	let loadingScopes = $state(false);
+	let fetchedScopes = $state<string[]>();
+	let scopeError = $state('');
+	let scopeOptions = $derived(
+		fetchedScopes ?? (queryTarget === originalTarget ? cachedOptions : [])
+	);
+	let controller = $derived.by(() => {
+		// Each target owns its request, including cancellation on unmount.
+		return { target: queryTarget, request: new AbortController() };
+	});
+	$effect(() => {
+		const { request } = controller;
+		fetchedScopes = undefined;
+		scopeError = '';
+		loadingScopes = false;
+		return () => request.abort();
+	});
+	async function queryScopes() {
+		if (!queryURL || loadingScopes) return;
+		const { request } = controller;
+		loadingScopes = true;
+		scopeError = '';
+		try {
+			const scopes = await AdminService.queryRemoteOAuthScopes(
+				queryURL,
+				tunnelName,
+				request.signal
+			);
+			if (!request.signal.aborted) fetchedScopes = scopes;
+		} catch (error) {
+			if (!request.signal.aborted)
+				scopeError = error instanceof Error ? error.message : m.mcps_oauth_query_failed();
+		} finally {
+			if (!request.signal.aborted) loadingScopes = false;
+		}
+	}
+
+	let visibleScopes = $derived([...new Set([...scopeOptions, ...savedOptions, ...checkedScopes])]);
 
 	function updateScopes() {
 		const custom = customRows.flatMap((row) => row.value.trim().split(/\s+/).filter(Boolean));
@@ -42,12 +106,27 @@
 	aria-describedby={scopeFieldId + '-hint'}
 	disabled={readonly}
 >
-	<legend id={scopeFieldId} class="text-sm font-medium">{m.mcps_oauth_requested_scopes()}</legend>
+	<div class="flex items-center justify-between gap-2">
+		<h4 id={scopeFieldId} class="text-sm font-medium">{m.mcps_oauth_requested_scopes()}</h4>
+		{#if canQueryScopes && !readonly}
+			<button
+				type="button"
+				class="btn btn-secondary shrink-0"
+				disabled={!queryURL || loadingScopes}
+				onclick={queryScopes}
+			>
+				{#if loadingScopes}<Loading class="size-4" />{/if}
+				{m.mcps_oauth_query_scopes()}
+			</button>
+		{/if}
+	</div>
 	<p id={scopeFieldId + '-hint'} class="text-muted-content text-xs">
 		{m.mcps_oauth_requested_scopes_hint()}
 	</p>
+	{#if scopeError}<p role="alert">{scopeError}</p>
+	{:else if fetchedScopes?.length === 0}<p role="status">{m.mcps_oauth_query_empty()}</p>{/if}
 	<ul class="mt-2 flex list-none flex-col gap-1 p-0">
-		{#each savedOptions as scope (scope)}
+		{#each visibleScopes as scope (scope)}
 			<li>
 				<label class="flex w-fit max-w-full items-start gap-2 py-1 text-sm">
 					<input
