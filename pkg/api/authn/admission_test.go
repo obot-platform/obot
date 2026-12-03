@@ -11,6 +11,7 @@ import (
 	"github.com/obot-platform/obot/pkg/api/authz"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/principal"
+	"github.com/obot-platform/obot/pkg/system"
 	"k8s.io/apiserver/pkg/authentication/authenticator"
 	"k8s.io/apiserver/pkg/authentication/user"
 )
@@ -218,6 +219,24 @@ func TestAdmissionCheckRestriction(t *testing.T) {
 			name:        "an admin while restricted",
 			resp:        principalWith("7", []string{types2.GroupAdmin, types2.GroupAuthenticated}, active),
 			restriction: restriction(true),
+		},
+		{
+			name: "a recovery session while restricted",
+			resp: principalWith("7", types2.RoleBasic.Groups(), map[string][]string{
+				principal.UserStatusExtra: {string(types2.UserStatusActive)},
+				"auth_provider_name":      {system.RecoveryAuthProviderName},
+			}),
+			restriction: restriction(true),
+		},
+		{
+			name: "a provider session named like recovery while restricted",
+			resp: principalWith("7", types2.RoleBasic.Groups(), map[string][]string{
+				principal.UserStatusExtra: {string(types2.UserStatusActive)},
+				"auth_provider_name":      {system.RecoveryAuthProviderName},
+				"auth_provider_namespace": {system.DefaultNamespace},
+			}),
+			restriction: restriction(true),
+			wantRefused: true,
 		},
 		{
 			name: "an owner's scoped API key while restricted",

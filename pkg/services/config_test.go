@@ -1,6 +1,7 @@
 package services
 
 import (
+	"crypto/ed25519"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/obot-platform/obot/pkg/mcp"
 	"github.com/obot-platform/obot/pkg/producttelemetry"
+	"github.com/obot-platform/obot/pkg/recovery/recoverytest"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/rest"
@@ -650,5 +652,42 @@ func TestDefaultModelDataURLMatchesFlagDefault(t *testing.T) {
 	}
 	if got := field.Tag.Get("default"); got != defaultModelDataURL {
 		t.Errorf("LLMGatewayModelDataURL default = %q, want %q", got, defaultModelDataURL)
+	}
+}
+
+func TestNewRejectsInvalidRecoveryConfiguration(t *testing.T) {
+	validKey := recoverytest.EncodePublicKey(recoverytest.KeyFromSeed("recovery").Public().(ed25519.PublicKey))
+
+	tests := []struct {
+		name                 string
+		keys                 []string
+		enableAuthentication bool
+		wantErr              string
+	}{
+		{
+			name:                 "invalid key",
+			keys:                 []string{"not a key"},
+			enableAuthentication: true,
+			wantErr:              "recovery public key 1",
+		},
+		{
+			name:    "authentication disabled",
+			keys:    []string{validKey},
+			wantErr: "support recovery public keys require authentication to be enabled",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := New(t.Context(), Config{
+				GitMaxRepoSizeMB:     100,
+				ProductAnalyticsMode: producttelemetry.ModeConsent,
+				EnableAuthentication: tt.enableAuthentication,
+				RecoveryPublicKeys:   tt.keys,
+			})
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("New() error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
 	}
 }

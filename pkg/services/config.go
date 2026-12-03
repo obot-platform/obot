@@ -58,6 +58,7 @@ import (
 	"github.com/obot-platform/obot/pkg/otel"
 	"github.com/obot-platform/obot/pkg/producttelemetry"
 	"github.com/obot-platform/obot/pkg/proxy"
+	"github.com/obot-platform/obot/pkg/recovery"
 	"github.com/obot-platform/obot/pkg/scim"
 	scimsetup "github.com/obot-platform/obot/pkg/scim/setup"
 	"github.com/obot-platform/obot/pkg/serviceaccounts"
@@ -76,6 +77,7 @@ import (
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	kvalidation "k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apiserver/pkg/authentication/authenticator"
 	"k8s.io/apiserver/pkg/authentication/request/union"
 	"k8s.io/apiserver/pkg/server/options/encryptionconfig"
 	k8sscheme "k8s.io/client-go/kubernetes/scheme"
@@ -121,6 +123,7 @@ type Config struct {
 	LocalAuthInitialOwnerEmail                     string   `usage:"Email address for the initial local-auth owner" env:"OBOT_SERVER_LOCAL_AUTH_INITIAL_OWNER_EMAIL"`
 	LocalAuthInitialOwnerSetupToken                string   `usage:"High-entropy setup token for the initial local-auth owner" env:"OBOT_SERVER_LOCAL_AUTH_INITIAL_OWNER_SETUP_TOKEN"`
 	LocalAuthInitialOwnerSetupTokenExpirationHours int      `usage:"Hours the initial local-auth owner setup link remains valid" default:"168" env:"OBOT_SERVER_LOCAL_AUTH_INITIAL_OWNER_SETUP_TOKEN_EXPIRATION_HOURS"`
+	RecoveryPublicKeys                             []string `usage:"Base64 DER (SubjectPublicKeyInfo) Ed25519 public keys, comma-separated, that verify Obot support recovery grants; support recovery is off when unset" env:"OBOT_SERVER_RECOVERY_PUBLIC_KEYS"`
 	TunnelPeerID                                   string   `usage:"Unique Pod UID of this Obot replica for tunnel peering"`
 	TunnelPeerToken                                string   `usage:"Shared internal credential for tunnel peering"`
 
@@ -188,6 +191,7 @@ type Services struct {
 	APIServer             *server.Server
 	GatewayClient         *client.Client
 	ProxyManager          *proxy.Manager
+	Recovery              *recovery.Service
 	ProviderDispatcher    *dispatcher.Dispatcher
 	Otel                  *otel.Otel
 	AuditLogger           audit.Logger
@@ -501,6 +505,14 @@ func New(ctx context.Context, config Config) (*Services, error) {
 	modelProxyURL, err := mcptester.ParseModelProxyURL(config.ModelProxyURL, config.DevMode)
 	if err != nil {
 		return nil, err
+	}
+
+	recoveryKeys, err := recovery.ParsePublicKeys(config.RecoveryPublicKeys)
+	if err != nil {
+		return nil, err
+	}
+	if len(recoveryKeys) > 0 && !config.EnableAuthentication {
+		return nil, errors.New("support recovery public keys require authentication to be enabled")
 	}
 
 	initialOwnerConfigured := config.LocalAuthInitialOwnerEmail != "" || config.LocalAuthInitialOwnerSetupToken != ""
@@ -1082,7 +1094,11 @@ func New(ctx context.Context, config Config) (*Services, error) {
 	apply.AddValidOwnerChange("otto-controller", "obot-controller")
 	apply.AddValidOwnerChange("mcpcatalogentries", "catalog-default")
 
-	var proxyManager *proxy.Manager
+	var (
+		proxyManager     *proxy.Manager
+		recoveryService  *recovery.Service
+		recoverySessions authenticator.Request
+	)
 	if initialOwnerConfigured && os.Getenv("OBOT_BOOTSTRAP_TOKEN") != "" {
 		slog.Warn("OBOT_BOOTSTRAP_TOKEN is ignored because initial local auth owner provisioning disables bootstrap authentication")
 	}
@@ -1102,6 +1118,11 @@ func New(ctx context.Context, config Config) (*Services, error) {
 	var localAuthProvider *localauth.Provider
 	if config.EnableAuthentication {
 		proxyManager = proxy.NewProxyManager(providerDispatcher, config.Hostname, config.UIHostname)
+		if len(recoveryKeys) > 0 {
+			recoveryService = recovery.New(recoveryKeys, gatewayClient, config.Hostname)
+			recoverySessions = recoveryService.Authenticator()
+			proxyManager.SetRecoverySignOut(recoveryService.SignOut)
+		}
 
 		// The local auth provider runs in-process, rather than as a daemon launched from the
 		// provider registry, so that it can use Obot's own database for users and sessions.
@@ -1134,10 +1155,15 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		// Token Auth + OAuth auth
 		authenticators = union.NewFailOnError(authenticators, proxyManager)
 		// Add gateway user info
+		var configuredSessions authenticator.Request = client.NewUserDecorator(authenticators, gatewayClient, entitlementProvider)
+		// Verification sessions don't end recovery.
+		if recoveryService != nil {
+			configuredSessions = recoveryService.OwnerObserver(configuredSessions)
+		}
 		authenticators = authn.NewSessionChain(
 			union.NewFailOnError(proxyManager.VerificationLegs(), client.NewUserDecorator(proxyManager.VerificationAuthenticator(), gatewayClient, entitlementProvider)),
-			nil,
-			client.NewUserDecorator(authenticators, gatewayClient, entitlementProvider),
+			recoverySessions,
+			configuredSessions,
 		)
 		// Tunnel credentials are non-user principals and must be handled after
 		// the user decorator. Authorization restricts them to tunnel setup only.
@@ -1249,6 +1275,7 @@ func New(ctx context.Context, config Config) (*Services, error) {
 	}
 
 	authorizer := authz.NewAuthorizer(gatewayClient, r.Backend(), storageClient, config.DevMode, acrHelper, skillAccessRuleHelper, gatewayClient)
+	authorizer.SetRecoveryConfigured(recoveryService != nil)
 
 	versionChecker, err := upgrade.NewVersionChecker(ctx, upgrade.VersionCheckerOptions{
 		GatewayClient:      gatewayClient,
@@ -1287,6 +1314,7 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		),
 		GatewayClient:                gatewayClient,
 		ProxyManager:                 proxyManager,
+		Recovery:                     recoveryService,
 		ProviderDispatcher:           providerDispatcher,
 		ModelProxyURL:                modelProxyURL,
 		ModelProxyConfiguredURL:      config.ModelProxyURL,

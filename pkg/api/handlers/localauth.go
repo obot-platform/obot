@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,7 +22,8 @@ import (
 )
 
 type LocalAuthHandler struct {
-	provider *localauth.Provider
+	provider               *localauth.Provider
+	configuredAuthProvider func(context.Context) (string, error)
 }
 
 // LocalAuthUser is a user of the local auth provider, as returned by the API.
@@ -44,14 +46,18 @@ type localAuthActivationRequest struct {
 	SetupToken string `json:"setupToken"`
 }
 
-func NewLocalAuthHandler(provider *localauth.Provider) *LocalAuthHandler {
+func NewLocalAuthHandler(provider *localauth.Provider, configuredAuthProvider func(context.Context) (string, error)) *LocalAuthHandler {
 	return &LocalAuthHandler{
-		provider: provider,
+		provider:               provider,
+		configuredAuthProvider: configuredAuthProvider,
 	}
 }
 
 func (h *LocalAuthHandler) List(req api.Context) error {
 	if err := h.enabled(req); err != nil {
+		return err
+	}
+	if err := h.recoveryAllowed(req); err != nil {
 		return err
 	}
 
@@ -118,6 +124,9 @@ func (h *LocalAuthHandler) SetPassword(req api.Context) error {
 	if err := h.enabled(req); err != nil {
 		return err
 	}
+	if err := h.recoveryAllowed(req); err != nil {
+		return err
+	}
 
 	id, err := localAuthUserID(req)
 	if err != nil {
@@ -133,7 +142,8 @@ func (h *LocalAuthHandler) SetPassword(req api.Context) error {
 		return types.NewErrBadRequest("%s", apiMessage(req, "local_invalid_body", "detail", err.Error()))
 	}
 
-	err = h.provider.SetPassword(req.Context(), id, body.Password, defaultTrue(body.RequirePasswordChange))
+	// Recovery resets always force a password change.
+	err = h.provider.SetPassword(req.Context(), id, body.Password, defaultTrue(body.RequirePasswordChange) || req.UserIsRecovery())
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return types.NewErrNotFound("%s", apiMessage(req, "local_user_not_found"))
 	} else if invalid, ok := errors.AsType[localauth.InvalidUserError](err); ok {
@@ -281,12 +291,27 @@ func (h *LocalAuthHandler) userForMutation(req api.Context, id uint) (*gatewayty
 		role = types.RoleOwner
 	}
 	privileged := role.HasRole(types.RoleOwner) || role.HasRole(types.RoleAuditor)
-	if !req.UserIsOwner() && privileged {
+	// Recovery may reset an Owner's password.
+	if !req.UserIsOwner() && !req.UserIsRecovery() && privileged {
 		slog.Info("Denied local auth user mutation", "targetLocalUserID", localUser.ID, "reason", "privileged_user_mutation_requires_owner")
 		return nil, types.NewErrHTTP(http.StatusForbidden, apiMessage(req, "local_privileged_user_requires_owner"))
 	}
 
 	return gatewayUser, nil
+}
+
+func (h *LocalAuthHandler) recoveryAllowed(req api.Context) error {
+	if !req.UserIsRecovery() {
+		return nil
+	}
+	configured, err := h.configuredAuthProvider(req.Context())
+	if err != nil {
+		return fmt.Errorf("failed to get configured auth provider: %w", err)
+	}
+	if configured != localauth.ProviderName {
+		return types.NewErrHTTP(http.StatusForbidden, apiMessage(req, "local_recovery_requires_local"))
+	}
+	return nil
 }
 
 func (h *LocalAuthHandler) enabled(req api.Context) error {

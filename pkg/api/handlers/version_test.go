@@ -27,3 +27,12 @@ func TestVersionHandlerReadsUpgradeStatus(t *testing.T) {
 		t.Fatalf("upgradeStatus() without reader = %#v, want zero status", got)
 	}
 }
+
+func TestVersionHandlerReportsSupportRecovery(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		handler := NewVersionHandler(VersionHandlerOptions{SupportRecovery: enabled})
+		if got := handler.featureValues()["supportRecovery"]; got != enabled {
+			t.Fatalf("supportRecovery = %v, want %v", got, enabled)
+		}
+	}
+}

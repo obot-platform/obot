@@ -17,7 +17,8 @@ const (
 	LocalAuthProvider = "local-auth-provider"
 
 	// BootstrapName is the reserved name used for the bootstrap user and auth provider.
-	BootstrapName = "bootstrap"
+	BootstrapName            = "bootstrap"
+	RecoveryAuthProviderName = "obot-recovery"
 
 	OpenAIAPIKeyEnvVar    = "OPENAI_API_KEY"
 	AnthropicAPIKeyEnvVar = "ANTHROPIC_API_KEY"

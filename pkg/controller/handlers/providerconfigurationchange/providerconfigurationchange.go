@@ -354,6 +354,12 @@ func (h *Handler) reconcileAuthProvider(ctx context.Context, client kclient.Clie
 		if _, err := h.gatewayClient.DeleteCredential(ctx, system.ReplacementAuthProviderCredentialContext, authProvider.Name); err != nil {
 			return fmt.Errorf("clear staged configuration for auth provider %q: %w", authProvider.Name, err)
 		}
+		// A completed switch ends recovery.
+		if ended, err := h.gatewayClient.EndRecoverySessions(ctx, time.Now()); err != nil {
+			return fmt.Errorf("end support recovery sessions: %w", err)
+		} else if ended > 0 {
+			slog.Info("Ended support recovery sessions", "reason", "auth provider switched", "authProvider", authProvider.Name, "count", ended)
+		}
 
 	case v1.ProviderDesiredStateStaged:
 		configuredProvider, err := h.dispatcher.GetConfiguredAuthProvider(ctx)

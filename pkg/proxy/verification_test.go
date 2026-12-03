@@ -23,6 +23,7 @@ import (
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apiserver/pkg/authentication/request/union"
+	"k8s.io/apiserver/pkg/authentication/user"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -53,6 +54,9 @@ func newFakeDaemon(t *testing.T, status int, state serializableState) *fakeDaemo
 	d := &fakeDaemon{}
 	d.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d.calls.Add(1)
+		if r.URL.Path == "/oauth2/sign_out" {
+			return
+		}
 		if r.URL.Path != "/obot-get-state" {
 			http.NotFound(w, r)
 			return
@@ -374,4 +378,62 @@ func TestVerificationAuthenticatorFallsBackWhenTheStagedProviderFails(t *testing
 	require.Equal(t, "configured-user", resp.User.GetUID())
 	require.EqualValues(t, 1, f.staged.calls.Load())
 	require.EqualValues(t, 1, f.configured.calls.Load())
+}
+
+func TestServeHTTPHandsRecoverySignOutToTheHook(t *testing.T) {
+	recoveryUser := &user.DefaultInfo{Name: "recovery", UID: "42"}
+	for _, tt := range []struct {
+		name        string
+		user        *user.DefaultInfo
+		headers     map[string]string
+		wantStatus  int
+		wantCalled  bool
+		wantProxied int64
+	}{
+		{
+			name:       "recovery principal",
+			user:       recoveryUser,
+			headers:    map[string]string{"Sec-Fetch-Site": "same-origin"},
+			wantStatus: http.StatusFound,
+			wantCalled: true,
+		},
+		{
+			name:       "forged sign-out is refused first",
+			user:       recoveryUser,
+			headers:    map[string]string{"Sec-Fetch-Site": "cross-site"},
+			wantStatus: http.StatusForbidden,
+		},
+		{
+			name:        "anyone else is proxied as before",
+			user:        &user.DefaultInfo{Name: "owner", UID: "1"},
+			headers:     map[string]string{"Sec-Fetch-Site": "same-origin"},
+			wantStatus:  http.StatusOK,
+			wantCalled:  true,
+			wantProxied: 1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newVerificationFixture(t, http.StatusOK, http.StatusOK, false)
+			var called bool
+			f.manager.SetRecoverySignOut(func(w http.ResponseWriter, r *http.Request, u user.Info) bool {
+				called = true
+				if u.GetUID() != recoveryUser.UID {
+					return false
+				}
+				http.Redirect(w, r, "/after", http.StatusFound)
+				return true
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/oauth2/sign_out?rd=%2Fafter", nil)
+			for name, value := range tt.headers {
+				req.Header.Set(name, value)
+			}
+			rec := httptest.NewRecorder()
+			f.manager.ServeHTTP(tt.user, rec, req)
+
+			require.Equal(t, tt.wantStatus, rec.Code)
+			require.Equal(t, tt.wantCalled, called)
+			require.Equal(t, tt.wantProxied, f.configured.calls.Load())
+		})
+	}
 }

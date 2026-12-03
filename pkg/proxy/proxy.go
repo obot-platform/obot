@@ -50,7 +50,8 @@ type Manager struct {
 	// trustedOrigins are the origins of Obot's server and UI URLs, whose pages may send a user to sign out.
 	trustedOrigins map[string]bool
 	// secureCookies matches the Secure attribute of the cookies that Obot sets, so that clearing one replaces it.
-	secureCookies bool
+	secureCookies   bool
+	recoverySignOut func(http.ResponseWriter, *http.Request, user.Info) bool
 }
 
 type Proxy struct {
@@ -111,6 +112,10 @@ func (pm *Manager) forgedSignOut(r *http.Request) bool {
 	}
 	// TrustedOrigins never contains "", so a missing or invalid Referer is not trusted.
 	return !pm.trustedOrigins[auth.OriginOf(r.Header.Get("Referer"))]
+}
+
+func (pm *Manager) SetRecoverySignOut(signOut func(http.ResponseWriter, *http.Request, user.Info) bool) {
+	pm.recoverySignOut = signOut
 }
 
 func (pm *Manager) AuthenticateRequest(req *http.Request) (*authenticator.Response, bool, error) {
@@ -259,6 +264,9 @@ func (pm *Manager) ServeHTTP(user user.Info, w http.ResponseWriter, r *http.Requ
 		// Signing out ends any setup login, so its marker must not outlive it and let a later sign-out through.
 		if auth.HasSetupLoginCookie(r, pm.secureCookies) {
 			auth.ClearSetupLoginCookie(w, pm.secureCookies)
+		}
+		if pm.recoverySignOut != nil && pm.recoverySignOut(w, r, user) {
+			return
 		}
 	}
 

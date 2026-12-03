@@ -73,6 +73,14 @@ func TestNewSessionChain(t *testing.T) {
 			wantRestCalls: 1,
 		},
 		{
+			name:              "recovery beats a failing rest",
+			verification:      &chainMember{},
+			recovery:          &chainMember{uid: "recovery"},
+			rest:              &chainMember{err: errRest},
+			wantUID:           "recovery",
+			wantRecoveryCalls: 1,
+		},
+		{
 			name:          "nil members are skipped",
 			rest:          &chainMember{uid: "configured"},
 			wantUID:       "configured",

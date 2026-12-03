@@ -108,7 +108,7 @@ func newLocalSetupFixture(t *testing.T) *localSetupFixture {
 		storage:     storageClient,
 		roleChanges: storageClient,
 		provider:    provider,
-		handler:     NewLocalAuthHandler(provider),
+		handler:     NewLocalAuthHandler(provider, getter.GetConfiguredAuthProvider),
 		setup:       setup.NewHandler("https://obot.example.com", boot, getter, provider),
 		bootstrap:   boot,
 		getter:      getter,

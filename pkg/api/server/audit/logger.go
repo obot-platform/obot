@@ -28,6 +28,10 @@ type LogEntry struct {
 	SourceIP     string    `json:"sourceIP"`
 	ResponseCode int       `json:"responseCode"`
 	Host         string    `json:"host"`
+
+	RecoveryGrantID string `json:"recoveryGrantID,omitempty"`
+	RecoveryActor   string `json:"recoveryActor,omitempty"`
+	RecoveryReason  string `json:"recoveryReason,omitempty"`
 }
 
 type Options struct {

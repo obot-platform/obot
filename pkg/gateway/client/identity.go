@@ -485,6 +485,7 @@ func (c *Client) ensureIdentityUser(ctx context.Context, tx *gorm.DB, mode *scim
 		Email:          id.Email,
 		HashedEmail:    id.HashedEmail,
 		Role:           role,
+		Recovery:       id.AuthProviderName == system.RecoveryAuthProviderName && id.AuthProviderNamespace == "",
 	}
 
 	var created, roleRaised, checkForExistingUser bool
@@ -759,6 +760,8 @@ func countUsersTowardLimit(tx *gorm.DB) (int64, error) {
 	var userCount int64
 	err := tx.Model(new(types.User)).
 		Where("deleted_at IS NULL").
+		// Recovery users don't count.
+		Where("recovery = ?", false).
 		// The bootstrap user doesn't count. It is identified by its identity, which has the bootstrap provider user ID
 		// and no auth provider (identities from real sign-ins always have one), because any user can rename themself
 		// to "bootstrap".

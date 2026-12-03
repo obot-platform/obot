@@ -51,6 +51,7 @@ type User struct {
 	DailyInputTokensLimit  int       `json:"dailyInputTokensLimit"`
 	DailyOutputTokensLimit int       `json:"dailyOutputTokensLimit"`
 	Encrypted              bool      `json:"encrypted"`
+	Recovery               bool      `json:"recovery" gorm:"not null;default:false"`
 	// Soft delete fields
 	DeletedAt        *time.Time `json:"deletedAt,omitempty"`
 	OriginalEmail    string     `json:"-"`
@@ -136,6 +137,7 @@ func ConvertUserWithEffectiveRole(u *User, authProviderName string, effectiveRol
 		OriginalUsername:       u.OriginalUsername,
 		Status:                 u.Status(),
 		ManagementSource:       u.ManagementSource(),
+		Recovery:               u.Recovery,
 	}
 
 	if u.DeletedAt != nil {

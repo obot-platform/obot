@@ -15,6 +15,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
+	"github.com/obot-platform/obot/pkg/principal"
 	"github.com/obot-platform/obot/pkg/storage"
 	"github.com/obot-platform/obot/pkg/system"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -264,6 +265,10 @@ func (r *Context) AuthProviderNameAndNamespace() (string, string) {
 func (r *Context) UserIsBootstrap() bool {
 	name, namespace := r.AuthProviderNameAndNamespace()
 	return name == system.BootstrapName && namespace == ""
+}
+
+func (r *Context) UserIsRecovery() bool {
+	return principal.IsRecovery(r.User)
 }
 
 func (r *Context) UserTimezone() string {

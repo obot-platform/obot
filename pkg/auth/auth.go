@@ -17,6 +17,8 @@ const (
 	// provider.
 	AuthProviderVerifyCookie = "obot_auth_provider_verify"
 
+	RecoverySessionCookie = "obot_recovery_session"
+
 	// AuthProviderVerifyWindow is how long a staged-provider verification stays open.
 	AuthProviderVerifyWindow = 15 * time.Minute
 

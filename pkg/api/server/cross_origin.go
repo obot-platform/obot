@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/obot-platform/obot/pkg/auth"
+	"github.com/obot-platform/obot/pkg/recovery"
 	"golang.org/x/time/rate"
 )
 
@@ -15,7 +16,7 @@ const (
 )
 
 var (
-	obotCookies = []string{auth.ObotAccessTokenCookie, auth.ObotBootstrapCookie}
+	obotCookies = []string{auth.ObotAccessTokenCookie, auth.ObotBootstrapCookie, auth.RecoverySessionCookie}
 
 	// unconfiguredCrossOriginGuard is used by a Server that was not built by NewServer, such as in tests. It trusts no
 	// origin but the request's own Host, and is shared, so that its rejections are logged at the same limited rate.
@@ -93,7 +94,8 @@ func (s *Server) rejectCrossOrigin(req *http.Request) bool {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
 	}
-	if !cookieAuthenticated(req) {
+	// Check the anonymous exchange too, against login CSRF.
+	if !cookieAuthenticated(req) && !recovery.IsExchangeRequest(req) {
 		return false
 	}
 

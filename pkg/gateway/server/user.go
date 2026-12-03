@@ -15,6 +15,7 @@ import (
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/gateway/types"
+	"github.com/obot-platform/obot/pkg/principal"
 	"github.com/obot-platform/obot/pkg/proxy"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
@@ -54,8 +55,15 @@ func (s *Server) getCurrentUser(apiContext api.Context) error {
 		slog.Warn("failed to resolve effective role for user", "username", user.Username, "error", err)
 		effectiveRole = user.Role
 	}
+	var recoverySessionExpiresAt *types2.Time
+	// Recovery sessions are always Basic.
+	if expiresAt, ok := principal.RecoveryExpiresAt(apiContext.User); ok {
+		effectiveRole = types2.RoleBasic
+		recoverySessionExpiresAt = types2.NewTime(expiresAt)
+	}
 
 	result := types.ConvertUserWithEffectiveRole(user, name, effectiveRole)
+	result.RecoverySessionExpiresAt = recoverySessionExpiresAt
 	result.AuthProviderGroups = authGroupStrs
 	result.RequirePasswordChange = cmp.Or(apiContext.User.GetExtra()["password_change_required"]...) == "true"
 	return apiContext.Write(result)
@@ -551,6 +559,7 @@ func trimUser(u types.User) types2.User {
 		ID:          fmt.Sprint(u.ID),
 		DisplayName: u.DisplayName,
 		Status:      u.Status(),
+		Recovery:    u.Recovery,
 	}
 }
 

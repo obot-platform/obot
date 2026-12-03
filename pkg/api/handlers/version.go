@@ -45,6 +45,7 @@ type VersionHandlerOptions struct {
 	AuthEnabled               bool
 	ClaudeEnvironmentsEnabled bool
 	HideK8sDetails            bool
+	SupportRecovery           bool
 	UpgradeStatusReader       UpgradeStatusReader
 }
 
@@ -178,5 +179,6 @@ func (v *VersionHandler) featureValues() map[string]bool {
 	return map[string]bool{
 		"claudeEnvironmentsEnabled": v.ClaudeEnvironmentsEnabled,
 		"hideK8sDetails":            v.HideK8sDetails,
+		"supportRecovery":           v.SupportRecovery,
 	}
 }
