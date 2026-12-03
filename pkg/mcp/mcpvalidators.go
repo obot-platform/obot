@@ -978,6 +978,7 @@ func ValidateSystemMCPServerCatalogEntryManifest(ctx context.Context, manifest t
 			LocalhostCallbackEnabled: manifest.RemoteConfig.LocalhostCallbackEnabled,
 			LocalhostCallbackPath:    manifest.RemoteConfig.LocalhostCallbackPath,
 			StaticOAuthRequired:      manifest.RemoteConfig.StaticOAuthRequired,
+			Scopes:                   manifest.RemoteConfig.Scopes,
 		})
 	}
 	if validator, ok := getRuntimeValidators(options)[manifest.Runtime]; ok {

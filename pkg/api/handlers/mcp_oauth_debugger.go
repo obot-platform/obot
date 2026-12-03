@@ -50,7 +50,9 @@ func (m *MCPHandler) RegisterOAuthDebuggerClient(req api.Context) error {
 	}
 
 	// Registration and authorization must preserve the grant that token storage protects.
-	if existing != nil && existing.URL == serverConfig.URL && existing.AuthURL == authServer.AuthorizationEndpoint && existing.TokenURL == authServer.TokenEndpoint {
+	if len(serverConfig.OAuthScopes) > 0 {
+		registration.Scope = strings.Join(serverConfig.OAuthScopes, " ")
+	} else if existing != nil && existing.URL == serverConfig.URL && existing.AuthURL == authServer.AuthorizationEndpoint && existing.TokenURL == authServer.TokenEndpoint {
 		scopes := strings.Fields(registration.Scope)
 		for scope := range strings.FieldsSeq(existing.Scopes) {
 			if !slices.Contains(scopes, scope) {
@@ -95,7 +97,7 @@ func (m *MCPHandler) RegisterOAuthDebuggerClient(req api.Context) error {
 		if registered.TokenEndpointAuthMethod != "" {
 			registration.TokenEndpointAuthMethod = registered.TokenEndpointAuthMethod
 		}
-		if registered.Scope != "" {
+		if len(serverConfig.OAuthScopes) == 0 && registered.Scope != "" {
 			registration.Scope = registered.Scope
 		}
 	}
