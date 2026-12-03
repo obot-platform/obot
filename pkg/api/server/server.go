@@ -446,24 +446,6 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 		// The admission check let the principal through, so work done for the request can trust its recorded status.
 		req = req.WithContext(principal.WithAdmittedPrincipal(req.Context(), user))
 
-		// Ingress checks access early to obtain the authorized vMCP for routing.
-		// Only a request eligible for handoff defers cookie handling to the owner.
-		// Ingress charges quota and checks entitlements, even for requests that
-		// never reach the owner, so the owner skips both for a forwarded request.
-		// Scoped component traffic continues through its normal middleware.
-		authenticated := !slices.Contains(user.GetGroups(), authz.UnauthenticatedGroup)
-		var forwarding, checkedAccess, canAccess bool
-		var resources authz.ResourcesAuthorized
-		mcpID := req.PathValue("mcp_id")
-		if publicMCP && !forwarded && authenticated && !system.IsSystemMCPServerID(mcpID) && !authz.IsCompositeMCPRequest(user, mcpID) {
-			checkedAccess = true
-			canAccess = s.authorizer.AuthorizeWithResources(req, user, &resources)
-			forwarding = canAccess && resources.VMCP != nil && cmp.Or(user.GetExtra()["password_change_required"]...) != "true"
-			if !forwarding {
-				resources = authz.ResourcesAuthorized{}
-			}
-		}
-
 		// Skip rate limiting for static assets (JS chunks, CSS, images) to avoid
 		// hitting limits during page load when many assets are fetched in parallel.
 		if !forwarded && !isStaticAssetPath(req.URL.Path) {
@@ -481,6 +463,24 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 				// There was an error applying the rate limit.
 				// Log it and move on so that a failure to apply rate limits doesn't take down the entire API.
 				slog.Warn("Failed to apply rate limits", "error", err)
+			}
+		}
+
+		// Ingress checks access early to obtain the authorized vMCP for routing.
+		// Only a request eligible for handoff defers cookie handling to the owner.
+		// Ingress charges quota and checks entitlements, even for requests that
+		// never reach the owner, so the owner skips both for a forwarded request.
+		// Scoped component traffic continues through its normal middleware.
+		authenticated := !slices.Contains(user.GetGroups(), authz.UnauthenticatedGroup)
+		var forwarding, checkedAccess, canAccess bool
+		var resources authz.ResourcesAuthorized
+		mcpID := req.PathValue("mcp_id")
+		if publicMCP && !forwarded && authenticated && !system.IsSystemMCPServerID(mcpID) && !authz.IsCompositeMCPRequest(user, mcpID) {
+			checkedAccess = true
+			canAccess = s.authorizer.AuthorizeWithResources(req, user, &resources)
+			forwarding = canAccess && resources.VMCP != nil && cmp.Or(user.GetExtra()["password_change_required"]...) != "true"
+			if !forwarding {
+				resources = authz.ResourcesAuthorized{}
 			}
 		}
 
