@@ -513,7 +513,12 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 			}
 		}
 
-		if !forwarding {
+		var entitlementErr error
+		if !forwarded {
+			entitlementErr = s.providerEntitlementGate.Check(req)
+		}
+		// A refused request never reaches the owner, so ingress sends its refreshed cookies.
+		if !forwarding || entitlementErr != nil {
 			for _, setCookie := range user.GetExtra()["set-cookies"] {
 				rw.Header().Add("Set-Cookie", setCookie)
 			}
@@ -532,9 +537,7 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 		}
 
 		var shouldLogError bool
-		if !forwarded {
-			err = s.providerEntitlementGate.Check(req)
-		}
+		err = entitlementErr
 		if err == nil {
 			if !checkedAccess {
 				canAccess = s.authorizer.AuthorizeWithResources(req, user, &resources)

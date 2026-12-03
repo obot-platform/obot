@@ -508,6 +508,26 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	// Ingress charges quota for a request the owner never received.
 	require.Equal(t, []string{strconv.Itoa(first.rateLimit)}, failure.Header.Values("X-RateLimit-Limit"))
 	require.Equal(t, []string{"refreshed=session; Path=/"}, failure.Header.Values("Set-Cookie"))
+
+	// A configured provider the license doesn't cover refuses connects at ingress, before any handoff or write.
+	require.NoError(t, storage.Create(ctx, &v1.AuthProvider{
+		ObjectMeta: metav1.ObjectMeta{Name: "unlicensed", Namespace: system.DefaultNamespace},
+		Spec: v1.AuthProviderSpec{AuthProviderManifest: types.AuthProviderManifest{
+			CommonProviderMetadata: types.CommonProviderMetadata{RequiredEntitlements: []string{"unlicensed-feature"}},
+		}},
+		Status: v1.AuthProviderStatus{Configured: true},
+	}))
+	refused := browserRequest(http.MethodPost, "/mcp-connect/"+resource.Name, initialize, map[string]string{"X-API-Key": apiKey})
+	require.Equal(t, http.StatusPaymentRequired, refused.StatusCode)
+	require.Equal(t, []string{"refreshed=session; Path=/"}, refused.Header.Values("Set-Cookie"))
+	newUser := browserRequest(http.MethodPost, "/mcp-connect/"+resource.Name, initialize, map[string]string{
+		"Authorization": "Bearer other-user",
+	})
+	require.Equal(t, http.StatusPaymentRequired, newUser.StatusCode)
+	created, err = vmcpaccess.FindInstance(ctx, storage, resource.Namespace, resource.Name, "99")
+	require.NoError(t, err)
+	require.Nil(t, created)
+
 	first.collector.mu.Lock()
 	defer first.collector.mu.Unlock()
 	last := first.collector.entries[len(first.collector.entries)-1]
