@@ -8,7 +8,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	schedulingv1 "k8s.io/api/scheduling/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -31,17 +30,12 @@ func deleteHostedAgentRuntime(ctx context.Context, client kclient.Client, namesp
 	for _, phase := range [][]kclient.ObjectList{
 		{&appsv1.DeploymentList{}, &batchv1.JobList{}},
 		{&appsv1.ReplicaSetList{}, &corev1.PodList{}},
-		{&corev1.SecretList{}, &corev1.ServiceList{}, &corev1.ResourceQuotaList{}, &corev1.PersistentVolumeClaimList{}, &schedulingv1.PriorityClassList{}},
+		{&corev1.SecretList{}, &corev1.ServiceList{}, &corev1.ResourceQuotaList{}, &corev1.PersistentVolumeClaimList{}},
 	} {
 		if err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
 			empty := true
 			for _, list := range phase {
-				opts := []kclient.ListOption{kclient.MatchingLabels{"obot.ai/managed-by": "obot-agent-backend"}}
-				_, clusterScoped := list.(*schedulingv1.PriorityClassList)
-				if !clusterScoped {
-					opts = append(opts, kclient.InNamespace(namespace))
-				}
-				if err := client.List(ctx, list, opts...); err != nil {
+				if err := client.List(ctx, list, kclient.InNamespace(namespace), kclient.MatchingLabels{"obot.ai/managed-by": "obot-agent-backend"}); err != nil {
 					return false, fmt.Errorf("list legacy %T: %w", list, err)
 				}
 				items, err := meta.ExtractList(list)
@@ -50,17 +44,6 @@ func deleteHostedAgentRuntime(ctx context.Context, client kclient.Client, namesp
 				}
 				for _, item := range items {
 					obj := item.(kclient.Object)
-					if clusterScoped {
-						owned := false
-						for _, owner := range obj.GetOwnerReferences() {
-							if owner.APIVersion == "v1" && owner.Kind == "Namespace" && owner.Name == namespace {
-								owned = true
-							}
-						}
-						if !owned {
-							continue
-						}
-					}
 					empty = false
 					if obj.GetDeletionTimestamp() != nil {
 						continue
