@@ -511,7 +511,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 
 	// A configured provider the license doesn't cover refuses connects at ingress, before any handoff or write.
 	require.NoError(t, storage.Create(ctx, &v1.AuthProvider{
-		ObjectMeta: metav1.ObjectMeta{Name: "unlicensed", Namespace: system.DefaultNamespace},
+		Name: "unlicensed", Namespace: system.DefaultNamespace,
 		Spec: v1.AuthProviderSpec{AuthProviderManifest: types.AuthProviderManifest{
 			CommonProviderMetadata: types.CommonProviderMetadata{RequiredEntitlements: []string{"unlicensed-feature"}},
 		}},
