@@ -275,6 +275,10 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 				finishAtIngress()
 				return types.NewErrBadRequest("cannot connect to a VMCP without components")
 			}
+			if err := mcp.CheckVMCPStaticOAuth(vmcp, nil, req.User); err != nil {
+				finishAtIngress()
+				return err
+			}
 			instance, err = mcp.CreateVMCPConnection(req.Context(), req.Storage, vmcp, userID)
 		}
 		if err != nil {

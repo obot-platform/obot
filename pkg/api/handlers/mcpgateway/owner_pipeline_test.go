@@ -109,6 +109,14 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			},
 		},
 	}
+	missingOAuth := resource.DeepCopy()
+	missingOAuth.Name = "vmcp1missingoauth"
+	missingOAuth.Spec.LegacySlug = ""
+	missingOAuth.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig = &types.RemoteCatalogConfig{StaticOAuthRequired: true}
+	missingOAuth.Status.Components = []v1.VMCPComponentStatus{{
+		Name:                     "records",
+		OAuthCredentialCheckHash: "checked",
+	}}
 	instance := &v1.VMCPInstance{
 		Name: "vmcpi1fixture", Namespace: system.DefaultNamespace,
 		Spec: v1.VMCPInstanceSpec{UserID: userID, LegacySlug: "ms1fixture", Manifest: types.VMCPInstanceManifest{VMCPID: resource.Name}},
@@ -134,7 +142,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	}
 	storage := &vmcpInitialEventsClient{WithWatch: fake.NewClientBuilder().
 		WithScheme(scheme.Scheme).
-		WithObjects(resource, instance, retiring, backing).
+		WithObjects(resource, missingOAuth, instance, retiring, backing).
 		WithStatusSubresource(&v1.MCPClientSession{}, &v1.MCPServer{}).
 		WithIndex(&v1.VMCP{}, "spec.legacySlug", func(obj kclient.Object) []string { return []string{obj.(*v1.VMCP).Spec.LegacySlug} }).
 		WithIndex(&v1.VMCPInstance{}, "spec.legacySlug", func(obj kclient.Object) []string { return []string{obj.(*v1.VMCPInstance).Spec.LegacySlug} }).
@@ -336,6 +344,14 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		"Origin": origin, "Sec-Fetch-Site": "cross-site", "Cookie": auth.ObotAccessTokenCookie + "=fixture",
 	})
 	require.Equal(t, http.StatusForbidden, crossSiteCookie.StatusCode)
+	missingOAuthResponse := browserRequest(http.MethodPost, "/mcp-connect/"+missingOAuth.Name, initialize, map[string]string{
+		"X-API-Key": apiKey,
+	})
+	require.Equal(t, http.StatusBadRequest, missingOAuthResponse.StatusCode)
+	require.Contains(t, readBody(t, missingOAuthResponse.Body), "requires administrator static OAuth configuration")
+	created, err := vmcpaccess.FindInstance(ctx, storage, missingOAuth.Namespace, missingOAuth.Name, userID)
+	require.NoError(t, err)
+	require.Nil(t, created)
 	require.False(t, first.tunnel.HasCompositeSession(key))
 	require.False(t, second.tunnel.HasCompositeSession(key))
 

@@ -26,10 +26,11 @@ URLs and migrated aliases can select a specific connection. Preserve routing
 and authorization for other MCP connections.
 
 Ingress verifies the caller's credential and checks connection access before
-creating a first connection or claiming an owner. Terminating resources are
-ineligible. The owner verifies the distinct, authenticated public handoff and
-binds it to the selected instance and original request. It uses the admitted
-caller and attribution from ingress, rechecks public authorization, charges
+creating a first connection or claiming an owner. Ingress checks required
+administrator OAuth setup before creating a connection. Terminating resources
+are ineligible. The owner verifies the distinct, authenticated public handoff
+and binds it to the selected instance and original request. It uses the
+admitted caller and attribution from ingress, rechecks access, charges
 quota once, and emits session-cookie updates from the single authentication.
 Direct requests to the internal route require either a valid public handoff
 or existing scoped composite authorization.
@@ -62,6 +63,9 @@ owner enforce policy without a second credential lookup or session refresh.
 ## Consequences
 
 - Owner loss can require MCP session reinitialization.
+- Concurrent first requests can create duplicate instances. The request
+  that selects the noncanonical instance can return `503`; a retry uses the
+  canonical instance.
 - During a rolling upgrade, a newer ingress can return `503` if the owner
   predates the public handoff. Scoped traffic keeps its existing peer address.
 - The two-replica regression covers catalog divergence, forged handoffs,
