@@ -42,6 +42,7 @@ type ServerConfig struct {
 	Files   []File   `json:"files"`
 
 	// Remote configuration.
+	OAuthScopes              []string           `json:"oauthScopes,omitempty"`
 	LocalhostCallbackEnabled bool               `json:"localhostCallbackEnabled,omitempty"`
 	LocalhostCallbackPath    string             `json:"localhostCallbackPath,omitempty"`
 	URL                      string             `json:"url"`
@@ -566,6 +567,7 @@ func configureRemoteRuntime(serverConfig *ServerConfig, remoteConfig *types.Remo
 		return nil, fmt.Errorf("remote runtime requires remote config")
 	}
 
+	serverConfig.OAuthScopes = remoteConfig.Scopes
 	serverConfig.URL = remoteConfig.URL
 	serverConfig.LocalhostCallbackEnabled = remoteConfig.LocalhostCallbackEnabled
 	serverConfig.LocalhostCallbackPath = remoteConfig.LocalhostCallbackPath

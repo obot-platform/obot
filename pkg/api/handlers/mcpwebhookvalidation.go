@@ -542,6 +542,7 @@ func systemMCPServerManifestFromCatalogEntry(entry types.SystemMCPServerCatalogE
 			LocalhostCallbackEnabled: entry.RemoteConfig.LocalhostCallbackEnabled,
 			LocalhostCallbackPath:    entry.RemoteConfig.LocalhostCallbackPath,
 			StaticOAuthRequired:      entry.RemoteConfig.StaticOAuthRequired,
+			Scopes:                   entry.RemoteConfig.Scopes,
 		}
 	}
 

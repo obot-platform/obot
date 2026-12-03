@@ -78,6 +78,9 @@ type RemoteRuntimeConfig struct {
 	// Deprecated: retained only to migrate stored server configuration to Config.
 	DeprecatedHeaders   []MCPHeader `json:"headers,omitempty"`
 	StaticOAuthRequired bool        `json:"staticOAuthRequired,omitempty"` // Indicates static OAuth is required
+
+	// Scopes overrides OAuth scope discovery for this remote server.
+	Scopes []string `json:"scopes,omitempty"`
 }
 
 // RemoteCatalogConfig represents template configuration for remote servers in catalog entries
@@ -89,6 +92,9 @@ type RemoteCatalogConfig struct {
 	URLTemplate              string `json:"urlTemplate,omitempty"`         // URL template for user URLs
 	Hostname                 string `json:"hostname,omitempty"`            // Required hostname for user URLs
 	StaticOAuthRequired      bool   `json:"staticOAuthRequired,omitempty"` // Indicates static OAuth configuration is required
+
+	// Scopes overrides OAuth scope discovery for this remote server.
+	Scopes []string `json:"scopes,omitempty"`
 }
 
 // MultiUserConfig is retained only for storage migrations.
@@ -688,6 +694,7 @@ func (m MCPServerManifest) ConvertToCatalogEntry() MCPServerCatalogEntryManifest
 				URLTemplate:              m.RemoteConfig.URLTemplate,
 				Hostname:                 m.RemoteConfig.Hostname,
 				StaticOAuthRequired:      m.RemoteConfig.StaticOAuthRequired,
+				Scopes:                   slices.Clone(m.RemoteConfig.Scopes),
 				LocalhostCallbackEnabled: m.RemoteConfig.LocalhostCallbackEnabled,
 				LocalhostCallbackPath:    m.RemoteConfig.LocalhostCallbackPath,
 			}
@@ -831,7 +838,7 @@ func MapCatalogEntryToServer(catalogEntry MCPServerCatalogEntryManifest, userURL
 			}
 		}
 
-		// Copy the static OAuth flag from the catalog entry.
+		remoteConfig.Scopes = slices.Clone(catalogEntry.RemoteConfig.Scopes)
 		remoteConfig.StaticOAuthRequired = catalogEntry.RemoteConfig.StaticOAuthRequired
 		remoteConfig.LocalhostCallbackEnabled = catalogEntry.RemoteConfig.LocalhostCallbackEnabled
 		remoteConfig.LocalhostCallbackPath = catalogEntry.RemoteConfig.LocalhostCallbackPath

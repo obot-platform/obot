@@ -843,6 +843,7 @@ export interface MCPCatalogEntryFieldManifest {
 	secretBinding?: MCPSecretBinding;
 }
 export interface RemoteRuntimeConfigAdmin {
+	scopes?: string[];
 	localhostCallbackEnabled?: boolean;
 	localhostCallbackPath?: string;
 	headers?: MCPCatalogEntryFieldManifest[];
@@ -854,6 +855,7 @@ export interface RemoteCatalogConfigAdmin {
 	localhostCallbackPath?: string;
 	fixedURL?: string;
 	hostname?: string;
+	scopes?: string[];
 	staticOAuthRequired?: boolean;
 	tunnelName?: string;
 	urlTemplate?: string;
