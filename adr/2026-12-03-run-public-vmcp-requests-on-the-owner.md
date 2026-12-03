@@ -25,15 +25,16 @@ Canonical URLs select a connection using the authenticated caller. Instance
 URLs and migrated aliases can select a specific connection. Preserve routing
 and authorization for other MCP connections.
 
-Ingress verifies the caller's credential and checks connection access before
-creating a first connection or claiming an owner. Ingress checks required
-administrator OAuth setup before creating a connection. Terminating resources
-are ineligible. The owner verifies the distinct, authenticated public handoff
-and binds it to the selected instance and original request. It uses the
-admitted caller and attribution from ingress, rechecks access, charges
-quota once, and emits session-cookie updates from the single authentication.
-Direct requests to the internal route require either a valid public handoff
-or existing scoped composite authorization.
+Ingress verifies the caller's credential, checks connection access, charges
+quota once, and checks license entitlements before creating a first connection
+or claiming an owner. Charging at ingress also limits requests that never
+reach the owner. Ingress checks required administrator OAuth setup before
+creating a connection. Terminating resources are ineligible. The owner
+verifies the distinct, authenticated public handoff and binds it to the
+selected instance and original request. It uses the admitted caller and
+attribution from ingress, rechecks access, and emits session-cookie updates
+from the single authentication. Direct requests to the internal route require
+either a valid public handoff or existing scoped composite authorization.
 
 Restore the public path, host, origin, and client metadata for middleware and
 OAuth challenges. Preserve browser credentials, MCP session and protocol

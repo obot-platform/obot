@@ -447,9 +447,10 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 		req = req.WithContext(principal.WithAdmittedPrincipal(req.Context(), user))
 
 		// Ingress checks access early to obtain the authorized vMCP for routing.
-		// Only a request eligible for handoff defers quota and cookie handling to
-		// the owner. Forwarded requests and scoped component traffic continue
-		// through their normal middleware.
+		// Only a request eligible for handoff defers cookie handling to the owner.
+		// Ingress charges quota and checks entitlements, even for requests that
+		// never reach the owner, so the owner skips both for a forwarded request.
+		// Scoped component traffic continues through its normal middleware.
 		authenticated := !slices.Contains(user.GetGroups(), authz.UnauthenticatedGroup)
 		var forwarding, checkedAccess, canAccess bool
 		var resources authz.ResourcesAuthorized
@@ -465,7 +466,7 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 
 		// Skip rate limiting for static assets (JS chunks, CSS, images) to avoid
 		// hitting limits during page load when many assets are fetched in parallel.
-		if !forwarding && !isStaticAssetPath(req.URL.Path) {
+		if !forwarded && !isStaticAssetPath(req.URL.Path) {
 			if err := s.rateLimiter.ApplyLimit(user, rw, req); err != nil {
 				if errors.Is(err, ratelimiter.ErrRateLimitExceeded) {
 					// The user has exceeded their rate limit.
@@ -531,7 +532,7 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 		}
 
 		var shouldLogError bool
-		if !forwarding {
+		if !forwarded {
 			err = s.providerEntitlementGate.Check(req)
 		}
 		if err == nil {

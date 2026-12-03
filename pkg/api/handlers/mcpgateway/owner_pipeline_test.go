@@ -379,7 +379,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			if resp.StatusCode < 400 {
 				assert.Equal(t, []string{"*"}, resp.Header.Values("Access-Control-Allow-Origin"))
 				assert.Equal(t, []string{"refreshed=session; Path=/"}, resp.Header.Values("Set-Cookie"))
-				assert.Equal(t, []string{strconv.Itoa(owner.rateLimit)}, resp.Header.Values("X-RateLimit-Limit"))
+				assert.Equal(t, []string{strconv.Itoa(ingress.rateLimit)}, resp.Header.Values("X-RateLimit-Limit"))
 				assert.Len(t, resp.Header.Values("X-RateLimit-Remaining"), 1)
 				assert.Equal(t, beforeIngress+1, ingress.publicAuth.Load())
 				if ingress != owner {
@@ -505,6 +505,8 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	require.True(t, first.tunnel.HasCompositeSession(key))
 	failure := browserRequest(http.MethodGet, "/mcp-connect/"+resource.Name, "", map[string]string{"X-API-Key": apiKey})
 	require.Equal(t, http.StatusServiceUnavailable, failure.StatusCode)
+	// Ingress charges quota for a request the owner never received.
+	require.Equal(t, []string{strconv.Itoa(first.rateLimit)}, failure.Header.Values("X-RateLimit-Limit"))
 	require.Equal(t, []string{"refreshed=session; Path=/"}, failure.Header.Values("Set-Cookie"))
 	first.collector.mu.Lock()
 	defer first.collector.mu.Unlock()
