@@ -259,14 +259,21 @@ func (h *Handler) Close() error {
 	return nil
 }
 
+// forwardPublicVMCP selects the owner for an already authorized public vMCP
+// request. The owner resolves component configuration and runs the MCP pipeline.
 func (h *Handler) forwardPublicVMCP(req api.Context) error {
 	vmcp, instance := req.AuthorizedVMCP, req.AuthorizedVMCPInstance
 	userID := req.User.GetUID()
+	// Ingress defers Set-Cookie to the owner. If ingress ends the exchange
+	// before the owner receives it, send the caller's refreshed cookies here.
 	finishAtIngress := func() {
 		for _, cookie := range req.User.GetExtra()["set-cookies"] {
 			req.ResponseWriter.Header().Add("Set-Cookie", cookie)
 		}
 	}
+	// A canonical vMCP URL may authorize access to the vMCP without selecting
+	// an instance. Affinity uses the caller's instance name, so look it up
+	// and create a connection only when the caller has none.
 	if instance == nil {
 		var err error
 		instance, err = vmcpaccess.FindInstance(req.Context(), req.Storage, vmcp.Namespace, vmcp.Name, userID)
@@ -301,9 +308,14 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 	if err == nil {
 		return nil
 	}
+
 	slog.WarnContext(req.Context(), "vMCP owner forwarding failed",
 		"operation", operation, "vmcp_id", vmcp.Name, "instance_id", instance.Name,
 		"method", req.Method, "may_have_reached_owner", mayHaveReachedOwner)
+
+	// Write an ingress audit entry only when delivery failed before the owner
+	// could audit the request. If delivery is uncertain, the warning above
+	// records the failure without risking a duplicate audit entry.
 	if !mayHaveReachedOwner {
 		finishAtIngress()
 		if h.auditLogCollector != nil {

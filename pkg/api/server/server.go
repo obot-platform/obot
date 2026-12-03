@@ -152,6 +152,9 @@ func (s *Server) HandleFunc(pattern string, f api.HandlerFunc) {
 	s.mux.Handle(pattern, s.Wrap(f))
 }
 
+// HandleMCPConnect opts public MCP routes into owner routing. The wrapper needs
+// to identify a vMCP handoff before applying quota and writing refreshed cookies,
+// since the owner handles both for that request.
 func (s *Server) HandleMCPConnect(pattern string, f api.HandlerFunc) {
 	for _, middleware := range slices.Backward(s.middleware) {
 		f = middleware(f)
@@ -159,6 +162,9 @@ func (s *Server) HandleMCPConnect(pattern string, f api.HandlerFunc) {
 	s.mux.Handle(pattern, s.wrap(f, true))
 }
 
+// HandleCompositeMCP registers the internal route for both scoped composite
+// traffic and forwarded public vMCP requests. Verify a public handoff here so
+// its restored URL and caller reach the public middleware together.
 func (s *Server) HandleCompositeMCP(pattern string, manager *tunnel.Manager, f api.HandlerFunc) {
 	for _, middleware := range slices.Backward(s.middleware) {
 		f = middleware(f)
@@ -440,6 +446,10 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 		// The admission check let the principal through, so work done for the request can trust its recorded status.
 		req = req.WithContext(principal.WithAdmittedPrincipal(req.Context(), user))
 
+		// Ingress checks access early to obtain the authorized vMCP for routing.
+		// Only a request eligible for handoff defers quota and cookie handling to
+		// the owner. Forwarded requests and scoped component traffic continue
+		// through their normal middleware.
 		authenticated := !slices.Contains(user.GetGroups(), authz.UnauthenticatedGroup)
 		var forwarding, checkedAccess, canAccess bool
 		var resources authz.ResourcesAuthorized
