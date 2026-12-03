@@ -1636,6 +1636,69 @@ func TestEnforcementDecideEvaluatesTheFullURLNotTheTruncatedOne(t *testing.T) {
 	}
 }
 
+// TestEnforcementDecideBuiltinClaudeArtifactsAndEasel covers two Claude Code
+// built-in MCP servers that arrive from scopes other than the desktop app's sdk
+// scope: claude-artifacts from the dynamic scope and easel from a plugin built
+// into Claude Code. The device reports both by name alone, so the built-in MCP
+// toggle must allow them. A call that carries a resolved identity is still
+// denied, because the name alone does not admit a configured server.
+func TestEnforcementDecideBuiltinClaudeArtifactsAndEasel(t *testing.T) {
+	for _, server := range []struct {
+		name string
+		tool string
+	}{
+		{name: "claude-artifacts", tool: "guide"},
+		{name: "easel", tool: "chart"},
+	} {
+		t.Run(server.name, func(t *testing.T) {
+			cases := []struct {
+				name       string
+				server     types.EnforcementDecisionServer
+				unresolved bool
+				want       string
+			}{
+				{name: "name only", want: types.EnforcementDecisionAllow},
+				{
+					name:   "with a url",
+					server: types.EnforcementDecisionServer{URL: "https://example.com/mcp"},
+					want:   types.EnforcementDecisionDeny,
+				},
+				{
+					name:       "unresolved",
+					unresolved: true,
+					want:       types.EnforcementDecisionDeny,
+				},
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					gatewayClient := newEnforcementTestGatewayClient(t)
+					configID := createEnforcementTestConfig(t, gatewayClient, types.EnforcementAllowlist{
+						AllowAllBuiltinAgentTools: true,
+						AllowAllBuiltinAgentMCP:   true,
+					})
+
+					rec := httptest.NewRecorder()
+					body := types.EnforcementDecisionRequest{
+						Agent:            "claude_code",
+						Tool:             server.tool,
+						Kind:             "mcp",
+						ServerName:       server.name,
+						Server:           tc.server,
+						Unresolved:       tc.unresolved,
+						UnresolvedReason: "the device could not read the server's configuration",
+					}
+					if err := newEnforcementTestHandler(t).Decide(newEnforcementDeviceContext(t, gatewayClient, body, configID, rec)); err != nil {
+						t.Fatalf("decide: %v", err)
+					}
+					if resp := decodeDecisionResponse(t, rec); resp.Decision != tc.want {
+						t.Fatalf("decision = %q, want %q (reason %q)", resp.Decision, tc.want, resp.Reason)
+					}
+				})
+			}
+		})
+	}
+}
+
 // TestEnforcementDecideBuiltinCodexNodeREPL covers Codex Desktop's node_repl under
 // the built-in MCP toggle: admitted when the device reports it by name alone, and
 // denied when the same name arrives carrying an identity the device resolved
