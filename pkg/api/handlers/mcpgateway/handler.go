@@ -264,8 +264,9 @@ func (h *Handler) Close() error {
 func (h *Handler) forwardPublicVMCP(req api.Context) error {
 	vmcp, instance := req.AuthorizedVMCP, req.AuthorizedVMCPInstance
 	userID := req.User.GetUID()
-	// Ingress defers Set-Cookie to the owner. If ingress ends the exchange
-	// before the owner receives it, send the caller's refreshed cookies here.
+	// Ingress defers Set-Cookie to the owner. If ingress writes the response
+	// itself, the owner's headers never reached the client, so send the
+	// caller's refreshed cookies here.
 	finishAtIngress := func() {
 		for _, cookie := range req.User.GetExtra()["set-cookies"] {
 			req.ResponseWriter.Header().Add("Set-Cookie", cookie)
@@ -315,11 +316,11 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 		"operation", operation, "vmcp_id", vmcp.Name, "instance_id", instance.Name,
 		"method", req.Method, "may_have_reached_owner", mayHaveReachedOwner)
 
+	finishAtIngress()
 	// Write an ingress audit entry only when delivery failed before the owner
 	// could audit the request. If delivery is uncertain, the warning above
 	// records the failure without risking a duplicate audit entry.
 	if !mayHaveReachedOwner {
-		finishAtIngress()
 		if h.auditLogCollector != nil {
 			entry := buildMCPProxyAuditEntry(req.Request, map[string]string{
 				"mcpID": vmcp.Name, "mcpServerDisplayName": vmcp.Spec.Manifest.DisplayName, "userID": userID,
