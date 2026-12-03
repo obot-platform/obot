@@ -81,6 +81,6 @@ Helm retains namespaces, CRDs, signing material, and database PVCs to preserve d
 
 ## Upgrading from Hosted Agents
 
-The old Hosted Agents backend/UI is removed. At startup, Obot cleans up its legacy Kubernetes deployments, jobs, pods, ReplicaSets, secrets, services, quotas, and pool PVCs in the configured MCP namespace, selected by `obot.ai/managed-by=obot-agent-backend`. Legacy pool PriorityClasses must also belong to that namespace. Normal MCP resources are preserved.
+The old Hosted Agents backend/UI is removed. At startup, Obot cleans up its legacy Kubernetes deployments, jobs, pods, ReplicaSets, secrets, services, quotas, and pool PVCs in the configured MCP namespace, selected by `obot.ai/managed-by=obot-agent-backend`. Legacy pool PriorityClasses and normal MCP resources are preserved.
 
 Cleanup completes before retired Hosted Agent tables and stored sandbox credentials are removed. Errors/timeouts fail startup and retry on restart. **Legacy pool data is discarded.** Back it up before upgrading if needed; it is not migrated into Claude Environments.

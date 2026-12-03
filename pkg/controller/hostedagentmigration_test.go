@@ -21,26 +21,26 @@ func TestDeleteHostedAgentRuntime(t *testing.T) {
 	var owned []kclient.Object
 	for _, obj := range []kclient.Object{
 		&appsv1.Deployment{}, &batchv1.Job{}, &appsv1.ReplicaSet{}, &corev1.Pod{},
-		&corev1.Secret{}, &corev1.Service{}, &corev1.ResourceQuota{}, &corev1.PersistentVolumeClaim{}, &schedulingv1.PriorityClass{},
+		&corev1.Secret{}, &corev1.Service{}, &corev1.ResourceQuota{}, &corev1.PersistentVolumeClaim{},
 	} {
 		obj.SetName("legacy")
 		obj.SetNamespace("mcp")
 		obj.SetLabels(map[string]string{"obot.ai/managed-by": "obot-agent-backend"})
-		if _, ok := obj.(*schedulingv1.PriorityClass); ok {
-			obj.SetNamespace("")
-			obj.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "v1", Kind: "Namespace", Name: "mcp"}})
-		}
 		owned = append(owned, obj)
 	}
 	otherNamespace := owned[4].DeepCopyObject().(kclient.Object)
 	otherNamespace.SetNamespace("other")
-	otherPool := owned[8].DeepCopyObject().(kclient.Object)
+	legacyPriorityClass := &schedulingv1.PriorityClass{}
+	legacyPriorityClass.SetName("legacy")
+	legacyPriorityClass.SetLabels(map[string]string{"obot.ai/managed-by": "obot-agent-backend"})
+	legacyPriorityClass.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "v1", Kind: "Namespace", Name: "mcp"}})
+	otherPool := legacyPriorityClass.DeepCopy()
 	otherPool.SetName("other")
 	otherPool.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "v1", Kind: "Namespace", Name: "other"}})
 	mcp := &corev1.Secret{}
 	mcp.SetName("mcp-secret")
 	mcp.SetNamespace("mcp")
-	kept := []kclient.Object{otherNamespace, otherPool, mcp}
+	kept := []kclient.Object{otherNamespace, legacyPriorityClass, otherPool, mcp}
 	client := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(owned...).WithObjects(kept...).Build()
 
 	require.NoError(t, deleteHostedAgentRuntime(t.Context(), client, "mcp"))
