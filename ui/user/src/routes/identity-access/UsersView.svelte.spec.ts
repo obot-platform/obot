@@ -1030,3 +1030,28 @@ it.each([
 		await expect.element(input).toHaveValue(expected);
 	}
 );
+
+describe('support recovery users', () => {
+	it('marks the user that support recovery created', async () => {
+		const recoveryUser = orgUser({
+			id: '9',
+			email: 'contact@example.com',
+			status: 'active',
+			managementSource: 'obot',
+			recovery: true,
+			username: 'obot-recovery:contact@example.com',
+			displayName: undefined
+		});
+		await renderUsersView([activeUser, recoveryUser]);
+
+		await expect
+			.element(userRow('contact@example.com').getByText('Support recovery', { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(userRow('active@example.com').getByText('Support recovery', { exact: true }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(userRow('contact@example.com').getByText('obot-recovery:', { exact: false }))
+			.not.toBeInTheDocument();
+	});
+});

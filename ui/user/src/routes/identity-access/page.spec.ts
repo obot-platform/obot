@@ -128,3 +128,25 @@ describe('Identity & Access load', () => {
 		});
 	});
 });
+
+describe('Identity & Access load during a support recovery session', () => {
+	it('always serves the auth providers, never SCIM', async () => {
+		const profile = createMockProfile([Group.USER]);
+		profile.isRecoverySession = () => true;
+		vi.spyOn(UserService, 'getVersion').mockResolvedValue({ authEnabled: true });
+		const listAuthProviders = vi.spyOn(AdminService, 'listAuthProviders').mockResolvedValue([]);
+		const listSCIMConnections = vi.spyOn(AdminService, 'listSCIMConnections');
+		const listUsers = vi.spyOn(UserService, 'listUsers');
+
+		const result = await load({
+			fetch: vi.fn(),
+			parent: vi.fn(async () => ({ profile })),
+			url: new URL(SCIM_VIEW_PATH.replace('auth-providers', 'users'), 'http://localhost')
+		} as unknown as Parameters<typeof load>[0]);
+
+		expect(result).toMatchObject({ authEnabled: true, authProviders: [] });
+		expect(listAuthProviders).toHaveBeenCalledOnce();
+		expect(listSCIMConnections).not.toHaveBeenCalled();
+		expect(listUsers).not.toHaveBeenCalled();
+	});
+});

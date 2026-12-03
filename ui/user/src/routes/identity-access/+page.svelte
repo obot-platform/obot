@@ -26,14 +26,33 @@
 	let usersView = $state<ReturnType<typeof UsersView>>();
 	let isAdminReadonly = $derived(profile.current.isAdminReadonly?.());
 	let hasAdminAccess = $derived(profile.current.hasAdminAccess?.());
+	let recoverySession = $derived(profile.current.isRecoverySession?.() ?? false);
 	let showCreateAgent = $derived(page.url.searchParams.has('new'));
 	// The Auth Providers tab shows the auth providers, or SCIM.
-	let showSCIM = $derived(isSCIMView(page.url.searchParams));
+	let showSCIM = $derived(isSCIMView(page.url.searchParams) && !recoverySession);
 	let localAuthProviderAvailable = $derived(
 		$adminConfigStore.authProviders.some(
 			(provider) => provider.id === CommonAuthProviderIds.LOCAL && provider.configured
 		)
 	);
+	let views = $derived.by(() => {
+		const authProvidersTab = {
+			label: m.identity_access_auth_providers_tab(),
+			value: 'auth-providers',
+			content: authProviders
+		};
+		if (recoverySession) return [authProvidersTab];
+		if (!hasAdminAccess) {
+			return [{ label: m.identity_access_agents_tab(), value: 'agents', content: agents }];
+		}
+		return [
+			{ label: m.identity_access_users_tab(), value: 'users', content: users },
+			{ label: m.identity_access_agents_tab(), value: 'agents', content: agents },
+			{ label: m.identity_access_groups_tab(), value: 'groups', content: groups },
+			{ label: m.identity_access_roles_tab(), value: 'roles', content: roles },
+			authProvidersTab
+		];
+	});
 </script>
 
 <svelte:head>
@@ -46,24 +65,12 @@
 
 <TabLayout
 	title={showCreateAgent ? m.identity_access_create_agent_identity() : m.identity_access_title()}
-	defaultView={hasAdminAccess ? 'users' : 'agents'}
+	defaultView={recoverySession ? 'auth-providers' : hasAdminAccess ? 'users' : 'agents'}
 	showBackButton={showCreateAgent}
 	onBackButtonClick={() => agentsView?.hideCreateForm()}
 	rightNavActions={navActions}
 	classes={{ childrenContainer: 'max-w-none' }}
-	views={hasAdminAccess
-		? [
-				{ label: m.identity_access_users_tab(), value: 'users', content: users },
-				{ label: m.identity_access_agents_tab(), value: 'agents', content: agents },
-				{ label: m.identity_access_groups_tab(), value: 'groups', content: groups },
-				{ label: m.identity_access_roles_tab(), value: 'roles', content: roles },
-				{
-					label: m.identity_access_auth_providers_tab(),
-					value: 'auth-providers',
-					content: authProviders
-				}
-			]
-		: [{ label: m.identity_access_agents_tab(), value: 'agents', content: agents }]}
+	{views}
 />
 
 {#snippet navActions(view: string)}
@@ -117,16 +124,18 @@
 
 {#snippet authProviders()}
 	<div class="flex flex-col gap-4">
-		<nav class="flex" aria-label={m.identity_access_auth_providers_nav()}>
-			<div class="tabs tabs-box bg-base-100 shadow-sm dark:bg-base-300">
-				{@render subview(
-					m.identity_access_auth_providers_tab_providers(),
-					AUTH_PROVIDERS_VIEW_PATH,
-					!showSCIM
-				)}
-				{@render subview(m.identity_access_scim_tab(), SCIM_VIEW_PATH, showSCIM)}
-			</div>
-		</nav>
+		{#if !recoverySession}
+			<nav class="flex" aria-label={m.identity_access_auth_providers_nav()}>
+				<div class="tabs tabs-box bg-base-100 shadow-sm dark:bg-base-300">
+					{@render subview(
+						m.identity_access_auth_providers_tab_providers(),
+						AUTH_PROVIDERS_VIEW_PATH,
+						!showSCIM
+					)}
+					{@render subview(m.identity_access_scim_tab(), SCIM_VIEW_PATH, showSCIM)}
+				</div>
+			</nav>
+		{/if}
 		{#if showSCIM}
 			<ScimView
 				review={data.scimReview}

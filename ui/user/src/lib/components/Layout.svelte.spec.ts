@@ -1,5 +1,6 @@
 import { page as appPage } from '$app/state';
 import { COMMUNITY_SIGNUP_BANNER_COPY } from '$lib/constants';
+import * as navigation from '$lib/navigation';
 import { Group } from '$lib/services';
 import type { AuthProvider, License } from '$lib/services/admin/types';
 import type { Profile, Version } from '$lib/services/user/types';
@@ -11,14 +12,18 @@ import {
 	version
 } from '$lib/stores';
 import { adminConfigStore } from '$lib/stores/adminConfig.svelte';
+import { recoveryGrants } from '$lib/stores/recoveryGrants.svelte';
+import { formatTime } from '$lib/time';
 import { getLicenseResponse, getProfileResponse, getVersionResponse } from '../../tests/mocks/data';
 import { worker } from '../../tests/mocks/worker';
 import Layout from './Layout.svelte';
 import { http, HttpResponse } from 'msw';
 import { createRawSnippet, tick } from 'svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page } from 'vitest/browser';
+
+vi.mock(import('$lib/navigation'), { spy: true });
 
 const children = createRawSnippet(() => ({ render: () => '<div></div>' }));
 
@@ -706,3 +711,164 @@ it.each([
 		else await expectNoLink('/claude-environments');
 	}
 );
+
+describe('support recovery session', () => {
+	it('pins the recovery bar, hides the navigation, and finishes recovery', async () => {
+		const navigateTo = vi.mocked(navigation.navigateTo).mockImplementation(() => {});
+		const finish = vi.fn(() => new HttpResponse(null, { status: 204 }));
+		worker.use(http.post('/api/recovery/finish', finish));
+		const expiresAt = '2026-12-02T17:00:00Z';
+		const time = formatTime(expiresAt, userDeviceSettings.timeFormat);
+
+		await renderLayout(
+			[Group.USER],
+			{},
+			{},
+			{
+				email: 'contact@example.com',
+				currentAuthProvider: 'obot-recovery',
+				recoverySessionExpiresAt: expiresAt,
+				isRecoverySession: () => true
+			}
+		);
+
+		await expect
+			.element(page.getByText(`Recovery session for contact@example.com, ends at ${time}`))
+			.toBeVisible();
+		await expectNoLink('/vmcps');
+		await expectNoLink('/identity-access');
+
+		await page.getByRole('button', { name: 'Finish recovery' }).click();
+		await vi.waitFor(() => expect(finish).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(navigateTo).toHaveBeenCalledWith('/'));
+		navigateTo.mockRestore();
+	});
+
+	it('offers only Log out in the profile menu, which finishes recovery', async () => {
+		const navigateTo = vi.mocked(navigation.navigateTo).mockImplementation(() => {});
+		const finish = vi.fn(() => new HttpResponse(null, { status: 204 }));
+		worker.use(http.post('/api/recovery/finish', finish));
+
+		await renderLayout(
+			[Group.USER],
+			{},
+			{},
+			{
+				email: 'contact@example.com',
+				currentAuthProvider: 'obot-recovery',
+				recoverySessionExpiresAt: '2026-12-02T17:00:00Z',
+				isRecoverySession: () => true
+			}
+		);
+		await clickButton('btn-navbar-profile');
+
+		await expect
+			.element(page.getByRole('link', { name: 'Install Obot CLI' }))
+			.not.toBeInTheDocument();
+		await page.getByRole('button', { name: 'Log out' }).click();
+		await vi.waitFor(() => expect(finish).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(navigateTo).toHaveBeenCalledWith('/'));
+		navigateTo.mockRestore();
+	});
+
+	it('shows no recovery bar to anyone else', async () => {
+		await renderLayout([Group.USER]);
+
+		await expect
+			.element(page.getByRole('button', { name: 'Finish recovery' }))
+			.not.toBeInTheDocument();
+		await expectSharedNavigation();
+	});
+});
+
+describe('support recovery used banner', () => {
+	const grant = {
+		id: 'grant-1',
+		email: 'contact@example.com',
+		actor: 'support@example.com',
+		reason: 'Restore access after a broken provider',
+		exchangedAt: '2026-12-01T10:00:00Z'
+	};
+
+	function mockGrants(grants: (typeof grant)[]) {
+		const list = vi.fn(() => HttpResponse.json({ items: grants }));
+		worker.use(http.get('/api/recovery/grants', list));
+		return list;
+	}
+
+	beforeEach(() => {
+		recoveryGrants.reset();
+	});
+
+	const banner = () =>
+		page.getByText('Obot support used a recovery link to access this environment.');
+
+	it.each([
+		['an Owner', [Group.OWNER, Group.ADMIN]],
+		['an Admin', [Group.ADMIN]]
+	])('shows %s when support recovery was used and lists the grants', async (_name, groups) => {
+		mockGrants([grant]);
+		await renderLayout(groups, { supportRecovery: true });
+
+		await expect.element(banner()).toBeVisible();
+		// Native DOM click: an Owner's setup overlays can intercept Playwright actionability.
+		const details = await page.getByRole('button', { name: 'View details' }).element();
+		(details as HTMLElement).click();
+		const dialog = page.getByRole('dialog');
+		await expect.element(dialog.getByText('contact@example.com')).toBeVisible();
+		await expect.element(dialog.getByText('support@example.com')).toBeVisible();
+		await expect.element(dialog.getByText('Restore access after a broken provider')).toBeVisible();
+	});
+
+	it.each([
+		['a basic user', [Group.USER]],
+		['a read-only admin', [Group.ADMIN_READONLY]]
+	])('does not show %s', async (_name, groups) => {
+		const list = mockGrants([grant]);
+		await renderLayout(groups, { supportRecovery: true });
+
+		await expect.element(banner()).not.toBeInTheDocument();
+		expect(list).not.toHaveBeenCalled();
+	});
+
+	it('does not show without support recovery', async () => {
+		const list = mockGrants([grant]);
+		await renderLayout([Group.ADMIN], { supportRecovery: false });
+
+		await expect.element(banner()).not.toBeInTheDocument();
+		expect(list).not.toHaveBeenCalled();
+	});
+
+	it('stays dismissed until a new grant is used', async () => {
+		mockGrants([grant]);
+		const view = await renderLayout([Group.ADMIN], { supportRecovery: true });
+
+		await page.getByRole('button', { name: 'Dismiss support recovery notice' }).click();
+		await expect.element(banner()).not.toBeInTheDocument();
+		view.unmount();
+
+		mockGrants([grant]);
+		const again = await renderLayout([Group.ADMIN], { supportRecovery: true });
+		await expect
+			.element(page.getByRole('button', { name: 'View details' }))
+			.not.toBeInTheDocument();
+		again.unmount();
+
+		// A new page load fetches the grants again.
+		recoveryGrants.reset();
+		mockGrants([{ ...grant, id: 'grant-2' }, grant]);
+		await renderLayout([Group.ADMIN], { supportRecovery: true });
+		await expect.element(banner()).toBeVisible();
+	});
+
+	it('fetches the grants once however many pages mount the layout', async () => {
+		const list = mockGrants([grant]);
+		const first = await renderLayout([Group.ADMIN], { supportRecovery: true });
+		await expect.element(banner()).toBeVisible();
+		first.unmount();
+		await renderLayout([Group.ADMIN], { supportRecovery: true });
+		await expect.element(banner()).toBeVisible();
+
+		expect(list).toHaveBeenCalledOnce();
+	});
+});

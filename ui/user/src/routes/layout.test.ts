@@ -217,3 +217,91 @@ describe('root layout account status', () => {
 		expect(signedOut.profile.accountInactive).toBe(false);
 	});
 });
+
+function createRecoveryFetch() {
+	return vi.fn(async (input: RequestInfo | URL) => {
+		const path = new URL(String(input)).pathname;
+		switch (path) {
+			case '/api/version':
+			case '/api/license':
+			case '/api/app-preferences':
+				return response({});
+			case '/api/me':
+				return response({
+					id: 'user-9',
+					username: 'obot-recovery:contact@example.com',
+					email: 'contact@example.com',
+					iconURL: '',
+					role: 1,
+					effectiveRole: 1,
+					groups: [Group.USER],
+					currentAuthProvider: 'obot-recovery',
+					recoverySessionExpiresAt: '2026-12-02T17:00:00Z'
+				});
+			default:
+				throw new Error(`Unexpected request: ${path}`);
+		}
+	});
+}
+
+describe('root layout support recovery session', () => {
+	it('sends a recovery session to the auth providers view from any other page', async () => {
+		await expect(
+			loadWith(createRecoveryFetch(), new URL('http://localhost/vmcps'))
+		).rejects.toMatchObject({
+			status: 303,
+			location: '/identity-access?view=auth-providers'
+		});
+	});
+
+	it.each(['/identity-access', '/recover'])(
+		'serves %s without the prefetches a recovery session cannot make',
+		async (pathname) => {
+			const fetch = createRecoveryFetch();
+			const data = await loadWith(fetch, new URL(`http://localhost${pathname}`));
+
+			expect(data.profile.isRecoverySession?.()).toBe(true);
+			expect(data.models).toBeUndefined();
+			expect(fetch).toHaveBeenCalledTimes(4);
+		}
+	);
+});
+
+describe('root layout password change', () => {
+	function createPasswordChangeFetch() {
+		return vi.fn(async (input: RequestInfo | URL) => {
+			const path = new URL(String(input)).pathname;
+			switch (path) {
+				case '/api/version':
+				case '/api/license':
+				case '/api/app-preferences':
+					return response({});
+				case '/api/me':
+					return response({
+						id: 'user-1',
+						username: 'owner@example.com',
+						email: 'owner@example.com',
+						iconURL: '',
+						role: 8,
+						effectiveRole: 8,
+						groups: [Group.OWNER],
+						requirePasswordChange: true
+					});
+				default:
+					throw new Error(`Unexpected request: ${path}`);
+			}
+		});
+	}
+
+	it('keeps a recovery link open rather than sending it to the password page', async () => {
+		const data = await loadWith(createPasswordChangeFetch(), new URL('http://localhost/recover'));
+
+		expect(data.profile.requirePasswordChange).toBe(true);
+	});
+
+	it('still sends other pages to the password page', async () => {
+		await expect(
+			loadWith(createPasswordChangeFetch(), new URL('http://localhost/vmcps'))
+		).rejects.toMatchObject({ status: 303 });
+	});
+});

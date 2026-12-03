@@ -1,5 +1,5 @@
 import { dev } from '$app/env';
-import { ENVIRONMENT_RESTRICTED_COOKIE } from '$lib/constants';
+import { AUTH_PROVIDERS_VIEW_PATH, ENVIRONMENT_RESTRICTED_COOKIE } from '$lib/constants';
 import { hasCookie } from '$lib/cookies';
 import { getHttpStatusCode } from '$lib/errors';
 import {
@@ -123,9 +123,16 @@ export const load: LayoutLoad = async ({ fetch, url }) => {
 	if (
 		profile.requirePasswordChange &&
 		url.pathname !== '/change-password' &&
-		url.pathname !== '/activate'
+		url.pathname !== '/activate' &&
+		url.pathname !== '/recover'
 	) {
 		throw redirect(303, `/change-password?rd=${encodeURIComponent(url.pathname + url.search)}`);
+	}
+
+	// Recovery sessions only get the auth providers view.
+	const recoverySession = profile.isRecoverySession?.() ?? false;
+	if (recoverySession && url.pathname !== '/identity-access' && url.pathname !== '/recover') {
+		throw redirect(303, AUTH_PROVIDERS_VIEW_PATH);
 	}
 
 	let defaultModelAliases: DefaultModelAlias[] | undefined;
@@ -136,7 +143,7 @@ export const load: LayoutLoad = async ({ fetch, url }) => {
 
 	// A restricted session is refused these requests, and the password page renders without them,
 	// so avoid guaranteed 403s on every load.
-	if (!profile.unauthorized && !profile.requirePasswordChange) {
+	if (!profile.unauthorized && !profile.requirePasswordChange && !recoverySession) {
 		const isAdmin = profile.groups.includes(Group.ADMIN);
 		const [
 			defaultModelAliasesResult,

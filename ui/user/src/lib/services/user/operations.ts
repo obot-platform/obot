@@ -1,4 +1,4 @@
-import { BOOTSTRAP_AUTH_PROVIDER } from '$lib/constants';
+import { BOOTSTRAP_AUTH_PROVIDER, RECOVERY_AUTH_PROVIDER } from '$lib/constants';
 import { HttpError } from '$lib/errors';
 import { m } from '$lib/i18n';
 import { Group } from '$lib/services/admin/types';
@@ -78,6 +78,16 @@ type ItemsResponse<T> = { items: T[] | null };
 export async function activateInitialLocalAuthOwner(setupToken: string): Promise<void> {
 	// The activation page renders setup-link failures inline, so they stay off the global toast store.
 	await doPost('/local-auth/activate', { setupToken }, { dontLogErrors: true });
+}
+
+export async function exchangeRecoveryGrant(grant: string): Promise<{ expiresAt: string }> {
+	return (await doPost('/recovery/exchange', { grant }, { dontLogErrors: true })) as {
+		expiresAt: string;
+	};
+}
+
+export async function finishRecovery(): Promise<void> {
+	await doPost('/recovery/finish', {});
 }
 
 export async function changeLocalAuthPassword(password: string): Promise<void> {
@@ -880,6 +890,9 @@ export async function getProfile(opts?: { fetch?: Fetcher }): Promise<Profile> {
 	};
 	obj.isBootstrapUser = () => {
 		return obj.currentAuthProvider === BOOTSTRAP_AUTH_PROVIDER;
+	};
+	obj.isRecoverySession = () => {
+		return obj.currentAuthProvider === RECOVERY_AUTH_PROVIDER;
 	};
 	obj.loaded = true;
 	return obj;

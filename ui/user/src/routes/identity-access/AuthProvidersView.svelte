@@ -3,6 +3,7 @@
 	import Confirm from '$lib/components/Confirm.svelte';
 	import CopyButton from '$lib/components/CopyButton.svelte';
 	import ResponsiveDialog from '$lib/components/ResponsiveDialog.svelte';
+	import Toggle from '$lib/components/Toggle.svelte';
 	import LocalAuthConfigure from '$lib/components/admin/LocalAuthConfigure.svelte';
 	import OwnerSetupPrompt from '$lib/components/admin/OwnerSetupPrompt.svelte';
 	import ProviderCard from '$lib/components/admin/ProviderCard.svelte';
@@ -18,10 +19,12 @@
 	import { CommonAuthProviderIds, PAGE_TRANSITION_DURATION, SCIM_VIEW_PATH } from '$lib/constants';
 	import { HttpError, parseErrorContent } from '$lib/errors.js';
 	import { m } from '$lib/i18n';
+	import Loading from '$lib/icons/Loading.svelte';
 	import { reloadPage } from '$lib/navigation';
 	import { AdminService, Group, UserService } from '$lib/services';
 	import type {
 		AuthProvider,
+		LocalAuthUser,
 		ProviderParameter,
 		ResidualGroupData
 	} from '$lib/services/admin/types.js';
@@ -29,7 +32,8 @@
 	import { adminConfigStore } from '$lib/stores/adminConfig.svelte.js';
 	import { canRegisterCommunity, hasLicense } from '$lib/stores/license.svelte';
 	import { clearUrlParams, resolve } from '$lib/url';
-	import { TriangleAlert, Info, CircleAlert, ArrowLeft, Trash2 } from '@lucide/svelte';
+	import ResetPasswordDialog from './ResetPasswordDialog.svelte';
+	import { TriangleAlert, Info, CircleAlert, ArrowLeft, Trash2, KeyRound } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { twMerge } from 'tailwind-merge';
@@ -168,15 +172,43 @@
 	// first provider on a fresh install stays the plain form.
 	let isOwner = $derived(!!profile.current.isOwner?.());
 	let isReadonly = $derived(!!profile.current.isAdminReadonly?.());
+	let recoverySession = $derived(!!profile.current.isRecoverySession?.());
+	// Support never sees stored secrets.
 	let canRevealCredentials = $derived(
-		!isReadonly || profile.current.groups.includes(Group.AUDITOR)
+		!recoverySession && (!isReadonly || profile.current.groups.includes(Group.AUDITOR))
 	);
+	let localConfigured = $derived(activeProvider?.id === CommonAuthProviderIds.LOCAL);
+	let resetLocalDialog = $state<ReturnType<typeof ResponsiveDialog>>();
+	let resetPasswordDialog = $state<ReturnType<typeof ResetPasswordDialog>>();
+	let localUsers = $state<LocalAuthUser[]>();
+	let showSupportRecoveryToggle = $derived(isOwner && !!version.current.supportRecovery);
+	let supportRecoveryEnabled = $state<boolean>();
+	let supportRecoverySaving = $state(false);
+	$effect(() => {
+		if (!showSupportRecoveryToggle) return;
+		AdminService.getRecoverySettings()
+			.then((settings) => (supportRecoveryEnabled = settings.enabled))
+			.catch(() => (supportRecoveryEnabled = undefined));
+	});
+
+	async function setSupportRecovery(enabled: boolean) {
+		supportRecoverySaving = true;
+		supportRecoveryEnabled = enabled;
+		try {
+			supportRecoveryEnabled = (await AdminService.updateRecoverySettings(enabled)).enabled;
+		} catch {
+			supportRecoveryEnabled = !enabled;
+		} finally {
+			supportRecoverySaving = false;
+		}
+	}
 	// Replacing the provider everyone signs in with is an owner operation, so an administrator is
 	// not offered the switch at all rather than being stopped partway through it.
 	function switchNeedsOwner(provider: AuthProvider) {
 		return (
 			!isReadonly &&
 			!isOwner &&
+			!recoverySession &&
 			atLeastOneConfigured &&
 			!provider.configured &&
 			activeProvider?.id !== provider.id
@@ -281,7 +313,13 @@
 	// life.
 	let autoOpenedStagedSwitch = $state(false);
 	$effect(() => {
-		if (autoOpenedStagedSwitch || !isOwner || isBootstrapUser || localAuthConfigureOpen) return;
+		if (
+			autoOpenedStagedSwitch ||
+			!(isOwner || recoverySession) ||
+			isBootstrapUser ||
+			localAuthConfigureOpen
+		)
+			return;
 		if (!stagedProvider) return;
 
 		autoOpenedStagedSwitch = true;
@@ -384,7 +422,7 @@
 
 		const name = provider.name;
 		const made = provider.scimState ? 'without' : provider.configured ? 'with' : undefined;
-		const linked = made && !isSwitching;
+		const linked = made && !isSwitching && !recoverySession;
 		return {
 			title: m.identity_access_auth_providers_scim_choice_title(),
 			// With a SCIM connection, directory parameters that are still stored are served as optional
@@ -489,6 +527,7 @@
 				// Group data left from an earlier configuration blocks setting a provider up for SCIM
 				// until its auth provider cleanup, which deconfiguring runs, removes it.
 				if (
+					!recoverySession &&
 					err instanceof HttpError &&
 					err.statusCode === 409 &&
 					configuringAuthProvider.scim &&
@@ -565,7 +604,7 @@
 			confirmSwitch = false;
 			providerConfigure?.close();
 			await refreshAuthProviders();
-			if (incoming.scimState) {
+			if (incoming.scimState && !recoverySession) {
 				scimNotice = m.identity_access_auth_providers_scim_notice({ name: incoming.name });
 			}
 		} catch (err) {
@@ -622,6 +661,28 @@
 			deconfigureAuthProviderDialog?.close();
 			confirmDeconfigureAuthProvider = undefined;
 			loading = false;
+		}
+	}
+
+	function configureBlockedReason(provider: AuthProvider) {
+		if (switchNeedsOwner(provider)) {
+			return m.identity_access_auth_providers_only_owner_can_replace();
+		}
+		// Recovery can't create Local accounts to switch to.
+		if (recoverySession && provider.id === CommonAuthProviderIds.LOCAL && !localConfigured) {
+			return m.identity_access_auth_providers_recovery_no_local_switch();
+		}
+		return undefined;
+	}
+
+	async function openResetLocal() {
+		localUsers = undefined;
+		resetLocalDialog?.open();
+		try {
+			localUsers = await AdminService.listLocalAuthUsers();
+		} catch (err) {
+			resetLocalDialog?.close();
+			notifications.add(err);
 		}
 	}
 
@@ -739,6 +800,32 @@
 <div class="mb-4 w-full" in:fade={{ duration }}>
 	{#if authEnabled}
 		<div class="flex flex-col gap-8">
+			{#if showSupportRecoveryToggle && supportRecoveryEnabled !== undefined}
+				<div class="bg-base-100 dark:bg-base-200 flex flex-col gap-1 rounded-lg p-4 shadow-sm">
+					<Toggle
+						label={m.identity_access_auth_providers_support_recovery_toggle()}
+						labelInline
+						checked={supportRecoveryEnabled}
+						disabled={supportRecoverySaving}
+						onChange={setSupportRecovery}
+						classes={{ label: 'text-base-content text-sm' }}
+					/>
+					<p class="text-muted-content text-xs font-light">
+						{m.identity_access_auth_providers_support_recovery_toggle_description()}
+					</p>
+				</div>
+			{/if}
+			{#if recoverySession && localConfigured}
+				<div class="notification-info flex flex-wrap items-center gap-3" role="status">
+					<KeyRound class="size-5 shrink-0" />
+					<p class="grow text-sm font-light">
+						{m.identity_access_auth_providers_recovery_reset_local_description()}
+					</p>
+					<button class="btn btn-sm btn-primary" onclick={openResetLocal}>
+						{m.identity_access_auth_providers_recovery_reset_local()}
+					</button>
+				</div>
+			{/if}
 			{#if scimNotice}
 				<div class="notification-info mb-4 flex items-start gap-2" role="status">
 					<Info class="mt-0.5 size-5 shrink-0" />
@@ -764,19 +851,18 @@
 		</div>
 		<div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
 			{#each sortedAuthProviders as authProvider (authProvider.id)}
+				{@const blockedReason = configureBlockedReason(authProvider)}
 				<ProviderCard
-					disableConfigure={switchNeedsOwner(authProvider) ||
+					disableConfigure={!!blockedReason ||
 						(atLeastOneConfigured &&
 							!authProvider.configured &&
 							!!stagedProvider &&
 							!authProvider.staged)}
-					disableConfigureReason={switchNeedsOwner(authProvider)
-						? m.identity_access_auth_providers_only_owner_can_replace()
-						: undefined}
+					disableConfigureReason={blockedReason}
 					provider={authProvider}
 					staged={authProvider.staged}
 					onConfigure={() => handleClickConfigure(authProvider)}
-					onDeconfigure={activeProvider?.id === authProvider.id
+					onDeconfigure={activeProvider?.id === authProvider.id || recoverySession
 						? undefined
 						: () => {
 								confirmDeconfigureAuthProvider = authProvider;
@@ -944,6 +1030,11 @@
 >
 	{#snippet note()}
 		{@const documentationUrl = getDocumentationUrl(configuringAuthProvider?.id)}
+		{#if recoverySession}
+			<div class="notification-alert p-3 text-sm font-light" role="note">
+				{m.identity_access_auth_providers_recovery_secrets_note()}
+			</div>
+		{/if}
 		{#if residualProvider && residualProvider.id === configuringAuthProvider?.id}
 			<div class="notification-alert flex flex-col gap-2 p-3 text-sm font-light" role="alert">
 				{#if residualCleanupStarted}
@@ -1018,9 +1109,50 @@
 	provider={configuringAuthProvider}
 	values={configuringAuthProviderValues}
 	readonly={profile.current.isAdminReadonly?.()}
+	manageUsers={!recoverySession}
 	onConfigure={handleLocalAuthConfigure}
 	onClose={handleLocalAuthClose}
 />
+
+<ResponsiveDialog
+	bind:this={resetLocalDialog}
+	class="w-full p-4 md:max-w-xl"
+	title={m.identity_access_auth_providers_recovery_reset_local()}
+>
+	<div class="m-4 flex flex-col gap-2 text-sm font-light md:m-0">
+		<p class="text-muted-content">
+			{m.identity_access_auth_providers_recovery_reset_local_description()}
+		</p>
+		{#if !localUsers}
+			<div class="flex justify-center py-4"><Loading class="size-5" /></div>
+		{:else if localUsers.length === 0}
+			<p class="text-muted-content py-2 text-center text-xs">
+				{m.identity_access_auth_providers_recovery_no_local_users()}
+			</p>
+		{:else}
+			<ul class="flex flex-col gap-1">
+				{#each localUsers as user (user.id)}
+					<li
+						class="border-base-300 dark:border-base-400 flex items-center justify-between gap-2 rounded-md border p-3"
+					>
+						<span class="truncate">{user.email}</span>
+						<button
+							class="btn btn-sm"
+							onclick={() => {
+								resetLocalDialog?.close();
+								resetPasswordDialog?.open(user);
+							}}
+						>
+							{m.identity_access_auth_providers_local_auth_reset_password()}
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</div>
+</ResponsiveDialog>
+
+<ResetPasswordDialog bind:this={resetPasswordDialog} forcePasswordChange />
 
 <Confirm
 	show={confirmSwitch}

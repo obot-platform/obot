@@ -139,7 +139,9 @@ import type {
 	MDMEnrollmentKey,
 	MDMEnrollmentKeyCreateResponse,
 	LocalAuthUser,
-	ProductTelemetryConsent
+	ProductTelemetryConsent,
+	RecoveryGrant,
+	RecoverySettings
 } from './types';
 
 type ItemsResponse<T> = { items: T[] | null };
@@ -739,6 +741,22 @@ export async function updateProductTelemetryConsent(
 	opts?: RequestOptions
 ): Promise<ProductTelemetryConsent> {
 	return (await doPut('/product-telemetry-consent', { consent }, opts)) as ProductTelemetryConsent;
+}
+
+export async function listRecoveryGrants(opts?: RequestOptions): Promise<RecoveryGrant[]> {
+	const response = (await doGet('/recovery/grants', opts)) as ItemsResponse<RecoveryGrant>;
+	return response.items ?? [];
+}
+
+export async function getRecoverySettings(opts?: RequestOptions): Promise<RecoverySettings> {
+	return (await doGet('/recovery/settings', opts)) as RecoverySettings;
+}
+
+export async function updateRecoverySettings(
+	enabled: boolean,
+	opts?: RequestOptions
+): Promise<RecoverySettings> {
+	return (await doPut('/recovery/settings', { enabled }, opts)) as RecoverySettings;
 }
 
 // Group role assignments

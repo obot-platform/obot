@@ -1054,6 +1054,7 @@ export interface OrgUser {
 	disabledReason?: OrgUserDisabledReason;
 	/** What controls the user's status: Obot, or an identity provider through SCIM. */
 	managementSource?: OrgUserManagementSource;
+	recovery?: boolean;
 }
 export type OrgUserStatus = 'active' | 'disabled' | 'deleted';
 export type OrgUserDisabledReason = 'scim_inactive' | 'scim_unprovisioned' | 'scim_deleted';
@@ -1099,6 +1100,8 @@ export interface Profile {
 	isAdminReadonly?: () => boolean;
 	isOwner?: () => boolean;
 	isBootstrapUser?: () => boolean;
+	isRecoverySession?: () => boolean;
+	recoverySessionExpiresAt?: string;
 	unauthorized?: boolean;
 	/** The server refused the session because the account is not active. */
 	accountInactive?: boolean;
@@ -1187,6 +1190,7 @@ export interface Version {
 	claudeEnvironmentsEnabled?: boolean;
 	hideK8sDetails?: boolean;
 	disableLegacyChat?: boolean;
+	supportRecovery?: boolean;
 }
 
 // Workspaces
