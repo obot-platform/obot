@@ -201,7 +201,8 @@ func (m *Manager) BridgeAuthorization() (name, value string) {
 }
 
 // AuthenticateRequest authenticates requests generated for the internal
-// tunnel bridge and websocket connections made by another Obot replica.
+// tunnel bridge, websocket connections made by another Obot replica, and public
+// vMCP requests another replica forwarded to this connection's owner.
 func (m *Manager) AuthenticateRequest(req *http.Request) (*authenticator.Response, bool, error) {
 	if m.bridgeRequestAuthorized(req) {
 		return &authenticator.Response{User: &user.DefaultInfo{
@@ -209,6 +210,9 @@ func (m *Manager) AuthenticateRequest(req *http.Request) (*authenticator.Respons
 			UID:    bridgePrincipalName,
 			Groups: []string{apitypes.GroupTunnelBridge},
 		}}, true, nil
+	}
+	if caller, ok := m.authenticatePublicComposite(req); ok {
+		return &authenticator.Response{User: caller}, true, nil
 	}
 	if m.peerRequestAuthorized(req) {
 		peerID := req.Header.Get(remotedialer.ID)
@@ -894,7 +898,11 @@ func (m *Manager) roundTripAddress(ctx context.Context, key, network, address, t
 		if decodeErr != nil {
 			return nil, errors.New("tunnel client returned an invalid forwarding error")
 		}
-		return nil, errors.New(string(message))
+		err := errors.New(string(message))
+		if network == compositeNetwork && response.Header.Get(compositeUndelivered) == "1" {
+			return nil, compositeUndeliveredError{err}
+		}
+		return nil, err
 	}
 	return response, nil
 }

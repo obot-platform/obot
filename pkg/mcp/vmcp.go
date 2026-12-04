@@ -68,35 +68,12 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 			return ServerConfig{}, err
 		}
 	}
-	var currentInstance v1.VMCPInstance
-	if instance != nil {
-		currentInstance = *instance
-	}
-	for _, component := range vmcpaccess.EnabledComponents(user, *vmcp, vmcpaccess.ComponentsForInstance(*vmcp, currentInstance)) {
-		manifest := component.CatalogEntry.Manifest
-		if manifest.RemoteConfig == nil || !manifest.RemoteConfig.StaticOAuthRequired {
-			continue
-		}
-		for _, status := range vmcp.Status.Components {
-			// An empty check hash means the controller has not checked the credential yet.
-			if status.Name == component.Name && status.ConfigurationError == "" && status.OAuthCredentialCheckHash != "" && !status.OAuthCredentialConfigured {
-				return ServerConfig{}, types.NewErrBadRequest("%s requires administrator static OAuth configuration", component.Name)
-			}
-		}
+	if err := CheckVMCPStaticOAuth(vmcp, instance, user); err != nil {
+		return ServerConfig{}, err
 	}
 
 	if instance == nil {
-		instance = &v1.VMCPInstance{
-			Finalizers:   []string{v1.VMCPInstanceFinalizer},
-			GenerateName: system.VMCPInstancePrefix,
-			Namespace:    vmcp.Namespace,
-			Spec: v1.VMCPInstanceSpec{
-				Manifest: types.VMCPInstanceManifest{VMCPID: vmcpID},
-				UserID:   userID,
-			},
-		}
-
-		instance, err = wait.For(ctx, sm.storageClient, instance, func(i *v1.VMCPInstance) (bool, error) {
+		instance, err = wait.For(ctx, sm.storageClient, newVMCPConnection(vmcp, userID), func(i *v1.VMCPInstance) (bool, error) {
 			return i.Status.ConfigurationCheckHash != "", nil
 		}, wait.Option{Timeout: 15 * time.Second, Create: true})
 		if err != nil {
@@ -405,6 +382,47 @@ func contributingProfileIDs(user kuser.Info, vmcp v1.VMCP) []string {
 		return nil
 	}
 	return vmcpaccess.ProfileIDs(vmcpaccess.CallerProfiles(user, vmcp))
+}
+
+func CreateVMCPConnection(ctx context.Context, client kclient.Client, vmcp *v1.VMCP, userID string) (*v1.VMCPInstance, error) {
+	instance := newVMCPConnection(vmcp, userID)
+	if err := client.Create(ctx, instance); err != nil {
+		return nil, fmt.Errorf("failed to create vMCP connection: %w", err)
+	}
+	return instance, nil
+}
+
+func newVMCPConnection(vmcp *v1.VMCP, userID string) *v1.VMCPInstance {
+	return &v1.VMCPInstance{
+		Finalizers:   []string{v1.VMCPInstanceFinalizer},
+		GenerateName: system.VMCPInstancePrefix,
+		Namespace:    vmcp.Namespace,
+		Spec: v1.VMCPInstanceSpec{
+			Manifest: types.VMCPInstanceManifest{VMCPID: vmcp.Name},
+			UserID:   userID,
+		},
+	}
+}
+
+// CheckVMCPStaticOAuth uses the controller's configuration status before provisioning a connection.
+func CheckVMCPStaticOAuth(vmcp *v1.VMCP, instance *v1.VMCPInstance, user kuser.Info) error {
+	var currentInstance v1.VMCPInstance
+	if instance != nil {
+		currentInstance = *instance
+	}
+	for _, component := range vmcpaccess.EnabledComponents(user, *vmcp, vmcpaccess.ComponentsForInstance(*vmcp, currentInstance)) {
+		manifest := component.CatalogEntry.Manifest
+		if manifest.RemoteConfig == nil || !manifest.RemoteConfig.StaticOAuthRequired {
+			continue
+		}
+		for _, status := range vmcp.Status.Components {
+			// An empty check hash means the controller has not checked the credential yet.
+			if status.Name == component.Name && status.ConfigurationError == "" && status.OAuthCredentialCheckHash != "" && !status.OAuthCredentialConfigured {
+				return types.NewErrBadRequest("%s requires administrator static OAuth configuration", component.Name)
+			}
+		}
+	}
+	return nil
 }
 
 // waitForVMCPInstanceConfiguration waits for the VMCPInstance controller to process
