@@ -41,6 +41,14 @@
 	let customBase = $state('openai');
 	let azure = $derived(selected === 'custom' ? customBase === 'azure' : selected?.id === 'azure');
 	let keyless = $state(false);
+	// Whether this provider accepts its CLI users' subscription credentials. Only the
+	// built-in Anthropic and OpenAI providers can, and they can be saved without a key.
+	let subscriptionPassthrough = $state(false);
+	let subscriptionProvider = $derived(
+		selected !== 'custom' && (selected?.id === 'anthropic' || selected?.id === 'openai')
+			? selected.id
+			: undefined
+	);
 	// Whether a custom OpenAI-compatible server serves the Responses API as well as Chat
 	// Completions. Many self-hosted servers serve only Chat Completions.
 	let responsesAPI = $state(false);
@@ -75,6 +83,7 @@
 		customName = '';
 		customBase = 'openai';
 		keyless = false;
+		subscriptionPassthrough = false;
 		responsesAPI = false;
 		allowPrivate = false;
 		error = '';
@@ -90,7 +99,7 @@
 		)
 	);
 
-	let fields = $derived(
+	let catalogFields = $derived(
 		selected === 'custom'
 			? keyless
 				? []
@@ -98,6 +107,11 @@
 			: selected
 				? authenticationFields(selected, authenticationMethod)
 				: []
+	);
+	let fields = $derived(
+		subscriptionPassthrough && subscriptionProvider
+			? catalogFields.map((field) => ({ ...field, required: false }))
+			: catalogFields
 	);
 
 	let providerID = $derived(selected === 'custom' ? customName.trim() : (selected?.id ?? ''));
@@ -142,6 +156,9 @@
 					// The gateway then serves Responses and Messages requests through Chat Completions.
 					body.custom_provider_config.allowed_requests = CHAT_COMPLETIONS_ONLY_REQUESTS;
 				}
+			}
+			if (subscriptionPassthrough && subscriptionProvider) {
+				body.subscription_passthrough = true;
 			}
 			await createProvider(body, { dontLogErrors: true });
 			created = true;
@@ -354,6 +371,29 @@
 					{/if}
 				</div>
 			{/each}
+
+			{#if subscriptionProvider}
+				<label
+					class="border-base-400 flex flex-col gap-1 rounded-md border p-3 md:col-span-2 cursor-pointer"
+				>
+					<Toggle
+						label={subscriptionProvider === 'openai'
+							? m.models_providers_allow_chatgpt_subscriptions()
+							: m.models_providers_allow_subscriptions()}
+						labelInline
+						checked={subscriptionPassthrough}
+						onChange={(v) => (subscriptionPassthrough = v)}
+						classes={{
+							label: 'flex justify-between items-center text-base-content text-sm'
+						}}
+					/>
+					{#if subscriptionPassthrough}
+						<span class="text-muted-content text-xs pr-12">
+							{m.models_providers_no_api_key_required()}
+						</span>
+					{/if}
+				</label>
+			{/if}
 
 			{#if azure && authenticationMethod === 'credentials'}
 				{#each [{ key: 'subscription', label: m.models_providers_azure_subscription_id() }, { key: 'group', label: m.models_providers_azure_resource_group() }, { key: 'account', label: m.models_providers_azure_account_name() }] as field (field.key)}
