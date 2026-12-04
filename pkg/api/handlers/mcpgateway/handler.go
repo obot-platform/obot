@@ -263,7 +263,6 @@ func (h *Handler) Close() error {
 // request. The owner resolves component configuration and runs the MCP pipeline.
 func (h *Handler) forwardPublicVMCP(req api.Context) error {
 	vmcp, instance := req.AuthorizedVMCP, req.AuthorizedVMCPInstance
-	userID := req.User.GetUID()
 	// Ingress defers Set-Cookie to the owner. If ingress writes the response
 	// itself, the owner's headers never reached the client, so send the
 	// caller's refreshed cookies here.
@@ -272,11 +271,16 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 			req.ResponseWriter.Header().Add("Set-Cookie", cookie)
 		}
 	}
+	// Connections are stored under the caller's encoded principal, as the owner looks them up.
+	userID, err := principal.CallerOwner(req.User)
+	if err != nil {
+		finishAtIngress()
+		return err
+	}
 	// A canonical vMCP URL may authorize access to the vMCP without selecting
 	// an instance. Affinity uses the caller's instance name, so look it up
 	// and create a connection only when the caller has none.
 	if instance == nil {
-		var err error
 		instance, err = vmcpaccess.FindInstance(req.Context(), req.Storage, vmcp.Namespace, vmcp.Name, userID)
 		if err == nil && instance == nil {
 			if len(vmcp.Spec.Manifest.Components) == 0 {
@@ -298,7 +302,6 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 	}
 
 	key := tunnel.PublicCompositeSessionKey(instance.Name)
-	var err error
 	operation := "claim"
 	if !h.tunnelManager.HasCompositeSession(key) {
 		err = h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key)
@@ -371,9 +374,11 @@ func (h *Handler) Proxy(req api.Context) error {
 			return types.NewErrHTTP(http.StatusForbidden, "forbidden")
 		}
 		if instance == nil {
-			var err error
-			instance, err = vmcpaccess.FindInstance(req.Context(), req.Storage, vmcp.Namespace, vmcp.Name, req.User.GetUID())
+			owner, err := principal.CallerOwner(req.User)
 			if err != nil {
+				return err
+			}
+			if instance, err = vmcpaccess.FindInstance(req.Context(), req.Storage, vmcp.Namespace, vmcp.Name, owner); err != nil {
 				return err
 			}
 		}
@@ -448,8 +453,8 @@ func (h *Handler) Proxy(req api.Context) error {
 		now         = time.Now()
 		// pairCall is the call of a request that authorizes with the upstream account a user connected through an agent
 		// (usesPairToken), so that it can be answered with a tool error when the account no longer works.
-		pairCall  *mcpCall
-		pairToken = !isCompositeRequest && serverConfig.Runtime != types.RuntimeVMCP && usesPairToken(serverConfig)
+		pairCall    *mcpCall
+		pairToken   = !isCompositeRequest && serverConfig.Runtime != types.RuntimeVMCP && usesPairToken(serverConfig)
 		localHeader string
 		capability  string
 	)

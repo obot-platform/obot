@@ -178,7 +178,7 @@ func (s *Server) HandleCompositeMCP(pattern string, manager *tunnel.Manager, f a
 		}
 		if present {
 			_, publicPattern := s.mux.Handler(public)
-			if publicPattern != "/mcp-connect/{mcp_id}" && publicPattern != "/mcp-connect/{mcp_id}/{rest...}" {
+			if publicPattern != "/mcp-connect/{mcp_id}" {
 				http.Error(w, "invalid composite forwarding", http.StatusForbidden)
 				return
 			}
