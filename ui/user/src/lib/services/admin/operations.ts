@@ -1746,7 +1746,11 @@ export async function updateModelProxySettings(
 
 // Models
 
-export async function listModels(opts?: { fetch?: Fetcher; all?: boolean }): Promise<Model[]> {
+export async function listModels(opts?: {
+	fetch?: Fetcher;
+	all?: boolean;
+	signal?: AbortSignal;
+}): Promise<Model[]> {
 	const url = opts?.all ? '/models?all=true' : '/models';
 	const response = (await doGet(url, opts)) as ItemsResponse<Model>;
 	return response.items ?? [];
