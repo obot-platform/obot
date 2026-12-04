@@ -1,15 +1,22 @@
 <script lang="ts">
 	import Confirm from '$lib/components/Confirm.svelte';
 	import Select from '$lib/components/Select.svelte';
-	import SensitiveInput from '$lib/components/SensitiveInput.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
-	import Toggle from '$lib/components/Toggle.svelte';
-	import IconButton from '$lib/components/primitives/IconButton.svelte';
+	import Form from '$lib/components/form/Form.svelte';
+	import {
+		defineForm,
+		fieldComponent,
+		group,
+		header,
+		sectionField,
+		slot,
+		stringField
+	} from '$lib/components/form/defineForm';
 	import { parseErrorContent } from '$lib/errors';
+	import type { FormValidation } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
 	import {
-		guardrailFieldDescription,
 		guardrailFieldLabel,
 		guardrailFindingMessage,
 		guardrailTypeDescription,
@@ -31,9 +38,11 @@
 		type GuardrailTestResult
 	} from '$lib/services/llm-gateway/guardrails';
 	import { profile, notifications } from '$lib/stores';
-	import { Trash2 } from '@lucide/svelte';
+	import GuardrailSettings from './GuardrailSettings.svelte';
+	import { setGuardrailFormContext } from './guardrailFormContext';
 	import { onMount } from 'svelte';
-	import { twMerge } from 'tailwind-merge';
+
+	type GuardrailDraft = { name: string; description: string };
 
 	interface Props {
 		/** The saved guardrail to edit; omit it to create one of `type`. */
@@ -65,8 +74,8 @@
 	let loadError = $state('');
 
 	let provider = $state<GuardrailProvider>();
-	let name = $state('');
-	let description = $state('');
+	let draft = $state<GuardrailDraft>({ name: '', description: '' });
+	let savedName = $state('');
 	let values = $state<Record<string, unknown>>({});
 	// List fields are edited as one entry per line.
 	let listText = $state<Record<string, string>>({});
@@ -92,20 +101,6 @@
 	// List fields without known choices are edited as text, one entry per line.
 	function isTextList(f: GuardrailField) {
 		return f.type === 'list' && !f.options?.length && !f.optionsFromService;
-	}
-
-	// The choices shown for a list field: its fixed options, its defaults, what is selected,
-	// and what was loaded from the service.
-	function listChoices(f: GuardrailField) {
-		const defaults = Array.isArray(f.default) ? (f.default as string[]) : [];
-		return [
-			...new Set([
-				...(f.options ?? []),
-				...defaults,
-				...((values[f.name] as string[]) ?? []),
-				...(serviceOptions[f.name] ?? [])
-			])
-		];
 	}
 
 	async function loadOptions(f: GuardrailField) {
@@ -138,6 +133,9 @@
 				next[f.name] = Array.isArray(v) ? v : [];
 			} else if (f.type === 'bool') {
 				next[f.name] = v === true || v === 'true';
+			} else if (f.type === 'number') {
+				const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+				next[f.name] = typeof n === 'number' && Number.isFinite(n) ? n : null;
 			} else {
 				next[f.name] = v ?? '';
 			}
@@ -155,14 +153,15 @@
 					loadError = type ? m.guardrails_unknown_type({ type }) : m.guardrails_no_type_selected();
 					return;
 				}
-				name = guardrailTypeLabel(provider);
+				draft.name = guardrailTypeLabel(provider);
 				applyConfig(provider.fields, {});
 				return;
 			}
 			const p = await getGuardrail(guardrailID!);
 			provider = providers.find((x) => x.type === p.type);
-			name = p.name;
-			description = p.description ?? '';
+			draft.name = p.name;
+			savedName = p.name;
+			draft.description = p.description ?? '';
 			configuredSecrets = p.configuredSecrets ?? [];
 			guardrailError = p.error ?? '';
 			if (!provider) {
@@ -175,19 +174,29 @@
 		}
 	});
 
-	let missingRequired = $derived(
-		(provider?.fields ?? []).some((f) => {
-			if (!f.required) return false;
-			if (f.sensitive) return !secrets[f.name]?.trim() && !configuredSecrets.includes(f.name);
-			if (f.type === 'list') {
-				return isTextList(f) ? !listText[f.name]?.trim() : !(values[f.name] as string[])?.length;
-			}
-			const v = values[f.name];
-			return v === undefined || v === null || v === '';
-		})
-	);
+	function isMissing(f: NonNullable<typeof provider>['fields'][number]) {
+		if (!f.required || f.type === 'bool') return false;
+		if (f.sensitive) return !secrets[f.name]?.trim() && !configuredSecrets.includes(f.name);
+		if (f.type === 'list') {
+			return isTextList(f) ? !listText[f.name]?.trim() : !(values[f.name] as string[])?.length;
+		}
+		const v = values[f.name];
+		return v === undefined || v === null || v === '';
+	}
 
-	let valid = $derived(!!provider && name.trim().length > 0 && !missingRequired);
+	function sectionErrors(): Record<string, string | true> {
+		const errors: Record<string, string | true> = {};
+		const current = provider;
+		if (!current) return errors;
+		for (const field of current.fields) {
+			if (isMissing(field)) {
+				errors[`field.${field.name}`] = m.core_value_required({
+					field: guardrailFieldLabel(current.type, field)
+				});
+			}
+		}
+		return errors;
+	}
 
 	function buildConfig() {
 		const config: Record<string, unknown> = {};
@@ -212,20 +221,21 @@
 		return config;
 	}
 
-	async function save() {
-		if (!provider) return;
+	async function save(_validation: FormValidation<string>) {
+		if (!provider || readonly) return;
 		saving = true;
 		error = '';
 		try {
 			const body = {
-				name: name.trim(),
-				description,
+				name: draft.name.trim(),
+				description: draft.description,
 				type: provider.type,
 				config: buildConfig()
 			};
 			const saved = guardrailID
 				? await updateGuardrail(guardrailID, body, { dontLogErrors: true })
 				: await createGuardrail(body, { dontLogErrors: true });
+			savedName = saved.name;
 			configuredSecrets = saved.configuredSecrets ?? [];
 			guardrailError = saved.error ?? '';
 			secrets = {};
@@ -276,21 +286,14 @@
 		}
 	}
 
-	function toggleOption(field: string, option: string, checked: boolean) {
-		const current = (values[field] as string[]) ?? [];
-		values[field] = checked ? [...current, option] : current.filter((o) => o !== option);
-	}
-
 	let title = $derived(
 		isNew
 			? provider
 				? m.guardrails_new_title({ type: guardrailTypeLabel(provider) })
 				: m.guardrails_new_title_generic()
-			: name || m.guardrails_fallback_title()
+			: draft.name || m.guardrails_fallback_title()
 	);
 	$effect(() => onTitle?.(title));
-
-	const DEFAULT_OPTION = '__default';
 	const testTargets = [
 		{ id: 'llm', label: 'LLM' },
 		{ id: 'mcp', label: 'MCP' }
@@ -299,6 +302,72 @@
 		{ id: 'input', label: m.core_col_input() },
 		{ id: 'output', label: m.core_col_output() }
 	];
+
+	setGuardrailFormContext({
+		get provider() {
+			return provider!;
+		},
+		get values() {
+			return values;
+		},
+		get listText() {
+			return listText;
+		},
+		get secrets() {
+			return secrets;
+		},
+		get configuredSecrets() {
+			return configuredSecrets;
+		},
+		get serviceOptions() {
+			return serviceOptions;
+		},
+		get loadingOptions() {
+			return loadingOptions;
+		},
+		get optionsError() {
+			return optionsError;
+		},
+		get readonly() {
+			return readonly;
+		},
+		loadOptions
+	});
+
+	const layout = defineForm<GuardrailDraft>([
+		header({
+			title: () => savedName,
+			when: () => !!(guardrailID && !embedded),
+			onDelete: () => (deleting = true),
+			deleteLabel: () => m.guardrails_delete_tooltip(),
+			deleteDisabled: () => saving
+		}),
+		group({
+			children: [
+				slot({ id: 'intro' }),
+				group({
+					columns: 2,
+					children: [
+						stringField('name', {
+							label: () => m.core_name(),
+							required: true,
+							domId: 'guardrail-name',
+							class: 'gap-1'
+						}),
+						stringField('description', {
+							label: () => m.core_description(),
+							domId: 'guardrail-description',
+							class: 'gap-1'
+						})
+					]
+				}),
+				slot({ id: 'guardrailError', when: () => !!guardrailError })
+			]
+		}),
+		sectionField('settings', fieldComponent(GuardrailSettings)),
+		slot({ id: 'test', when: () => !embedded }),
+		slot({ id: 'error', when: () => !!error })
+	]);
 </script>
 
 {#if loading && !loadError}
@@ -306,297 +375,138 @@
 {:else if loadError || !provider}
 	<div class="notification-error rounded-md p-3 text-sm">{loadError}</div>
 {:else}
-	<div class={twMerge('flex flex-col gap-6', !embedded && 'pb-4')}>
-		{#if guardrailID && !embedded}
-			<header class="flex w-full items-center justify-between gap-4">
-				<div class="flex items-center gap-2">
-					<h1 class="flex items-center gap-4 text-2xl font-semibold">
-						{title}
-					</h1>
-				</div>
-				{#if !readonly}
-					<IconButton
-						variant="danger2"
-						disabled={saving}
-						tooltip={{ text: m.guardrails_delete_tooltip() }}
-						onclick={() => (deleting = true)}
-					>
-						<Trash2 class="size-4" />
-					</IconButton>
-				{/if}
-			</header>
-		{/if}
-		<section class="paper">
-			<div>
-				<h2 class="text-lg font-semibold">{guardrailTypeLabel(provider)}</h2>
-				<p class="text-muted-content text-sm">{guardrailTypeDescription(provider)}</p>
-			</div>
-			<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-				<div class="flex flex-col gap-1">
-					<label for="guardrail-name" class="text-sm font-light">{m.core_name()}</label>
-					<input
-						id="guardrail-name"
-						class="text-input-filled"
-						bind:value={name}
-						disabled={readonly}
-					/>
-				</div>
-				<div class="flex flex-col gap-1">
-					<label for="guardrail-description" class="text-sm font-light"
-						>{m.core_description()}</label
-					>
-					<input
-						id="guardrail-description"
-						class="text-input-filled"
-						bind:value={description}
-						disabled={readonly}
-					/>
-				</div>
-			</div>
-			{#if guardrailError}
-				<div class="notification-alert rounded-md p-3 text-sm">{guardrailError}</div>
-			{/if}
-		</section>
-
-		<section class="paper">
-			<div>
-				<h2 class="text-lg font-semibold">{m.guardrails_settings_heading()}</h2>
-				<p class="text-muted-content text-sm">{m.guardrails_settings_description()}</p>
-			</div>
-			{#each provider.fields as field (field.name)}
-				{@const inputID = `field-${field.name}`}
-				{@const fieldLabel = guardrailFieldLabel(provider.type, field)}
-				{@const fieldDescription = guardrailFieldDescription(provider.type, field)}
-				<div class="flex flex-col gap-1">
-					{#if field.type === 'bool'}
-						<Toggle
-							label={fieldLabel}
-							labelInline
-							checked={!!values[field.name]}
-							disabled={readonly}
-							onChange={(v) => (values[field.name] = v)}
-						/>
-					{:else}
-						<label for={inputID} id={`${inputID}-label`} class="text-sm font-light">
-							{fieldLabel}
-							{#if field.required}<span class="text-error">*</span>{/if}
-						</label>
-						{#if field.sensitive}
-							<SensitiveInput
-								name={inputID}
-								textarea={field.type === 'textarea'}
-								bind:value={() => secrets[field.name] ?? '', (v) => (secrets[field.name] = v)}
-								placeholder={configuredSecrets.includes(field.name)
-									? m.guardrails_secret_configured_placeholder()
-									: undefined}
-								disabled={readonly}
-							/>
-						{:else if field.type === 'textarea'}
-							<textarea
-								id={inputID}
-								class="text-input-filled min-h-24 text-sm"
-								bind:value={() => String(values[field.name] ?? ''), (v) => (values[field.name] = v)}
-								disabled={readonly}></textarea>
-						{:else if field.type === 'number'}
-							<input
-								id={inputID}
-								type="number"
-								step="any"
-								class="text-input-filled w-40"
-								bind:value={values[field.name]}
-								disabled={readonly}
-							/>
-						{:else if field.type === 'select'}
-							<Select
-								id={inputID}
-								ariaLabelledby={`${inputID}-label`}
-								classes={{ root: 'w-full md:w-72' }}
-								class="bg-base-200 dark:bg-base-200 dark:border-base-400 border border-transparent shadow-inner"
-								options={[
-									...(field.required ? [] : [{ id: DEFAULT_OPTION, label: m.core_default() }]),
-									...(field.options ?? []).map((o) => ({ id: o, label: o }))
-								]}
-								selected={(values[field.name] as string) || DEFAULT_OPTION}
-								onSelect={(option) =>
-									(values[field.name] = option.id === DEFAULT_OPTION ? '' : option.id)}
-								disabled={readonly}
-							/>
-						{:else if field.type === 'list' && !isTextList(field)}
-							<div id={inputID} class="flex flex-wrap gap-x-4 gap-y-1">
-								{#each listChoices(field) as option (option)}
-									<label class="flex items-center gap-2 text-sm">
-										<input
-											type="checkbox"
-											class="checkbox checkbox-sm"
-											checked={((values[field.name] as string[]) ?? []).includes(option)}
-											disabled={readonly}
-											onchange={(e) =>
-												toggleOption(field.name, option, (e.target as HTMLInputElement).checked)}
-										/>
-										<span class="font-mono text-xs">{option}</span>
-									</label>
-								{/each}
-							</div>
-							{#if field.optionsFromService && !readonly}
-								<button
-									class="btn btn-secondary btn-sm mt-1 w-fit text-xs"
-									disabled={loadingOptions === field.name}
-									onclick={() => loadOptions(field)}
-								>
-									{#if loadingOptions === field.name}<Loading
-											class="size-4"
-										/>{:else}{m.guardrails_load_service_options()}{/if}
-								</button>
-							{/if}
-							{#if optionsError[field.name]}
-								<div class="notification-error rounded-md p-2 text-xs">
-									{optionsError[field.name]}
-								</div>
-							{/if}
-						{:else if field.type === 'list'}
-							<textarea
-								id={inputID}
-								class="text-input-filled min-h-20 font-mono text-sm"
-								placeholder={m.guardrails_one_per_line()}
-								bind:value={listText[field.name]}
-								disabled={readonly}></textarea>
-						{:else}
-							<input
-								id={inputID}
-								class="text-input-filled"
-								bind:value={() => String(values[field.name] ?? ''), (v) => (values[field.name] = v)}
-								placeholder={typeof field.default === 'string' ? field.default : undefined}
-								disabled={readonly}
-							/>
-						{/if}
-					{/if}
-					{#if fieldDescription}
-						<span class="text-muted-content text-xs">{fieldDescription}</span>
-					{/if}
-				</div>
-			{:else}
-				<span class="text-muted-content text-sm">{m.guardrails_no_settings()}</span>
-			{/each}
-		</section>
-
-		{#if !embedded}
-			<section class="paper">
+	<Form
+		data={draft}
+		{layout}
+		{readonly}
+		validate={sectionErrors}
+		submitAction="save"
+		checkOnSubmit={() => !readonly}
+		onSave={save}
+		animate={!guardrailID && !embedded}
+		{onCancel}
+		saveLabel={m.core_save()}
+		busy={saving}
+		classes={{
+			footer: embedded ? 'bg-base-100 dark:bg-base-300' : ''
+		}}
+	>
+		{#snippet slot(id)}
+			{#if id === 'intro' && provider}
 				<div>
-					<h2 class="text-lg font-semibold">{m.guardrails_test_heading()}</h2>
-					<p class="text-muted-content text-sm">
-						{isNew ? m.guardrails_test_save_first() : m.guardrails_test_description()}
-					</p>
+					<h2 class="text-lg font-semibold">{guardrailTypeLabel(provider)}</h2>
+					<p class="text-muted-content text-sm">{guardrailTypeDescription(provider)}</p>
 				</div>
-				<div class="flex flex-wrap gap-3">
-					<div class="flex w-40 flex-col gap-1">
-						<span id="test-target-label" class="text-sm font-light"
-							>{m.guardrails_test_target()}</span
-						>
-						<Select
-							id="test-target"
-							ariaLabelledby="test-target-label"
-							class="bg-base-200 dark:bg-base-200 dark:border-base-400 border border-transparent shadow-inner"
-							options={testTargets}
-							selected={testTarget}
-							onSelect={(option) => (testTarget = option.id as GuardrailTarget)}
-							disabled={testDisabled}
-						/>
+			{:else if id === 'guardrailError' && guardrailError}
+				<div class="notification-alert rounded-md p-3 text-sm">{guardrailError}</div>
+			{:else if id === 'test'}
+				<section class="paper gap-6 p-4">
+					<div>
+						<h2 class="text-lg font-semibold">{m.guardrails_test_heading()}</h2>
+						<p class="text-muted-content text-sm">
+							{isNew ? m.guardrails_test_save_first() : m.guardrails_test_description()}
+						</p>
 					</div>
-					<div class="flex w-40 flex-col gap-1">
-						<span id="test-stage-label" class="text-sm font-light">{m.guardrails_test_stage()}</span
-						>
-						<Select
-							id="test-stage"
-							ariaLabelledby="test-stage-label"
-							class="bg-base-200 dark:bg-base-200 dark:border-base-400 border border-transparent shadow-inner"
-							options={testStages}
-							selected={testStage}
-							onSelect={(option) => (testStage = option.id as GuardrailStage)}
-							disabled={testDisabled}
-						/>
-					</div>
-				</div>
-				<div class="flex flex-col gap-1">
-					<label for="test-text" class="text-sm font-light">{m.guardrails_test_sample_text()}</label
-					>
-					<textarea
-						id="test-text"
-						class="text-input-filled min-h-24 text-sm"
-						bind:value={testText}
-						disabled={testDisabled}></textarea>
-				</div>
-				<button
-					class="btn btn-secondary w-fit text-sm"
-					disabled={testDisabled || testing || !testText.trim()}
-					onclick={runTest}
-				>
-					{#if testing}<Loading class="size-4" />{:else}{m.guardrails_run_test()}{/if}
-				</button>
-				{#if testError || testResult?.error}
-					<div class="notification-error rounded-md p-3 text-sm">
-						{testError || testResult?.error}
-					</div>
-				{:else if testResult}
-					{#if testResult.findings.length === 0}
-						<span class="text-success text-sm">{m.guardrails_no_findings()}</span>
-					{:else}
-						<div class="flex flex-col gap-1">
-							<span class="text-sm font-medium">
-								{testResult.findings.length === 1
-									? m.guardrails_findings_one({ count: testResult.findings.length })
-									: m.guardrails_findings_other({ count: testResult.findings.length })}
-							</span>
-							<ul class="flex flex-col gap-1 text-sm">
-								{#each testResult.findings as f, i (i)}
-									<li>
-										<span class="bg-error/15 text-error rounded-full px-2 py-0.5 text-xs"
-											>{f.category}</span
-										>
-										{#if f.count && f.count > 1}<span class="text-xs">×{f.count}</span>{/if}
-										{#if f.message}<span class="text-muted-content text-xs"
-												>{guardrailFindingMessage(f.message)}</span
-											>{/if}
-									</li>
-								{/each}
-							</ul>
+					<div class="flex flex-wrap gap-3">
+						<div class="flex w-40 flex-col gap-1">
+							<span id="test-target-label" class="text-sm font-light"
+								>{m.guardrails_test_target()}</span
+							>
+							<Select
+								id="test-target"
+								ariaLabelledby="test-target-label"
+								class="bg-base-200 dark:bg-base-200 dark:border-base-400 border border-transparent shadow-inner"
+								options={testTargets}
+								selected={testTarget}
+								onSelect={(option) => (testTarget = option.id as GuardrailTarget)}
+								disabled={testDisabled}
+							/>
 						</div>
-						{#if testResult.redactedText}
+						<div class="flex w-40 flex-col gap-1">
+							<span id="test-stage-label" class="text-sm font-light"
+								>{m.guardrails_test_stage()}</span
+							>
+							<Select
+								id="test-stage"
+								ariaLabelledby="test-stage-label"
+								class="bg-base-200 dark:bg-base-200 dark:border-base-400 border border-transparent shadow-inner"
+								options={testStages}
+								selected={testStage}
+								onSelect={(option) => (testStage = option.id as GuardrailStage)}
+								disabled={testDisabled}
+							/>
+						</div>
+					</div>
+					<div class="flex flex-col gap-1">
+						<label for="test-text" class="text-sm font-light"
+							>{m.guardrails_test_sample_text()}</label
+						>
+						<textarea
+							id="test-text"
+							class="text-input-filled min-h-24 text-sm"
+							bind:value={testText}
+							disabled={testDisabled}></textarea>
+					</div>
+					<button
+						type="button"
+						class="btn btn-secondary w-fit text-sm"
+						disabled={testDisabled || testing || !testText.trim()}
+						onclick={runTest}
+					>
+						{#if testing}<Loading class="size-4" />{:else}{m.guardrails_run_test()}{/if}
+					</button>
+					{#if testError || testResult?.error}
+						<div class="notification-error rounded-md p-3 text-sm">
+							{testError || testResult?.error}
+						</div>
+					{:else if testResult}
+						{#if testResult.findings.length === 0}
+							<span class="text-success text-sm">{m.guardrails_no_findings()}</span>
+						{:else}
 							<div class="flex flex-col gap-1">
-								<span class="text-sm font-medium">{m.guardrails_redacted_text()}</span>
-								<pre
-									class="bg-base-200 dark:bg-base-100 rounded-md p-3 text-xs whitespace-pre-wrap">{testResult.redactedText}</pre>
+								<span class="text-sm font-medium">
+									{testResult.findings.length === 1
+										? m.guardrails_findings_one({ count: testResult.findings.length })
+										: m.guardrails_findings_other({ count: testResult.findings.length })}
+								</span>
+								<ul class="flex flex-col gap-1 text-sm">
+									{#each testResult.findings as f, i (i)}
+										<li>
+											<span class="bg-error/15 text-error rounded-full px-2 py-0.5 text-xs"
+												>{f.category}</span
+											>
+											{#if f.count && f.count > 1}<span class="text-xs">×{f.count}</span>{/if}
+											{#if f.message}<span class="text-muted-content text-xs"
+													>{guardrailFindingMessage(f.message)}</span
+												>{/if}
+										</li>
+									{/each}
+								</ul>
 							</div>
-						{:else if !testResult.canRedact}
-							<span class="text-muted-content text-xs">
-								{m.guardrails_cannot_redact()}
-							</span>
+							{#if testResult.redactedText}
+								<div class="flex flex-col gap-1">
+									<span class="text-sm font-medium">{m.guardrails_redacted_text()}</span>
+									<pre
+										class="bg-base-200 dark:bg-base-100 rounded-md p-3 text-xs whitespace-pre-wrap">{testResult.redactedText}</pre>
+								</div>
+							{:else if !testResult.canRedact}
+								<span class="text-muted-content text-xs">
+									{m.guardrails_cannot_redact()}
+								</span>
+							{/if}
 						{/if}
 					{/if}
-				{/if}
-			</section>
-		{/if}
-
-		{#if error}
-			<div class="notification-error rounded-md p-3 text-sm">{error}</div>
-		{/if}
-	</div>
-
-	{#if !readonly}
-		<div
-			class={twMerge(
-				'flex w-full justify-end gap-2',
-				embedded ? 'pt-4' : 'bg-base-200 dark:bg-base-100 sticky bottom-0 left-0 z-40 py-4'
-			)}
-		>
-			<button class="btn btn-secondary text-sm" onclick={onCancel}>{m.common_cancel()}</button>
-			<button class="btn btn-primary text-sm min-w-19" disabled={!valid || saving} onclick={save}>
-				{#if saving}<Loading class="size-4" />{:else}{m.core_save()}{/if}
-			</button>
-		</div>
-	{/if}
+				</section>
+			{:else if id === 'error' && error}
+				<div class="notification-error rounded-md p-3 text-sm">{error}</div>
+			{/if}
+		{/snippet}
+	</Form>
 
 	<Confirm
-		msg={m.core_delete_named_component({ name: name.trim() || m.guardrails_fallback_title() })}
+		msg={m.core_delete_named_component({
+			name: savedName || m.guardrails_fallback_title()
+		})}
 		show={deleting}
 		loading={saving}
 		onsuccess={remove}

@@ -5,7 +5,7 @@
 	import ApiKeyRevealDialog from '$lib/components/agent-auth-scope/ApiKeyRevealDialog.svelte';
 	import CreateAgentAuthScopeForm from '$lib/components/agent-auth-scope/CreateAgentAuthScopeForm.svelte';
 	import Table from '$lib/components/table/Table.svelte';
-	import { PAGE_TRANSITION_DURATION } from '$lib/constants';
+	import { completeSave, formOutcome } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
 	import { ApiKeysService, type OrgUser } from '$lib/services';
 	import { AUTH_SCOPE_DESCRIPTION } from '$lib/services/api-keys/constants.js';
@@ -17,7 +17,6 @@
 	import { getUserDisplayName, openUrl } from '$lib/utils';
 	import { Info, KeyRound, Trash2 } from '@lucide/svelte';
 	import { untrack } from 'svelte';
-	import { fly } from 'svelte/transition';
 
 	interface Props {
 		apiKeys: APIKey[];
@@ -32,7 +31,7 @@
 	let deletingKey = $state<APIKey>();
 	let loading = $state(false);
 	let showCreateNew = $derived(page.url.searchParams.has('new'));
-	let createdKeyValue = $state<string>();
+	let created = $state<{ id: string | number; key: string; name: string }>();
 	let initSort = $derived(
 		getTableUrlParamsSort({ property: isAdmin ? 'userDisplay' : 'name', order: 'asc' })
 	);
@@ -74,8 +73,18 @@
 
 	async function handleCreate(newKey: APIKey & { key: string }) {
 		apiKeys = [newKey, ...apiKeys];
-		createdKeyValue = newKey.key;
-		hideCreateForm();
+		created = { id: newKey.id, key: newKey.key, name: newKey.name };
+	}
+
+	async function handleRevealClose() {
+		const pending = created;
+		created = undefined;
+		if (pending?.id === undefined) return;
+		await completeSave({
+			created: true,
+			message: formOutcome(pending.name, String(pending.id)).created,
+			href: `/identity-access/api-keys/${pending.id}`
+		});
 	}
 
 	export function showCreateForm() {
@@ -90,16 +99,10 @@
 		url.searchParams.delete('new');
 		goto(url, { replaceState: true });
 	}
-
-	const duration = PAGE_TRANSITION_DURATION;
 </script>
 
 {#if showCreateNew}
-	<div
-		class="h-full w-full"
-		in:fly={{ x: 100, delay: duration, duration }}
-		out:fly={{ x: -100, duration }}
-	>
+	<div class="h-full w-full">
 		<CreateAgentAuthScopeForm onCreate={handleCreate} onCancel={hideCreateForm} />
 	</div>
 {:else}
@@ -238,4 +241,4 @@
 	oncancel={() => (deletingKey = undefined)}
 />
 
-<ApiKeyRevealDialog keyValue={createdKeyValue} onClose={() => (createdKeyValue = undefined)} />
+<ApiKeyRevealDialog keyValue={created?.key} onClose={handleRevealClose} />

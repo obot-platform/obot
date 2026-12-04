@@ -115,7 +115,6 @@
 	"platform_license_notice_contact_support": "联系支持",
 	"platform_license_notice_contact_us_upgrade": "联系我们升级到 Obot Enterprise",
 	"platform_license_notice_deconfigure_auth_note": "通过 {name} 登录的用户需要改用其他可用的提供商登录。",
-	"platform_license_notice_deconfigure_model_note": "取消配置此模型提供商将导致无法访问 {name} 提供的模型。",
 	"platform_license_notice_deconfigure_named": "取消配置 {name}",
 	"platform_license_notice_dismiss_banner": "关闭社区注册横幅",
 	"platform_license_notice_dismiss_user_limit_banner": "关闭用户上限横幅",

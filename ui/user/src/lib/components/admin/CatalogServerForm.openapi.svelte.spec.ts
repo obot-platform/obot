@@ -928,6 +928,46 @@ it.each([
 	await expect.element(page.getByText(error, { exact: false })).toBeVisible();
 });
 
+it('re-checks the destination on the next save after a failed check', async () => {
+	const baseURL = 'https://override.example.com';
+	const destinationChecks = vi.fn();
+	const saved = vi.fn();
+	let destinationValid = false;
+	worker.use(
+		http.post('/api/openapi-import', async ({ request }) => {
+			const body = (await request.json()) as { baseURL?: string };
+			if (body.baseURL) destinationChecks(body);
+			return HttpResponse.json({
+				baseURL: body.baseURL ?? 'https://example.com/api',
+				destinationValidation:
+					!body.baseURL || destinationValid
+						? { valid: true }
+						: { valid: false, error: 'API destination is unreachable' },
+				suggestedHeaders: [],
+				suggestedMetadata: { name: 'Example', shortDescription: 'Example API' }
+			});
+		}),
+		http.post('/api/mcp-catalogs/test/entries', async ({ request }) => {
+			saved(await request.json());
+			return HttpResponse.json(createMCPCatalogEntryResponse);
+		})
+	);
+	await openForm();
+	await page.getByLabelText('Schema URL', { exact: true }).fill(sourceURL);
+	await page.getByRole('button', { name: 'Import schema', exact: true }).click();
+	const override = page.getByLabelText('API request base URL', { exact: false });
+	await override.fill(baseURL);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect.element(override).toHaveAttribute('aria-invalid', 'true');
+	expect(saved).not.toHaveBeenCalled();
+
+	// The destination recovers without the URL changing; Save must check it again.
+	destinationValid = true;
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
+	expect(destinationChecks).toHaveBeenCalledTimes(2);
+});
+
 it('edits and saves an existing entry without receiving a schema snapshot', async () => {
 	const entry = {
 		...createMCPCatalogEntryResponse,

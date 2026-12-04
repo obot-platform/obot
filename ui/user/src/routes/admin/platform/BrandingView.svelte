@@ -5,6 +5,7 @@
 	import Table from '$lib/components/table/Table.svelte';
 	import { PAGE_TRANSITION_DURATION } from '$lib/constants';
 	import { m } from '$lib/i18n';
+	import type { MCPCatalogEntryFieldManifest } from '$lib/services';
 	import { formatTimeAgo } from '$lib/time';
 	import { MOCK_CONNECTOR_TABLE_DATA, type BrandingMockConnectorRow } from './constants.js';
 	import { CircleAlert, HouseIcon, Info, X } from '@lucide/svelte';
@@ -12,6 +13,17 @@
 	import { twMerge } from 'tailwind-merge';
 
 	const duration = PAGE_TRANSITION_DURATION;
+
+	let exampleConfig = $state<MCPCatalogEntryFieldManifest[]>([
+		{
+			key: m.platform_branding_example_key(),
+			value: m.platform_branding_example_value(),
+			description: 'Example Description',
+			name: 'Example Name',
+			required: true,
+			sensitive: false
+		}
+	]);
 </script>
 
 <div class="relative mb-8 h-full min-w-0 w-full @container" in:fade={{ duration }}>
@@ -190,16 +202,5 @@
 		</div>
 	</div>
 
-	<CustomConfigurationForm
-		config={[
-			{
-				key: m.platform_branding_example_key(),
-				value: m.platform_branding_example_value(),
-				description: 'Example Description',
-				name: 'Example Name',
-				required: true,
-				sensitive: false
-			}
-		]}
-	/>
+	<CustomConfigurationForm bind:config={exampleConfig} />
 </div>

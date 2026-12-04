@@ -8,8 +8,8 @@
 	import TabLayout, { type TabView } from '$lib/components/TabLayout.svelte';
 	import SkillAccessPolicyForm from '$lib/components/admin/SkillAccessPolicyForm.svelte';
 	import IconButton from '$lib/components/primitives/IconButton.svelte';
-	import { PAGE_TRANSITION_DURATION } from '$lib/constants.js';
 	import { HttpError, parseErrorContent } from '$lib/errors.js';
+	import { completeSave, formOutcome } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
 	import { AdminService, type Skill } from '$lib/services';
 	import type {
@@ -31,7 +31,7 @@
 	import { Info, Plus, TriangleAlert, X } from '@lucide/svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-	import { fly, slide } from 'svelte/transition';
+	import { slide } from 'svelte/transition';
 
 	type RepositoryCredentialType = 'none' | 'shared' | 'token';
 
@@ -57,7 +57,6 @@
 			selectedView === 'access-policies' &&
 			page.url.searchParams.has('new')
 	);
-	const duration = PAGE_TRANSITION_DURATION;
 	let layoutTitle = $derived(creating ? m.skills_create_access_policy() : m.skills_title());
 	let views = $derived.by(() => {
 		const items: TabView[] = [{ label: m.skills_title(), value: 'skills', content: skillsView }];
@@ -299,8 +298,11 @@
 	}
 
 	function navigateToCreated(policy: SkillAccessPolicy) {
-		clearUrlParams(['new']);
-		goto(`/skills/access-policies/${policy.id}`, { replaceState: false });
+		completeSave({
+			created: true,
+			message: formOutcome(policy.displayName, policy.id).created,
+			href: `/skills/access-policies/${policy.id}`
+		});
 	}
 
 	onDestroy(() => {
@@ -316,7 +318,7 @@
 
 {#if creating}
 	<Layout title={layoutTitle} showBackButton onBackButtonClick={closeCreateScreen}>
-		<div class="h-full w-full" in:fly|global={{ x: 100, delay: duration, duration }}>
+		<div class="h-full w-full">
 			<SkillAccessPolicyForm onCreate={navigateToCreated} readonly={isAdminReadonly} />
 		</div>
 	</Layout>

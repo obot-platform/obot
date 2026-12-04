@@ -688,10 +688,12 @@
 
 			// Validate required fields
 			if (!form.name) {
-				throw new Error(m.audit_usage_exports_name_required());
+				throw new Error(
+					m.core_value_required({ field: m.audit_usage_export_schedules_name_label() })
+				);
 			}
 			if (!form.bucket) {
-				throw new Error(m.audit_usage_exports_bucket_required());
+				throw new Error(m.core_value_required({ field: m.audit_usage_exports_bucket_label() }));
 			}
 
 			const split = (value: string | null | undefined): string[] =>

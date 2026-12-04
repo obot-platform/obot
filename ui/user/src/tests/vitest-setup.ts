@@ -24,19 +24,25 @@ beforeAll(async () => {
 		quiet: true,
 		onUnhandledRequest(request, print) {
 			// Static files are served by the app. Let them through instead of failing the handler.
-			if (/\.(?:svg|png|jpe?g|gif|webp|ico|woff2?)$/i.test(new URL(request.url).pathname)) return;
+			if (
+				/\.(?:svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf|eot)$/i.test(new URL(request.url).pathname)
+			)
+				return;
 			print.error();
 			throw new Error(`Unhandled ${request.method} ${new URL(request.url).pathname}`);
 		}
 	});
 });
 
-beforeEach(() => {
+function clearStorage() {
 	localStorage.clear();
 	sessionStorage.clear();
-});
+}
+
+beforeEach(clearStorage);
 
 afterEach(async () => {
+	clearStorage();
 	await worker.resetHandlers();
 });
 

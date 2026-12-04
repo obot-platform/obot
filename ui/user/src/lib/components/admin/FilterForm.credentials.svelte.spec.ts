@@ -32,11 +32,9 @@ function mockSave(launchFails = false) {
 			return HttpResponse.json({ id: 'credential-test' });
 		}),
 		http.put('/api/mcp-webhook-validations/credential-test', async ({ request }) => {
-			manifest(await request.json());
-			return HttpResponse.json({
-				id: 'credential-test',
-				disabled: manifest.mock.calls.at(-1)?.[0].disabled
-			});
+			const body = await request.json();
+			manifest(body);
+			return HttpResponse.json({ id: 'credential-test', ...(body as MCPFilterInput) });
 		}),
 		http.post('/api/mcp-webhook-validations/credential-test/configure', async ({ request }) => {
 			configuration(await request.json());
@@ -87,6 +85,34 @@ describe('managed credential filter', () => {
 			expect(configuration).not.toHaveBeenCalled();
 		}
 	);
+	it('stays disabled after disabling so the next save does not relaunch', async () => {
+		await preparePageData();
+		const { manifest } = mockSave();
+		const launch = vi.fn();
+		worker.use(
+			http.post('/api/mcp-webhook-validations/credential-test/reveal', () => HttpResponse.json({})),
+			http.post('/api/mcp-webhook-validations/credential-test/launch', () => {
+				launch();
+				return HttpResponse.json({});
+			})
+		);
+		const onUpdate = vi.fn();
+		render(FilterForm, {
+			filter: filter('credential-test'),
+			mcpSystemCatalogEntryId: 'credential-entry',
+			onUpdate
+		});
+		await expect.element(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+		await page.getByRole('button', { name: 'Disable Filter', exact: true }).click();
+		await expect
+			.element(page.getByRole('button', { name: 'Enable Filter', exact: true }))
+			.toBeVisible();
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await vi.waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
+		expect(manifest).toHaveBeenCalledTimes(2);
+		expect(manifest).toHaveBeenLastCalledWith(expect.objectContaining({ disabled: true }));
+		expect(launch).not.toHaveBeenCalled();
+	});
 	it.each([
 		{ disabled: false, button: 'Save', launches: true },
 		{ disabled: true, button: 'Save', launches: false },
@@ -157,7 +183,10 @@ describe('managed credential filter', () => {
 				)
 			)
 			.toBeVisible();
-		await expect.element(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.element(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+		expect(onUpdate).not.toHaveBeenCalled();
+		expect(configuration).not.toHaveBeenCalled();
 		await page.getByRole('button', { name: 'Remove removed.rule' }).click();
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await vi.waitFor(() => expect(onUpdate).toHaveBeenCalled());

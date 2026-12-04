@@ -78,7 +78,7 @@
 		disableAddFromToolsLabel?: string;
 		onAddFromTools?: () => void;
 		onCancel?: () => void;
-		onSubmit?: (id: string, isMultiUserEntry: boolean, message?: string) => void;
+		onSubmit?: (id: string, isMultiUserEntry: boolean, message?: string, name?: string) => void;
 		hasExistingConfigured?: boolean;
 		isDialogView?: boolean;
 		limitViews?: string[];
@@ -639,10 +639,15 @@
 		}
 	}
 
+	function entryLabel(entry: MCPCatalogEntry | MCPCatalogServer) {
+		if ('isCatalogEntry' in entry) return entry.manifest.name?.trim() || entry.id;
+		return entry.alias?.trim() || entry.manifest.name?.trim() || entry.id;
+	}
+
 	function handleSubmit(updatedEntry: MCPCatalogEntry | MCPCatalogServer, message?: string) {
 		if (onSubmit) {
 			const isMultiUserEntry = !('isCatalogEntry' in updatedEntry);
-			onSubmit(updatedEntry.id, isMultiUserEntry, message);
+			onSubmit(updatedEntry.id, isMultiUserEntry, message, entryLabel(updatedEntry));
 		} else {
 			entry = updatedEntry;
 

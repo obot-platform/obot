@@ -180,6 +180,7 @@
 				<div class="flex flex-col">
 					{#each filteredData as item (item.id)}
 						<button
+							type="button"
 							id={item.id === '*'
 								? MCP_ACCESS_POLICY_FIELD_IDS.everythingOption
 								: `search-mcp-server-${item.id}`}
@@ -251,6 +252,7 @@
 			</div>
 			<div class="flex items-center gap-2 md:flex-row flex-col">
 				<button
+					type="button"
 					id="search-mcp-servers-cancel-btn"
 					class="btn btn-secondary w-full md:w-fit"
 					onclick={() => addMcpServerDialog?.close()}
@@ -258,6 +260,7 @@
 					{m.common_cancel()}
 				</button>
 				<button
+					type="button"
 					id={type === 'acr'
 						? MCP_ACCESS_POLICY_FIELD_IDS.serverConfirmBtn
 						: 'search-mcp-servers-confirm-btn'}

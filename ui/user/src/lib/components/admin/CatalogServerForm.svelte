@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { CATALOG_SERVER_FIELD_IDS } from '$lib/constants';
 	import { HttpError } from '$lib/errors';
-	import { highlightFirstAvailableField } from '$lib/form';
+	import { focusFirstInvalid, type FormValidation } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
 	import {
@@ -39,21 +39,14 @@
 		validateRuntimeForm
 	} from '$lib/services/user/mcp';
 	import { notifications, profile, version } from '$lib/stores';
-	import MarkdownInput from '../MarkdownInput.svelte';
-	import CatalogConfigurationForm from '../mcp/CatalogConfigurationForm.svelte';
-	import ContainerizedRuntimeForm from '../mcp/ContainerizedRuntimeForm.svelte';
-	import CustomConfigurationForm from '../mcp/CustomConfigurationForm.svelte';
-	import MultiUserHeadersForm from '../mcp/MultiUserHeadersForm.svelte';
-	import NpxRuntimeForm from '../mcp/NpxRuntimeForm.svelte';
-	import OpenAPIConfiguration from '../mcp/OpenAPIConfiguration.svelte';
-	import RemoteRuntimeForm from '../mcp/RemoteRuntimeForm.svelte';
-	import ResourceRuntimeForm from '../mcp/ResourceRuntimeForm.svelte';
-	import RuntimeSelector from '../mcp/RuntimeSelector.svelte';
-	import UvxRuntimeForm from '../mcp/UvxRuntimeForm.svelte';
+	import Form from '../form/Form.svelte';
+	import { defineForm, fieldComponent, group, slot, stringField } from '../form/defineForm';
+	import MarkdownField from '../form/fields/MarkdownField.svelte';
+	import CatalogServerSections from './CatalogServerSections.svelte';
 	import SelectMcpAccessControlRules from './SelectMcpAccessControlRules.svelte';
+	import { setCatalogFormContext } from './catalogFormContext';
 	import { Info } from '@lucide/svelte';
-	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
-	import { twMerge } from 'tailwind-merge';
+	import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
 
 	interface Props {
 		id?: string;
@@ -98,8 +91,6 @@
 	let type = $derived(getType(entry) ?? newType);
 	let savedEntry = $state<MCPCatalogEntry | MCPCatalogServer>();
 	let selectRulesDialog = $state<ReturnType<typeof SelectMcpAccessControlRules>>();
-	let showRequired = $state<Record<string, boolean>>({});
-	let showInvalid = $state<Record<string, boolean>>({});
 	let loading = $state(false);
 	let disposed = false;
 	let destinationValidationController: AbortController | undefined;
@@ -172,16 +163,6 @@
 		canEditSecretBindings ? secretBindingTargets : undefined
 	);
 	const defaultDenyAllEgress = $derived(!!version.current.mcpDefaultDenyAllEgress);
-	const shortDescriptionError = $derived(
-		showRequired.shortDescription
-			? m.mcps_catalog_form_short_description_required()
-			: m.mcps_catalog_form_short_description_max({
-					max: MAX_CATALOG_ENTRY_SHORT_DESCRIPTION_LENGTH
-				})
-	);
-	const hasShortDescriptionError = $derived(
-		showRequired.shortDescription ?? showInvalid.shortDescription
-	);
 
 	function defaultNpxConfig() {
 		return { package: '', args: [], egressDomains: [], denyAllEgress: undefined };
@@ -724,34 +705,10 @@
 		return response;
 	}
 
-	async function handleSubmit() {
+	async function handleSubmit(formValidation: FormValidation<string>) {
 		if (!id || disposed || loading || (formData.runtime === 'openapi' && openAPIImporting)) return;
 		if (formData.runtime === 'openapi' && formData.openAPIConfig) {
 			formData.openAPIConfig = normalizeOpenAPIConfig(formData.openAPIConfig);
-		}
-
-		// reset
-		showRequired = {};
-		showInvalid = {};
-
-		const validationData =
-			type !== 'multi' ? { ...formData, env: formData.config ?? [] } : formData;
-		const { required, invalid } = validateRuntimeForm(validationData, type, false, openAPIImported);
-		if (
-			formData.runtime === 'openapi' &&
-			destinationValidation?.valid === false &&
-			!formData.openAPIConfig?.baseURL?.trim()
-		) {
-			required.openAPIBaseURL = true;
-		}
-		if (type !== 'multi' && hasDuplicateConfigKeys()) {
-			invalid.env = true;
-		}
-		if (Object.keys(required).length > 0 || Object.keys(invalid).length > 0) {
-			showRequired = required;
-			showInvalid = invalid;
-			highlightFirstAvailableField({ ...required, ...invalid }, CATALOG_SERVER_FIELD_IDS);
-			return;
 		}
 
 		loading = true;
@@ -760,9 +717,9 @@
 				const previewConfig = $state.snapshot(formData.openAPIConfig);
 				const controller = new AbortController();
 				destinationValidationController = controller;
-				let validation: OpenAPIDestinationValidation;
+				let destination: OpenAPIDestinationValidation;
 				try {
-					validation = await validateOpenAPIDestination(previewConfig, controller.signal);
+					destination = await validateOpenAPIDestination(previewConfig, controller.signal);
 				} catch (error) {
 					if (!disposed && !controller.signal.aborted) notifications.add(error);
 					loading = false;
@@ -784,11 +741,12 @@
 					loading = false;
 					return;
 				}
-				overrideValidation = validation;
+				overrideValidation = destination;
 				if (!overrideValidation.valid) {
-					showInvalid.openAPIBaseURL = true;
-					highlightFirstAvailableField({ openAPIBaseURL: true }, CATALOG_SERVER_FIELD_IDS);
+					formValidation.setExternal('openAPIBaseURL', true);
 					loading = false;
+					await tick();
+					focusFirstInvalid(formValidation.root ?? document);
 					return;
 				}
 			}
@@ -835,370 +793,224 @@
 		}
 	}
 
-	function updateRequired(field: string) {
-		delete showRequired[field];
-	}
+	const fieldMessages = new Set(['name', 'shortDescription']);
 
-	function updateInvalid(field: string) {
-		delete showInvalid[field];
-	}
-
-	function handleFormSubmit(e: SubmitEvent) {
-		e.preventDefault();
+	function sectionErrors(data: RuntimeFormData): Record<string, string | true> {
+		const validationData = type !== 'multi' ? { ...data, env: data.config ?? [] } : data;
+		const { required, invalid } = validateRuntimeForm(validationData, type, false, openAPIImported);
 		if (
-			e.submitter instanceof HTMLElement &&
-			e.submitter.getAttribute('data-form-action') !== 'save'
+			data.runtime === 'openapi' &&
+			destinationValidation?.valid === false &&
+			!data.openAPIConfig?.baseURL?.trim()
 		) {
-			return;
+			required.openAPIBaseURL = true;
 		}
-		handleSubmit();
+		if (type !== 'multi' && hasDuplicateConfigKeys()) invalid.env = true;
+
+		const errors: Record<string, string | true> = {};
+		for (const key of Object.keys(required)) {
+			if (!fieldMessages.has(key)) errors[key] = true;
+		}
+		for (const key of Object.keys(invalid)) {
+			if (key === 'shortDescription') continue;
+			errors[key === 'env' || key === 'headers' ? `${key}Invalid` : key] = true;
+		}
+		return errors;
 	}
+
+	function requiredErrorsShowing(validation: FormValidation<string>) {
+		const validationData =
+			type !== 'multi' ? { ...formData, env: formData.config ?? [] } : formData;
+		const { required } = validateRuntimeForm(validationData, type, false, openAPIImported);
+		if (
+			formData.runtime === 'openapi' &&
+			destinationValidation?.valid === false &&
+			!formData.openAPIConfig?.baseURL?.trim()
+		) {
+			required.openAPIBaseURL = true;
+		}
+		return Object.keys(required).some((key) => validation.has(key));
+	}
+
+	setCatalogFormContext({
+		get type() {
+			return type;
+		},
+		get id() {
+			return id;
+		},
+		get entry() {
+			return entry;
+		},
+		get showEgressDomains() {
+			return showEgressDomains;
+		},
+		get defaultDenyAllEgress() {
+			return defaultDenyAllEgress;
+		},
+		get openAPIImported() {
+			return openAPIImported;
+		},
+		get importedBaseURL() {
+			return importedBaseURL;
+		},
+		get destinationValidation() {
+			return destinationValidation;
+		},
+		get overrideValidation() {
+			return overrideValidation;
+		},
+		get mcpResourceDefaults() {
+			return mcpResourceDefaults;
+		},
+		get mcpTunnels() {
+			return mcpTunnels;
+		},
+		get canConfigureTunnels() {
+			return canConfigureTunnels;
+		},
+		get editableSecretBindingTargets() {
+			return editableSecretBindingTargets;
+		},
+		get secretBoundHeaders() {
+			return secretBoundHeaders;
+		},
+		get onConfigureOAuth() {
+			return onConfigureOAuth;
+		},
+		get canConfigureOAuthCredentials() {
+			return canConfigureOAuthCredentials;
+		},
+		get isNewEntry() {
+			return !entry;
+		},
+		hasDuplicateConfigKeys: () => hasDuplicateConfigKeys(),
+		handleRuntimeChange,
+		setOpenAPIImporting: (editing) => (openAPIImporting = editing),
+		completeOpenAPIImport,
+		clearBaseURLError: (validation) => {
+			overrideValidation = undefined;
+			validation.setExternal('openAPIBaseURL');
+		}
+	});
+
+	const layout = defineForm<RuntimeFormData>([
+		group({
+			id: CATALOG_SERVER_FIELD_IDS.serverFormDetails,
+			children: [
+				slot({ id: 'notice' }),
+				stringField('name', {
+					label: () => m.core_name(),
+					required: true,
+					domId: CATALOG_SERVER_FIELD_IDS.name
+				}),
+				stringField('description', {
+					label: () => m.core_description(),
+					hint: () => m.mcps_catalog_markdown_supported(),
+					hintId: CATALOG_SERVER_FIELD_IDS.descriptionHint,
+					domId: CATALOG_SERVER_FIELD_IDS.description,
+					placeholder: () => m.mcps_catalog_form_description_placeholder(),
+					component: fieldComponent(MarkdownField)
+				}),
+				stringField('shortDescription', {
+					label: () => m.mcps_catalog_form_short_description(),
+					required: true,
+					domId: CATALOG_SERVER_FIELD_IDS.shortDescription,
+					placeholder: () => m.mcps_catalog_form_short_description_placeholder(),
+					maxLimit: {
+						limit: MAX_CATALOG_ENTRY_SHORT_DESCRIPTION_LENGTH,
+						hint: () =>
+							m.mcps_catalog_form_max_characters({
+								max: MAX_CATALOG_ENTRY_SHORT_DESCRIPTION_LENGTH
+							}),
+						tooLong: () =>
+							m.mcps_catalog_form_short_description_max({
+								max: MAX_CATALOG_ENTRY_SHORT_DESCRIPTION_LENGTH
+							})
+					}
+				}),
+				stringField('icon', {
+					label: () => m.mcps_catalog_form_icon_url(),
+					domId: CATALOG_SERVER_FIELD_IDS.icon,
+					autocomplete: 'off',
+					inputMode: 'url'
+				})
+			]
+		}),
+		stringField('runtime', { component: fieldComponent(CatalogServerSections) })
+	]);
 </script>
 
-<form
-	class="flex flex-col gap-8"
-	novalidate
-	onsubmit={handleFormSubmit}
-	aria-describedby={Object.keys(showRequired).length > 0
-		? CATALOG_SERVER_FIELD_IDS.formError
-		: undefined}
+<Form
+	data={formData}
+	{layout}
+	{readonly}
+	validate={sectionErrors}
+	submitAction="save"
+	checkOnSubmit={() =>
+		Boolean(id) && !disposed && !loading && !(formData.runtime === 'openapi' && openAPIImporting)}
+	describedBy={(validation) =>
+		requiredErrorsShowing(validation) ? CATALOG_SERVER_FIELD_IDS.formError : undefined}
+	onSave={handleSubmit}
+	animate={!entry?.id}
 >
-	<section class="paper p-4" id={CATALOG_SERVER_FIELD_IDS.serverFormDetails}>
-		<div class="flex flex-col gap-8">
-			{#if readonly && readonlyMessage}
-				<div class="notification-info p-3 text-sm font-light" role="status">
-					<div class="flex items-center gap-3">
-						<Info class="size-6" aria-hidden="true" />
-						<div>
-							{@render readonlyMessage()}
-						</div>
+	{#snippet slot(id)}
+		{#if id === 'notice' && readonly && readonlyMessage}
+			<div class="notification-info p-3 text-sm font-light" role="status">
+				<div class="flex items-center gap-3">
+					<Info class="size-6" aria-hidden="true" />
+					<div>
+						{@render readonlyMessage()}
 					</div>
 				</div>
-			{/if}
-
-			<div class="flex flex-col gap-1" id={`${CATALOG_SERVER_FIELD_IDS.name}-container`}>
-				<label
-					for={CATALOG_SERVER_FIELD_IDS.name}
-					class={twMerge('text-sm font-light capitalize', showRequired.name && 'error')}
-				>
-					{m.core_name()}
-					{#if !readonly}
-						<span class={showRequired.name ? 'text-error' : ''} aria-hidden="true">*</span>
-						<span class="sr-only">{m.mcps_catalog_required_sr()}</span>
-					{/if}
-				</label>
-				<input
-					type="text"
-					id={CATALOG_SERVER_FIELD_IDS.name}
-					name="name"
-					bind:value={formData.name}
-					class={twMerge('text-input-filled dark:bg-base-100', showRequired.name && 'error')}
-					disabled={readonly}
-					aria-required={!readonly ? 'true' : undefined}
-					aria-invalid={showRequired.name ? 'true' : undefined}
-					aria-describedby={showRequired.name ? CATALOG_SERVER_FIELD_IDS.nameError : undefined}
-					oninput={() => {
-						updateRequired('name');
-					}}
-				/>
-				{#if showRequired.name}
-					<p id={CATALOG_SERVER_FIELD_IDS.nameError} class="text-xs text-error" role="alert">
-						{m.mcps_name_required()}
-					</p>
-				{/if}
 			</div>
-
-			<div class="flex flex-col gap-1" id={`${CATALOG_SERVER_FIELD_IDS.description}-container`}>
-				<span id={CATALOG_SERVER_FIELD_IDS.description} class="text-sm font-light capitalize">
-					{m.core_description()}
-					<span id={CATALOG_SERVER_FIELD_IDS.descriptionHint} class="text-muted-content text-xs">
-						{m.mcps_catalog_markdown_supported()}
-					</span>
-				</span>
-				<MarkdownInput
-					bind:value={formData.description}
-					disabled={readonly}
-					placeholder={m.mcps_catalog_form_description_placeholder()}
-					labelledBy={CATALOG_SERVER_FIELD_IDS.description}
-					describedBy={CATALOG_SERVER_FIELD_IDS.descriptionHint}
-				/>
-			</div>
-
-			<div
-				class="flex flex-col gap-1"
-				id={`${CATALOG_SERVER_FIELD_IDS.shortDescription}-container`}
-			>
-				<label
-					for={CATALOG_SERVER_FIELD_IDS.shortDescription}
-					class={twMerge('text-sm font-light capitalize', hasShortDescriptionError && 'error')}
-				>
-					{m.mcps_catalog_form_short_description()}
-					{#if !readonly}
-						<span class={hasShortDescriptionError ? 'text-error' : ''} aria-hidden="true">*</span>
-						<span class="sr-only">{m.mcps_catalog_required_sr()}</span>
-					{/if}
-					<span
-						id={CATALOG_SERVER_FIELD_IDS.shortDescriptionHint}
-						class="text-muted-content text-xs"
-					>
-						{m.mcps_catalog_form_max_characters({
-							max: MAX_CATALOG_ENTRY_SHORT_DESCRIPTION_LENGTH
-						})}
-					</span>
-				</label>
-				<input
-					type="text"
-					id={CATALOG_SERVER_FIELD_IDS.shortDescription}
-					name="shortDescription"
-					bind:value={formData.shortDescription}
-					class={twMerge('text-input-filled dark:bg-base-100', hasShortDescriptionError && 'error')}
-					disabled={readonly}
-					placeholder={m.mcps_catalog_form_short_description_placeholder()}
-					maxlength={MAX_CATALOG_ENTRY_SHORT_DESCRIPTION_LENGTH}
-					aria-required={!readonly ? 'true' : undefined}
-					aria-describedby={`${CATALOG_SERVER_FIELD_IDS.shortDescriptionHint} ${CATALOG_SERVER_FIELD_IDS.shortDescriptionCount}`}
-					aria-invalid={hasShortDescriptionError ? 'true' : undefined}
-					aria-errormessage={hasShortDescriptionError
-						? CATALOG_SERVER_FIELD_IDS.shortDescriptionError
-						: undefined}
-					oninput={() => {
-						updateInvalid('shortDescription');
-						updateRequired('shortDescription');
-					}}
-				/>
-				<div class="flex justify-between gap-4">
-					{#if hasShortDescriptionError}
-						<p
-							id={CATALOG_SERVER_FIELD_IDS.shortDescriptionError}
-							class="text-xs text-error"
-							role="alert"
-						>
-							{shortDescriptionError}
-						</p>
-					{:else}
-						<p></p>
-					{/if}
-					<span
-						id={CATALOG_SERVER_FIELD_IDS.shortDescriptionCount}
-						class={twMerge(
-							'pl-0.5 text-xs text-muted-content flex justify-end',
-							showInvalid.shortDescription && 'text-error'
-						)}
-						aria-live="polite"
-					>
-						{Array.from(formData.shortDescription ?? '').length} / {MAX_CATALOG_ENTRY_SHORT_DESCRIPTION_LENGTH}
-					</span>
-				</div>
-			</div>
-
-			<div class="flex flex-col gap-1" id={`${CATALOG_SERVER_FIELD_IDS.icon}-container`}>
-				<label for={CATALOG_SERVER_FIELD_IDS.icon} class="text-sm font-light capitalize"
-					>{m.mcps_catalog_form_icon_url()}</label
-				>
-				<input
-					type="text"
-					id={CATALOG_SERVER_FIELD_IDS.icon}
-					name="icon"
-					bind:value={formData.icon}
-					class="text-input-filled dark:bg-base-100"
-					disabled={readonly}
-					inputmode="url"
-					autocomplete="off"
-				/>
-			</div>
-		</div>
-	</section>
-
-	<!-- Runtime Selection -->
-	{#if type !== 'openapi'}
-		<RuntimeSelector
-			bind:runtime={formData.runtime}
-			serverType={type === 'multi' && entry?.manifest.runtime === 'remote' ? 'remote' : type}
-			{readonly}
-			onRuntimeChange={handleRuntimeChange}
-		/>
-	{/if}
-
-	<!-- Runtime-specific Forms -->
-	<div class="flex flex-col gap-8" id={`${CATALOG_SERVER_FIELD_IDS.runtimeConfiguration}`}>
-		{#if formData.runtime === 'npx' && formData.npxConfig}
-			<NpxRuntimeForm
-				bind:config={formData.npxConfig}
-				{showEgressDomains}
-				{defaultDenyAllEgress}
-				bind:startupTimeoutSeconds={formData.startupTimeoutSeconds}
-				{readonly}
-				{showRequired}
-				onFieldChange={updateRequired}
-			/>
-		{:else if formData.runtime === 'uvx' && formData.uvxConfig}
-			<UvxRuntimeForm
-				bind:config={formData.uvxConfig}
-				{showEgressDomains}
-				{defaultDenyAllEgress}
-				bind:startupTimeoutSeconds={formData.startupTimeoutSeconds}
-				{readonly}
-				{showRequired}
-				onFieldChange={updateRequired}
-			/>
-		{:else if formData.runtime === 'containerized' && formData.containerizedConfig}
-			<ContainerizedRuntimeForm
-				bind:config={formData.containerizedConfig}
-				bind:injectObotHeaders={formData.injectObotHeaders}
-				{showEgressDomains}
-				{defaultDenyAllEgress}
-				bind:startupTimeoutSeconds={formData.startupTimeoutSeconds}
-				{readonly}
-				{showRequired}
-				onFieldChange={updateRequired}
-			/>
-		{:else if formData.runtime === 'openapi' && formData.openAPIConfig && id}
-			<OpenAPIConfiguration
-				bind:config={formData.openAPIConfig}
-				onEditingChange={(editing) => (openAPIImporting = editing)}
-				{showEgressDomains}
-				{defaultDenyAllEgress}
-				imported={openAPIImported}
-				{importedBaseURL}
-				{destinationValidation}
-				{overrideValidation}
-				{readonly}
-				current={{
-					name: formData.name,
-					description: formData.description,
-					shortDescription: formData.shortDescription,
-					icon: formData.icon
-				}}
-				onComplete={completeOpenAPIImport}
-				onBaseURLChange={() => {
-					overrideValidation = undefined;
-					updateRequired('openAPIBaseURL');
-					updateInvalid('openAPIBaseURL');
-				}}
-				showBaseURLError={showRequired.openAPIBaseURL || showInvalid.openAPIBaseURL}
-			/>
-		{:else if formData.runtime === 'remote' && type === 'multi' && formData.remoteServerConfig}
-			<RemoteRuntimeForm
-				bind:config={formData.remoteServerConfig}
-				bind:injectObotHeaders={formData.injectObotHeaders}
-				variant="server"
-				{readonly}
-				{showRequired}
-				{showInvalid}
-				onFieldChange={updateRequired}
-				isNewEntry={!entry}
-				{onConfigureOAuth}
-				{canConfigureOAuthCredentials}
-				secretBindingTargets={editableSecretBindingTargets}
-			>
-				{#snippet afterHeaders()}
-					{#if secretBoundHeaders.length > 0}
-						<CustomConfigurationForm
-							bind:config={formData.env}
-							{readonly}
-							serverUserType={formData.serverUserType}
-							{secretBoundHeaders}
-							showRequired={showRequired.env}
-							showInvalid={showInvalid.env}
-						/>
-					{/if}
-				{/snippet}
-			</RemoteRuntimeForm>
-		{:else if formData.runtime === 'remote' && formData.remoteConfig}
-			<RemoteRuntimeForm
-				bind:config={formData.remoteConfig}
-				bind:injectObotHeaders={formData.injectObotHeaders}
-				hideHeaders={type !== 'multi'}
-				tunnels={canConfigureTunnels ? mcpTunnels : undefined}
-				tunnelsLoading={canConfigureTunnels && mcpTunnels === undefined}
-				{readonly}
-				{showRequired}
-				{showInvalid}
-				onFieldChange={updateRequired}
-				isNewEntry={!entry}
-				{onConfigureOAuth}
-				{canConfigureOAuthCredentials}
-			/>
 		{/if}
-	</div>
-
-	{#if version.current.engine === 'kubernetes' && formData.runtime !== 'remote' && formData.resources}
-		<ResourceRuntimeForm
-			bind:config={formData.resources}
-			{readonly}
-			defaultResources={mcpResourceDefaults}
-		/>
-	{/if}
-
-	{#if type !== 'multi'}
-		<CatalogConfigurationForm
-			bind:config={formData.config}
-			headersOnly={formData.runtime === 'openapi'}
-			hasDuplicateKeys={formData.runtime === 'openapi' && hasDuplicateConfigKeys()}
-			{readonly}
-			secretBindingTargets={editableSecretBindingTargets}
-			showRequired={showRequired.env}
-			showInvalid={showInvalid.env}
-		/>
-	{:else if formData.runtime !== 'remote'}
-		<CustomConfigurationForm
-			bind:config={formData.env}
-			{readonly}
-			serverUserType={formData.serverUserType}
-			{secretBoundHeaders}
-			secretBindingTargets={editableSecretBindingTargets}
-			showRequired={showRequired.env}
-			showInvalid={showInvalid.env}
-		/>
-	{/if}
-
-	{#if type === 'multi' && formData.multiUserConfig}
-		<MultiUserHeadersForm bind:headers={formData.multiUserConfig.userDefinedHeaders} {readonly} />
-	{/if}
-
-	{#if !readonly}
-		<div
-			class="bg-base-200 dark:bg-base-100 sticky bottom-0 left-0 flex w-[calc(100%+2em)] -translate-x-4 items-center justify-end gap-4 p-4 md:w-[calc(100%+4em)] md:-translate-x-8 md:px-8"
-		>
-			{#if Object.keys(showRequired).length > 0}
-				<span
-					id={CATALOG_SERVER_FIELD_IDS.formError}
-					class="text-sm font-medium text-error"
-					role="alert"
-					tabindex="-1"
-				>
-					{m.mcps_catalog_fill_required_fields()}
-				</span>
-			{/if}
-			<button
-				type="button"
-				class="btn btn-secondary flex items-center gap-1"
-				onclick={handleCancel}
-				id={CATALOG_SERVER_FIELD_IDS.cancelBtn}
+	{/snippet}
+	{#snippet footer(validation)}
+		{#if !readonly}
+			<div
+				class="bg-base-200 dark:bg-base-100 sticky bottom-0 left-0 flex w-[calc(100%+2em)] -translate-x-4 items-center justify-end gap-4 p-4 md:w-[calc(100%+4em)] md:-translate-x-8 md:px-8"
 			>
-				{m.common_cancel()}
-			</button>
-			<button
-				type="submit"
-				data-form-action="save"
-				class="btn btn-primary flex items-center gap-1"
-				disabled={loading ||
-					(formData.runtime === 'openapi' && (!openAPIImported || openAPIImporting))}
-				aria-busy={loading}
-				id={CATALOG_SERVER_FIELD_IDS.submitBtn}
-			>
-				{#if loading}
-					<span aria-hidden="true">
-						<Loading class="size-4" />
+				{#if requiredErrorsShowing(validation)}
+					<span
+						id={CATALOG_SERVER_FIELD_IDS.formError}
+						class="text-sm font-medium text-error"
+						role="alert"
+						tabindex="-1"
+					>
+						{m.mcps_catalog_fill_required_fields()}
 					</span>
-					<span class="sr-only">{m.mcps_catalog_saving()}</span>
-				{:else}
-					{entry ? m.core_update() : m.core_save()}
 				{/if}
-			</button>
-		</div>
-	{/if}
-</form>
+				<button
+					type="button"
+					class="btn btn-secondary flex items-center gap-1"
+					onclick={handleCancel}
+					id={CATALOG_SERVER_FIELD_IDS.cancelBtn}
+				>
+					{m.common_cancel()}
+				</button>
+				<button
+					type="submit"
+					data-form-action="save"
+					class="btn btn-primary flex items-center gap-1"
+					disabled={loading ||
+						(formData.runtime === 'openapi' && (!openAPIImported || openAPIImporting))}
+					aria-busy={loading}
+					id={CATALOG_SERVER_FIELD_IDS.submitBtn}
+				>
+					{#if loading}
+						<span aria-hidden="true">
+							<Loading class="size-4" />
+						</span>
+						<span class="sr-only">{m.mcps_catalog_saving()}</span>
+					{:else}
+						{entry ? m.core_update() : m.core_save()}
+					{/if}
+				</button>
+			</div>
+		{/if}
+	{/snippet}
+</Form>
 
 <SelectMcpAccessControlRules
 	bind:this={selectRulesDialog}
