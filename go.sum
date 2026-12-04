@@ -627,8 +627,8 @@ github.com/obot-platform/cmd v0.0.0-20260707150346-5103d461ab67 h1:QGhIjCb7NuBsI
 github.com/obot-platform/cmd v0.0.0-20260707150346-5103d461ab67/go.mod h1:zj/4glDORtg3DKkLvTN2RUpm1gZnRU3dlbr3dZ4Pc2Q=
 github.com/obot-platform/kinm v0.0.0-20260903173654-2231aa14b6a7 h1:uPQHMLwWGSpPLPWeBsbTeNkA4sTolA4ze+42bRWK97I=
 github.com/obot-platform/kinm v0.0.0-20260903173654-2231aa14b6a7/go.mod h1:FgjOuhBrxR5ojLkAOd6nMJgf0LpmR+6i9UO4/3U/OlA=
-github.com/obot-platform/mmmcp v0.2.3-0.20261203150759-f5119b02054b h1:SC6EmSItpGfRux+cWbthaHeiwBipOEBIBwazsmPA0nA=
-github.com/obot-platform/mmmcp v0.2.3-0.20261203150759-f5119b02054b/go.mod h1:h7eBcw5zt0bkZ+bTW0KFjIfwGANyzAHG7z9Y6he/8sQ=
+github.com/obot-platform/mmmcp v0.2.3-0.20261203173654-66fc32154ccb h1:oPHwI7ZyplkmGg9RjSUL4G2k5wjnoZnzFQVUw2a7yTA=
+github.com/obot-platform/mmmcp v0.2.3-0.20261203173654-66fc32154ccb/go.mod h1:h7eBcw5zt0bkZ+bTW0KFjIfwGANyzAHG7z9Y6he/8sQ=
 github.com/obot-platform/nah v0.0.0-20261002170724-dceda7103076 h1:6yfTwf5XYYTFY1CCdUz+GkfsSc2t8NIEUSKZJWyu3NE=
 github.com/obot-platform/nah v0.0.0-20261002170724-dceda7103076/go.mod h1:XYTsRgyYAHyKS9yAy3j5LFdWGJM48EmneZ1otits+dU=
 github.com/oklog/ulid/v2 v2.1.2 h1:IEclFb9JNvzYA6MW2SCxbLzcHTVsfqm3PrqGQJH5zec=
