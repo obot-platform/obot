@@ -281,8 +281,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			return h.Proxy(req)
 		}
 		router.HandleFunc("/mcp-connect/{mcp_id}", public)
-		router.HandleFunc("/mcp-connect/{mcp_id}/{rest...}", public)
-		router.HandleCompositeMCP("/mcp-connect-composite/{mcp_id}", r.tunnel, h.Proxy)
+		router.HandleCompositeMCP("/mcp-connect-composite/{mcp_id}", r.tunnel, public)
 		router.HTTPHandle("GET "+tunnel.PeerConnectPath, http.HandlerFunc(r.tunnel.ServePeer))
 		router.HTTPHandle("GET /tunnel/composite/register/{key}", http.HandlerFunc(r.tunnel.ServeCompositeRegistration))
 		listenerServer := httptest.NewUnstartedServer(cors.New(cors.Options{
