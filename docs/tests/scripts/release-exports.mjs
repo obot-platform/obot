@@ -43,7 +43,7 @@ try {
   const original = JSON.parse(
     await fs.readFile(path.join(temp, "versions.json"), "utf8"),
   );
-  const next = "v0.29.0";
+  const next = "v0.30.0";
   assert.ok(!original.includes(next), "Use an unreleased fixture version");
   // Exercise real metadata/theme behavior for an HTML-only unlisted page.
   await fs.writeFile(
@@ -71,7 +71,7 @@ try {
   await fs.writeFile(path.join(temp, "build", "stale.md"), "stale");
   run(["build"]);
   const read = (p) => fs.readFile(path.join(temp, "build", p), "utf8");
-  assert.match(await read("llms.txt"), /Use v0\.29\.0/);
+  assert.match(await read("llms.txt"), /Use v0\.30\.0/);
   assert.equal(await read("index.md"), await read(`${next}/index.md`));
   assert.match(
     await read(`${next}/index.md`),
