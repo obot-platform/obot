@@ -26,6 +26,7 @@ import (
 	"golang.org/x/oauth2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apiserver/pkg/authentication/user"
 )
 
 func TestVMCPToolSearchThroughEmbeddedMMMCP(t *testing.T) {
@@ -543,14 +544,26 @@ func TestCompositeLoopbackURLsUsesBackendTargetAndPublicAudience(t *testing.T) {
 	}
 }
 
-func TestCompositeSessionKeyUsesResolvedServerName(t *testing.T) {
-	firstAlias := obotmcp.ServerConfig{MCPServerName: "resolved-composite", UserID: "user1"}
-	secondAlias := obotmcp.ServerConfig{MCPServerName: "resolved-composite", UserID: "user2"}
-	if compositeSessionKey(firstAlias) != compositeSessionKey(secondAlias) {
-		t.Fatal("different URL IDs resolving to one MCP server name did not share an affinity key")
+func TestProxyCompositeRefusesUnmarkedRequests(t *testing.T) {
+	// A scoped composite token reaches the route, but only the owner's loopback and tunnel mark internal traffic.
+	caller := &user.DefaultInfo{
+		UID:    "1",
+		Groups: []string{types.GroupCompositeMCP},
+		Extra:  map[string][]string{"authorized_mcp_ids": {"vmcpi1test"}},
 	}
-	if compositeSessionKey(firstAlias) == compositeSessionKey(obotmcp.ServerConfig{MCPServerName: "other-composite"}) {
-		t.Fatal("different MCP server names shared an affinity key")
+	for _, marker := range []string{"", "forged"} {
+		request := httptest.NewRequest(http.MethodPost, "/mcp-connect-composite/vmcpi1test", nil)
+		request.SetPathValue("mcp_id", "vmcpi1test")
+		if marker != "" {
+			request.Header.Set("X-Obot-MCP-Composite-Owner", marker)
+		}
+		recorder := httptest.NewRecorder()
+		if err := (&Handler{}).ProxyComposite(api.Context{Request: request, ResponseWriter: recorder, User: caller}); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("marker %q: status = %d, want %d", marker, recorder.Code, http.StatusForbidden)
+		}
 	}
 }
 

@@ -190,10 +190,6 @@ func compositeLoopbackURLs(serverURL, mcpServerName string, transform func(strin
 	return audienceURL, transform(audienceURL)
 }
 
-func compositeSessionKey(serverConfig mcp.ServerConfig) string {
-	return tunnel.CompositeSessionKey(serverConfig.MCPServerName)
-}
-
 func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, globalTokenStore mcp.GlobalTokenStore, tokenService *persistent.TokenService, auditLogCollector proxyAuditCollector, serverURL, dsn, secretBindingAllowedLabel string, tunnelManager *tunnel.Manager, authorizationURLs func(api.Context) ([]mmmcp.AuthorizationURL, error), guardrailEngine *guardrails.Engine) (*Handler, error) {
 	ctx, cancel := context.WithCancel(ctx)
 
@@ -347,23 +343,16 @@ func (h *Handler) ProxyComposite(req api.Context) error {
 		req.Request = public
 		// The caller as ingress admitted it, without the handoff group.
 		req.User, _ = tunnel.PublicCompositeCaller(public)
-		return h.proxy(req, true)
-	}
-
-	if !authz.IsCompositeMCPRequest(req.User, req.PathValue("mcp_id")) {
-		http.Error(req.ResponseWriter, "forbidden", http.StatusForbidden)
-		return nil
-	}
-	present, valid := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
-	if present && !valid {
+	} else if _, valid := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request); !valid {
+		// Only the owner's own loopback and its tunnel deliver internal composite traffic, and both mark it.
 		http.Error(req.ResponseWriter, "invalid composite owner marker", http.StatusForbidden)
 		return nil
 	}
-	return h.proxy(req, valid)
+	return h.proxy(req, true)
 }
 
-// proxy runs an MCP request. Unless this replica owns it, a public vMCP request
-// or scoped composite traffic is forwarded to its owner.
+// proxy forwards a public vMCP request to the replica that owns its connection,
+// unless this replica is that owner, and serves every other request here.
 func (h *Handler) proxy(req api.Context, owner bool) error {
 	isCompositeRequest := strings.HasPrefix(req.URL.Path, "/mcp-connect-composite/")
 	internalComposite := authz.IsCompositeMCPRequest(req.User, req.PathValue("mcp_id"))
@@ -383,7 +372,7 @@ func (h *Handler) proxy(req api.Context, owner bool) error {
 	}
 
 	// Without a tunnel manager there is no other replica to forward to.
-	if !isCompositeRequest && !owner && h.tunnelManager != nil {
+	if !owner && h.tunnelManager != nil {
 		// Resolved as authorization did, which already checked access to it.
 		vmcp, instance, err := vmcpaccess.ResolveConnectID(req.Context(), req.Storage, req.PathValue("mcp_id"), req.User.GetUID())
 		if err != nil {
@@ -393,6 +382,13 @@ func (h *Handler) proxy(req api.Context, owner bool) error {
 			return h.forwardPublicVMCP(req, vmcp, instance)
 		}
 	}
+	return h.serve(req)
+}
+
+// serve runs an MCP request's pipeline on this replica.
+func (h *Handler) serve(req api.Context) error {
+	isCompositeRequest := strings.HasPrefix(req.URL.Path, "/mcp-connect-composite/")
+	internalComposite := authz.IsCompositeMCPRequest(req.User, req.PathValue("mcp_id"))
 	_, ownerInstance := tunnel.PublicCompositeCaller(req.Request)
 
 	serverConfig, err := h.ensureServerIsDeployed(req)
@@ -422,27 +418,6 @@ func (h *Handler) proxy(req api.Context, owner bool) error {
 		}
 
 		return err
-	}
-
-	if isCompositeRequest && !owner {
-		key := compositeSessionKey(serverConfig)
-		if !h.tunnelManager.HasCompositeSession(key) {
-			if err := h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key); err != nil {
-				slog.WarnContext(req.Context(), "scoped composite owner forwarding failed",
-					"operation", "claim", "server_id", serverConfig.MCPServerName, "method", req.Method)
-				http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
-
-				return nil
-			}
-		}
-
-		if err := h.tunnelManager.ForwardComposite(req.ResponseWriter, req.Request, key, serverConfig.MCPServerName); err != nil {
-			slog.WarnContext(req.Context(), "scoped composite owner forwarding failed",
-				"operation", "forward", "server_id", serverConfig.MCPServerName, "method", req.Method)
-			http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
-		}
-
-		return nil
 	}
 
 	var (
