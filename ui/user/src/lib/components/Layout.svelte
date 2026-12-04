@@ -104,6 +104,7 @@
 
 	let navCollapsed = $state({ ...navCollapsedCache });
 	let animatingNavSectionId = $state<string | null>(null);
+	let sidebarWasOpenBeforeMobile = false;
 
 	function isNavCollapsed(id: string): boolean {
 		return navCollapsed[id] ?? false;
@@ -341,7 +342,13 @@
 	});
 	$effect(() => {
 		if (responsive.isMobile) {
+			if (untrack(() => layout.sidebarOpen)) {
+				sidebarWasOpenBeforeMobile = true;
+			}
 			layout.sidebarOpen = false;
+		} else if (sidebarWasOpenBeforeMobile) {
+			sidebarWasOpenBeforeMobile = false;
+			layout.sidebarOpen = true;
 		}
 	});
 
@@ -730,7 +737,7 @@
 	</div>
 
 	{#if !layout.sidebarOpen && !hideSidebar && !leftSidebar && !responsive.isMobile}
-		<div class="fixed bottom-2 left-2 z-30" in:fade={{ delay: 300 }}>
+		<div class="fixed bottom-2 left-2 z-50" in:fade={{ delay: 300 }}>
 			<IconButton
 				onclick={() => (layout.sidebarOpen = true)}
 				tooltip={{ text: m.nav_open_sidebar() }}

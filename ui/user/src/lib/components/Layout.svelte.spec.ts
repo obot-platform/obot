@@ -7,6 +7,7 @@ import {
 	defaultModelAliases,
 	license as licenseStore,
 	profile,
+	responsive,
 	userDeviceSettings,
 	version
 } from '$lib/stores';
@@ -16,11 +17,11 @@ import { worker } from '../../tests/mocks/worker';
 import Layout from './Layout.svelte';
 import { http, HttpResponse } from 'msw';
 import { createRawSnippet, tick } from 'svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page } from 'vitest/browser';
 
-const children = createRawSnippet(() => ({ render: () => '<div></div>' }));
+const defaultChildren = createRawSnippet(() => ({ render: () => '<div></div>' }));
 
 const sharedLinks = ['/vmcps', '/skills', '/models', '/audit-logs', '/usage', '/identity-access'];
 
@@ -43,7 +44,8 @@ async function renderLayout(
 	groups: string[] = [],
 	versionOverrides: Partial<Version> = {},
 	licenseOverrides: Partial<License> = {},
-	profileOverrides: Partial<Profile> = {}
+	profileOverrides: Partial<Profile> = {},
+	children = defaultChildren
 ) {
 	userDeviceSettings.setShowAllGuides(false);
 	profile.initialize({
@@ -114,7 +116,74 @@ async function expectNoAdminOnlyNavigation() {
 	}
 }
 
+async function clickRoleButton(name: string) {
+	const locator = page.getByRole('button', { name, exact: true });
+	await expect.element(locator).toBeVisible();
+	const el = await locator.element();
+	if (!(el instanceof HTMLElement)) {
+		throw new Error(`Expected the ${name} control to be an HTMLElement`);
+	}
+	el.click();
+	await tick();
+}
+
 describe('Layout.svelte', () => {
+	describe('responsive sidebar', () => {
+		const sidebarSection = () => page.getByCSS('#sidebar-collapse-ai-resources');
+		const openMenuButton = () => page.getByRole('button', { name: 'Open Menu', exact: true });
+		const openSidebarButton = () => page.getByRole('button', { name: 'Open Sidebar', exact: true });
+
+		afterEach(() => {
+			responsive.isMobile = false;
+		});
+
+		it('restores an expanded sidebar when the window widens again', async () => {
+			await renderLayout();
+			await expect.element(sidebarSection()).toBeVisible();
+
+			responsive.isMobile = true;
+			await tick();
+			await expect.element(sidebarSection()).not.toBeInTheDocument();
+			await expect.element(openMenuButton()).toBeVisible();
+
+			responsive.isMobile = false;
+			await tick();
+			await expect.element(sidebarSection()).toBeVisible();
+			await expect.element(openMenuButton()).not.toBeInTheDocument();
+		});
+
+		it('keeps the reopen control above page chrome when the sidebar is collapsed', async () => {
+			const pageContent = createRawSnippet(() => ({
+				render: () => '<div class="fixed inset-x-0 bottom-0 z-50 h-24 bg-base-100"></div>'
+			}));
+			await renderLayout([], {}, {}, {}, pageContent);
+			await expect.element(sidebarSection()).toBeVisible();
+			await clickRoleButton('Close Sidebar');
+
+			const openSidebar = openSidebarButton();
+			await expect.element(openSidebar).toBeVisible();
+			await openSidebar.click();
+			await expect.element(sidebarSection()).toBeVisible();
+		});
+
+		it('keeps a sidebar that was collapsed before the window narrowed collapsed', async () => {
+			await renderLayout();
+			await expect.element(sidebarSection()).toBeVisible();
+			await clickRoleButton('Close Sidebar');
+			await expect.element(sidebarSection()).not.toBeInTheDocument();
+			await expect.element(openSidebarButton()).toBeVisible();
+
+			responsive.isMobile = true;
+			await tick();
+			await expect.element(openMenuButton()).toBeVisible();
+
+			responsive.isMobile = false;
+			await tick();
+			await expect.element(sidebarSection()).not.toBeInTheDocument();
+			await expect.element(openSidebarButton()).toBeVisible();
+		});
+	});
+
 	it('gives all users access to shared sidebar navigation', async () => {
 		await renderLayout();
 		await expectSharedNavigation();
