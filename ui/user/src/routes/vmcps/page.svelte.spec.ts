@@ -396,6 +396,30 @@ describe('vMCPs Page', () => {
 				.not.toBeInTheDocument();
 		});
 
+		it('hides the create action from a read-only admin with no connectable servers', async () => {
+			const inaccessible = createMCPCatalogEntry({
+				id: 'entry-inaccessible',
+				name: 'Inaccessible',
+				canConnect: false
+			});
+			await renderPageWithEntries([inaccessible], false, [], [Group.AUDITOR]);
+
+			await expect
+				.element(page.getByRole('button', { name: 'Create vMCP' }))
+				.not.toBeInTheDocument();
+		});
+
+		it('shows the create action to a read-only admin with a connectable server', async () => {
+			const accessible = createMCPCatalogEntry({
+				id: 'entry-accessible',
+				name: 'Accessible',
+				canConnect: true
+			});
+			await renderPageWithEntries([accessible], false, [], [Group.AUDITOR]);
+
+			await expect.element(page.getByRole('button', { name: 'Create vMCP' })).toBeVisible();
+		});
+
 		it('takes no drops, so it offers no servers to drag', async () => {
 			await renderPageWithEntries([componentEntry, slack]);
 			await expect
