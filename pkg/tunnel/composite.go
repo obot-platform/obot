@@ -26,7 +26,6 @@ import (
 
 const (
 	compositeSessionKeyPrefix = "obot-mcp-composite-"
-	compositePublicAddress    = "public-request"
 	compositePublicHeader     = "X-Obot-Composite-Public-Request"
 	compositeUndelivered      = "X-Obot-Composite-Undelivered"
 )
@@ -42,7 +41,6 @@ type compositeOwnerRoundTripper struct {
 	manager *Manager
 	next    http.RoundTripper
 	key     string
-	public  bool
 }
 
 type compositePublicRequest struct {
@@ -72,8 +70,7 @@ func CompositeSessionKey(mcpServerName string) string {
 
 // PublicCompositeSessionKey derives the owner key for public vMCP handoffs.
 // It differs from CompositeSessionKey so replicas that predate the handoff,
-// which refuse its peer address, never own a connection newer replicas
-// forward to.
+// which cannot verify it, never own a connection newer replicas forward to.
 func PublicCompositeSessionKey(instance string) string {
 	return compositeSessionKey("obot-mcp-composite-public", instance)
 }
@@ -202,24 +199,17 @@ func (m *Manager) dialCompositeRegistration(ctx context.Context, key string) (*w
 
 func (m *Manager) serveCompositeConnection(ctx context.Context, connection *websocket.Conn, key string) error {
 	defer connection.Close()
-	newForwarder := func(public bool) *clientForwarder {
-		return &clientForwarder{
-			client: &http.Client{
-				Transport: compositeOwnerRoundTripper{manager: m, next: http.DefaultTransport, key: key, public: public},
-				CheckRedirect: func(*http.Request, []*http.Request) error {
-					return http.ErrUseLastResponse
-				},
+	forwarder := &clientForwarder{
+		client: &http.Client{
+			Transport: compositeOwnerRoundTripper{manager: m, next: http.DefaultTransport, key: key},
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
 			},
-		}
+		},
 	}
-	scoped, public := newForwarder(false), newForwarder(true)
 	localDialer := func(_ context.Context, network, address string) (net.Conn, error) {
 		if !compositeConnectAuthorized(network, address) {
 			return nil, fmt.Errorf("composite connection to %s/%s is not allowed", network, address)
-		}
-		forwarder := scoped
-		if address == compositePublicAddress {
-			forwarder = public
 		}
 		forwardCtx, cancelForward := context.WithCancel(ctx)
 		clientConnection, handlerConnection := net.Pipe()
@@ -242,7 +232,7 @@ func (m *Manager) serveCompositeConnection(ctx context.Context, connection *webs
 }
 
 func compositeConnectAuthorized(network, address string) bool {
-	return network == compositeNetwork && (address == compositeAddress || address == compositePublicAddress)
+	return network == compositeNetwork && address == compositeAddress
 }
 
 func (c compositeOwnerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -250,9 +240,10 @@ func (c compositeOwnerRoundTripper) RoundTrip(req *http.Request) (*http.Response
 	outbound.Header = req.Header.Clone()
 	public := outbound.Header.Get(compositePublicHeader)
 	stripCompositeControlHeaders(outbound.Header)
-	if c.public {
+	// Only replicas that forward public requests claim public keys, so only they send a handoff.
+	if public != "" {
 		id, ok := strings.CutPrefix(outbound.URL.Path, "/mcp-connect-composite/")
-		if !ok || id == "" || strings.Contains(id, "/") || PublicCompositeSessionKey(id) != c.key || public == "" {
+		if !ok || id == "" || strings.Contains(id, "/") || PublicCompositeSessionKey(id) != c.key {
 			return nil, compositeUndeliveredError{errors.New("invalid public composite exchange")}
 		}
 		outbound.Header.Set(compositePublicHeader, public)
@@ -265,7 +256,7 @@ func (c compositeOwnerRoundTripper) RoundTrip(req *http.Request) (*http.Response
 	outbound.URL.Scheme = ownerBase.Scheme
 	outbound.URL.Host = ownerBase.Host
 	outbound.Host = ownerBase.Host
-	if !c.public {
+	if public == "" {
 		return c.next.RoundTrip(outbound)
 	}
 	var wroteHeaders atomic.Bool
@@ -314,7 +305,7 @@ func (m *Manager) ForwardComposite(w http.ResponseWriter, r *http.Request, key, 
 	return m.forwardComposite(w, r, key, mcpServerName, "")
 }
 
-// ForwardPublicComposite sends the already admitted caller over the dedicated peer exchange.
+// ForwardPublicComposite sends the already admitted caller to the owner of a public key.
 func (m *Manager) ForwardPublicComposite(w http.ResponseWriter, r *http.Request, key, instance string, caller user.Info) (mayHaveReachedOwner bool, err error) {
 	// Refresh cookies belong to the ingress response and are unnecessary in the caller identity.
 	extra := maps.Clone(caller.GetExtra())
@@ -388,13 +379,11 @@ func (m *Manager) forwardComposite(w http.ResponseWriter, r *http.Request, key, 
 	header := r.Header.Clone()
 	stripCompositeControlHeaders(header)
 	removeHopHeaders(header)
-	address := compositeAddress
 	if public != "" {
-		address = compositePublicAddress
 		header.Set(compositePublicHeader, public)
 	}
 	_ = http.NewResponseController(w).EnableFullDuplex()
-	response, err := m.roundTripAddress(r.Context(), key, compositeNetwork, address, "", r.Method, targetURL.String(), header, r.ContentLength, r.Body)
+	response, err := m.roundTripAddress(r.Context(), key, compositeNetwork, compositeAddress, "", r.Method, targetURL.String(), header, r.ContentLength, r.Body)
 	if err != nil {
 		return fmt.Errorf("failed to forward composite request: %w", err)
 	}

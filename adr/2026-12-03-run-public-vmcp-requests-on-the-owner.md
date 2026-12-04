@@ -68,8 +68,8 @@ owner enforce policy without a second credential lookup or session refresh.
   that selects the noncanonical instance can return `503`; a retry uses the
   canonical instance.
 - Public handoffs use their own owner key, so replicas that predate the
-  handoff, which refuse its peer address, never own a connection that newer
-  replicas forward. Scoped composite traffic keeps the original key, so an
+  handoff, which cannot verify it, never own a connection that newer replicas
+  forward. Both kinds of traffic share the existing peer address. Scoped composite traffic keeps the original key, so an
   older replica's loopback reaches one owner whichever replica receives it.
   During a rolling upgrade a connection can have both a public and a scoped
   owner. A client that moves between them starts a new MCP session, as it
