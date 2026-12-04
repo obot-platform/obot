@@ -101,6 +101,15 @@ func NewAuditLogHandler(gatewayClient *gateway.Client) *AuditLogHandler {
 	}
 }
 
+// authorizationContextAccess is whether the requesting user may see authorization filters' admin
+// reasons and decision contexts: admins and Auditors may.
+func authorizationContextAccess(req api.Context) gatewaytypes.AuthorizationContextAccess {
+	if req.UserIsAdmin() || req.UserIsAuditor() {
+		return gatewaytypes.AuthorizationContextsVisible
+	}
+	return gatewaytypes.AuthorizationContextsNone
+}
+
 // getOwnServerMCPIDs returns the MCP IDs for the servers and vMCPs that the user owns directly
 // (not through a workspace or catalog). These are the single-user MCPServers and the personal
 // VMCPs where Spec.UserID is the user's ID; an audit log records either kind in its MCPID.
@@ -431,7 +440,7 @@ func (h *AuditLogHandler) GetAuditLog(req api.Context) error {
 	}
 
 	// Fetch metadata first to check authorization
-	log, err := req.GatewayClient.GetMCPAuditLog(req.Context(), uint(auditLogID), false)
+	log, err := req.GatewayClient.GetMCPAuditLog(req.Context(), uint(auditLogID), false, gatewaytypes.AuthorizationContextsNone)
 	if err != nil {
 		return err
 	}
@@ -471,9 +480,14 @@ func (h *AuditLogHandler) GetAuditLog(req api.Context) error {
 		}
 	}
 
-	// Re-fetch with full payload if authorized
-	if canAccessFullPayload {
-		log, err = req.GatewayClient.GetMCPAuditLog(req.Context(), uint(auditLogID), true)
+	// Authorization filters' admin reasons and decision contexts follow the reader's role, never
+	// server ownership. The requests Obot sent them include the MCP request, so they follow body
+	// access like the other payloads.
+	contexts := authorizationContextAccess(req)
+
+	// Re-fetch with what the reader may see.
+	if canAccessFullPayload || contexts != gatewaytypes.AuthorizationContextsNone {
+		log, err = req.GatewayClient.GetMCPAuditLog(req.Context(), uint(auditLogID), canAccessFullPayload, contexts)
 		if err != nil {
 			return err
 		}
@@ -481,8 +495,9 @@ func (h *AuditLogHandler) GetAuditLog(req api.Context) error {
 
 	// Convert to API type
 	result := auditlog.Present(*log, auditlog.PresentOptions{
-		IncludeDetails:  true,
-		PayloadRedacted: !canAccessFullPayload,
+		IncludeDetails:        true,
+		PayloadRedacted:       !canAccessFullPayload,
+		AuthorizationContexts: contexts,
 	})
 
 	return req.Write(result)

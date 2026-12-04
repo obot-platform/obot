@@ -1018,7 +1018,14 @@ export interface MCPFilterServerManifest {
 	remoteConfig?: MCPFilterRemoteRuntimeConfig;
 	config?: MCPConfig[];
 }
+export type MCPFilterStage = 'content' | 'authorization';
 export interface MCPFilterManifest {
+	/**
+	 * When the filter runs: 'content' (the default when absent) filters request and response
+	 * messages; 'authorization' decides once per matching request, before any content filter,
+	 * whether to allow it. It can't be changed after the filter is created.
+	 */
+	stage?: MCPFilterStage;
 	name?: string;
 	resources?: MCPFilterResource[];
 	url?: string;
@@ -1064,7 +1071,7 @@ export interface MCPGuardrailProvider {
 	category?: string;
 	redacts: boolean;
 }
-export type MCPFilterKind = 'guardrail' | 'webhook' | 'builtin' | 'mcpServer';
+export type MCPFilterKind = 'authorization' | 'guardrail' | 'webhook' | 'builtin' | 'mcpServer';
 export interface MCPFilterResource {
 	type: 'mcpServerCatalogEntry' | 'mcpServer' | 'selector' | 'mcpCatalog';
 	id: string;

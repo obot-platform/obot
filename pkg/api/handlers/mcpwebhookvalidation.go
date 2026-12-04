@@ -134,6 +134,12 @@ func (m *MCPWebhookValidationHandler) Update(req api.Context) error {
 		return types.NewErrBadRequest("failed to read manifest: %v", err)
 	}
 
+	// A filter's stage doesn't change: its audit entries would otherwise mean different things
+	// over its life. A filter of the other stage is a new filter.
+	if manifest.IsAuthorization() != webhookValidation.Spec.Manifest.IsAuthorization() {
+		return types.NewErrBadRequest("a filter's stage can't be changed; create a new filter instead")
+	}
+
 	if err := m.resolveManifestFromCatalogEntry(req, &manifest); err != nil {
 		return err
 	}
@@ -577,6 +583,26 @@ func applyRemoteURLTemplateToWebhookValidation(ctx context.Context, webhookValid
 }
 
 func validateManifest(ctx context.Context, m *types.MCPWebhookValidationManifest, options mcp.ValidationOptions) error {
+	switch m.Stage {
+	case types.MCPFilterStageContent:
+		// Empty is the default content stage; store it that way so existing and new content
+		// filters read the same.
+		m.Stage = ""
+	case "", types.MCPFilterStageAuthorization:
+	default:
+		return fmt.Errorf("unknown filter stage %q: use %q or %q", m.Stage, types.MCPFilterStageContent, types.MCPFilterStageAuthorization)
+	}
+	if m.IsAuthorization() {
+		// An authorization filter allows or denies requests; it never changes them, and
+		// guardrails are content filters.
+		if m.AllowedToMutate {
+			return fmt.Errorf("an authorization filter can't change messages, so allowedToMutate doesn't apply")
+		}
+		if m.Guardrail != nil {
+			return fmt.Errorf("a guardrail filter is a content filter and can't run at the authorization stage")
+		}
+	}
+
 	var sources int
 	if m.URL != "" {
 		sources++

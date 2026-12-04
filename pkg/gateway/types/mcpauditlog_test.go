@@ -378,3 +378,12 @@ func TestLocalAgentErrorUsesSeparateDatabaseColumn(t *testing.T) {
 		t.Fatalf("expected local_agent_error to bind to local-agent fields, got %#v", got)
 	}
 }
+
+// TestAuthorizationContextAccessZeroValue checks that a reader that doesn't set the access level
+// gets none: callers such as the audit log list leave it unset.
+func TestAuthorizationContextAccessZeroValue(t *testing.T) {
+	var access AuthorizationContextAccess
+	if access != AuthorizationContextsNone {
+		t.Fatalf("the zero value is %d, not AuthorizationContextsNone (%d)", access, AuthorizationContextsNone)
+	}
+}

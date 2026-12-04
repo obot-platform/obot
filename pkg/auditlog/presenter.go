@@ -1,6 +1,7 @@
 package auditlog
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -18,6 +19,10 @@ type PresentOptions struct {
 	// perform redaction itself: the gateway client must decrypt or blank sensitive fields before
 	// Present is called.
 	PayloadRedacted bool
+	// AuthorizationContexts is whether the caller may see authorization filters' admin reasons and
+	// decision contexts. The
+	// gateway client must already have limited the row to it; Present applies it again.
+	AuthorizationContexts gatewaytypes.AuthorizationContextAccess
 }
 
 // Present converts an internal persisted audit-log row into the normalized public read model.
@@ -88,16 +93,30 @@ func presentMCP(event *api.AuditLogEvent, log gatewaytypes.MCPAuditLog, opts Pre
 		return
 	}
 
+	evaluations := authorizationEvaluations(mcp.AuthorizationContexts)
 	webhooks := make([]api.WebhookStatus, len(mcp.WebhookStatuses))
 	for i, webhook := range mcp.WebhookStatuses {
 		webhooks[i] = api.WebhookStatus{
-			Type:    webhook.Type,
-			Method:  webhook.Method,
-			URL:     webhook.URL,
-			Name:    webhook.Name,
-			Tool:    webhook.Tool,
-			Status:  webhook.Status,
-			Message: webhook.Message,
+			Type:          webhook.Type,
+			FilterID:      webhook.FilterID,
+			EvaluationID:  webhook.EvaluationID,
+			DurationMS:    webhook.DurationMS,
+			Method:        webhook.Method,
+			URL:           webhook.URL,
+			Name:          webhook.Name,
+			Tool:          webhook.Tool,
+			Status:        webhook.Status,
+			Message:       webhook.Message,
+			ContextStored: webhook.ContextStored,
+		}
+		if evaluation, ok := evaluations[webhook.EvaluationID]; ok && webhook.EvaluationID != "" {
+			if !opts.PayloadRedacted {
+				webhooks[i].Request = evaluation.Request
+			}
+			if opts.AuthorizationContexts == gatewaytypes.AuthorizationContextsVisible {
+				webhooks[i].ReasonAdmin = PlainReason(evaluation.AdminReason, MaxAuthorizationAdminReasonBytes)
+				webhooks[i].Context = evaluation.Context
+			}
 		}
 	}
 
@@ -285,4 +304,21 @@ func presentLocalAgent(event *api.AuditLogEvent, log gatewaytypes.MCPAuditLog, o
 		PayloadRedacted:     opts.PayloadRedacted,
 		UnavailablePayloads: log.UnavailablePayloads,
 	}
+}
+
+// authorizationEvaluations indexes the decoded authorization evaluations by evaluation ID. The
+// gateway client has already limited them to what the reader may see; Present limits them again.
+func authorizationEvaluations(raw []byte) map[string]gatewaytypes.MCPAuthorizationContext {
+	if len(raw) == 0 {
+		return nil
+	}
+	var entries []gatewaytypes.MCPAuthorizationContext
+	if json.Unmarshal(raw, &entries) != nil {
+		return nil
+	}
+	evaluations := make(map[string]gatewaytypes.MCPAuthorizationContext, len(entries))
+	for _, entry := range entries {
+		evaluations[entry.EvaluationID] = entry
+	}
+	return evaluations
 }

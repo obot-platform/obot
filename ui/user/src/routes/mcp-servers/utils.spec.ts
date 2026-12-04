@@ -161,6 +161,27 @@ describe('getMCPFilterKind', () => {
 			})
 		).toBe('builtin');
 		expect(getMCPFilterKind({ url: 'https://example.com/hook' })).toBe('webhook');
+		expect(getMCPFilterKind({ url: 'https://example.com/hook', stage: 'content' })).toBe('webhook');
 		expect(getMCPFilterKind({ mcpServerManifest: { runtime: 'npx' } })).toBe('mcpServer');
+	});
+
+	it('classifies authorization-stage filters as authorization, whatever backs them', () => {
+		expect(
+			getMCPFilterKind({ stage: 'authorization', url: 'https://policy.example/evaluate' })
+		).toBe('authorization');
+		expect(
+			getMCPFilterKind({
+				stage: 'authorization',
+				mcpServerManifest: { runtime: 'containerized' },
+				toolName: 'authorize'
+			})
+		).toBe('authorization');
+		expect(
+			getMCPFilterKind({
+				stage: 'authorization',
+				systemMCPServerCatalogEntryID: 'sce1',
+				toolName: 'authorize'
+			})
+		).toBe('authorization');
 	});
 });

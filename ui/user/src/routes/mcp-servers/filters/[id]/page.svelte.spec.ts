@@ -92,4 +92,30 @@ describe('/mcp-servers/filters/[id]', () => {
 		// The form reveals the filter's saved values; let that finish while the mock answers it.
 		await vi.waitFor(() => expect(serverCalls).toHaveBeenCalledWith('reveal'));
 	});
+
+	it('shows an authorization filter with the filter form and server tabs', async () => {
+		const serverCalls = mockFilterApis();
+		await renderFilterPage(
+			createFilter({
+				name: 'Policy filter',
+				stage: 'authorization',
+				url: 'https://policy.example/authorize'
+			})
+		);
+
+		await expect
+			.element(page.getByRole('button', { name: 'Server Details', exact: true }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole('button', { name: 'Audit Logs', exact: true }))
+			.toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Usage', exact: true })).toBeVisible();
+		await expect
+			.element(page.getByLabelText('Webhook URL'))
+			.toHaveValue('https://policy.example/authorize');
+		const authorization = page.getByRole('radio', { name: 'Authorization', exact: true });
+		await expect.element(authorization).toBeChecked();
+		await expect.element(authorization).toBeDisabled();
+		await vi.waitFor(() => expect(serverCalls).toHaveBeenCalledWith('reveal'));
+	});
 });

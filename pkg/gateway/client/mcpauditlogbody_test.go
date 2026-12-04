@@ -518,7 +518,7 @@ func TestIdenticalListResultsAreStoredOnce(t *testing.T) {
 				}
 			}
 
-			single, err := c.GetMCPAuditLog(t.Context(), logs[0].ID, true)
+			single, err := c.GetMCPAuditLog(t.Context(), logs[0].ID, true, types.AuthorizationContextsNone)
 			if err != nil {
 				t.Fatalf("read single audit log: %v", err)
 			}
@@ -922,7 +922,7 @@ func TestUnreadableBodiesAreReportedOnTheRow(t *testing.T) {
 				t.Fatal("readable response body was not returned")
 			}
 
-			single, err := c.GetMCPAuditLog(t.Context(), log.ID, true)
+			single, err := c.GetMCPAuditLog(t.Context(), log.ID, true, types.AuthorizationContextsNone)
 			if err != nil {
 				t.Fatalf("read single audit log: %v", err)
 			}
@@ -1326,7 +1326,7 @@ func TestUnencryptedWriterLeavesEncryptedSharedBodyAlone(t *testing.T) {
 	}
 
 	// The unencrypted writer can read back what it wrote, and the encrypting one reads both.
-	own, err := unencryptedWriter.GetMCPAuditLog(t.Context(), 2, true)
+	own, err := unencryptedWriter.GetMCPAuditLog(t.Context(), 2, true, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1640,14 +1640,14 @@ func TestReplicaThatCannotReadASharedBodyLeavesItAlone(t *testing.T) {
 	if got := countAuditBodies(t, c); got != 1 {
 		t.Fatalf("stored %d shared bodies, want only the original", got)
 	}
-	row, err := c.GetMCPAuditLog(t.Context(), 1, true)
+	row, err := c.GetMCPAuditLog(t.Context(), 1, true, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(row.UnavailablePayloads) != 0 || !bytes.Equal(row.MCP().ResponseBody, first) {
 		t.Fatalf("row written before the other replica's write can no longer be read: unavailable=%v", row.UnavailablePayloads)
 	}
-	own, err := misconfigured.GetMCPAuditLog(t.Context(), 2, true)
+	own, err := misconfigured.GetMCPAuditLog(t.Context(), 2, true, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1683,7 +1683,7 @@ func TestUnreadableSharedBodyIsNotReferencedAndAgesOut(t *testing.T) {
 		response := testListResponse(id, result)
 		storeMCPAuditEntries(t, writer, listCallEntries(id, "tools/list", response)...)
 
-		row, err := writer.GetMCPAuditLog(t.Context(), uint(id), true)
+		row, err := writer.GetMCPAuditLog(t.Context(), uint(id), true, types.AuthorizationContextsNone)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1731,7 +1731,7 @@ func TestUnencryptedCopyUnderAnEncryptedHashIsNotReferenced(t *testing.T) {
 	second := testListResponse(2, result)
 	storeMCPAuditEntries(t, writer, listCallEntries(2, "tools/list", second)...)
 
-	row, err := writer.GetMCPAuditLog(t.Context(), 2, true)
+	row, err := writer.GetMCPAuditLog(t.Context(), 2, true, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1857,7 +1857,7 @@ func TestHashKeyStoredBeforeEncryptionIsReplaced(t *testing.T) {
 	if !bytes.Equal(otherKey, newKey) {
 		t.Fatal("a second encrypting replica did not adopt the replaced hash key")
 	}
-	if row, err := encrypting.GetMCPAuditLog(t.Context(), 2, true); err != nil || !bytes.Equal(row.MCP().ResponseBody, second) {
+	if row, err := encrypting.GetMCPAuditLog(t.Context(), 2, true, types.AuthorizationContextsNone); err != nil || !bytes.Equal(row.MCP().ResponseBody, second) {
 		t.Fatalf("row written under the replaced key did not read: %v", err)
 	}
 
@@ -1870,7 +1870,7 @@ func TestHashKeyStoredBeforeEncryptionIsReplaced(t *testing.T) {
 	if got := countAuditBodies(t, c); got != bodies {
 		t.Fatalf("a replica that cannot read the hash key stored a shared body: %d, want %d", got, bodies)
 	}
-	if row, err := plain.GetMCPAuditLog(t.Context(), 3, true); err != nil || !bytes.Equal(row.MCP().ResponseBody, third) {
+	if row, err := plain.GetMCPAuditLog(t.Context(), 3, true, types.AuthorizationContextsNone); err != nil || !bytes.Equal(row.MCP().ResponseBody, third) {
 		t.Fatalf("inline row from the replica without the key did not read: %v", err)
 	}
 }
@@ -1913,7 +1913,7 @@ func TestHashKeyThatCannotBeDecryptedIsNotReplaced(t *testing.T) {
 		if got := countAuditBodies(t, c); got != 1 {
 			t.Fatalf("stored %d shared bodies, want the other replica to store inline", got)
 		}
-		row, err := other.GetMCPAuditLog(t.Context(), 2, true)
+		row, err := other.GetMCPAuditLog(t.Context(), 2, true, types.AuthorizationContextsNone)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1969,7 +1969,7 @@ func TestMissingHashKeyIsLoggedOncePerAttempt(t *testing.T) {
 	for id := 2; id <= 4; id++ {
 		response := testListResponse(id, result)
 		storeMCPAuditEntries(t, plain, listCallEntries(id, "tools/list", response)...)
-		row, err := plain.GetMCPAuditLog(t.Context(), uint(id), true)
+		row, err := plain.GetMCPAuditLog(t.Context(), uint(id), true, types.AuthorizationContextsNone)
 		if err != nil || !bytes.Equal(row.MCP().ResponseBody, response) {
 			t.Fatalf("row %d stored inline did not read: %v", id, err)
 		}
@@ -2025,7 +2025,7 @@ func TestCopyStoredBetweenCaptureAndWriteIsReadBeforeItIsTrusted(t *testing.T) {
 	// finds it unusable, and stores the response inline.
 	second := testListResponse(2, result)
 	storeMCPAuditEntries(t, c, listCallEntries(2, "tools/list", second)...)
-	row, err := c.GetMCPAuditLog(t.Context(), 2, true)
+	row, err := c.GetMCPAuditLog(t.Context(), 2, true, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2064,7 +2064,7 @@ func TestStoredCopyIsReadAgainAfterItWasLastChecked(t *testing.T) {
 	c.auditBodies.known[hash] = auditBodyKnown{at: time.Now().Add(-auditBodyKnownFreshFor - time.Minute)}
 	fourth := testListResponse(4, result)
 	storeMCPAuditEntries(t, c, listCallEntries(4, "tools/list", fourth)...)
-	row, err := c.GetMCPAuditLog(t.Context(), 4, true)
+	row, err := c.GetMCPAuditLog(t.Context(), 4, true, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2152,7 +2152,7 @@ func TestDeletingAnUnreadableHashKeyRestoresSharing(t *testing.T) {
 	if stored := storedResponseBodyOf(t, c, 3); stored[2]&auditBodyFlagReference == 0 {
 		t.Fatal("the replica did not go back to sharing after the unreadable hash key was deleted")
 	}
-	row, err := current.GetMCPAuditLog(t.Context(), 3, true)
+	row, err := current.GetMCPAuditLog(t.Context(), 3, true, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2275,7 +2275,7 @@ func TestStoredCopyThatIsAReferenceIsNotReferenced(t *testing.T) {
 	}
 	second := testListResponse(2, result)
 	storeMCPAuditEntries(t, writer, listCallEntries(2, "tools/list", second)...)
-	row, err := writer.GetMCPAuditLog(t.Context(), 2, true)
+	row, err := writer.GetMCPAuditLog(t.Context(), 2, true, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2357,7 +2357,7 @@ func TestUnstoredResultIsLookedUpOnceBeforeFlush(t *testing.T) {
 		t.Fatal("the body is still remembered as pending after the write that stored it")
 	}
 	for i := 1; i <= 3; i++ {
-		row, err := c.GetMCPAuditLog(t.Context(), uint(i), true)
+		row, err := c.GetMCPAuditLog(t.Context(), uint(i), true, types.AuthorizationContextsNone)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2454,7 +2454,7 @@ func TestEncryptedAuditLogsWithoutPropertyEncryptionDoNotShare(t *testing.T) {
 	if stored[2]&auditBodyFlagReference != 0 || stored[2]&auditBodyFlagEncrypted == 0 {
 		t.Fatalf("response stored with flags %08b, want inline and encrypted", stored[2])
 	}
-	row, err := c.GetMCPAuditLog(t.Context(), 1, true)
+	row, err := c.GetMCPAuditLog(t.Context(), 1, true, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatal(err)
 	}

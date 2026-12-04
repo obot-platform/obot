@@ -1193,6 +1193,7 @@
 	"mcps_login_expired_status": "Command expired",
 	"mcps_filters_col_type": "Type",
 	"mcps_filters_kind_guardrail": "Guardrail",
+	"mcps_filters_kind_authorization": "Authorization",
 	"mcps_filters_kind_webhook": "Webhook",
 	"mcps_filters_kind_builtin": "Built-in",
 	"mcps_filters_kind_mcp_server": "MCP server",
@@ -1208,5 +1209,11 @@
 	"mcps_inject_headers_user_name": "The authenticated account’s username, not its display name. May change over time.",
 	"mcps_inject_headers_user_email": "Email carried by the authenticated principal. Omitted when unavailable; does not guarantee the address is verified.",
 	"mcps_inject_headers_idp_user_id": "User identifier assigned by the authentication provider. For API keys, identifies the key owner. Omitted when unavailable or ambiguous across linked identities.",
-	"mcps_inject_headers_idp_groups": "Comma-separated list of the caller’s IdP group IDs stored by Obot, including provider prefixes. For API keys, uses the owner’s memberships. Excludes Obot roles and group display names; omitted when empty."
+	"mcps_inject_headers_idp_groups": "Comma-separated list of the caller’s IdP group IDs stored by Obot, including provider prefixes. For API keys, uses the owner’s memberships. Excludes Obot roles and group display names; omitted when empty.",
+	"mcps_filters_stage": "Stage",
+	"mcps_filters_stage_content": "Content",
+	"mcps_filters_stage_authorization": "Authorization",
+	"mcps_filters_stage_content_hint": "Content filters check the request and response messages that match, and can change them when allowed to mutate.",
+	"mcps_filters_stage_authorization_hint": "Obot calls this filter once for each matching client request, before any content filter. A deny blocks the request with a 403, and a failure with a 503. The tool receives the AuthZEN evaluation request as message and returns an AuthZEN response, {result}, with an optional reason_user for the caller and reason_admin for admins in its context. For a webhook URL, any 2xx response allows the request and any other status denies it. Authorization filters never change messages.",
+	"mcps_filters_stage_locked": "A filter’s stage can’t be changed after it is created."
 }

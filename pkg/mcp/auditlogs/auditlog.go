@@ -28,6 +28,10 @@ type MCPAuditLog struct {
 	ProcessingTimeMs     int64              `json:"processingTimeMs"`
 	SessionID            string             `json:"sessionID,omitempty"`
 	WebhookStatuses      []MCPWebhookStatus `json:"webhookStatuses,omitempty"`
+	// AuthorizationContexts is a JSON array with one entry per authorization evaluation
+	// ({"filterID", "evaluationID", "adminReason", "request", "context"}). The gateway stores it
+	// encrypted.
+	AuthorizationContexts json.RawMessage `json:"authorizationContexts,omitempty"`
 
 	RequestID       string          `json:"requestID,omitempty"`
 	UserAgent       string          `json:"userAgent,omitempty"`
@@ -37,12 +41,26 @@ type MCPAuditLog struct {
 
 // MCPWebhookStatus describes the result of running an MCP webhook.
 type MCPWebhookStatus struct {
-	Type    string `json:"type,omitempty"`
-	Method  string `json:"method,omitempty"`
-	Name    string `json:"name"`
-	Tool    string `json:"tool"`
-	Status  string `json:"status"`
-	Message string `json:"message,omitempty"`
+	FilterID      string `json:"filterID,omitempty"`
+	EvaluationID  string `json:"evaluationID,omitempty"`
+	DurationMS    int64  `json:"durationMs,omitempty"`
+	Type          string `json:"type,omitempty"`
+	Method        string `json:"method,omitempty"`
+	Name          string `json:"name"`
+	Tool          string `json:"tool"`
+	Status        string `json:"status"`
+	Message       string `json:"message,omitempty"`
+	ContextStored bool   `json:"contextStored,omitempty"`
+}
+
+// MCPAuthorizationContext is one authorization evaluation: the request Obot sent the filter, and
+// the admin reason and decision context it returned, if any.
+type MCPAuthorizationContext struct {
+	FilterID     string          `json:"filterID,omitempty"`
+	EvaluationID string          `json:"evaluationID"`
+	AdminReason  string          `json:"adminReason,omitempty"`
+	Request      json.RawMessage `json:"request,omitempty"`
+	Context      json.RawMessage `json:"context,omitempty"`
 }
 
 // SetProcessingTime records elapsed processing time in whole milliseconds.

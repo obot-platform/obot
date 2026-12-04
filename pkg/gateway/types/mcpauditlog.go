@@ -17,6 +17,12 @@ import (
 // occurredAt may exceed the server's current time before the submission is rejected.
 const (
 	maxOccurredAtFutureSkew = time.Hour
+
+	// AuthorizationContextsNone hides authorization filters' admin reasons and decision contexts.
+	// It is the zero value, so a reader that doesn't ask for them doesn't get them.
+	AuthorizationContextsNone AuthorizationContextAccess = 0
+	// AuthorizationContextsVisible shows them, to admins and Auditors.
+	AuthorizationContextsVisible AuthorizationContextAccess = 1
 )
 
 // MCPAuditLog represents an audit log entry for MCP API calls
@@ -94,7 +100,13 @@ type MCPAuditLogFields struct {
 	ProcessingTimeMs          int64                                 `json:"processingTimeMs" gorm:"index"`
 	SessionID                 string                                `json:"sessionID,omitempty" gorm:"index"`
 	WebhookStatuses           datatypes.JSONSlice[MCPWebhookStatus] `json:"webhookStatuses,omitempty"`
-	ResponseReceived          bool                                  `json:"responseReceived"`
+	// AuthorizationContexts holds a JSON array of MCPAuthorizationContext, one per authorization
+	// evaluation, with the request Obot sent the filter and the admin reason and decision context it
+	// returned. It is stored like the body columns (compressed, and encrypted when encryption is
+	// configured). A request is shown only to readers who may see bodies, and the admin reason and
+	// context only to readers whose AuthorizationContextAccess allows them.
+	AuthorizationContexts json.RawMessage `json:"authorizationContexts,omitempty"`
+	ResponseReceived      bool            `json:"responseReceived"`
 	// ProxyExchangeID is an internal identifier shared by the request and response
 	// audit entries emitted for one proxied HTTP exchange. It is not MCP protocol data.
 	ProxyExchangeID string `json:"-" gorm:"column:proxy_exchange_id;index"`
@@ -180,14 +192,34 @@ type LocalAgentToolCallAuditLogFields struct {
 }
 
 type MCPWebhookStatus struct {
-	Type    string `json:"type,omitempty"`
-	URL     string `json:"url,omitempty"`
-	Method  string `json:"method,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Tool    string `json:"tool,omitempty"`
-	Status  string `json:"status,omitempty"`
-	Message string `json:"message,omitempty"`
+	FilterID     string `json:"filterID,omitempty"`
+	EvaluationID string `json:"evaluationID,omitempty"`
+	DurationMS   int64  `json:"durationMs,omitempty"`
+	Type         string `json:"type,omitempty"`
+	URL          string `json:"url,omitempty"`
+	Method       string `json:"method,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Tool         string `json:"tool,omitempty"`
+	Status       string `json:"status,omitempty"`
+	Message      string `json:"message,omitempty"`
+	// ContextStored reports that the authorization policy's decision context was stored in
+	// AuthorizationContexts for this evaluation.
+	ContextStored bool `json:"contextStored,omitempty"`
 }
+
+// MCPAuthorizationContext is one authorization evaluation: the request Obot sent the filter, and
+// the admin reason and decision context it returned, if any.
+type MCPAuthorizationContext struct {
+	FilterID     string          `json:"filterID,omitempty"`
+	EvaluationID string          `json:"evaluationID"`
+	AdminReason  string          `json:"adminReason,omitempty"`
+	Request      json.RawMessage `json:"request,omitempty"`
+	Context      json.RawMessage `json:"context,omitempty"`
+}
+
+// AuthorizationContextAccess is whether a reader may see authorization filters' admin reasons and
+// decision contexts.
+type AuthorizationContextAccess int
 
 // MCPUsageStatItem represents usage statistics for MCP servers
 type MCPUsageStatItem struct {

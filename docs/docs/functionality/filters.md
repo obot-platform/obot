@@ -5,6 +5,8 @@ title: "Filter MCP traffic"
 
 Filters inspect MCP requests and responses. Configure a filter to accept, reject, or modify matching traffic; use [private-network tunnels](./mcp-tunnels.md) when the problem is reaching a remote server.
 
+A filter runs at one of two stages. A content filter, the default, inspects and can change request and response messages. An [authorization filter](#authorization-filters) decides once per request, before any content filter, whether the caller may make it. See the [request pipeline](#request-pipeline) for how the two fit together.
+
 ## Overview {#overview}
 
 
@@ -38,6 +40,46 @@ Filters don't apply to Obot's own system MCP servers, such as filter servers the
 
 Each filter that runs on a message is recorded with the message in the MCP audit log, under the filter's name, with its outcome (`ok`, `mutated` or `rejected`) and reason. For a filter server, the audit log also names the filter tool that was called. For a guardrail filter, it says `guardrail`.
 
+
+## Request pipeline {#request-pipeline}
+
+For a client request, Obot runs matching authorization filters before the
+content filter chain.
+
+```mermaid
+flowchart TD
+    Client["User or agent's MCP client"] --> Gateway["Obot: authenticate caller and check access"]
+    Gateway --> Auth["Authorization filters, if any match: each called once, in filter ID order"]
+    Auth -->|"All allow, or none configured"| RequestFilters["Request content filters: inspect, redact, or reject"]
+    Auth -->|"Deny or failure"| Blocked["Obot returns an error; no tool execution"]
+    RequestFilters -->|"Accepted"| Tool["MCP server executes tool call"]
+    RequestFilters -->|"Rejected"| Blocked
+    Tool --> ResponseFilters["Response content filters: inspect, redact, or reject"]
+    ResponseFilters -->|"Accepted"| Response["Obot returns filtered response to client"]
+    ResponseFilters -->|"Rejected"| Withheld["Obot returns an error; tool has already executed"]
+```
+
+- **One stage, once per request:** Each matching authorization filter is called
+  exactly once per request, before any content filter, and never on the
+  response. When several match, they always run in the same order (by filter
+  ID, the order content filters use), and the first denial stops the request.
+  For a vMCP, filters attached to the vMCP run at the vMCP; Obot's internal calls
+  to its component servers are not authorized again.
+- **Content filtering:** Matching content filters then receive the MCP message
+  and can redact argument values before execution. While an authorization
+  filter is attached, they can't change the authorized method or operation
+  selectors. Response filtering happens after execution, so rejecting a response
+  does not undo a tool's side effects.
+- **Optional:** There is no default authorization filter. Without a matching
+  one, requests follow the content-filter path exactly as before.
+
+Authorization covers client JSON-RPC requests, including tools, prompts,
+resources, discovery and initialization, according to the filter's selectors.
+Notifications, server-originated messages and responses are not authorized.
+
+Filters, authorization and content alike, apply to MCP traffic through the
+gateway. The Obot API's own endpoints that read a server's prompts and
+resources directly, such as the previews in the Obot UI, don't run them.
 
 ## Gateway Configuration {#gateway-configuration}
 
@@ -441,3 +483,223 @@ Detection is pattern-based, without live credential validation or confidence
 thresholds. It can produce false positives and does not recognize every secret.
 Allow passes credentials unchanged; it does not create findings history. Policy
 is deployment configuration and cannot be overridden by tool arguments.
+
+## Authorization filters {#authorization-filters}
+
+An authorization filter is deployed and configured like any other filter, with
+a webhook URL, an MCP server, or a built-in catalog entry, and the same
+resources and selectors. What differs is its stage: Obot calls it once for each
+matching client request, before any content filter, and it allows or denies the
+request. It never changes messages. On the **Filters** tab, choose **Add New
+Filter** and set **Stage** to **Authorization**; a filter's stage can't be
+changed after it's created. A server that does both content filtering and
+authorization is two filters, each with its own deployment.
+
+Use it to put an external decision in front of MCP traffic: a policy engine
+such as OPA or Keycloak, an entitlement database, or a per-user usage limit kept
+by your own service. Obot doesn't install a policy, keep counters, or treat a
+usage limit differently from any other denial.
+
+Until a filter's server is running, requests it would authorize are refused
+with HTTP 503 rather than allowed.
+
+### Authorization request {#authorization-request}
+
+Obot sends the filter an authorization request. Its top level is an
+[AuthZEN](https://openid.net/specs/authorization-api-1_0.html) access evaluation
+request, and Obot's details go where AuthZEN allows them: in each entity's
+`properties` and in `context`. A policy service that speaks AuthZEN can usually
+take it as it is.
+
+```json
+{
+  "subject": {
+    "type": "user",
+    "id": "42",
+    "properties": {
+      "username": "alice",
+      "email": "alice@example.com",
+      "groups": ["github/engineering"],
+      "roles": ["basic"],
+      "authProvider": "github-auth-provider"
+    }
+  },
+  "action": {
+    "name": "tools/call",
+    "properties": {"tool": "get_customer"}
+  },
+  "resource": {
+    "type": "mcp-server",
+    "id": "vmcp1crm",
+    "properties": {
+      "runtime": "vmcp",
+      "connectionId": "vmcpi1alice",
+      "catalogId": "default",
+      "catalogEntryId": "crm"
+    }
+  },
+  "context": {
+    "version": 1,
+    "evaluationId": "24d04ccf-7825-4a26-ae7b-169b309b1643",
+    "authority": "https://obot.example.com",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 7,
+      "method": "tools/call",
+      "params": {"name": "get_customer", "arguments": {"id": "42"}}
+    }
+  }
+}
+```
+
+- **subject** is the authenticated Obot user. `properties` holds what Obot knows
+  about them; fields are omitted when unknown. `groups` are the user's
+  authentication provider groups and `roles` their Obot roles. An agent acting
+  with a user's credentials is that user.
+- **action** `name` is the exact MCP method. `properties` holds only the
+  operation selectors, shown in the table below.
+- **resource** is the server the request is for. For an MCP server, `id` is the
+  deployed server's ID. For a vMCP, `id` is the parent vMCP, the ID its filters
+  attach to and its audit log entries record, so one policy rule covers every
+  user's connection; the user's own connection is `properties.connectionId`.
+  Catalog IDs are omitted when the server has none.
+- **context** holds the request shape `version`, a unique `evaluationId`, the
+  Obot `authority` URL, and the whole MCP `request`, tool arguments included.
+  It is the request as Obot parsed it, re-encoded: equal JSON, not necessarily
+  the same bytes. For vMCP tool search, it is the call the search resolved to.
+
+| MCP method | `action.properties` |
+| --- | --- |
+| `tools/call` | `{"tool":"echo"}` |
+| `prompts/get` | `{"prompt":"summarize"}` |
+| `resources/read`, `resources/subscribe`, `resources/unsubscribe` | `{"uri":"crm://customers/123"}` |
+| `completion/complete` for a prompt | `{"ref":{"type":"ref/prompt","name":"summarize"},"argument":"style"}` |
+| `completion/complete` for a resource template | `{"ref":{"type":"ref/resource","uri":"crm://customers/{id}"},"argument":"id"}` |
+| Discovery, `initialize`, `ping`, other methods | Omitted |
+
+When an authorization filter matches a request whose selectors are missing or
+can't be read, the request is refused with HTTP 503 without calling the filter.
+Obot also refuses, with HTTP 400, any request that names a selector field in
+another case, such as both `name` and `Name`. For vMCP tool search, the tool is the one the search
+resolves to. Allowing discovery permits the whole listing; it doesn't grant
+permission to call what's listed.
+
+### Authorization tool contract {#authorization-tool-contract}
+
+An authorization filter backed by an MCP server names the tool Obot calls, as a
+content filter does. The tool receives the authorization request as its
+`message` argument (`accept` and `reason` are also sent, as for content
+filters, and can be ignored) and returns an
+[AuthZEN access evaluation response](https://openid.github.io/authzen/#name-the-access-evaluation-api-r)
+as its structured content, or as a single JSON text content block:
+
+```json
+{
+  "decision": false,
+  "context": {
+    "reason_user": {"en-403": "You have used all 2 calls to get_customer allowed every 60 seconds. Try again in 42 seconds."},
+    "reason_admin": {"en": "Quota exceeded for user 42 on vmcp1crm"},
+    "rule": "quota"
+  }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `decision` | Required. `true` allows the request; `false` denies it. |
+| `context.reason_user` | Shown to the caller when the request is denied. |
+| `context.reason_admin` | Shown only to admins and Auditors in the audit log. |
+| `context` | The whole object is stored with the audit log entry, so the decision can be understood without the policy service. |
+
+Both reasons may be a string, or an object of language-tagged strings as in the
+AuthZEN examples; for an object, Obot uses the `en` entry, or else the first tag
+starting with `en-`. A tool that wraps an AuthZEN policy service can return its
+response unchanged.
+
+A tool error, a result without a boolean `decision`, an unreachable server, or
+no answer within five seconds is a failure: the request is refused with HTTP 503.
+All the authorization filters for one request share fifteen seconds, so a slow
+filter can leave less time for the ones after it.
+
+### Authorization webhooks {#authorization-webhooks}
+
+An authorization filter configured with a URL works like an
+[HTTP-based filter](#http-based-filters): Obot POSTs the authorization request
+as the body, signed with the optional secret in `X-Obot-Signature-256`. Any
+2xx response allows the request, and any other status denies it. Obot's webhook
+converter doesn't read the response body yet.
+
+So a webhook can't return a caller-facing reason or a decision context, and Obot
+can't tell a denial from a webhook that's down: both deny with HTTP 403. The
+caller is told only that the policy denied the request, and the webhook's status
+and response body are recorded as the admin reason. To give reasons, or to
+return a decision context, use an MCP server.
+
+For the same reason, an AuthZEN policy service can't be a webhook URL directly:
+it answers a denial with `200 {"decision": false}`, which the converter would
+read as an allow. Put it behind an MCP server that returns its response.
+
+### Decisions {#authorization-decisions}
+
+A denied request gets HTTP **403**, and a failure HTTP **503**. The JSON-RPC
+error keeps the request ID and error code `-32001`:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "error": {
+    "code": -32001,
+    "message": "Request denied by authorization policy: Accounts in the EU region can only be read by the EU sales team."
+  }
+}
+```
+
+Without a reason, the message is `Request denied by authorization policy`. Obot
+treats reasons as plain text: control characters and line breaks become spaces,
+invisible formatting characters are removed, and `reason_user` is cut to
+512 bytes and `reason_admin` to 2 KiB.
+
+:::warning
+Write `reason_user` for the person or agent making the request. Obot returns it
+without review, and when an agent makes the call, its model reads it.
+:::
+
+### Audit log {#authorization-audit-log}
+
+Each authorization is recorded on the request's audit log entry, in its
+`webhookStatuses`, with type `authorization` and no `tool`, the filter's name and `filterID`,
+`allow`, `deny` or `error`, an evaluation ID, its duration, and the
+`reason_user` as the message. An allow records admission, not successful execution.
+
+Obot also stores, for each authorization, the request it sent the filter, and
+the `reason_admin` and the whole `context` the filter returned. They are compressed and, when
+[database encryption](../security/credentials.md#overview-encrypted-resources-and-fields)
+is configured, encrypted, and deleted with their audit entry. Who can read them:
+
+| | Caller | MCP server owner, workspace power user | Read-only admin | Admin | Auditor |
+| --- | --- | --- | --- | --- | --- |
+| Decision and `reason_user` | Gets the error | Yes | Yes | Yes | Yes |
+| The authorization request | No | Owners of the server | Servers they own | Servers they own | Yes |
+| `reason_admin` and the context | No | No | No | Yes | Yes |
+
+The authorization request includes the MCP request, so it follows the same
+rules as request bodies. In the audit log detail view, the **Filters** section
+lists each filter that ran, in order, with its outcome and reasons; the
+**Filter Statuses** JSON carries the same entries with `request`, `reasonAdmin`
+and `context`, and every reader sees `contextStored`, whether a context was
+stored. Exports include the admin reasons and contexts, since only admins and
+Auditors can create them, and the requests only in exports with request and
+response payloads. Obot keeps whatever the filter returns, without a size
+limit, so avoid putting secrets or large data in it.
+
+Each authorization's request is stored with it, so a request checked by
+several authorization filters is stored once per filter, in addition to the
+request body. Storage compresses repeats that are close together, but a large,
+incompressible request costs its size once per filter.
+
+In the API, an authorization filter is a filter with `"stage": "authorization"`.
+It can't set `allowedToMutate` or `guardrail`, and an update can't change its
+stage. An Obot version from before authorization filters ignores `stage` and
+would run the filter as a content filter, so delete or disable authorization
+filters before downgrading.

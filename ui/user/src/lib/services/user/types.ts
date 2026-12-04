@@ -145,6 +145,9 @@ export type AuditLogPayloadDetails = {
 };
 
 export type WebhookStatus = {
+	filterID?: string;
+	evaluationID?: string;
+	durationMs?: number;
 	type?: string;
 	method?: string;
 	url?: string;
@@ -152,6 +155,17 @@ export type WebhookStatus = {
 	tool?: string;
 	status?: string;
 	message: string;
+	/** The authorization filter returned a decision context, stored encrypted. */
+	contextStored?: boolean;
+	/**
+	 * The authorization request Obot sent the filter. It includes the MCP request, so it is
+	 * returned only to readers who may see request bodies.
+	 */
+	request?: Record<string, unknown>;
+	/** The context's reason_admin (or a webhook's response), returned to admins and Auditors. */
+	reasonAdmin?: string;
+	/** The decision context the filter returned, returned to admins and Auditors. */
+	context?: Record<string, unknown>;
 };
 
 export type AuditLogDetails = {

@@ -714,7 +714,7 @@ func (c *Client) encodeAuditListResponseField(ctx context.Context, transformer v
 // encodeMCPAuditLogBodies replaces every body field of log with its stored form.
 func (c *Client) encodeMCPAuditLogBodies(ctx context.Context, transformer value.Transformer, dataCtx value.Context, log *types.MCPAuditLog) error {
 	if mcp := log.MCP(); mcp != nil {
-		for _, field := range []*json.RawMessage{&mcp.RequestBody, &mcp.MutatedRequestBody} {
+		for _, field := range []*json.RawMessage{&mcp.RequestBody, &mcp.MutatedRequestBody, &mcp.AuthorizationContexts} {
 			if err := encodeAuditBodyField(ctx, transformer, dataCtx, field); err != nil {
 				return err
 			}
@@ -756,6 +756,7 @@ func auditBodyFields(log *types.MCPAuditLog) []namedAuditBodyField {
 			namedAuditBodyField{name: "request.mutatedBody", field: &mcp.MutatedRequestBody},
 			namedAuditBodyField{name: "response.body", field: &mcp.ResponseBody},
 			namedAuditBodyField{name: "response.originalBody", field: &mcp.OriginalResponseBody},
+			namedAuditBodyField{name: "authorization.contexts", field: &mcp.AuthorizationContexts},
 		)
 	}
 	if local := log.LocalAgentToolCallFields; local != nil {

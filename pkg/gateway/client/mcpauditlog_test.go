@@ -317,7 +317,7 @@ func TestGetMCPAuditLogLocalAgentDoesNotRequireMCPFields(t *testing.T) {
 		t.Fatalf("insert local-agent audit log: %v", err)
 	}
 
-	got, err := c.GetMCPAuditLog(ctx, log.ID, false)
+	got, err := c.GetMCPAuditLog(ctx, log.ID, false, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatalf("get local-agent audit log: %v", err)
 	}
@@ -466,7 +466,7 @@ func TestLocalAgentAuditLogEncryptedFieldsDecryptWhenRequested(t *testing.T) {
 		t.Fatalf("expected sensitive local-agent fields to be encrypted at rest: %#v", local)
 	}
 
-	got, err := c.GetMCPAuditLog(ctx, stored.ID, true)
+	got, err := c.GetMCPAuditLog(ctx, stored.ID, true, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatalf("get decrypted local-agent audit log: %v", err)
 	}
@@ -487,7 +487,7 @@ func TestLocalAgentAuditLogEncryptedFieldsDecryptWhenRequested(t *testing.T) {
 		t.Fatalf("expected local-agent sensitive fields to decrypt, got %#v", gotLocal)
 	}
 
-	blanked, err := c.GetMCPAuditLog(ctx, stored.ID, false)
+	blanked, err := c.GetMCPAuditLog(ctx, stored.ID, false, types.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatalf("get blanked local-agent audit log: %v", err)
 	}
@@ -1228,6 +1228,8 @@ func TestOmitMCPAuditLogSensitiveFieldsExcludesExactlyThePayloadColumns(t *testi
 		"local_agent_error", "hostname", "local_username", "reported_user_email",
 		"cwd", "git_root", "git_remotes", "git_branch", "transcript_path",
 		"local_agent_request_body", "local_agent_response_body", "local_agent_raw_event",
+		// AuthZEN decision contexts, omitted unless the reader may see some of them.
+		"authorization_contexts",
 	}
 	headers := []string{"request_headers", "response_headers"}
 

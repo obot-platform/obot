@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,34 @@ type scriptedMCPHookRunner struct {
 	mu    sync.Mutex
 	calls []mcpHookCall
 	run   func(mcp.SessionMessageHook, string) (mcp.SessionMessageHook, bool, error)
+	// authorize answers authorization hooks; nil allows every request.
+	authorize      func(request json.RawMessage, target string) (*mcp.AuthorizationDecision, error)
+	authorizations []mcpAuthorizationCall
+	// unrecorded skips recording authorization calls, so benchmarks don't measure copying them.
+	unrecorded bool
+}
+
+type mcpAuthorizationCall struct {
+	target  string
+	request json.RawMessage
+}
+
+func (r *scriptedMCPHookRunner) RunAuthorizationHook(_ context.Context, _ mcp.HookServerConfigs, request json.RawMessage, target string) (*mcp.AuthorizationDecision, error) {
+	if !r.unrecorded {
+		r.mu.Lock()
+		r.authorizations = append(r.authorizations, mcpAuthorizationCall{target: target, request: slices.Clone(request)})
+		r.mu.Unlock()
+	}
+	if r.authorize == nil {
+		return &mcp.AuthorizationDecision{Decision: new(true)}, nil
+	}
+	return r.authorize(request, target)
+}
+
+func (r *scriptedMCPHookRunner) authorizationCalls() []mcpAuthorizationCall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.authorizations)
 }
 
 func (r *scriptedMCPHookRunner) RunHook(_ context.Context, _ mcp.HookServerConfigs, input mcp.SessionMessageHook, target string) (*mcp.SessionMessageHook, error) {

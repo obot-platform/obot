@@ -68,8 +68,9 @@ func (h *Handler) ExportAuditLogs(req router.Request, resp router.Response) erro
 	switch export.Spec.EffectiveType() {
 	case types.AuditLogTypeMCP:
 		presentOptions := auditlog.PresentOptions{
-			IncludeDetails:  true,
-			PayloadRedacted: !export.Spec.WithRequestAndResponse,
+			IncludeDetails:        true,
+			PayloadRedacted:       !export.Spec.WithRequestAndResponse,
+			AuthorizationContexts: exportAuthorizationContexts(export),
 		}
 		err = performExport(req.Ctx, h.credProvider, export, "mcp-audit-logs", h.mcpAuditLogFetcher(), func(log gatewaytypes.MCPAuditLog) types.AuditLogEvent {
 			return auditlog.Present(log, presentOptions)
@@ -171,7 +172,15 @@ func mcpAuditLogOptionsFromExport(export *v1.AuditLogExport, limit, offset int) 
 		Limit:                     limit,
 		Offset:                    offset,
 		WithRequestAndResponse:    export.Spec.WithRequestAndResponse,
+		AuthorizationContexts:     exportAuthorizationContexts(export),
 	}
+}
+
+// exportAuthorizationContexts is whether an export includes authorization filters' admin reasons
+// and decision contexts. Only admins and Auditors can create exports, so every export does; the
+// requests Obot sent the filters are payloads, included only with WithRequestAndResponse.
+func exportAuthorizationContexts(*v1.AuditLogExport) gatewaytypes.AuthorizationContextAccess {
+	return gatewaytypes.AuthorizationContextsVisible
 }
 
 func llmAuditLogOptionsFromExport(export *v1.AuditLogExport, limit, offset int) client.LLMAuditLogOptions {

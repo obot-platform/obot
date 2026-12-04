@@ -259,7 +259,7 @@ func TestLocalAgentAuditLogSubmitAuthenticatedBatchSucceeds(t *testing.T) {
 	}
 	afterSubmit := time.Now().UTC()
 
-	got, err := gatewayClient.GetMCPAuditLog(t.Context(), 1, true)
+	got, err := gatewayClient.GetMCPAuditLog(t.Context(), 1, true, gatewaytypes.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatalf("get inserted local-agent audit log: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestLocalAgentAuditLogSubmitAPIKeyAttribution(t *testing.T) {
 			}
 
 			for id := uint(1); id <= uint(len(events)); id++ {
-				got, err := gatewayClient.GetMCPAuditLog(t.Context(), id, true)
+				got, err := gatewayClient.GetMCPAuditLog(t.Context(), id, true, gatewaytypes.AuthorizationContextsNone)
 				if err != nil {
 					t.Fatalf("get local-agent audit log %d: %v", id, err)
 				}
@@ -365,7 +365,7 @@ func TestLocalAgentAuditLogSubmitDeviceJWTStampsDeviceAttribution(t *testing.T) 
 		t.Fatalf("submit local-agent audit logs as device: %v", err)
 	}
 
-	got, err := gatewayClient.GetMCPAuditLog(t.Context(), 1, true)
+	got, err := gatewayClient.GetMCPAuditLog(t.Context(), 1, true, gatewaytypes.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatalf("get inserted local-agent audit log: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestLocalAgentAuditLogSubmitInvalidBatchDoesNotPartiallyPersist(t *testing.
 		t.Fatalf("expected bad request HTTP error, got %v", err)
 	}
 
-	_, err = gatewayClient.GetMCPAuditLog(t.Context(), 1, true)
+	_, err = gatewayClient.GetMCPAuditLog(t.Context(), 1, true, gatewaytypes.AuthorizationContextsNone)
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("expected no rows to be persisted, got err %v", err)
 	}
@@ -451,14 +451,14 @@ func TestLocalAgentAuditLogSubmitDuplicateIdempotencyKeyIsSuccessNoop(t *testing
 		t.Fatalf("duplicate submit should succeed: %v", err)
 	}
 
-	got, err := gatewayClient.GetMCPAuditLog(t.Context(), 1, true)
+	got, err := gatewayClient.GetMCPAuditLog(t.Context(), 1, true, gatewaytypes.AuthorizationContextsNone)
 	if err != nil {
 		t.Fatalf("get original row: %v", err)
 	}
 	if got.LocalAgentToolCallFields.ActionName != "mcp__server__tool" {
 		t.Fatalf("expected original row to remain unchanged, got tool %q", got.LocalAgentToolCallFields.ActionName)
 	}
-	_, err = gatewayClient.GetMCPAuditLog(t.Context(), 2, true)
+	_, err = gatewayClient.GetMCPAuditLog(t.Context(), 2, true, gatewaytypes.AuthorizationContextsNone)
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("expected duplicate to avoid second row, got err %v", err)
 	}

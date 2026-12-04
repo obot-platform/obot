@@ -291,7 +291,7 @@ func TestLogMCPAuditEntryEncryptionCompatibility(t *testing.T) {
 			if tt.encrypted && bytes.Equal(stored.MCP().RequestBody, want.RequestBody) {
 				t.Error("expected ciphertext at rest")
 			}
-			got, err := c.GetMCPAuditLog(t.Context(), stored.ID, true)
+			got, err := c.GetMCPAuditLog(t.Context(), stored.ID, true, types.AuthorizationContextsNone)
 			if err != nil {
 				t.Fatalf("read audit log payload: %v", err)
 			}
