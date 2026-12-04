@@ -120,6 +120,12 @@ export const handlers = [
 	),
 	http.get('/api/groups', () => HttpResponse.json({ items: [] })),
 	http.get('/api/agents', () => HttpResponse.json({ items: [] })),
+	http.get('/api/agent-delegation-requests/:requestID/setup', () =>
+		HttpResponse.json({ vmcps: [] })
+	),
+	http.get('/api/me/agent-delegations/:delegationID/setup', () => HttpResponse.json({ vmcps: [] })),
+	// XSS payloads in markdown specs use <img src=x onerror=...>; the image must fail to load.
+	http.get('/x', () => new HttpResponse(null, { status: 404 })),
 	http.get('/api/group-role-assignments', () => HttpResponse.json({ items: [] })),
 	http.get('/api/version', () => HttpResponse.json(data.getVersionResponse)),
 	http.get('/api/workspaces/all-entries', () =>
