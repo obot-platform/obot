@@ -37,9 +37,7 @@ catalog serves both policy and execution.
 - **Failures** return `503`. Ingress writes a transport audit entry only when
   the owner certainly never received the request, and never replays it.
 
-Public handoffs use their own owner key. Replicas that predate the handoff
-cannot verify it, so they never own a connection that newer replicas forward
-to. Scoped composite traffic keeps the original key.
+Public handoffs and scoped composite traffic share each connection's owner.
 
 ## Rationale
 
@@ -62,8 +60,10 @@ and authorizer unchanged and gives each route its own handler.
   instead of returning `503`.
 - Owner loss can require MCP session reinitialization. Concurrent first
   requests can create duplicate connections, each served on its own owner.
-- During a rolling upgrade a connection can have both a public and a scoped
-  owner. A client moving between them starts a new MCP session.
+- During a rolling upgrade, a public request forwarded to an owner that
+  predates the handoff is refused, because that replica authorizes the
+  caller's own credential on the composite route. Requests succeed again once
+  every replica is upgraded.
 - The two-replica regression covers catalog divergence, forged handoffs,
   failure audit, browser credentials, CORS, cookies, sessions, and quota.
 

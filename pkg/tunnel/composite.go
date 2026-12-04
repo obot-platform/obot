@@ -63,22 +63,8 @@ type compositePublicCaller struct {
 // CompositeSessionKey derives the opaque remotedialer session key for a
 // composite MCP server. Only the resolved MCP server name participates in the
 // key so aliases that resolve to the same server share one owner.
-//
-// Every version derives the same key, so scoped composite traffic from any
-// replica reaches one owner during a rolling upgrade.
 func CompositeSessionKey(mcpServerName string) string {
-	return compositeSessionKey("obot-mcp-composite", mcpServerName)
-}
-
-// PublicCompositeSessionKey derives the owner key for public vMCP handoffs.
-// It differs from CompositeSessionKey so replicas that predate the handoff,
-// which cannot verify it, never own a connection newer replicas forward to.
-func PublicCompositeSessionKey(instance string) string {
-	return compositeSessionKey("obot-mcp-composite-public", instance)
-}
-
-func compositeSessionKey(namespace, name string) string {
-	digest := sha256.Sum256([]byte(namespace + "\x00" + name))
+	digest := sha256.Sum256([]byte("obot-mcp-composite\x00" + mcpServerName))
 	return compositeSessionKeyPrefix + base64.RawURLEncoding.EncodeToString(digest[:])
 }
 
@@ -210,7 +196,7 @@ func (m *Manager) serveCompositeConnection(ctx context.Context, connection *webs
 		},
 	}
 	localDialer := func(_ context.Context, network, address string) (net.Conn, error) {
-		if !compositeConnectAuthorized(network, address) {
+		if network != compositeNetwork || address != compositeAddress {
 			return nil, fmt.Errorf("composite connection to %s/%s is not allowed", network, address)
 		}
 		forwardCtx, cancelForward := context.WithCancel(ctx)
@@ -242,12 +228,12 @@ func (c compositeOwnerRoundTripper) RoundTrip(req *http.Request) (*http.Response
 	outbound.Header = req.Header.Clone()
 	public := outbound.Header.Get(compositePublicHeader)
 	stripCompositeControlHeaders(outbound.Header)
-	// Only replicas that forward public requests claim public keys, so only they send a handoff.
+	// A handoff is bound to the connection the registration owns.
 	var publicHost string
 	if public != "" {
 		id, ok := strings.CutPrefix(outbound.URL.Path, "/mcp-connect-composite/")
 		metadata, _, err := decodePublicComposite(public)
-		if !ok || id == "" || strings.Contains(id, "/") || PublicCompositeSessionKey(id) != c.key || err != nil {
+		if !ok || id == "" || strings.Contains(id, "/") || CompositeSessionKey(id) != c.key || err != nil {
 			return nil, compositeUndeliveredError{errors.New("invalid public composite exchange")}
 		}
 		outbound.Header.Set(compositePublicHeader, public)
@@ -313,7 +299,7 @@ func (m *Manager) ForwardComposite(w http.ResponseWriter, r *http.Request, key, 
 	return m.forwardComposite(w, r, key, mcpServerName, "")
 }
 
-// ForwardPublicComposite sends the already admitted caller to the owner of a public key.
+// ForwardPublicComposite sends the already admitted caller to the owner of key.
 func (m *Manager) ForwardPublicComposite(w http.ResponseWriter, r *http.Request, key, instance string, caller user.Info) (mayHaveReachedOwner bool, err error) {
 	// Refresh cookies belong to the ingress response and are unnecessary in the caller identity.
 	extra := maps.Clone(caller.GetExtra())

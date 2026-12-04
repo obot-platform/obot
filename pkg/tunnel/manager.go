@@ -158,7 +158,7 @@ func NewManager(ctx context.Context, bridgeBaseURL string, tunnels kclient.Reade
 	m.remoteDialer.ClientConnectAuthorizer = func(network, address string) bool {
 		return network == forwardNetwork && address == forwardAddress ||
 			network == disconnectNetwork && address == disconnectAddress ||
-			compositeConnectAuthorized(network, address)
+			network == compositeNetwork && address == compositeAddress
 	}
 
 	go func() {

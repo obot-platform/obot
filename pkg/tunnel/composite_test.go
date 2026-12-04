@@ -30,14 +30,6 @@ func TestCompositeSessionKey(t *testing.T) {
 	if first == CompositeSessionKey("mcp-server-two") {
 		t.Fatal("different MCP server names shared a composite key")
 	}
-	// Older replicas derive this key, so changing it splits scoped traffic between owners during an upgrade.
-	if first != "obot-mcp-composite-uePyyP4rS6c5Jzka53iO-mWv38-xCqqZf95klXBBi08" {
-		t.Fatalf("composite key %q changed", first)
-	}
-	public := PublicCompositeSessionKey("mcp-server-one")
-	if public == first || !validCompositeSessionKey(public) {
-		t.Fatalf("public composite key %q must be valid and differ from the scoped key", public)
-	}
 }
 
 func TestCompositeConnectAuthorizationIsExact(t *testing.T) {

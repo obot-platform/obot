@@ -306,7 +306,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	peerURL := func(r *replica) string { return strings.Replace(r.URL, "http://", "ws://", 1) + tunnel.PeerConnectPath }
 	first.tunnel.ReconcilePeers(map[string]string{"second": peerURL(second)})
 	second.tunnel.ReconcilePeers(map[string]string{"first": peerURL(first)})
-	key := tunnel.PublicCompositeSessionKey(instance.Name)
+	key := tunnel.CompositeSessionKey(instance.Name)
 
 	browserRequest := func(method, path, body string, headers map[string]string) *http.Response {
 		t.Helper()
@@ -348,7 +348,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		"Origin": "https://public.example", "Sec-Fetch-Site": "same-origin", "Cookie": auth.ObotAccessTokenCookie + "=fixture",
 	})
 	require.Equal(t, http.StatusForbidden, deleting.StatusCode)
-	require.False(t, first.tunnel.HasCompositeSession(tunnel.PublicCompositeSessionKey(retiring.Name)))
+	require.False(t, first.tunnel.HasCompositeSession(tunnel.CompositeSessionKey(retiring.Name)))
 	crossSiteCookie := browserRequest(http.MethodPost, "/mcp-connect/"+resource.Name, initialize, map[string]string{
 		"Origin": origin, "Sec-Fetch-Site": "cross-site", "Cookie": auth.ObotAccessTokenCookie + "=fixture",
 	})
