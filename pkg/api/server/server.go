@@ -31,7 +31,6 @@ import (
 	"github.com/obot-platform/obot/pkg/proxy"
 	"github.com/obot-platform/obot/pkg/scim"
 	"github.com/obot-platform/obot/pkg/storage"
-	"github.com/obot-platform/obot/pkg/system"
 	"github.com/obot-platform/obot/pkg/tunnel"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -150,16 +149,6 @@ func (s *Server) HandleFunc(pattern string, f api.HandlerFunc) {
 		f = middleware(f)
 	}
 	s.mux.Handle(pattern, s.Wrap(f))
-}
-
-// HandleMCPConnect opts public MCP routes into owner routing. The wrapper needs
-// to identify a vMCP handoff before applying quota and writing refreshed cookies,
-// since the owner handles both for that request.
-func (s *Server) HandleMCPConnect(pattern string, f api.HandlerFunc) {
-	for _, middleware := range slices.Backward(s.middleware) {
-		f = middleware(f)
-	}
-	s.mux.Handle(pattern, s.wrap(f, true))
 }
 
 // HandleCompositeMCP registers the internal route for both scoped composite
@@ -309,10 +298,6 @@ func (w *tracingResponseWriter) Push(target string, opts *http.PushOptions) erro
 }
 
 func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
-	return s.wrap(f, false)
-}
-
-func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 	return func(rw http.ResponseWriter, req *http.Request) {
 		req = req.WithContext(i18n.WithLocale(req.Context(), i18n.Locale(req.Header.Get("Accept-Language"))))
 		if strings.HasPrefix(req.URL.Path, "/api/") {
@@ -466,23 +451,7 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 			}
 		}
 
-		// Ingress checks access early to obtain the authorized vMCP for routing.
-		// Only a request eligible for handoff defers cookie handling to the owner.
-		// Ingress charges quota and checks entitlements, even for requests that
-		// never reach the owner, so the owner skips both for a forwarded request.
-		// Scoped component traffic continues through its normal middleware.
 		authenticated := !slices.Contains(user.GetGroups(), authz.UnauthenticatedGroup)
-		var forwarding, checkedAccess, canAccess bool
-		var resources authz.ResourcesAuthorized
-		mcpID := req.PathValue("mcp_id")
-		if publicMCP && !forwarded && authenticated && !system.IsSystemMCPServerID(mcpID) && !authz.IsCompositeMCPRequest(user, mcpID) {
-			checkedAccess = true
-			canAccess = s.authorizer.AuthorizeWithResources(req, user, &resources)
-			forwarding = canAccess && resources.VMCP != nil && cmp.Or(user.GetExtra()["password_change_required"]...) != "true"
-			if !forwarding {
-				resources = authz.ResourcesAuthorized{}
-			}
-		}
 
 		isAPI := strings.HasPrefix(req.URL.Path, "/api/") && req.URL.Path != "/api/healthz"
 		if isAPI || isSCIM {
@@ -516,9 +485,7 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 		var entitlementErr error
 		if !forwarded {
 			entitlementErr = s.providerEntitlementGate.Check(req)
-		}
-		// A refused request never reaches the owner, so ingress sends its refreshed cookies.
-		if !forwarding || entitlementErr != nil {
+			// The replica that authenticated the browser owns its refresh headers, even if forwarding fails.
 			for _, setCookie := range user.GetExtra()["set-cookies"] {
 				rw.Header().Add("Set-Cookie", setCookie)
 			}
@@ -539,10 +506,8 @@ func (s *Server) wrap(f api.HandlerFunc, publicMCP bool) http.HandlerFunc {
 		var shouldLogError bool
 		err = entitlementErr
 		if err == nil {
-			if !checkedAccess {
-				canAccess = s.authorizer.AuthorizeWithResources(req, user, &resources)
-			}
-			if !canAccess {
+			var resources authz.ResourcesAuthorized
+			if !s.authorizer.AuthorizeWithResources(req, user, &resources) {
 				if _, err := req.Cookie(auth.ObotAccessTokenCookie); err == nil && req.URL.Path == "/api/me" {
 					// Tell the browser to delete the obot_access_token cookie.
 					// If the user tried to access this path and was unauthorized, then something is wrong with their token.

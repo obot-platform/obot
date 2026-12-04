@@ -263,18 +263,9 @@ func (h *Handler) Close() error {
 // request. The owner resolves component configuration and runs the MCP pipeline.
 func (h *Handler) forwardPublicVMCP(req api.Context) error {
 	vmcp, instance := req.AuthorizedVMCP, req.AuthorizedVMCPInstance
-	// Ingress defers Set-Cookie to the owner. If ingress writes the response
-	// itself, the owner's headers never reached the client, so send the
-	// caller's refreshed cookies here.
-	finishAtIngress := func() {
-		for _, cookie := range req.User.GetExtra()["set-cookies"] {
-			req.ResponseWriter.Header().Add("Set-Cookie", cookie)
-		}
-	}
 	// Connections are stored under the caller's encoded principal, as the owner looks them up.
 	userID, err := principal.CallerOwner(req.User)
 	if err != nil {
-		finishAtIngress()
 		return err
 	}
 	// A canonical vMCP URL may authorize access to the vMCP without selecting
@@ -290,7 +281,6 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 			}
 		}
 		if err != nil {
-			finishAtIngress()
 			// Answer as the owner's deployment would, so a plan refusal reaches the client as a JSON-RPC error.
 			err = deploymentError(err)
 			if response := mcpJSONRPCErrorResponse(req.Request, err); response != nil {
@@ -319,7 +309,6 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 		"operation", operation, "vmcp_id", vmcp.Name, "instance_id", instance.Name,
 		"method", req.Method, "may_have_reached_owner", mayHaveReachedOwner)
 
-	finishAtIngress()
 	// Write an ingress audit entry only when delivery failed before the owner
 	// could audit the request. If delivery is uncertain, the warning above
 	// records the failure without risking a duplicate audit entry.

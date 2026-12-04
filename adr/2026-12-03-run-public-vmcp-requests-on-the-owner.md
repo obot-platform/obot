@@ -32,9 +32,9 @@ reach the owner. Ingress checks required administrator OAuth setup before
 creating a connection. Terminating resources are ineligible. The owner
 verifies the distinct, authenticated public handoff and binds it to the
 selected instance and original request. It uses the admitted caller and
-attribution from ingress, rechecks access, and emits session-cookie updates
-from the single authentication. Direct requests to the internal route require
-either a valid public handoff or existing scoped composite authorization.
+attribution from ingress and rechecks access. Ingress writes session-cookie
+updates from the single authentication. Direct requests to the internal route
+require a valid public handoff or existing scoped composite authorization.
 
 Restore the public path, host, origin, and client metadata for middleware and
 OAuth challenges. Preserve browser credentials, MCP session and protocol

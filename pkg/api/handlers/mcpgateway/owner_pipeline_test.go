@@ -261,6 +261,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 				assert.Equal(t, "public.example", req.Host)
 				assert.Equal(t, userID, req.User.GetUID())
 				assert.Equal(t, []string{"records-client"}, req.User.GetExtra()[principal.APIKeyNameExtra])
+				assert.NotContains(t, req.User.GetExtra(), "set-cookies")
 				switch req.Request.Header.Get("Sec-Fetch-Site") {
 				case "cross-site":
 					assert.Equal(t, origin, req.Request.Header.Get("Origin"))
@@ -279,8 +280,8 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			}
 			return h.Proxy(req)
 		}
-		router.HandleMCPConnect("/mcp-connect/{mcp_id}", public)
-		router.HandleMCPConnect("/mcp-connect/{mcp_id}/{rest...}", public)
+		router.HandleFunc("/mcp-connect/{mcp_id}", public)
+		router.HandleFunc("/mcp-connect/{mcp_id}/{rest...}", public)
 		router.HandleCompositeMCP("/mcp-connect-composite/{mcp_id}", r.tunnel, h.Proxy)
 		router.HTTPHandle("GET "+tunnel.PeerConnectPath, http.HandlerFunc(r.tunnel.ServePeer))
 		router.HTTPHandle("GET /tunnel/composite/register/{key}", http.HandlerFunc(r.tunnel.ServeCompositeRegistration))
@@ -351,6 +352,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	})
 	// The refusal answers the client's call, as a deployment failure does.
 	require.Equal(t, http.StatusOK, missingOAuthResponse.StatusCode)
+	require.Equal(t, []string{"refreshed=session; Path=/"}, missingOAuthResponse.Header.Values("Set-Cookie"))
 	require.Contains(t, readBody(t, missingOAuthResponse.Body), "requires administrator static OAuth configuration")
 	created, err := vmcpaccess.FindInstance(ctx, storage, missingOAuth.Namespace, missingOAuth.Name, userID)
 	require.NoError(t, err)
@@ -503,7 +505,9 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	require.NoError(t, second.Listener.Close())
 	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
 	require.True(t, first.tunnel.HasCompositeSession(key))
-	failure := browserRequest(http.MethodGet, "/mcp-connect/"+resource.Name, "", map[string]string{"X-API-Key": apiKey})
+	failure := browserRequest(http.MethodGet, "/mcp-connect/"+resource.Name, "", map[string]string{
+		"Origin": "https://public.example", "Sec-Fetch-Site": "same-origin", "Cookie": auth.ObotAccessTokenCookie + "=fixture",
+	})
 	require.Equal(t, http.StatusServiceUnavailable, failure.StatusCode)
 	// Ingress charges quota for a request the owner never received.
 	require.Equal(t, []string{strconv.Itoa(first.rateLimit)}, failure.Header.Values("X-RateLimit-Limit"))

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -315,8 +316,11 @@ func (m *Manager) ForwardComposite(w http.ResponseWriter, r *http.Request, key, 
 
 // ForwardPublicComposite sends the already admitted caller over the dedicated peer exchange.
 func (m *Manager) ForwardPublicComposite(w http.ResponseWriter, r *http.Request, key, instance string, caller user.Info) (mayHaveReachedOwner bool, err error) {
+	// Refresh cookies belong to the ingress response and are unnecessary in the caller identity.
+	extra := maps.Clone(caller.GetExtra())
+	delete(extra, "set-cookies")
 	metadata, err := json.Marshal(compositePublicRequest{
-		Caller: user.DefaultInfo{Name: caller.GetName(), UID: caller.GetUID(), Groups: caller.GetGroups(), Extra: caller.GetExtra()},
+		Caller: user.DefaultInfo{Name: caller.GetName(), UID: caller.GetUID(), Groups: caller.GetGroups(), Extra: extra},
 		Host:   r.Host, Path: r.URL.Path, RawPath: r.URL.RawPath, RemoteAddr: r.RemoteAddr,
 	})
 	if err != nil {
