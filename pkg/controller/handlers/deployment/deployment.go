@@ -12,6 +12,7 @@ import (
 	"github.com/obot-platform/obot/pkg/system"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -45,10 +46,27 @@ func New(
 	}
 }
 
-// UpdateMCPServerStatus watches for Deployment changes and copies status information
-// to the corresponding MCPServer object based on the "app" label
+// UpdateMCPServerStatus copies Deployment status to the server identified by the "app" label.
 func (h *Handler) UpdateMCPServerStatus(req router.Request, _ router.Response) error {
-	if req.Object == nil {
+	mcpServerName, namespace := req.Name, req.Namespace
+	var deployment *appsv1.Deployment
+	if req.Object != nil {
+		var exists bool
+		deployment = req.Object.(*appsv1.Deployment)
+		mcpServerName, exists = deployment.Labels["app"]
+		if !exists {
+			return nil
+		}
+		namespace = deployment.Namespace
+	}
+	if system.IsSystemMCPServerID(mcpServerName) {
+		if namespace != h.mcpDeploymentNamespace {
+			return nil
+		}
+		return h.updateSystemMCPServerStatus(req, mcpServerName, deployment)
+	}
+
+	if deployment == nil {
 		// The deployment has been deleted, reset the status of the corresponding MCPServer
 		var mcpServer v1.MCPServer
 		if err := h.storageClient.Get(req.Ctx, kclient.ObjectKey{
@@ -70,15 +88,6 @@ func (h *Handler) UpdateMCPServerStatus(req router.Request, _ router.Response) e
 		mcpServer.Status.NeedsK8sUpdate = false
 
 		return h.storageClient.Status().Update(req.Ctx, &mcpServer)
-	}
-
-	deployment := req.Object.(*appsv1.Deployment)
-
-	// Get the MCP server name from the deployment label
-	mcpServerName, exists := deployment.Labels["app"]
-	if !exists {
-		// This deployment is not associated with an MCP server, skip it
-		return nil
 	}
 
 	// Find the corresponding MCPServer object by name using the storage client
@@ -161,6 +170,36 @@ func (h *Handler) UpdateMCPServerStatus(req router.Request, _ router.Response) e
 	}
 
 	return nil
+}
+
+func (h *Handler) updateSystemMCPServerStatus(req router.Request, name string, deployment *appsv1.Deployment) error {
+	var server v1.SystemMCPServer
+	if err := h.storageClient.Get(req.Ctx, kclient.ObjectKey{
+		Name:      name,
+		Namespace: h.mcpNamespace,
+	}, &server); apierrors.IsNotFound(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("failed to get SystemMCPServer %s: %w", name, err)
+	}
+
+	status := v1.SystemMCPServerStatus{DeploymentStatus: "Shutdown"}
+	if deployment != nil {
+		status = v1.SystemMCPServerStatus{
+			DeploymentStatus:            getDeploymentStatus(deployment),
+			DeploymentAvailableReplicas: &deployment.Status.AvailableReplicas,
+			DeploymentReadyReplicas:     &deployment.Status.ReadyReplicas,
+			DeploymentReplicas:          deployment.Spec.Replicas,
+			DeploymentConditions:        getDeploymentConditions(deployment),
+			K8sSettingsHash:             deployment.Annotations["obot.ai/k8s-settings-hash"],
+		}
+	}
+	if equality.Semantic.DeepEqual(server.Status, status) {
+		return nil
+	}
+
+	server.Status = status
+	return h.storageClient.Status().Update(req.Ctx, &server)
 }
 
 // CleanupOldIDs will remove deployments with the old ID
