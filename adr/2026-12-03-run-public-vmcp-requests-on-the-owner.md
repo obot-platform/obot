@@ -25,7 +25,8 @@ catalog serves both policy and execution.
   It selects the caller's connection, creating it if needed, and forwards the
   request through the owner tunnel to `/mcp-connect-composite/{instance}`
   with a handoff carrying the admitted caller and the public request's host
-  and path. Other MCP connections are unchanged.
+  and path. The handoff keeps the public `Host`, so the owner's middleware
+  sees the request as ingress did. Other MCP connections are unchanged.
 - **The owner** (`ProxyComposite`) accepts the handoff only with the private
   owner marker. The tunnel authenticator admits it as the forwarded caller
   with `GroupVMCPHandoff`, which may reach only the composite route and is
@@ -51,16 +52,16 @@ and authorizer unchanged and gives each route its own handler.
 
 - The handoff's trust model spans the tunnel authenticator, authorization
   routes, agent group allowlists, and the rate limiter, not one entry point.
-- Middleware runs again on the owner. Admission, password-change, and
-  entitlement checks repeat. A future middleware step that counts or has side
-  effects must exempt `GroupVMCPHandoff`.
+- Middleware runs again on the owner. Admission, cross-origin, and
+  password-change checks repeat. A future middleware step that counts or has
+  side effects must exempt `GroupVMCPHandoff`.
 - Ingress resolves the vMCP again after authorization, as `main` already does
   once per request on one replica.
-- A connection deleted between ingress and the owner fails authorization
+- The owner authorizes the connection ingress selected, not the client's ID.
+  A connection deleted between ingress and the owner fails authorization
   instead of returning `503`.
 - Owner loss can require MCP session reinitialization. Concurrent first
-  requests can create duplicate connections; the one that loses returns `503`
-  and a retry succeeds.
+  requests can create duplicate connections, each served on its own owner.
 - During a rolling upgrade a connection can have both a public and a scoped
   owner. A client moving between them starts a new MCP session.
 - The two-replica regression covers catalog divergence, forged handoffs,

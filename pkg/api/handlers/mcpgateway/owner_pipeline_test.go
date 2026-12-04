@@ -507,6 +507,12 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		}
 		return true
 	}, 5*time.Second, 10*time.Millisecond)
+	// Without Sec-Fetch-Site, the owner compares Origin with the public host, as ingress does.
+	originOnlyCookie := browserRequest(http.MethodPost, "/mcp-connect/"+resource.Name, initialize, map[string]string{
+		"Origin": "https://public.example", "Cookie": auth.ObotAccessTokenCookie + "=fixture",
+		"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+	})
+	require.Equal(t, http.StatusOK, originOnlyCookie.StatusCode, readBody(t, originOnlyCookie.Body))
 	// Leave the peer exchange registered while making its owner HTTP listener unreachable.
 	require.NoError(t, second.Listener.Close())
 	http.DefaultTransport.(*http.Transport).CloseIdleConnections()

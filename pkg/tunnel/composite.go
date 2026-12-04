@@ -243,12 +243,15 @@ func (c compositeOwnerRoundTripper) RoundTrip(req *http.Request) (*http.Response
 	public := outbound.Header.Get(compositePublicHeader)
 	stripCompositeControlHeaders(outbound.Header)
 	// Only replicas that forward public requests claim public keys, so only they send a handoff.
+	var publicHost string
 	if public != "" {
 		id, ok := strings.CutPrefix(outbound.URL.Path, "/mcp-connect-composite/")
-		if !ok || id == "" || strings.Contains(id, "/") || PublicCompositeSessionKey(id) != c.key {
+		metadata, _, err := decodePublicComposite(public)
+		if !ok || id == "" || strings.Contains(id, "/") || PublicCompositeSessionKey(id) != c.key || err != nil {
 			return nil, compositeUndeliveredError{errors.New("invalid public composite exchange")}
 		}
 		outbound.Header.Set(compositePublicHeader, public)
+		publicHost = metadata.Host
 	}
 	outbound.Header.Set(compositeOwnerHeader, c.manager.bridgeAuthorization)
 	ownerBase, err := url.Parse(c.manager.bridgeBaseURL)
@@ -261,6 +264,9 @@ func (c compositeOwnerRoundTripper) RoundTrip(req *http.Request) (*http.Response
 	if public == "" {
 		return c.next.RoundTrip(outbound)
 	}
+	// The owner's middleware checks a handoff against the public host, as ingress did,
+	// such as the cross-origin check comparing it with Origin.
+	outbound.Host = publicHost
 	var wroteHeaders atomic.Bool
 	ctx := httptrace.WithClientTrace(outbound.Context(), &httptrace.ClientTrace{
 		WroteHeaders: func() { wroteHeaders.Store(true) },

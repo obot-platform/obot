@@ -512,15 +512,14 @@ func TestAgentNotReadyIsAConflict(t *testing.T) {
 			request.Header.Set("Content-Type", "application/json")
 			recorder := httptest.NewRecorder()
 			handler := &Handler{ctx: t.Context(), mcpSessionManager: manager, auditLogCollector: new(recordingProxyAuditCollector)}
-			// The connection's owner answers that the agent is not ready.
-			require.NoError(t, handler.proxy(api.Context{
+			require.NoError(t, handler.Proxy(api.Context{
 				Request:        request,
 				ResponseWriter: recorder,
 				Storage:        storageClient,
 				GatewayClient:  gateway,
 				APIBaseURL:     "https://obot.example/api",
 				User:           caller,
-			}, true))
+			}))
 
 			require.Equal(t, http.StatusConflict, recorder.Code, recorder.Body.String())
 			require.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
