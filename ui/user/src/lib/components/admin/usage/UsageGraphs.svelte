@@ -224,8 +224,8 @@
 	let listUsageStats = $state<Promise<McpAuditLogUsageStats>>();
 	let graphPageSize = $state(10);
 	let graphPages = $state<Record<string, number>>({});
-	let graphData = $derived<Record<string, Record<string, string | number>[]>>({});
-	let graphTotals = $derived<Record<string, number>>({});
+	let graphData = $state.raw<Record<string, Record<string, string | number>[]>>({});
+	let graphTotals = $state.raw<Record<string, number>>({});
 	let showFilters = $state(false);
 	let rightSidebar = $state<HTMLDivElement>();
 

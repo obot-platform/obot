@@ -34,12 +34,15 @@ beforeAll(async () => {
 	});
 });
 
-beforeEach(() => {
+function clearStorage() {
 	localStorage.clear();
 	sessionStorage.clear();
-});
+}
+
+beforeEach(clearStorage);
 
 afterEach(async () => {
+	clearStorage();
 	await worker.resetHandlers();
 });
 
