@@ -2,46 +2,53 @@
 title: "Claude Code reference deployment"
 ---
 
-This guide shows how to deploy Claude Code on managed devices so that it uses only the MCP servers you approve. It combines three layers:
+This guide shows how to deploy Claude Code on managed devices so that it uses only the MCP servers you approve. The deployment has three parts:
 
-1. **Your MDM** installs configuration on the device, keeps it in place, and reports devices that drift.
-2. **Claude Code's managed settings** decide which MCP servers Claude Code loads. Claude Code applies them itself, and users can't override them.
-3. **Obot Sentry** checks each tool call against your Obot allowlist and records the decision. See [Policy enforcement](./enforcement.md).
+1. Your MDM installs configuration on the device, keeps it in place, and reports devices where it is missing or changed.
+2. Claude Code's managed settings decide which MCP servers Claude Code loads. Claude Code applies them itself, and users can't override them.
+3. Obot Sentry checks each tool call against your Obot allowlist and records the decision. See [Policy enforcement](./enforcement.md).
 
-Managed settings close several of the gaps in [Limitations](./enforcement.md#limitations), because Claude Code refuses to load a server before Obot Sentry ever has to identify it.
+Managed settings prevent several of the bypasses in [Limitations](./enforcement.md#limitations). Claude Code refuses to load most servers that managed settings don't allow, so Obot Sentry doesn't have to identify them.
 
-We tested this guide with Claude Code 2.1.334 to 2.1.336 and Obot Sentry v0.1.16, on macOS and on Windows 11. The setting names come from Anthropic's [managed MCP](https://code.claude.com/docs/en/managed-mcp) and [settings](https://code.claude.com/docs/en/settings) documentation. Check those pages against the Claude Code version you deploy.
+The setting names come from Anthropic's [managed MCP](https://code.claude.com/docs/en/managed-mcp) and [settings](https://code.claude.com/docs/en/settings) documentation. Check those pages against the Claude Code version you deploy.
 
-## How the layers fit together {#how-the-layers-fit-together}
+## How managed settings and Obot Sentry work together {#how-managed-settings-and-obot-sentry-work-together}
 
 When enforcement is on, Obot Sentry writes its hooks and two [plugin settings](./enforcement.md#claude-code-plugin-settings) to Claude Code's managed settings file, `managed-settings.json`. One of those settings, `disableSideloadFlags`, makes Claude Code refuse `--mcp-config`, `--plugin-dir`, `--plugin-url`, and `--agents`. You don't need to set it yourself.
 
-Put your own managed settings in a file in the `managed-settings.d` folder next to `managed-settings.json`, such as `managed-settings.d/50-obot.json`. Claude Code merges every file in that folder with `managed-settings.json`, and Obot Sentry doesn't change the folder.
+Put your own managed settings in a file in the `managed-settings.d` folder next to `managed-settings.json`, such as `managed-settings.d/50-obot.json`. Claude Code merges every file in that folder with `managed-settings.json`. Obot Sentry doesn't change the folder.
 
-Managed settings decide which servers Claude Code loads. They don't replace the Obot allowlist. Obot Sentry still checks every call to a server that Claude Code loads, including servers you list in managed settings. The [**All Obot-hosted MCP servers**](./enforcement.md#allow-rules) rule allows calls to every vMCP on your Obot instance. Any other server you list needs its own allow rule.
+Claude Code reads `managed-settings.json` first and then the drop-in files in alphabetical order. When two files set the same single value, the later file wins, so a drop-in file can override a setting that Obot Sentry writes. Obot Sentry's hook checks don't correct that. Don't set `disableSideloadFlags` or `disableAllHooks` in a drop-in file.
+
+:::important
+Validate the JSON in each managed source before you deploy it. If `managed-settings.json`, a `managed-settings.d` file, the MDM policy, or the Windows registry policy isn't a JSON object, Claude Code doesn't start on that device, even when the other sources are valid. Claude Code prints an error that names the source and says `Managed settings document could not be parsed as a JSON object; none of its settings are in effect.`
+:::
+
+Managed settings decide which servers Claude Code loads. The Obot allowlist decides which tool calls run. Obot Sentry checks every call to a server that Claude Code loads, including servers you list in managed settings. The [**All Obot-hosted MCP servers**](./enforcement.md#allow-rules) rule allows calls to every vMCP on your Obot instance. Any other server you list needs its own allow rule.
 
 ## File locations {#file-locations}
 
 | File | macOS | Windows |
 |------|-------|---------|
-| Managed settings | `/Library/Application Support/ClaudeCode/managed-settings.json` | `C:\Program Files\ClaudeCode\managed-settings.json` |
-| Your managed settings | `/Library/Application Support/ClaudeCode/managed-settings.d/*.json` | `C:\Program Files\ClaudeCode\managed-settings.d\*.json` |
-| Fixed server list | `/Library/Application Support/ClaudeCode/managed-mcp.json` | `C:\Program Files\ClaudeCode\managed-mcp.json` |
+| `managed-settings.json` | `/Library/Application Support/ClaudeCode/managed-settings.json` | `C:\Program Files\ClaudeCode\managed-settings.json` |
+| `managed-settings.d` | `/Library/Application Support/ClaudeCode/managed-settings.d/*.json` | `C:\Program Files\ClaudeCode\managed-settings.d\*.json` |
+| `managed-mcp.json` | `/Library/Application Support/ClaudeCode/managed-mcp.json` | `C:\Program Files\ClaudeCode\managed-mcp.json` |
 
-- Only administrators should be able to write these files and their folders. On macOS, root owns them. On Windows, SYSTEM and Administrators have full control, and Users can only read.
+- Make these files and their folders writable only by administrators. On macOS, root owns them. On Windows, SYSTEM and Administrators have full control, and Users can only read.
+- On macOS, make sure users can't write to `/usr/local/bin`, where Obot Sentry installs `obot-sentry`. On Intel Macs, Homebrew gives the user who installed it write access to that folder. A user who can write to it can replace `obot-sentry` with their own program. Claude Code then runs that program as Obot Sentry's hook, and macOS runs it as root at the next hook check.
 - Claude Code doesn't read the older `C:\ProgramData\ClaudeCode\` folder. Files there have no effect.
 - Any user on the device can read these files, so don't put secrets in them.
-- Claude Code applies changes to these files in sessions that are already running.
+- Claude Code applies a change to these files in sessions that are already running. Users don't need to restart.
 
 ## Choose an approach {#choose-an-approach}
 
 | Approach | What it does | Use it when |
 |----------|--------------|-------------|
-| [Fixed server list](#fixed-server-list) (`managed-mcp.json`) | Claude Code loads only the servers in the file. Users can't add servers from any source. | Every user gets the same servers, such as a set of Obot vMCPs. |
-| [Allowlist](#allowlist) (`allowedMcpServers`) | Users add their own servers, and Claude Code loads only the ones that match your allowlist. | Users choose their servers from an approved set, such as any vMCP on your Obot instance. |
-| [Managed servers](#managed-servers) (`managedMcpServers`) | Claude Code loads the servers you list next to the user's own servers. With an empty, locked allowlist, it loads only yours. | You want a fixed server list in a settings file, or you want to give every user some servers and keep their own. |
+| [Fixed server list](#fixed-server-list), in `managed-mcp.json` | Claude Code loads the servers in the file and ignores the servers users configure. A few other servers still load. | Every user gets the same servers, such as a set of Obot vMCPs. |
+| [Allowlist](#allowlist), in `allowedMcpServers` | Users add their own servers. Claude Code loads only the ones that match your allowlist. | Users choose their servers from an approved set, such as any vMCP on your Obot instance. |
+| [Managed servers](#managed-servers), in `managedMcpServers` | Claude Code loads the servers you list next to the user's own servers. With an empty, locked allowlist, it loads only yours. | You want a fixed server list in `managed-settings.d`, or you want to add servers for every user and let users keep their own. |
 
-You can combine an approach with the allowlist. For example, deliver a fixed server list and also deny one of its servers with `deniedMcpServers`.
+You can combine an approach with `deniedMcpServers`. For example, deliver a fixed server list and deny one of its servers.
 
 ## Fixed server list {#fixed-server-list}
 
@@ -64,15 +71,18 @@ You can combine an approach with the allowlist. For example, deliver a fixed ser
 
 When this file exists:
 
-- Claude Code loads no other MCP servers. User, project, and plugin servers are ignored.
-- claude.ai connectors are off, unless a managed settings file sets `"allowAllClaudeAiMcps": true`.
-- Claude in Chrome is off. A session started with `--chrome` exits with an error, unless a managed settings file sets `"allowClaudeInChromeWithManagedMcp": true`.
-- `--strict-mcp-config` fails with `You cannot use --strict-mcp-config when an enterprise MCP config is present`. `--mcp-config` fails as well. With enforcement on, the user sees the `disableSideloadFlags` message, because Claude Code checks that setting first.
-- Servers in the file skip `allowedMcpServers`, but `deniedMcpServers` still removes them.
+- Claude Code ignores user, project, and plugin servers. These servers still load:
+  - Servers you deliver with [`managedMcpServers`](#managed-servers).
+  - Servers that the app running Claude Code registers in-process. These include the Claude desktop app's own servers and connectors, described in [Claude desktop app](#claude-desktop-app), and the servers an Agent SDK app registers, described in [Agent SDK apps](#agent-sdk-apps).
+  - Tools that a Claude Code mod adds. To block them, [stop user-installed mods from loading](https://code.claude.com/docs/en/plugins/mods/admin#stop-user-installed-mods-from-loading).
+  - Claude in Chrome, if you allow it as described below.
+- Claude Code turns off claude.ai connectors. To keep them, set `"allowAllClaudeAiMcps": true` in a `managed-settings.d` file.
+- Claude Code turns off Claude in Chrome, and a session started with `--chrome` exits with an error. To keep it, set `"allowClaudeInChromeWithManagedMcp": true` in a `managed-settings.d` file.
+- `--strict-mcp-config` fails with `You cannot use --strict-mcp-config when an enterprise MCP config is present`.
+- `--mcp-config` fails. With enforcement on, the user sees the `disableSideloadFlags` message, because Claude Code checks that setting first.
+- Claude Code doesn't check servers in the file against `allowedMcpServers`. It does remove a server that matches `deniedMcpServers`.
 
-Obot Sentry reads servers with the `enterprise` scope from this file and checks each call against the Obot allowlist. A vMCP on your Obot instance is allowed by the **All Obot-hosted MCP servers** rule. A server in the file that isn't on your Obot instance is blocked until you add an allow rule for it.
-
-When every server in the file is a remote Obot vMCP, there is no local package runner for a user to replace. Obot's access controls decide which tools each user gets.
+Obot Sentry checks each call to a server in this file against the Obot allowlist. The **All Obot-hosted MCP servers** rule allows a vMCP on your Obot instance. Obot Sentry blocks any other server in the file until you add an allow rule for it.
 
 ## Allowlist {#allowlist}
 
@@ -82,18 +92,26 @@ Put the allowlist in a `managed-settings.d` file:
 {
   "allowManagedMcpServersOnly": true,
   "allowedMcpServers": [
-    { "serverUrl": "https://obot.example.com/*" }
+    { "serverUrl": "https://obot.example.com/mcp-connect/*" }
   ]
 }
 ```
 
-- `allowedMcpServers` lists the servers Claude Code may load. Each entry has one key: `serverUrl` (wildcards allowed), `serverCommand` (an exact command and argument list), or `serverName`. A `serverName` entry matches only the name a user gives a server, so it isn't a security control. Use `serverUrl` or `serverCommand`.
-- An empty list allows no servers.
-- A `serverUrl` pattern matches only the port it names. `https://obot.example.com/*` matches port 443 only. If your Obot instance uses another port, include it, as in `https://obot.example.com:8443/*`.
-- `allowManagedMcpServersOnly` makes Claude Code ignore allowlist entries from user and project settings. Without it, a user can add an entry to `~/.claude/settings.json`, and Claude Code merges it into your allowlist.
-- `deniedMcpServers` removes servers from any source, including `managed-mcp.json`. A denylist match wins over the allowlist.
+- `allowedMcpServers` lists the servers Claude Code may load. Each entry has one of these keys:
+  - `serverUrl` matches a URL pattern, and `*` is a wildcard.
+  - `serverCommand` matches an exact command and argument list.
+  - `serverName` matches the name of a server.
 
-Claude Code applies the allowlist to servers from every source, including user, project, and plugin configuration and claude.ai connectors in the Claude Code CLI. For the Claude desktop app, see [Claude desktop app](#claude-desktop-app).
+  Use `serverUrl` entries for vMCPs. `https://obot.example.com/mcp-connect/*` matches every vMCP on your Obot instance and nothing else on that host.
+- Don't add `serverName` entries. A user chooses each server's name, so a `serverName` entry isn't a security control. If the allowlist has no `serverCommand` entries, a `serverName` entry also lets any local server with that name load.
+- A `serverCommand` entry doesn't compare the server's `env` block. A user can change what an allowed command runs with variables such as `NODE_OPTIONS`.
+- Don't approve local servers, such as servers started with `npx` or `uvx`. No setting makes them secure. Even a server you define in `managed-mcp.json` starts in the folder where the user starts the session, and files there can replace the approved package. See [What a determined user can get around](./enforcement.md#what-a-determined-user-can-get-around). Host the server in Obot instead, and approve its vMCP.
+- An empty list allows no servers, apart from the servers that skip the allowlist. These include your `managed-mcp.json` and `managedMcpServers` servers, servers that the app running Claude Code registers in-process, and some built-in servers, such as Claude in Chrome and the `ide` server Claude Code connects to in VS Code or JetBrains.
+- A `serverUrl` pattern matches only the port it names. `https://obot.example.com/mcp-connect/*` matches port 443 only. If your Obot instance uses another port, include it, as in `https://obot.example.com:8443/mcp-connect/*`.
+- `allowManagedMcpServersOnly` makes Claude Code ignore allowlist entries from user and project settings. Without it, a user can add an entry to `~/.claude/settings.json`. Claude Code then merges that entry into your allowlist.
+- `deniedMcpServers` removes servers from any source, including `managed-mcp.json`. When a server matches both lists, Claude Code removes it.
+
+Claude Code applies the allowlist to user, project, and plugin servers. In the Claude Code CLI, it also applies the allowlist to claude.ai connectors. For the Claude desktop app, see [Claude desktop app](#claude-desktop-app).
 
 What a user sees:
 
@@ -101,11 +119,11 @@ What a user sees:
 - `claude mcp list` omits filtered servers and doesn't say why.
 - `claude mcp add` for a server outside the allowlist fails with `not allowed by enterprise policy`.
 
-Obot Sentry checks calls to the servers that pass the allowlist. A user's own entry for a vMCP arrives with the `user` scope, and the **All Obot-hosted MCP servers** rule allows it.
+Obot Sentry checks each call to a server that passes the allowlist. The **All Obot-hosted MCP servers** rule allows calls to a vMCP that a user adds.
 
 ## Managed servers {#managed-servers}
 
-`managedMcpServers` delivers servers from a managed settings file. It requires Claude Code 2.1.259 or later.
+`managedMcpServers` delivers servers from `managed-settings.json` or a `managed-settings.d` file. It requires Claude Code 2.1.259 or later.
 
 ```json
 {
@@ -119,75 +137,65 @@ Obot Sentry checks calls to the servers that pass the allowlist. A user's own en
 ```
 
 - Each URL must use `https://`. Claude Code ignores an `http://` entry and prints `Managed MCP server was ignored: url: managed settings servers must use a valid https:// url`.
-- The servers load next to the user's own servers. To load only yours, also set `"allowManagedMcpServersOnly": true` and `"allowedMcpServers": []` in the same file. This works as a fixed server list without `managed-mcp.json`.
-- Calls arrive with the `managed` scope. Obot Sentry reads the server from `managed-settings.json` and the `managed-settings.d` folder, and checks the call against the Obot allowlist.
+- The servers load next to the user's own servers. To load only yours, also set `"allowManagedMcpServersOnly": true` and `"allowedMcpServers": []` in the same file. This works as a fixed server list without `managed-mcp.json`. The servers that skip the allowlist, described in [Allowlist](#allowlist), still load.
+- Obot Sentry reads these servers from `managed-settings.json` and the `managed-settings.d` folder, and checks the call against the Obot allowlist.
 
 :::important
-Define `managedMcpServers` only in `managed-settings.json` or a `managed-settings.d` file. Obot Sentry blocks calls to a server that only server-managed settings or an MDM policy delivers, and no allow rule can fix that. Don't define a server under the same name in two managed sources either. Claude Code runs the higher source's definition while Obot Sentry checks the file's.
+Define `managedMcpServers` only in `managed-settings.json` or a `managed-settings.d` file. Obot Sentry blocks calls to a server that only server-managed settings or an MDM policy delivers, and no allow rule can fix that. Don't define a server under the same name in two managed sources. Claude Code runs the definition from the higher-ranked source, and Obot Sentry checks the definition in the file.
 :::
 
 ## Don't turn off Obot Sentry's hooks {#dont-turn-off-obot-sentrys-hooks}
 
-Obot Sentry's hooks are in managed settings, so you can lock down hooks without losing them:
+Obot Sentry's hooks are in managed settings. Settings that restrict hooks to managed settings leave them running:
 
 | Managed setting | Obot Sentry's hooks | Other effects |
 |-----------------|---------------------|---------------|
 | `"allowManagedHooksOnly": true` | Keep running | Claude Code ignores hooks from user and project settings. |
 | `"strictPluginOnlyCustomization": ["hooks"]` | Keep running | Claude Code ignores hooks from user and project settings. MCP servers are unaffected. |
 | `"strictPluginOnlyCustomization": true` | Keep running | Also stops user and project MCP servers from loading. Plugin servers, managed servers, and claude.ai connectors still load. |
-| `"disableAllHooks": true` in any managed source | **Stop** | Claude Code runs every tool call with no check and no record. |
+| `"disableAllHooks": true` in any managed source | Stop | Claude Code runs every tool call with no check and no record. |
 
-`allowManagedHooksOnly` is worth setting, because a user's own hooks run as the user and can change configuration between Obot Sentry's check and the call.
+Set `allowManagedHooksOnly`. A user's own hooks can change configuration files after Obot Sentry checks a call and before Claude Code runs it. The setting removes that option, but any other program the user runs can still change those files. Servers you define in `managed-mcp.json` or `managedMcpServers` aren't affected, because only administrators can change those files.
 
-Never set `disableAllHooks` in a managed source, including a `managed-settings.d` file, an MDM policy, or server-managed settings. Obot Sentry doesn't detect it: `obot-sentry hook-install` still reports the hooks as unchanged. The [compliance check](#compliance-check) reports it. A user who sets `disableAllHooks` in their own settings turns off only their own hooks.
+Never set `disableAllHooks` in a managed source, including a `managed-settings.d` file, an MDM policy, or server-managed settings. Obot Sentry doesn't detect it, and `obot-sentry hook-install` still reports the hooks as unchanged. The [compliance check](#compliance-check) reports it in `managed-settings.json`, a `managed-settings.d` file, the MDM policy, or a user's cached server-managed settings. A user who sets `disableAllHooks` in their own settings turns off only their own hooks.
 
 ## Managed settings sources {#managed-settings-sources}
 
-Claude Code can also receive managed settings from server-managed settings, an MDM policy, or a policy helper. These rank above `managed-settings.json`. By default, Claude Code applies only the highest-ranked source, so a device that receives one of them ignores Obot Sentry's hooks, `disableSideloadFlags`, and your `managed-settings.d` files. [Managed settings sources](./enforcement.md#claude-code-managed-settings-sources) describes the ranking.
+Claude Code can also receive managed settings from server-managed settings or an MDM policy. These sources rank above `managed-settings.json`. By default, Claude Code applies only the highest-ranked source. On a device that receives one of these sources, Claude Code ignores Obot Sentry's hooks, `disableSideloadFlags`, and your `managed-settings.d` files. [Managed settings sources](./enforcement.md#claude-code-managed-settings-sources) describes the ranking.
 
 :::important
-If you deploy server-managed settings, an MDM policy, or a policy helper, set `"managedSourcesBehavior": "merge"` in the highest-ranked source that contains other settings. Without it, enforcement is off on that device and nothing in Obot shows it.
+If you deploy server-managed settings or an MDM policy, set `"managedSourcesBehavior": "merge"` in each of them. Without it, enforcement is off on that device, and Obot shows no error.
+
+Claude Code uses the highest-ranked source that sets anything other than `managedSourcesBehavior`, and that source can differ between users of the same device. For example, a user who isn't signed in to your organization doesn't receive your server-managed settings, so the MDM policy ranks highest for that user.
 :::
 
-In our tests, a device with server-managed settings and no `merge` accepted `--mcp-config` and ran calls that Obot recorded no decision for. `obot-sentry hook-install` reported the hooks as installed, and `claude doctor` didn't mention the skipped file. The only sign was in `/status`. See [Verify a device](#verify-a-device).
+:::important
+Don't configure a `policyHelper`. A policy helper is a program that computes managed settings when Claude Code starts. When the helper runs, its output replaces the MDM policy and `managed-settings.json`, so Claude Code ignores Obot Sentry's hooks and plugin settings. `managedSourcesBehavior` doesn't change this.
+:::
 
 ### MDM policy {#mdm-policy}
 
-An MDM policy holds the same JSON keys as a managed settings file:
+An MDM policy holds the same JSON keys as `managed-settings.json`:
 
-- **macOS:** a configuration profile with a `com.anthropic.claudecode` payload. macOS writes it to `/Library/Managed Preferences/com.anthropic.claudecode.plist`.
-- **Windows:** a JSON string in the `Settings` value of `HKLM\SOFTWARE\Policies\ClaudeCode`, as `REG_SZ` or `REG_EXPAND_SZ`. The 32-bit and 64-bit registry views share this key.
+- On macOS, deliver a configuration profile with a `com.anthropic.claudecode` payload. macOS writes it to `/Library/Managed Preferences/com.anthropic.claudecode.plist`.
+- On Windows, write a JSON string to the `Settings` value of `HKLM\SOFTWARE\Policies\ClaudeCode`, as `REG_SZ` or `REG_EXPAND_SZ`. The 32-bit and 64-bit registry views share this key.
 
 On Windows:
 
-- Validate the JSON before you deploy it. If the `Settings` value isn't a JSON object, Claude Code doesn't start. It prints `Managed settings document could not be parsed as a JSON object; none of its settings are in effect.`
-- A policy that holds only `managedSourcesBehavior`, or an empty object, doesn't make Claude Code skip the file.
-- Claude Code ignores `HKCU\SOFTWARE\Policies\ClaudeCode` while the managed settings file exists, so a user policy can't set `disableAllHooks` or `disableSideloadFlags: false`. A standard user can't write that key by default.
+- A policy that holds only `managedSourcesBehavior`, or an empty object, doesn't make Claude Code skip `managed-settings.json`.
+- Claude Code ignores `HKCU\SOFTWARE\Policies\ClaudeCode` while `managed-settings.json` exists, so a user policy can't set `disableAllHooks` or `disableSideloadFlags: false`. A standard user can't write that key by default.
 
 ### Server-managed settings {#server-managed-settings}
 
 On a Claude for Teams or Claude for Enterprise plan, an organization Owner can deliver settings from **Organization settings > Claude Code > Managed settings** in Claude. See Anthropic's [server-managed settings documentation](https://code.claude.com/docs/en/server-managed-settings).
 
-- Set `"managedSourcesBehavior": "merge"` in them, as described above.
+- Set `"managedSourcesBehavior": "merge"` in them, as described in [Managed settings sources](#managed-settings-sources).
 - A new session fetches changes when it starts.
-- Server-managed settings apply only to users signed in to your organization. If a user signs in to another organization, that organization's settings can replace the managed settings file. To limit which organizations users can sign in to, set `forceLoginOrgUUID` as described in [Managed settings sources](./enforcement.md#claude-code-managed-settings-sources). We didn't test `forceLoginOrgUUID`.
-
-## Connect to Obot vMCPs {#connect-to-obot-vmcps}
-
-The first time a user calls a vMCP, Claude Code needs them to sign in to Obot:
-
-1. The user runs `/mcp` in an interactive Claude Code session and chooses to authenticate the vMCP.
-2. Claude Code opens a browser to Obot. The user signs in and approves the consent page.
-3. `/mcp` shows the vMCP as connected, and its tool calls work.
-
-- The sign-in needs an interactive session.
-- On macOS, Claude Code stores the token in the user's keychain. A non-interactive shell, such as an SSH session, can't read it, and `claude mcp list` there reports `Couldn't read the stored credentials`.
-- On Windows, Claude Code stores the token in `%USERPROFILE%\.claude\.credentials.json`, and later `claude -p` sessions use it.
-- The sign-in fails with `403` until the user is in a group that the vMCP's profile names. Give each vMCP profile the groups of the users who will connect to it.
+- Server-managed settings apply only to users signed in to your organization. If a user signs in to another organization, Claude Code can apply that organization's settings and ignore `managed-settings.json`. To limit which organizations users can sign in to, set `forceLoginOrgUUID` as described in [Managed settings sources](./enforcement.md#claude-code-managed-settings-sources).
 
 ## Claude desktop app {#claude-desktop-app}
 
-Obot Sentry's hooks run in the local Claude Code sessions of the Claude desktop app, and Obot records their decisions. Managed settings apply only in part:
+Obot Sentry's hooks run in the local Claude Code sessions of the Claude desktop app, and Obot records their decisions. Managed settings don't remove every server in these sessions:
 
 | Server type | `managed-mcp.json` | Locked `allowedMcpServers` | Obot Sentry |
 |-------------|--------------------|----------------------------|-------------|
@@ -196,14 +204,14 @@ Obot Sentry's hooks run in the local Claude Code sessions of the Claude desktop 
 | claude.ai connectors | Stay | Stay | Always blocked. A connector rule can't match them. |
 | `claude-artifacts` and `easel` | Removed | Removed | Always blocked. See [#8657](https://github.com/obot-platform/obot/issues/8657). |
 
-In the Claude Code CLI, managed settings remove claude.ai connectors. A connector allow rule needs the connector's full name, such as `claude.ai Claude Docs`, and works only in the CLI.
+In the Claude Code CLI, managed settings remove claude.ai connectors. A connector allow rule needs the connector's full name, such as `claude.ai Claude Docs`, and works only in the CLI. The rule matches the connector's display name, which any user who can add custom connectors chooses. If you allow connectors, also list their URLs in `allowedMcpServers` with `allowManagedMcpServersOnly`, so Claude Code loads only connectors at those URLs.
 
 ## Agent SDK apps {#agent-sdk-apps}
 
 An Agent SDK app runs Claude Code under the same managed settings.
 
-- An app that lists servers in its `mcpServers` option can't start, because the SDK passes them with `--mcp-config` and `disableSideloadFlags` refuses it.
-- An app can still add servers after the session starts. `disableSideloadFlags` doesn't stop this. Obot Sentry blocks calls to those servers, because their scope is `dynamic` and it can't read their configuration.
+- An app that lists servers in its `mcpServers` option can't start. The SDK passes those servers with `--mcp-config`, and `disableSideloadFlags` refuses that flag.
+- An app can still add servers with `setMcpServers()` after the session starts, and `disableSideloadFlags` doesn't stop it. Obot Sentry can't read the configuration of these servers, so it blocks their calls.
 - An app can register an in-process server under the name of a desktop app server, such as `terminal`. Obot Sentry can't tell the two apart, so **All built-in agent MCP servers** allows its calls.
 
 On devices where users can run their own Agent SDK apps, turn off **All built-in agent MCP servers** unless users need the desktop app's servers or Claude in Chrome.
@@ -212,28 +220,33 @@ On devices where users can run their own Agent SDK apps, turn off **All built-in
 
 1. Turn on enforcement and deploy Obot Sentry by following the `INSTRUCTIONS.md` in your install package. See [Configure enforcement](./enforcement.md#configure-enforcement) and [Enroll devices](./enroll.md).
 2. Deploy your `managed-settings.d` file, `managed-mcp.json`, or both to the [file locations](#file-locations) above, writable only by administrators.
-3. If you also deploy server-managed settings or an MDM policy, set `managedSourcesBehavior` to `merge` in them.
+3. If you also deploy server-managed settings or an MDM policy, set `managedSourcesBehavior` to `merge` in each of them.
 4. Add the [compliance check](#compliance-check) below to your MDM.
 5. [Verify a test device](#verify-a-device) before you roll out more widely.
 
-Obot Sentry restores its hooks and plugin settings in `managed-settings.json` at each [hook check](./enroll.md#hook-maintenance). It doesn't restore your `managed-settings.d` files or `managed-mcp.json`, so use your MDM to keep them in place.
+Obot Sentry restores its hooks and plugin settings in `managed-settings.json` at each [hook check](./enroll.md#hook-maintenance). It doesn't restore your `managed-settings.d` files or `managed-mcp.json`. Use your MDM to keep those files in place.
 
 ### Compliance check {#compliance-check}
 
 These scripts report a device as out of compliance when:
 
-- `managed-settings.json` is missing, can be written by non-administrators, or lacks Obot Sentry's `PreToolUse` enforcement hook or plugin settings.
-- A managed source sets `disableAllHooks` to `true` or `disableSideloadFlags` to `false`.
-- Server-managed settings or an MDM policy rank above the file without `managedSourcesBehavior: merge`.
+- `managed-settings.json` is missing, or lacks Obot Sentry's `PreToolUse` enforcement hook or plugin settings.
+- A managed source isn't valid JSON. The Windows script checks `managed-settings.json`, each `managed-settings.d` file, and the `HKLM` policy. The macOS script reports an invalid `managed-settings.json` as a missing hook and plugin settings.
+- Users other than administrators can change the `ClaudeCode` folder, the `managed-settings.d` folder or a file in it, `managed-settings.json`, or `managed-mcp.json`.
+- `managed-settings.json`, a `managed-settings.d` file, the MDM policy, or a user's cached server-managed settings set `disableAllHooks` to `true`.
+- A `managed-settings.d` file or the MDM policy sets `disableSideloadFlags` to `false`.
+- Server-managed settings or the MDM policy contain other settings but don't set `managedSourcesBehavior` to `merge`.
+- On Windows, a user's `HKCU` policy sets `disableAllHooks` to `true` or `disableSideloadFlags` to `false`. Claude Code ignores these, but Obot Sentry never sets them, so the script reports them.
 - Optionally, `managed-mcp.json` is missing.
 
 Each script prints one line for each problem and exits with status 1, or prints `Compliant` and exits with status 0. Run it as root on macOS, or as SYSTEM or an administrator on Windows.
 
 Limits:
 
-- The server-managed settings check reads each user's cached `remote-settings.json` in their Claude configuration folder, and the user can edit that file.
+- The server-managed settings check reads each user's cached `remote-settings.json` in their Claude configuration folder. The user can edit that file.
+- The scripts report a cached `remote-settings.json` that is a link or is larger than 1 MB, and don't read it. The Windows script also reports a `.claude` folder that is a link, and skips profile folders that are junctions, such as `All Users`. The macOS script follows a `.claude` folder that is a link, because some users link it to another folder.
 - On Windows, the `HKCU` check covers only users whose registry hive is loaded.
-- We tested the scripts from a root shell on macOS and from a shell and a SYSTEM scheduled task on Windows. We didn't test them from Jamf Pro or Intune. Adapt the output to your MDM, such as a Jamf Pro extension attribute or an Intune custom compliance policy.
+- We tested the scripts from a root shell on macOS and from a shell and a SYSTEM scheduled task on Windows. We didn't test them from Jamf Pro or Intune. Adapt the output to your MDM, for example to a Jamf Pro extension attribute or an Intune custom compliance policy.
 
 <details>
 <summary>macOS: check-claude-code-sentry.sh</summary>
@@ -266,12 +279,26 @@ has_policy_keys() {
     grep -o '^ *"[A-Za-z]*" *:' | grep -v -E '"(managedSourcesBehavior|wslInheritsWindowsSettings)"' | grep -q .
 }
 
-# 1. The managed settings file exists and only root can write it.
+# check_writers <path>: reports the path if it exists and anyone other than root can change it.
+check_writers() {
+  [ -e "$1" ] || [ -L "$1" ] || return 0
+  if [ -L "$1" ]; then problems+=("$1 is a symbolic link"); return 0; fi
+  [ "$(stat -f %Su "$1")" = "root" ] || problems+=("$1 is not owned by root")
+  case "$(stat -f %Sp "$1")" in ?????w????|????????w?) problems+=("$1 is writable by non-root users") ;; esac
+  ls -led "$1" 2>/dev/null |
+    grep -q -E '^ *[0-9]+: .* allow .*(write|append|delete|add_file|add_subdirectory|writeattr|writeextattr|writesecurity|chown)' &&
+    problems+=("$1 has an ACL entry that lets other users change it")
+  return 0
+}
+
+# 1. The managed settings folder, its files, and its drop-in folder can only be changed by root.
+check_writers "$DIR"
+check_writers "$DROPINS"
+for f in "$FILE" "$DROPINS"/*.json "$DIR/managed-mcp.json"; do check_writers "$f"; done
+
 if [ ! -f "$FILE" ]; then
   problems+=("managed-settings.json is missing")
 else
-  [ "$(stat -f %Su "$FILE")" = "root" ] || problems+=("managed-settings.json is not owned by root")
-  case "$(stat -f %Sp "$FILE")" in ?????w????|????????w?) problems+=("managed-settings.json is writable by non-root users") ;; esac
 
   # 2. Obot Sentry's enforcement hook is installed.
   plutil -extract hooks.PreToolUse json -o - "$FILE" 2>/dev/null | grep -q 'obot-sentry enforce' ||
@@ -290,18 +317,24 @@ for f in "$FILE" "$DROPINS"/*.json "$MDM_PLIST"; do
   [ "$f" != "$FILE" ] && [ "$(value "$f" disableSideloadFlags)" = "false" ] && problems+=("disableSideloadFlags is false in $f")
 done
 
-# 5. A source ranked above the file must set managedSourcesBehavior to merge,
+# 5. Every source ranked above the file must set managedSourcesBehavior to merge,
 #    or Claude Code ignores the file and Obot Sentry's hooks with it.
 #    Server-managed settings rank first, then the MDM policy, then the file.
-remote_found=0
+#    Server-managed settings differ per user, so the MDM policy needs merge as well.
+#    The cache is in the user's home folder, so the check doesn't follow a symbolic
+#    link there or read a file larger than 1 MB. It reports either instead.
 for home in "$USERS_DIR"/*; do
   cache="$home/.claude/remote-settings.json"
-  [ -f "$cache" ] && has_policy_keys "$cache" || continue
-  remote_found=1
+  if [ -L "$cache" ]; then problems+=("$cache is a symbolic link, so it was not checked"); continue; fi
+  [ -f "$cache" ] || continue
+  if [ "$(stat -f %z "$cache")" -gt 1048576 ]; then problems+=("$cache is larger than 1 MB, so it was not checked"); continue; fi
+  [ "$(value "$cache" disableAllHooks)" = "true" ] &&
+    problems+=("server-managed settings for $(basename "$home") set disableAllHooks to true")
+  has_policy_keys "$cache" || continue
   [ "$(value "$cache" managedSourcesBehavior)" = "merge" ] ||
     problems+=("server-managed settings for $(basename "$home") do not set managedSourcesBehavior to merge")
 done
-if [ "$remote_found" = 0 ] && [ -f "$MDM_PLIST" ] && has_policy_keys "$MDM_PLIST"; then
+if [ -f "$MDM_PLIST" ] && has_policy_keys "$MDM_PLIST"; then
   [ "$(value "$MDM_PLIST" managedSourcesBehavior)" = "merge" ] ||
     problems+=("the com.anthropic.claudecode MDM policy does not set managedSourcesBehavior to merge")
 fi
@@ -324,7 +357,7 @@ exit 1
 <details>
 <summary>Windows: Check-ClaudeCodeSentry.ps1</summary>
 
-The script runs in Windows PowerShell 5.1, 32-bit or 64-bit. Pass `-RequireManagedMcp` to also require `managed-mcp.json`. Pass `-IntuneJson` to print one JSON object with the keys `ClaudeCodeSentryCompliant` and `ClaudeCodeSentryProblems`, for an Intune custom compliance discovery script.
+The script runs in Windows PowerShell 5.1, 32-bit or 64-bit. Pass `-RequireManagedMcp` to also require `managed-mcp.json`. Pass `-IntuneJson` to print one JSON object with the keys `ClaudeCodeSentryCompliant` and `ClaudeCodeSentryProblems`, for an Intune custom compliance discovery script. Intune can't pass parameters to a discovery script, so for Intune, change the defaults in the `param` block instead, as in `[switch]$IntuneJson = $true`.
 
 ```powershell
 <#
@@ -404,15 +437,17 @@ function Get-NonAdminWriters([string]$Path) {
   return ($out | Select-Object -Unique)
 }
 
-# 1. The managed settings file exists and only administrators can write it.
+# 1. Only administrators can change the managed settings folder, its drop-in folder,
+#    managed-settings.json, and managed-mcp.json. Drop-in files are checked in step 4.
+foreach ($p in @($ManagedDir, $dropins, $file, (Join-Path $ManagedDir 'managed-mcp.json'))) {
+  if (-not (Test-Path -LiteralPath $p)) { continue }
+  $w = @(Get-NonAdminWriters $p)
+  if ($w.Count -gt 0) { $problems.Add("$p is writable by non-administrators: " + ($w -join ', ')) }
+}
 $settings = $null
 if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
   $problems.Add('managed-settings.json is missing')
 } else {
-  foreach ($p in @($ManagedDir, $file)) {
-    $w = @(Get-NonAdminWriters $p)
-    if ($w.Count -gt 0) { $problems.Add("$p is writable by non-administrators: " + ($w -join ', ')) }
-  }
   $settings = Read-Json (Get-Content -LiteralPath $file -Raw)
   if ($null -eq $settings) {
     $problems.Add('managed-settings.json is not a JSON object')
@@ -440,10 +475,10 @@ $sources = New-Object System.Collections.Generic.List[object]
 if ($null -ne $settings) { $sources.Add(@{ Name = $file; Object = $settings; IsFile = $true }) }
 if (Test-Path -LiteralPath $dropins -PathType Container) {
   foreach ($f in Get-ChildItem -LiteralPath $dropins -Filter '*.json' -File | Sort-Object Name) {
-    $o = Read-Json (Get-Content -LiteralPath $f.FullName -Raw)
-    if ($null -eq $o) { $problems.Add("$($f.FullName) is not a JSON object"); continue }
     $w = @(Get-NonAdminWriters $f.FullName)
     if ($w.Count -gt 0) { $problems.Add("$($f.FullName) is writable by non-administrators: " + ($w -join ', ')) }
+    $o = Read-Json (Get-Content -LiteralPath $f.FullName -Raw)
+    if ($null -eq $o) { $problems.Add("$($f.FullName) is not a JSON object"); continue }
     $sources.Add(@{ Name = $f.FullName; Object = $o; IsFile = $false })
   }
 }
@@ -475,21 +510,33 @@ try {
   $users.Close()
 } catch { }
 
-# 5. A source ranked above the file must set managedSourcesBehavior to merge, or Claude Code
+# 5. Every source ranked above the file must set managedSourcesBehavior to merge, or Claude Code
 #    ignores the file and Obot Sentry's hooks with it. Server-managed settings rank first,
-#    then the HKLM policy, then the file.
-$remoteFound = $false
+#    then the HKLM policy, then the file. Server-managed settings differ per user, so the
+#    HKLM policy needs merge as well.
 if (Test-Path -LiteralPath $UsersDir -PathType Container) {
+  # The cache is in the user's profile folder, so the check skips junctions such as
+  # "All Users", doesn't follow a link inside the profile, and doesn't read a file larger
+  # than 1 MB. It reports a link or a large file instead.
+  $reparse = [System.IO.FileAttributes]::ReparsePoint
   foreach ($userDir in Get-ChildItem -LiteralPath $UsersDir -Directory -Force -ErrorAction SilentlyContinue) {
-    $cache = Join-Path $userDir.FullName '.claude\remote-settings.json'
-    if (-not (Test-Path -LiteralPath $cache -PathType Leaf)) { continue }
+    if ($userDir.Attributes -band $reparse) { continue }
+    $claudeDir = Get-Item -LiteralPath (Join-Path $userDir.FullName '.claude') -Force -ErrorAction SilentlyContinue
+    if ($null -eq $claudeDir) { continue }
+    if ($claudeDir.Attributes -band $reparse) { $problems.Add("$($claudeDir.FullName) is a link, so it was not checked"); continue }
+    $cache = Join-Path $claudeDir.FullName 'remote-settings.json'
+    $item = Get-Item -LiteralPath $cache -Force -ErrorAction SilentlyContinue
+    if ($null -eq $item) { continue }
+    if ($item.Attributes -band $reparse) { $problems.Add("$cache is a link, so it was not checked"); continue }
+    if ($item.PSIsContainer) { continue }
+    if ($item.Length -gt 1MB) { $problems.Add("$cache is larger than 1 MB, so it was not checked"); continue }
     $o = Read-Json (Get-Content -LiteralPath $cache -Raw -ErrorAction SilentlyContinue)
+    if ((Get-Key $o 'disableAllHooks') -eq $true) { $problems.Add("server-managed settings for $($userDir.Name) set disableAllHooks to true") }
     if (-not (Test-PolicyKeys $o)) { continue }
-    $remoteFound = $true
     if ((Get-Key $o 'managedSourcesBehavior') -cne 'merge') { $problems.Add("server-managed settings for $($userDir.Name) do not set managedSourcesBehavior to merge") }
   }
 }
-if (-not $remoteFound -and (Test-PolicyKeys $hklm)) {
+if (Test-PolicyKeys $hklm) {
   if ((Get-Key $hklm 'managedSourcesBehavior') -cne 'merge') { $problems.Add("the HKLM\$PolicySubKey policy does not set managedSourcesBehavior to merge") }
 }
 
@@ -513,17 +560,14 @@ exit 1
 
 On a test device, signed in as a user:
 
-1. Start Claude Code and run `/status`. Under **Setting sources**, the managed settings line must include `file`. If the device has another managed source, the line must also end in `merged`, such as `Enterprise managed settings (remote + file, merged)` or `Enterprise managed settings (remote + HKLM + file, merged)`. A `Skipped sources` line that names `Enterprise managed settings (file)` means Claude Code is ignoring Obot Sentry's hooks.
+1. Start Claude Code and run `/status`. Under **Setting sources**, the managed settings line must include `file`. If the device has another managed source, the line must also end in `merged`. For example:
+
+   - `Enterprise managed settings (remote + file, merged)`
+   - `Enterprise managed settings (remote + HKLM + file, merged)`
+
+   A `Skipped sources` line that names `Enterprise managed settings (file)` means Claude Code is ignoring Obot Sentry's hooks.
 2. Run `claude --mcp-config '{}'`. It must fail with `--mcp-config is disabled by your organization's managed settings (disableSideloadFlags)`.
 3. Run `claude mcp list` and check that it lists only the servers you expect.
-4. Call a tool on an approved server and a tool on a server you haven't approved. Both calls must appear in [Enforcement Decisions](./enforcement.md#review-enforcement-decisions), one allowed and one blocked.
+4. Check that Obot Sentry blocks a server that has no Obot allow rule. On the test device only, add a server that isn't on your Obot instance, such as `https://mcp.deepwiki.com/mcp`. Add it to `managed-mcp.json` if the device has that file, or to `managedMcpServers` in a `managed-settings.d` file if it doesn't. Adding a `managed-mcp.json` to a device without one would remove the vMCPs users added. Call a tool on it and a tool on a vMCP. Both calls must appear in [Enforcement Decisions](./enforcement.md#review-enforcement-decisions), the test server's call blocked and the vMCP's call allowed. Then remove the test server.
 
-If a call is blocked that you expected to be allowed, use [`obot-sentry enforce resolve`](./enforcement.md#check-server-identification) to see how Obot Sentry identified the server.
-
-## Not yet verified {#not-yet-verified}
-
-We didn't test these parts of the deployment:
-
-- Delivering an MDM policy or the compliance check from Jamf Pro, Intune, or Group Policy. A configuration profile installed by hand on macOS and a registry policy written by hand on Windows both worked.
-- `forceLoginOrgUUID`.
-- An MDM policy as the highest-ranked source without `merge` in a signed-in session. Claude Code skipped the managed settings file in a session with no account, and server-managed settings without `merge` turned off Obot Sentry's hooks in a signed-in session.
+If Obot Sentry blocks a call that you expected it to allow, use [`obot-sentry enforce resolve`](./enforcement.md#check-server-identification) to see how Obot Sentry identified the server.

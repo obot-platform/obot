@@ -39,7 +39,7 @@ The Kiro CLI runs these hooks only on its v3 agent engine. Sessions on the v2 en
 :::
 
 :::important
-If a device receives server-managed settings, an MDM policy, or a policy helper for Claude Code, set `managedSourcesBehavior` to `merge`. Otherwise Claude Code ignores Obot Sentry's hooks. See [Managed settings sources](#claude-code-managed-settings-sources).
+If a device receives server-managed settings or an MDM policy for Claude Code, set `managedSourcesBehavior` to `merge`. Otherwise Claude Code ignores Obot Sentry's hooks. Don't configure a Claude Code policy helper. See [Managed settings sources](#claude-code-managed-settings-sources).
 :::
 
 ### Configure enforcement {#configure-enforcement}
@@ -106,26 +106,29 @@ Obot Sentry leaves both settings in place when you turn off the device enforceme
 
 Claude Code ranks its managed settings sources from highest to lowest:
 
-1. A policy helper, which is a program an administrator configures to supply settings.
-2. Server-managed settings.
-3. An MDM policy. This is the `com.anthropic.claudecode` preference domain on macOS and `HKLM\SOFTWARE\Policies\ClaudeCode` on Windows.
-4. The managed settings file and its `managed-settings.d` folder.
+1. Server-managed settings.
+2. An MDM policy. This is the `com.anthropic.claudecode` preference domain on macOS and `HKLM\SOFTWARE\Policies\ClaudeCode` on Windows.
+3. The managed settings file and its `managed-settings.d` folder.
 
 On Windows, Claude Code also reads `HKCU\SOFTWARE\Policies\ClaudeCode`. It ranks below the managed settings file and can't override it.
 
 A higher source is any source ranked above the managed settings file. By default, Claude Code applies only the highest-ranked source that sets anything besides `managedSourcesBehavior`. If a device receives a higher source, Claude Code ignores the managed settings file, including Obot Sentry's hooks. Obot Sentry then neither checks nor audits Claude Code calls on that device, and it still reports the hooks as installed.
 
-To check a device for server-managed settings or an MDM policy, start Claude Code with `--debug-file <path>`. In the log, an `MDM settings found` line lists the keys Claude Code found in an MDM policy. A `Remote settings` line says whether Claude Code loaded server-managed settings. Claude Code also caches a user's server-managed settings in `remote-settings.json` in the user's Claude configuration folder. You configure a policy helper yourself, so check your own deployment for one.
+To check a device for server-managed settings or an MDM policy, start Claude Code with `--debug-file <path>`. In the log, an `MDM settings found` line lists the keys Claude Code found in an MDM policy. A `Remote settings` line says whether Claude Code loaded server-managed settings. Claude Code also caches a user's server-managed settings in `remote-settings.json` in the user's Claude configuration folder.
 
-If your organization deploys a higher source, set `managedSourcesBehavior` to `merge` in the highest-ranked source that contains other settings. Claude Code then also applies the managed settings file. With `merge`, these rules apply:
+If your organization deploys a higher source, set `managedSourcesBehavior` to `merge` in each higher source. Claude Code then also applies the managed settings file. Set it in each one because the highest-ranked source can differ between users of the same device: server-managed settings reach only users signed in to your organization.
+
+With `merge`, these rules apply:
 
 - A higher source can't override the [plugin settings](#claude-code-plugin-settings) that Obot Sentry writes. It can still turn the hooks off with `"disableAllHooks": true`, so don't set that in any managed source.
 - Obot Sentry reads MCP servers from the managed settings file and not from higher sources. It blocks calls to a server that only a higher source defines.
 - If a higher source and the managed settings file define a server under the same name, Claude Code runs the higher source's definition and Obot Sentry checks the file's definition. Don't define a server under the same name in both.
 
+Don't configure a `policyHelper`. A policy helper is a program that computes Claude Code's managed settings at startup. When the helper runs, its output replaces the MDM policy and the managed settings file, so Claude Code ignores Obot Sentry's hooks and plugin settings. `managedSourcesBehavior` doesn't change this.
+
 Server-managed settings follow the claude.ai organization the user signs in to. If a user signs in to another organization, Claude Code can apply that organization's settings and ignore the managed settings file.
 
-To limit which organizations users can sign in to, set `forceLoginOrgUUID` in the highest-ranked source you deploy on the device. Claude Code reads it from the managed settings file only when no higher source contains other settings, or when the highest one sets `merge`. Don't rely on server-managed settings for this, because a user signed in to another organization never receives them. It is not known whether `forceLoginOrgUUID` stops another organization's settings from replacing the managed settings file.
+To stop users from signing in to another organization, set `forceLoginOrgUUID`. See Anthropic's [managed settings documentation](https://code.claude.com/docs/en/managed-settings#which-managed-source-supplies-login-keys) for where to set it.
 
 ### Review enforcement decisions {#review-enforcement-decisions}
 
@@ -174,7 +177,7 @@ obot-sentry enforce resolve --agent claude-code --server linear --server-source 
 
 ### What a determined user can get around {#what-a-determined-user-can-get-around}
 
-Enforcement depends on files and settings that the user can change on their own device. A user who means to use an unapproved MCP server can do so in ways that include the cases below. For Claude Code, managed settings close several of them. See [Claude Code reference deployment](./claude-code.md).
+Enforcement depends on files and settings that the user can change on their own device. A user who means to use an unapproved MCP server can do so in ways that include the cases below. For Claude Code, managed settings prevent several of them. See [Claude Code reference deployment](./claude-code.md).
 
 - **Removing the hooks.** Kiro hooks are installed in the user's home directory, so the user can edit or delete them, or turn them off in Kiro's Agent Hooks panel, until Obot Sentry's next hook check restores them. See [Hook maintenance](./enroll.md#hook-maintenance). Claude Code, Codex, and Cursor hooks are installed in machine-wide files, so they are only as protected as those files' permissions. Use your MDM to check that the hook files are in place and to report devices where they're missing as out of compliance.
 - **Relocating Kiro's configuration.** When the `KIRO_HOME` environment variable is set, Kiro reads its settings, sessions, agents, and hooks from that directory. A user who starts Kiro with `KIRO_HOME` pointing at another directory loads neither the enforcement hook nor the audit hook, so the session's tool calls run unchecked and are not logged.
@@ -213,7 +216,7 @@ The limitations above come from enforcement running on a device the user control
 
 On devices, use enforcement as one of several layers:
 
-- **Use the client's own managed settings.** Some clients can be locked down directly, and those controls don't depend on reading configuration files. For example, Claude Code can be given a [managed MCP configuration](https://code.claude.com/docs/en/managed-mcp) that users can't override. Claude Code enforces it, and Obot Sentry reads servers in the `enterprise` scope from it. Because Obot Sentry's Claude Code hooks are in managed settings, you can also set `allowManagedHooksOnly` so that Claude Code ignores hooks the user adds, without turning off Obot Sentry's. Deliver these settings through your MDM, and set `managedSourcesBehavior` as described in [Managed settings sources](#claude-code-managed-settings-sources) if you deliver them through a source ranked above the managed settings file. [Claude Code reference deployment](./claude-code.md) walks through a tested setup.
+- **Use the client's own managed settings.** Some clients can be locked down directly, and those controls don't depend on reading configuration files. For example, Claude Code can be given a [managed MCP configuration](https://code.claude.com/docs/en/managed-mcp) that users can't override. Claude Code enforces it, and Obot Sentry reads servers in the `enterprise` scope from it. Because Obot Sentry's Claude Code hooks are in managed settings, you can also set `allowManagedHooksOnly` so that Claude Code ignores hooks the user adds, without turning off Obot Sentry's. Deliver these settings through your MDM, and set `managedSourcesBehavior` as described in [Managed settings sources](#claude-code-managed-settings-sources) if you deliver them through a source ranked above the managed settings file. [Claude Code reference deployment](./claude-code.md) describes a setup that we tested on macOS and Windows.
 - **Send remote MCP traffic through Obot.** A remote MCP server reached through an Obot gateway is governed by gateway access controls, filters, and audit logs on the server side, where the user can't change them. Network egress controls that block direct connections to remote MCP servers close the path around the gateway.
 - **Manage the device with your MDM.** Keep the client settings that enforcement depends on in place, such as Kiro's hook and workspace trust settings, and keep the machine-wide hook files for Claude Code, Codex, and Cursor writable only by administrators.
 - **Review enforcement decisions.** Repeated blocks show which servers people need. A device that keeps submitting scans but no longer reports enforcement decisions may have lost its hooks.
