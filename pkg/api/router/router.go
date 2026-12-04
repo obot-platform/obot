@@ -10,7 +10,9 @@ import (
 	"github.com/obot-platform/obot/pkg/api/handlers/registry"
 	"github.com/obot-platform/obot/pkg/api/handlers/setup"
 	"github.com/obot-platform/obot/pkg/api/handlers/wellknown"
+	"github.com/obot-platform/obot/pkg/api/server"
 	"github.com/obot-platform/obot/pkg/mcp"
+	"github.com/obot-platform/obot/pkg/recovery"
 	"github.com/obot-platform/obot/pkg/scim"
 	scimsetup "github.com/obot-platform/obot/pkg/scim/setup"
 	"github.com/obot-platform/obot/pkg/services"
@@ -49,6 +51,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 		ProviderConfiguration:     services.ProviderDispatcher,
 		ModelProxyURL:             services.ModelProxyURL,
 		ModelProxySettings:        services.GatewayClient,
+		SupportRecovery:           services.Recovery != nil,
 	})
 
 	oauthChecker := oauth.NewMCPOAuthHandlerFactory(services.ServerURL, services.MCPSessionManager, services.StorageClient, services.GatewayClient, services.MCPOAuthTokenStorage, services.MCPSecretBindingAllowedLabel, services.ForceDynamicClient)
@@ -95,7 +98,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	mdmDevices := handlers.NewMDMDevicesHandler()
 	deviceEnroll := handlers.NewDeviceEnrollHandler(services.EntitlementProvider)
 	authProviders := handlers.NewAuthProviderHandler(services.ProviderDispatcher, services.PostgresDSN, services.EntitlementProvider)
-	localAuth := handlers.NewLocalAuthHandler(services.LocalAuthProvider)
+	localAuth := handlers.NewLocalAuthHandler(services.LocalAuthProvider, services.ProviderDispatcher.GetConfiguredAuthProvider)
 	defaultModelAliases := handlers.NewDefaultModelAliasHandler()
 	images := handlers.NewImageHandler()
 	mcp := handlers.NewMCPHandler(services.MCPSessionManager, services.AccessControlRuleHelper, oauthChecker, services.Router.Backend(), services.MCPImagePullSecrets, services.ServerURL, services.MCPSecretBindingAllowedLabel, services.ForceDynamicClient)
@@ -705,6 +708,8 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	mux.HandleFunc("DELETE /api/claude-sessions/{session_id}", agentInstances.Delete)
 	mux.HandleFunc("POST /api/claude-sessions/{session_id}/suspend", agentInstances.Suspend)
 
+	registerRecoveryRoutes(mux, services.Recovery)
+
 	// Catch all 404 for API
 	mux.HTTPHandle("/api/", http.NotFoundHandler())
 
@@ -728,4 +733,16 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	mux.HTTPHandle("/", ui.Handler(services.DevUIPort, services.UserUIPort))
 
 	return &Router{Handler: services.APIServer, mcpGateway: mcpGateway}, nil
+}
+
+func registerRecoveryRoutes(mux *server.Server, svc *recovery.Service) {
+	if svc == nil {
+		return
+	}
+	recoveryHandler := handlers.NewRecoveryHandler(svc)
+	mux.HandleFunc("POST "+recovery.ExchangePath, recoveryHandler.Exchange)
+	mux.HandleFunc("POST /api/recovery/finish", recoveryHandler.Finish)
+	mux.HandleFunc("GET /api/recovery/settings", recoveryHandler.GetSettings)
+	mux.HandleFunc("PUT /api/recovery/settings", recoveryHandler.UpdateSettings)
+	mux.HandleFunc("GET /api/recovery/grants", recoveryHandler.ListGrants)
 }

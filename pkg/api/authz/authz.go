@@ -10,6 +10,7 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
 	"github.com/obot-platform/obot/pkg/gateway/client"
+	"github.com/obot-platform/obot/pkg/principal"
 	"github.com/obot-platform/obot/pkg/skillaccessrule"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apiserver/pkg/authentication/user"
@@ -37,6 +38,8 @@ var (
 	tunnelPeerResources = newPathMatcher("GET /tunnel/peer")
 
 	adminAndOwnerRules = []string{
+		"GET /api/recovery/settings",
+		"GET /api/recovery/grants",
 		"/api/registry-settings",
 		"/api/claude-organizations/",
 		"/api/claude-environments",
@@ -331,6 +334,7 @@ var (
 		"GET /api/admin-api-keys/{id}",
 	}
 	ownerRules = []string{
+		"PUT /api/recovery/settings",
 		"POST /api/license/manage",
 		"POST /api/auth-providers/{id}/stage",
 		"DELETE /api/auth-providers/{id}/stage",
@@ -448,6 +452,8 @@ var (
 			"POST /api/bootstrap/login",
 			"POST /api/bootstrap/logout",
 			"POST /api/local-auth/activate",
+			"POST /api/recovery/exchange",
+			"POST /api/recovery/finish",
 
 			"GET /api/app-oauth/authorize/{id}",
 			"GET /api/app-oauth/refresh/{id}",
@@ -626,6 +632,7 @@ type Authorizer struct {
 	apiResources     map[string]*pathMatcher
 	acrHelper        *accesscontrolrule.Helper
 	skillHelper      *skillaccessrule.Helper
+	devMode          bool
 }
 
 type rule struct {
@@ -651,12 +658,23 @@ func NewAuthorizer(gatewayClient *client.Client, cache, uncached kclient.Client,
 		apiResources:     apiBasedResources,
 		acrHelper:        acrHelper,
 		skillHelper:      skillHelper,
+		devMode:          devMode,
 	}
 }
 
 // IsMCPRegistryRequest reports whether a request targets the MCP Registry API.
 func IsMCPRegistryRequest(req *http.Request) bool {
 	return req.URL.Path == "/v0.1" || strings.HasPrefix(req.URL.Path, "/v0.1/")
+}
+
+// Without recovery, /api/recovery/ falls through to a 404.
+func (a *Authorizer) SetRecoveryConfigured(configured bool) {
+	if configured {
+		return
+	}
+	a.rules = append(a.rules, rulesFromStatic(map[string][]string{
+		anyGroup: {"/api/recovery/"},
+	})...)
 }
 
 func (a *Authorizer) Authorize(req *http.Request, userInfo user.Info) bool {
@@ -695,6 +713,10 @@ func (a *Authorizer) Authorize(req *http.Request, userInfo user.Info) bool {
 	if slices.Contains(userInfo.GetGroups(), types.GroupTunnelBridge) {
 		_, ok := tunnelBridgeResources.Match(req)
 		return ok
+	}
+	// Recovery sessions get only the allowlist.
+	if principal.IsRecovery(userInfo) {
+		return a.RecoveryAllowed(req)
 	}
 
 	// Internal principals have already been restricted above. Anonymous grants

@@ -18,6 +18,8 @@
   "local_user_exists": "해당 이메일 주소의 로컬 사용자가 이미 있습니다",
   "local_user_not_found": "로컬 인증 사용자를 찾을 수 없습니다",
   "local_privileged_user_requires_owner": "로컬 인증 사용자를 수정하려면 소유자 권한이 필요합니다",
+  "local_recovery_requires_local": "복구 세션은 로컬이 구성된 인증 공급자인 경우에만 로컬 비밀번호를 재설정할 수 있습니다",
+  "recovery_grant_refused": "이 복구 링크는 유효하지 않거나 만료되었거나 이미 사용되었습니다. Obot 지원팀에 새 링크를 요청하세요",
   "local_invalid_setup_link": "설정 링크가 잘못되었거나 만료되었습니다",
   "local_not_authenticated": "현재 사용자는 로컬 공급자로 인증되지 않았습니다",
   "local_no_password_change": "현재 로컬 사용자는 비밀번호를 변경할 필요가 없습니다",

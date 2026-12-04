@@ -138,6 +138,7 @@
 			readOnlyAdmin: false,
 			privileged: false,
 			claudeTag: false,
+			recovery: false,
 			managementSource: undefined as OrgUser['managementSource'],
 			lastActiveDay: undefined as string | undefined,
 			displayName: undefined as string | undefined,
@@ -410,6 +411,7 @@
 			user?.displayName ??
 			user?.originalUsername ??
 			user?.originalEmail ??
+			(user?.recovery ? user.email : undefined) ??
 			user?.username ??
 			user?.email ??
 			m.core_unknown_user();
@@ -544,6 +546,14 @@
 												use:tooltip={m.identity_access_users_scim_managed_tooltip()}
 											>
 												{m.identity_access_scim_tab()}
+											</span>
+										{/if}
+										{#if d.recovery}
+											<span
+												class="badge badge-warning badge-soft badge-xs whitespace-nowrap"
+												use:tooltip={m.identity_access_users_support_recovery_tooltip()}
+											>
+												{m.identity_access_users_support_recovery_badge()}
 											</span>
 										{/if}
 									</div>

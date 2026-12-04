@@ -8,10 +8,12 @@
 	import { AdminService } from '$lib/services';
 
 	interface Props {
-		onSaved: () => Promise<void> | void;
+		onSaved?: () => Promise<void> | void;
+		// The server forces it for recovery sessions.
+		forcePasswordChange?: boolean;
 	}
 
-	let { onSaved }: Props = $props();
+	let { onSaved, forcePasswordChange = false }: Props = $props();
 
 	let dialog = $state<ReturnType<typeof ResponsiveDialog>>();
 	let localAuthUserId = $state<string>();
@@ -52,7 +54,11 @@
 		saving = true;
 		error = undefined;
 		try {
-			await AdminService.setLocalAuthUserPassword(localAuthUserId, password, requirePasswordChange);
+			await AdminService.setLocalAuthUserPassword(
+				localAuthUserId,
+				password,
+				forcePasswordChange || requirePasswordChange
+			);
 		} catch (err) {
 			error = errorMessage(err);
 			return;
@@ -65,7 +71,7 @@
 		email = '';
 		password = '';
 		requirePasswordChange = true;
-		await onSaved();
+		await onSaved?.();
 	}
 </script>
 
@@ -106,15 +112,17 @@
 				</span>
 			</label>
 
-			<label class="flex items-center gap-2">
-				<input
-					class="checkbox checkbox-sm"
-					type="checkbox"
-					disabled={saving}
-					bind:checked={requirePasswordChange}
-				/>
-				{m.identity_access_auth_providers_local_auth_require_change()}
-			</label>
+			{#if !forcePasswordChange}
+				<label class="flex items-center gap-2">
+					<input
+						class="checkbox checkbox-sm"
+						type="checkbox"
+						disabled={saving}
+						bind:checked={requirePasswordChange}
+					/>
+					{m.identity_access_auth_providers_local_auth_require_change()}
+				</label>
+			{/if}
 
 			<div class="mt-2 flex flex-col justify-end gap-2 md:flex-row">
 				<button

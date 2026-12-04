@@ -11,6 +11,7 @@ import (
 const (
 	claudeProvisionAdvisoryLockID int64 = 672046923
 	computeAdvisoryLockID         int64 = 0x6f626f744d435043 // "obotMCPC"
+	recoveryAdvisoryLockID        int64 = 0x6f626f7452637679 // "obotRcvy"
 )
 
 // withAdvisoryLock runs fn while holding the Postgres advisory lock id, which is held across Obot replicas.
@@ -50,8 +51,13 @@ func (c *Client) withGate(ctx context.Context, id int64, fn func() error) error 
 //
 // SQLite runs a single replica on a single connection, which fn needs, so there the gate is the whole lock.
 func (c *Client) WithComputeLock(ctx context.Context, fn func() error) error {
+	return c.withReplicaLock(ctx, computeAdvisoryLockID, fn)
+}
+
+// withReplicaLock uses an advisory lock on Postgres and a gate on SQLite.
+func (c *Client) withReplicaLock(ctx context.Context, id int64, fn func() error) error {
 	if c.db.WithContext(ctx).Name() != "postgres" {
-		return c.withGate(ctx, computeAdvisoryLockID, fn)
+		return c.withGate(ctx, id, fn)
 	}
-	return c.withAdvisoryLock(ctx, computeAdvisoryLockID, fn)
+	return c.withAdvisoryLock(ctx, id, fn)
 }

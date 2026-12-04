@@ -273,3 +273,48 @@ describe('LocalAuthConfigure.svelte', () => {
 		});
 	});
 });
+
+describe('LocalAuthConfigure.svelte without user management', () => {
+	it('offers adding, deleting, and resetting users by default', async () => {
+		mockLocalUsers({ existing: [createdUser('owner@example.com')] });
+		const dialog = await renderOpenDialog(LocalAuthConfigure, {
+			provider: { ...localProvider, configured: false, staged: true },
+			switchingProvider: true,
+			onConfigure: vi.fn(async () => undefined)
+		});
+
+		await expect.element(dialog.getByText('owner@example.com', { exact: true })).toBeVisible();
+		for (const name of ['Add New User', 'Delete user', 'Reset password']) {
+			await expect.element(dialog.getByRole('button', { name, exact: true })).toBeVisible();
+		}
+	});
+
+	it('lists users without adding, deleting, or resetting them', async () => {
+		mockLocalUsers({ existing: [createdUser('owner@example.com')] });
+		const dialog = await renderOpenDialog(LocalAuthConfigure, {
+			provider: { ...localProvider, configured: false, staged: true },
+			switchingProvider: true,
+			manageUsers: false,
+			onConfigure: vi.fn(async () => undefined)
+		});
+
+		await expect.element(dialog.getByText('owner@example.com', { exact: true })).toBeVisible();
+		for (const name of ['Add New User', 'Delete user', 'Reset password']) {
+			await expect
+				.element(dialog.getByRole('button', { name, exact: true }))
+				.not.toBeInTheDocument();
+		}
+	});
+
+	it('leaves out the pointer to the Users page', async () => {
+		const dialog = await renderOpenDialog(LocalAuthConfigure, {
+			provider: localProvider,
+			values: { OBOT_AUTH_PROVIDER_EMAIL_DOMAINS: '*' },
+			manageUsers: false,
+			onConfigure: vi.fn(async () => undefined)
+		});
+
+		await expect.element(dialog.getByText('Allowed Email Domains', { exact: true })).toBeVisible();
+		await expect.element(dialog.getByText(/Need to add another user/)).not.toBeInTheDocument();
+	});
+});

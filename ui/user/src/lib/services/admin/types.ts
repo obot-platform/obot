@@ -1892,3 +1892,15 @@ export interface ResidualGroupData {
 	groups: SCIMSetupGroup[];
 	membershipCount: number;
 }
+
+export interface RecoveryGrant {
+	id: string;
+	email: string;
+	actor: string;
+	reason: string;
+	exchangedAt: string;
+}
+
+export interface RecoverySettings {
+	enabled: boolean;
+}

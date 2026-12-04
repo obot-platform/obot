@@ -68,14 +68,17 @@
 	} from '$lib/stores';
 	import { adminConfigStore } from '$lib/stores/adminConfig.svelte';
 	import { canRegisterCommunity } from '$lib/stores/license.svelte';
+	import { recoveryGrants } from '$lib/stores/recoveryGrants.svelte';
 	import { resolve } from '$lib/url';
 	import { validateVersionUserLimit } from '$lib/utils';
 	import AppNotificationBanner from './AppNotificationBanner.svelte';
 	import DotDotDot from './DotDotDot.svelte';
 	import InfoTooltip from './InfoTooltip.svelte';
+	import RecoverySessionBar from './RecoverySessionBar.svelte';
 	import SetupSplashDialog from './admin/SetupSplashDialog.svelte';
 	import CommunitySignupBanner from './admin/license/CommunitySignupBanner.svelte';
 	import LicenseViolationBanner from './admin/license/LicenseViolationBanner.svelte';
+	import RecoveryUsedBanner from './admin/recovery/RecoveryUsedBanner.svelte';
 	import SCIMSetupBanner from './admin/scim/SCIMSetupBanner.svelte';
 	import SCIMTokenExpiryBanner from './admin/scim/SCIMTokenExpiryBanner.svelte';
 	import { tokenExpiryState } from './admin/scim/tokenExpiry';
@@ -198,6 +201,8 @@
 	let nav = $state<HTMLDivElement>();
 	let sidebarScroll = $state<HTMLDivElement>();
 	let pathname = $derived(page.url.pathname);
+	let recoverySession = $derived(profile.current.isRecoverySession?.() ?? false);
+	let sidebarHidden = $derived(hideSidebar || recoverySession);
 
 	function saveSidebarScroll() {
 		if (!sidebarScroll) return;
@@ -514,6 +519,21 @@
 		}
 	}
 
+	// A newer recovery brings the banner back after dismissal.
+	const RECOVERY_USED_BANNER_KEY = '@obot/dismiss-recovery-used-banner';
+	let dismissedRecoveryGrants = localState<string[]>(RECOVERY_USED_BANNER_KEY, []);
+	$effect(() => {
+		if (!version.current.supportRecovery || !profile.current.isAdmin?.()) return;
+		recoveryGrants.load();
+	});
+	let showRecoveryUsedBanner = $derived(
+		dismissedRecoveryGrants.isReady &&
+			recoveryGrants.current.some((grant) => !dismissedRecoveryGrants.current?.includes(grant.id))
+	);
+	function handleDismissRecoveryUsedBanner() {
+		dismissedRecoveryGrants.current = recoveryGrants.current.map((grant) => grant.id);
+	}
+
 	let showAppNotificationBanner = $derived.by(() => {
 		const appNotification = appNotificationStore.current;
 		if (!appNotification?.banner?.enabled) return false;
@@ -539,7 +559,7 @@
 	<div class="relative flex min-w-0 grow">
 		{#if leftSidebar}
 			{@render leftSidebar()}
-		{:else if layout.sidebarOpen && !hideSidebar}
+		{:else if layout.sidebarOpen && !sidebarHidden}
 			<div
 				class={twMerge(
 					'bg-base-100 dark:bg-base-200 flex max-h-dvh w-full min-w-dvw shrink-0 flex-col md:w-1/6 md:max-w-xl md:min-w-80.5',
@@ -607,8 +627,15 @@
 			{...main?.props}
 		>
 			<div class="sticky top-0 left-0 z-50 w-full">
-				{#if banner}
+				{#if recoverySession}
+					<RecoverySessionBar />
+				{:else if banner}
 					{@render banner()}
+				{:else if showRecoveryUsedBanner}
+					<RecoveryUsedBanner
+						grants={recoveryGrants.current}
+						onDismiss={handleDismissRecoveryUsedBanner}
+					/>
 				{:else if (hasLicenseEntitlementViolations || isNearUserLimit) && !profile.current.isAdminReadonly?.()}
 					<LicenseViolationBanner warnUserLimit={isNearUserLimit}>
 						{#snippet fallback()}
@@ -644,9 +671,9 @@
 					{#snippet leftContent()}
 						{#if overrideLeftMenu}
 							{@render overrideLeftMenu()}
-						{:else if (!layout.sidebarOpen || hideSidebar) && !leftSidebar}
+						{:else if (!layout.sidebarOpen || sidebarHidden) && !leftSidebar}
 							<div class="flex items-center gap-1.5">
-								{#if responsive.isMobile}
+								{#if responsive.isMobile && !sidebarHidden}
 									<IconButton
 										class="w-fit"
 										tooltip={{ text: m.nav_open_menu(), placement: 'right' }}
@@ -660,7 +687,7 @@
 						{/if}
 					{/snippet}
 					{#snippet centerContent()}
-						{#if (layout.sidebarOpen && !hideSidebar) || alwaysShowHeaderTitle}
+						{#if (layout.sidebarOpen && !sidebarHidden) || alwaysShowHeaderTitle}
 							<div
 								class={twMerge(
 									'flex w-full items-center gap-2',
@@ -672,7 +699,7 @@
 						{/if}
 					{/snippet}
 					{#snippet rightContent()}
-						{#if rightNavActions && layout.sidebarOpen && !hideSidebar}
+						{#if rightNavActions && layout.sidebarOpen && !sidebarHidden}
 							{@render rightNavActions()}
 						{/if}
 					{/snippet}
@@ -700,7 +727,7 @@
 						classes?.childrenContainer ?? ''
 					)}
 				>
-					{#if (!layout.sidebarOpen || hideSidebar) && !alwaysShowHeaderTitle}
+					{#if (!layout.sidebarOpen || sidebarHidden) && !alwaysShowHeaderTitle}
 						<div
 							class={twMerge(
 								'flex w-full items-center justify-between gap-2 pb-4 flex-wrap md:flex-nowrap',
@@ -729,7 +756,7 @@
 		{/if}
 	</div>
 
-	{#if !layout.sidebarOpen && !hideSidebar && !leftSidebar && !responsive.isMobile}
+	{#if !layout.sidebarOpen && !sidebarHidden && !leftSidebar && !responsive.isMobile}
 		<div class="fixed bottom-2 left-2 z-30" in:fade={{ delay: 300 }}>
 			<IconButton
 				onclick={() => (layout.sidebarOpen = true)}

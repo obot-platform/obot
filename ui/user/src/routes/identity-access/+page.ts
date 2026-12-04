@@ -14,9 +14,11 @@ const scimPageSize = 50;
 export const load: PageLoad = async ({ fetch, parent, url }) => {
 	const { profile } = await parent();
 	const hasAdminAccess = profile.hasAdminAccess?.() ?? false;
+	const recoverySession = profile.isRecoverySession?.() ?? false;
 	const requestedView = url.searchParams.get('view');
-	const view =
-		requestedView && views.has(requestedView) && (hasAdminAccess || requestedView === 'agents')
+	const view = recoverySession
+		? 'auth-providers'
+		: requestedView && views.has(requestedView) && (hasAdminAccess || requestedView === 'agents')
 			? requestedView
 			: hasAdminAccess
 				? 'users'
@@ -45,7 +47,7 @@ export const load: PageLoad = async ({ fetch, parent, url }) => {
 		} catch (err) {
 			handleRouteError(err, '/identity-access?view=agents', profile);
 		}
-	} else if (hasAdminAccess) {
+	} else if (hasAdminAccess || recoverySession) {
 		switch (view) {
 			case 'users':
 				try {
@@ -77,7 +79,7 @@ export const load: PageLoad = async ({ fetch, parent, url }) => {
 				}
 				break;
 			case 'auth-providers':
-				if (isSCIMView(url.searchParams)) {
+				if (isSCIMView(url.searchParams) && !recoverySession) {
 					try {
 						// There is at most one connection.
 						const connections = await AdminService.listSCIMConnections({ fetch });

@@ -123,7 +123,7 @@ func servedAuthProviderParameters(req api.Context, authProvider v1.AuthProvider,
 
 // seesSCIM reports whether the requester may learn how an auth provider is set up for SCIM.
 func seesSCIM(req api.Context) bool {
-	return req.UserCanViewAdmin()
+	return req.UserCanViewAdmin() || req.UserIsRecovery()
 }
 
 // setSCIMStatus reports how the provider supports SCIM and the state of its SCIM connection. Auth providers are
@@ -175,9 +175,9 @@ func (ap *AuthProviderHandler) List(req api.Context) error {
 	}
 
 	// This list is readable anonymously so the sign-in page can render, so a pending switch is
-	// disclosed only to the administrators who can act on it.
+	// disclosed only to the administrators and recovery sessions that can act on it.
 	var staged, verifiedEmail string
-	if req.UserIsAdmin() {
+	if req.UserIsAdmin() || req.UserIsRecovery() {
 		var err error
 		if staged, err = ap.dispatcher.GetStagedAuthProvider(req.Context()); err != nil {
 			return err

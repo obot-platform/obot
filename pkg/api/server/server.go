@@ -54,11 +54,6 @@ const (
 	restrictedCookie = "obot_environment_restricted"
 )
 
-var (
-	// viteDevPathPrefixes are the paths the Vite dev server serves the UI's modules from.
-	viteDevPathPrefixes = []string{"/@fs/", "/@vite/", "/@id/", "/node_modules/", "/src/", "/.svelte-kit/"}
-)
-
 type Server struct {
 	storageClient           storage.Client
 	gatewayClient           *gclient.Client
@@ -93,6 +88,7 @@ type responseWriter struct {
 	http.ResponseWriter
 	auditEntry  audit.LogEntry
 	auditLogger audit.Logger
+	logged      bool
 }
 
 // tracingResponseWriter retains the writer below OTel's error-discarding Flush hook.
@@ -215,7 +211,7 @@ func traced(h http.Handler) http.Handler {
 	)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Filter before adding the tracing writer so its Unwrap always refers to OTel.
-		if r.URL.Path == "/api/healthz" || isStaticAssetPath(r.URL.Path) {
+		if r.URL.Path == "/api/healthz" || authz.IsStaticAssetPath(r.URL.Path) {
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -309,6 +305,11 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 				return
 			}
 
+			// Clear a failed verification.
+			if _, ok := authenticationError[*authn.VerificationError](err); ok {
+				auth.ClearAuthProviderVerifyCookie(rw)
+			}
+
 			if errors.Is(err, proxy.ErrInvalidSession) {
 				// The session is invalid, so tell the browser to delete the cookie so that it won't try it again.
 				http.SetCookie(rw, &http.Cookie{
@@ -384,7 +385,7 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 
 		// Skip rate limiting for static assets (JS chunks, CSS, images) to avoid
 		// hitting limits during page load when many assets are fetched in parallel.
-		if !isStaticAssetPath(req.URL.Path) {
+		if !authz.IsStaticAssetPath(req.URL.Path) {
 			if err := s.rateLimiter.ApplyLimit(user, rw, req); err != nil {
 				if errors.Is(err, ratelimiter.ErrRateLimitExceeded) {
 					// The user has exceeded their rate limit.
@@ -407,23 +408,29 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 		if isAPI || isSCIM {
 			// Setup a new response writer for audit logging. Its entries never include the query string or the
 			// body, which on SCIM routes can hold identity provider data.
-			rw = &responseWriter{
+			auditRW := &responseWriter{
 				ResponseWriter: rw,
 				auditEntry: audit.LogEntry{
-					Time:      time.Now(),
-					UserID:    user.GetUID(),
-					Method:    req.Method,
-					Path:      req.URL.Path,
-					UserAgent: req.UserAgent(),
-					SourceIP:  requestinfo.GetSourceIP(req),
-					Host:      req.Host,
+					Time:            time.Now(),
+					UserID:          user.GetUID(),
+					Method:          req.Method,
+					Path:            req.URL.Path,
+					UserAgent:       req.UserAgent(),
+					SourceIP:        requestinfo.GetSourceIP(req),
+					Host:            req.Host,
+					RecoveryGrantID: principal.RecoveryGrantID(user),
 				},
 				auditLogger: s.auditLogger,
 			}
+			rw = auditRW
+			req = req.WithContext(audit.WithEntry(req.Context(), &auditRW.auditEntry))
+			// Audit net/http's implicit 200 for handlers that write nothing.
+			defer auditRW.finish()
 		}
 		if isAPI {
 			// SCIM routes are outside /api/, so a SCIM connection's requests are never recorded as user activity.
-			if authenticated {
+			// Recovery isn't customer activity.
+			if authenticated && !principal.IsRecovery(user) {
 				// Best effort
 				if err := s.gatewayClient.AddActivityForToday(req.Context(), user.GetUID()); err != nil {
 					slog.Warn("Failed to add activity tracking for user", "user", user.GetName(), "error", err)
@@ -445,6 +452,16 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 			} else {
 				rd := req.URL.RequestURI()
 				http.Redirect(rw, req, "/change-password?rd="+url.QueryEscape(rd), http.StatusSeeOther)
+			}
+			return
+		}
+
+		// Confine recovery sessions; send page loads to auth providers.
+		if principal.IsRecovery(user) && !s.authorizer.RecoveryAllowed(req) {
+			if req.Pattern != "/" {
+				httpError(rw, "forbidden", http.StatusForbidden)
+			} else {
+				http.Redirect(rw, req, "/identity-access?view=auth-providers", http.StatusSeeOther)
 			}
 			return
 		}
@@ -543,10 +560,10 @@ func (s *Server) ServeDevUI() {
 }
 
 func passwordChangeRequestAllowed(req *http.Request, devUI bool) bool {
-	if devUI && req.Method == http.MethodGet && slices.ContainsFunc(viteDevPathPrefixes, func(prefix string) bool { return strings.HasPrefix(req.URL.Path, prefix) }) {
+	if devUI && req.Method == http.MethodGet && authz.IsViteDevPath(req.URL.Path) {
 		return true
 	}
-	if isStaticAssetPath(req.URL.Path) || req.URL.Path == "/change-password" || strings.HasPrefix(req.URL.Path, "/change-password/") || req.URL.Path == "/activate" || strings.HasPrefix(req.URL.Path, "/activate/") || req.URL.Path == "/oauth2/sign_out" {
+	if authz.IsStaticAssetPath(req.URL.Path) || req.URL.Path == "/change-password" || strings.HasPrefix(req.URL.Path, "/change-password/") || req.URL.Path == "/activate" || strings.HasPrefix(req.URL.Path, "/activate/") || req.URL.Path == "/oauth2/sign_out" {
 		return true
 	}
 	return (req.Method == http.MethodGet && slices.Contains([]string{
@@ -638,32 +655,52 @@ func isPageLoad(req *http.Request) bool {
 	if req.Method != http.MethodGet && req.Method != http.MethodHead {
 		return false
 	}
-	if strings.HasPrefix(req.URL.Path, "/api/") || isStaticAssetPath(req.URL.Path) {
+	if strings.HasPrefix(req.URL.Path, "/api/") || authz.IsStaticAssetPath(req.URL.Path) {
 		return false
 	}
 	return strings.Contains(req.Header.Get("Accept"), "text/html")
 }
 
-// isStaticAssetPath returns true if the path is a static asset that should be
-// exempt from rate limiting. This includes SvelteKit chunks, CSS, and UI images.
-func isStaticAssetPath(path string) bool {
-	return strings.HasPrefix(path, "/_app/") || strings.HasPrefix(path, "/user/images/") || slices.Contains([]string{
-		"/favicon.ico",
-		"/favicon-16x16.png",
-		"/favicon-32x32.png",
-		"/apple-touch-icon.png",
-		"/android-chrome-192x192.png",
-		"/android-chrome-512x512.png",
-	}, path)
+func (rw *responseWriter) WriteHeader(code int) {
+	rw.log(code)
+	rw.ResponseWriter.WriteHeader(code)
 }
 
-func (rw *responseWriter) WriteHeader(code int) {
-	rw.auditEntry.ResponseCode = code
-	rw.ResponseWriter.WriteHeader(code)
+func (rw *responseWriter) Write(p []byte) (int, error) {
+	if !rw.logged {
+		rw.WriteHeader(http.StatusOK)
+	}
+	return rw.ResponseWriter.Write(p)
+}
 
+// log writes the request's single audit entry.
+func (rw *responseWriter) log(code int) {
+	if rw.logged {
+		return
+	}
+	rw.logged = true
+	rw.auditEntry.ResponseCode = code
 	if err := rw.auditLogger.LogEntry(rw.auditEntry); err != nil {
 		slog.Error("Failed to log audit entry", "error", err)
 	}
+}
+
+// finish audits a request that wrote nothing; a panic counts as 500.
+func (rw *responseWriter) finish() {
+	if r := recover(); r != nil {
+		rw.log(http.StatusInternalServerError)
+		panic(r)
+	}
+	rw.log(http.StatusOK)
+}
+
+// Hijack audits as 101; /api/ hijacks only upgrade the protocol.
+func (rw *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, buf, err := http.NewResponseController(rw.ResponseWriter).Hijack()
+	if err == nil {
+		rw.log(http.StatusSwitchingProtocols)
+	}
+	return conn, buf, err
 }
 
 func (rw *responseWriter) Flush() {
@@ -672,6 +709,9 @@ func (rw *responseWriter) Flush() {
 
 // FlushError keeps delivery failures visible through the API audit wrapper.
 func (rw *responseWriter) FlushError() error {
+	if !rw.logged {
+		rw.WriteHeader(http.StatusOK)
+	}
 	return http.NewResponseController(rw.ResponseWriter).Flush()
 }
 

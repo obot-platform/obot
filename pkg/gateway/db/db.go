@@ -205,6 +205,7 @@ func (db *DB) AutoMigrate() (err error) {
 		types.SCIMGroupSubjectCleanup{},
 		types.SCIMReferenceWrite{},
 		types.SCIMRequestFailure{},
+		types.RecoveryGrant{},
 	); err != nil {
 		return fmt.Errorf("failed to auto migrate gateway types: %w", err)
 	}

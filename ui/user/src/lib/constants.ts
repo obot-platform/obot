@@ -27,7 +27,8 @@ export const UNAUTHORIZED_PATHS = new Set([
 	// provisioning app has no login URL to set.
 	'/scim-provisioning',
 	// The same page's first address, which existing Okta SCIM apps still use.
-	'/okta-scim'
+	'/okta-scim',
+	'/recover'
 ]);
 
 export const PAGE_TRANSITION_DURATION = 200;
@@ -76,6 +77,7 @@ export const LOCAL_AUTH_MIN_PASSWORD_LENGTH = 12;
  * recognized by this, not by username, because any user can rename themself to "bootstrap".
  */
 export const BOOTSTRAP_AUTH_PROVIDER = 'bootstrap';
+export const RECOVERY_AUTH_PROVIDER = 'obot-recovery';
 
 export const ADMIN_SESSION_STORAGE = {
 	LAST_VISITED_MCP_SERVER: 'last-visited-mcp-server'

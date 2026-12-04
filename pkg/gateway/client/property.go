@@ -32,6 +32,10 @@ func (c *Client) GetProperty(ctx context.Context, key string) (types.Property, e
 // SetProperty creates or overwrites the property with a single upsert, so writers racing to create it don't conflict.
 // The returned property's CreatedAt is the time of this write, even when the property already existed.
 func (c *Client) SetProperty(ctx context.Context, key, value string) (types.Property, error) {
+	return c.setProperty(ctx, c.db.WithContext(ctx), key, value)
+}
+
+func (c *Client) setProperty(ctx context.Context, db *gorm.DB, key, value string) (types.Property, error) {
 	now := time.Now()
 	p := types.Property{
 		Key:       key,
@@ -43,7 +47,7 @@ func (c *Client) SetProperty(ctx context.Context, key, value string) (types.Prop
 	if err := c.encryptProperty(ctx, &toStore); err != nil {
 		return p, err
 	}
-	err := c.db.WithContext(ctx).Clauses(clause.OnConflict{
+	err := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "key"}},
 		DoUpdates: clause.AssignmentColumns([]string{"value", "encrypted", "updated_at"}),
 	}).Create(&toStore).Error

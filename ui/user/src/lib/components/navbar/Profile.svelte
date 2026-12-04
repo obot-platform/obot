@@ -6,7 +6,8 @@
 	import ProfileIcon from '$lib/components/profile/ProfileIcon.svelte';
 	import { SEEN_SPLASH_DIALOG_KEY } from '$lib/constants';
 	import { m } from '$lib/i18n';
-	import { AdminService, Group } from '$lib/services';
+	import { navigateTo } from '$lib/navigation';
+	import { AdminService, Group, UserService } from '$lib/services';
 	import {
 		AiClient,
 		COMMAND_SUPPORTED_AI_CLIENTS,
@@ -37,6 +38,7 @@
 
 	let versionDialog = $state<HTMLDialogElement>();
 
+	let recoverySession = $derived(profile.current.isRecoverySession?.() ?? false);
 	let showMcpManagement = $derived(
 		['/o', '/profile'].some((path) => page.url.pathname.startsWith(path))
 	);
@@ -83,6 +85,16 @@
 			clearProductAnalyticsConsentDeferral();
 			await AdminService.bootstrapLogout();
 			window.location.href = `/oauth2/sign_out?rd=${profile.current.isBootstrapUser?.() ? '/admin' : '/'}`;
+		} catch (err) {
+			console.error(err);
+		}
+	}
+
+	// Logging out of recovery finishes it.
+	async function handleRecoveryLogout() {
+		try {
+			await UserService.finishRecovery();
+			navigateTo('/');
 		} catch (err) {
 			console.error(err);
 		}
@@ -154,41 +166,48 @@
 	{/snippet}
 	{#snippet body()}
 		<div class="flex flex-col gap-1 px-2 pb-4">
-			{#if responsive.isMobile}
-				<a
-					href="https://docs.obot.ai"
-					rel="external noopener noreferrer"
-					target="_blank"
-					class="dropdown-link"><Book class="size-4" />{m.common_docs()}</a
+			{#if !recoverySession}
+				{#if responsive.isMobile}
+					<a
+						href="https://docs.obot.ai"
+						rel="external noopener noreferrer"
+						target="_blank"
+						class="dropdown-link"><Book class="size-4" />{m.common_docs()}</a
+					>
+				{/if}
+				{#if profile.current.email && !page.url.pathname.startsWith('/profile')}
+					<MyAccount onClose={() => menu?.toggle(false)} />
+				{/if}
+				<button
+					class="dropdown-link"
+					onclick={() => {
+						selectedClients = userDeviceSettings.aiClientPreference ?? [];
+						setPreferredClientsDialog?.open();
+						menu?.toggle(false);
+					}}
 				>
-			{/if}
-			{#if profile.current.email && !page.url.pathname.startsWith('/profile')}
-				<MyAccount onClose={() => menu?.toggle(false)} />
-			{/if}
-			<button
-				class="dropdown-link"
-				onclick={() => {
-					selectedClients = userDeviceSettings.aiClientPreference ?? [];
-					setPreferredClientsDialog?.open();
-					menu?.toggle(false);
-				}}
-			>
-				<Terminal class="size-4" />
-				{m.profile_client_preference()}
-			</button>
-			<a
-				class="dropdown-link"
-				href={resolve('/install-cli')}
-				target="_blank"
-				rel="external noopener noreferrer"
-			>
-				<SquareTerminal class="size-4" />
-				{m.profile_install_cli()}
-			</a>
+					<Terminal class="size-4" />
+					{m.profile_client_preference()}
+				</button>
+				<a
+					class="dropdown-link"
+					href={resolve('/install-cli')}
+					target="_blank"
+					rel="external noopener noreferrer"
+				>
+					<SquareTerminal class="size-4" />
+					{m.profile_install_cli()}
+				</a>
 
-			<LanguageSelect onOpen={() => menu?.toggle(false)} />
+				<LanguageSelect onOpen={() => menu?.toggle(false)} />
+			{/if}
 
-			{#if profile.current.isBootstrapUser?.()}
+			{#if recoverySession}
+				<button class="dropdown-link" onclick={handleRecoveryLogout}>
+					<LogOut class="size-4" />
+					{m.profile_log_out()}
+				</button>
+			{:else if profile.current.isBootstrapUser?.()}
 				<button class="dropdown-link" onclick={handleBootstrapLogout}>
 					<LogOut class="size-4" />
 					{m.profile_log_out()}
@@ -200,60 +219,62 @@
 				</button>
 			{/if}
 		</div>
-		<div class="mt-2 p-2">
-			{#if showMcpManagement}
-				<a
-					href={resolve(
-						profile.current.groups.includes(Group.POWERUSER) || profile.current.hasAdminAccess?.()
-							? '/dashboard'
-							: '/vmcps'
-					)}
-					rel="external"
-					class="dropdown-link"
-				>
-					<LayoutDashboard class="size-4" />
-					{m.profile_app_platform()}
-				</a>
-			{/if}
-			{#if version.current.obot}
-				{#if showUpgradeAvailable}
-					<div class="text-base-content flex items-center gap-1 p-1 text-[11px]">
-						<CircleFadingArrowUp class="text-primary size-4 shrink-0" />
-						<p>
-							{m.profile_upgrade_available()} <br />
-							{m.profile_check_out_the()}
-							<a
-								rel="external noopener noreferrer"
-								target="_blank"
-								class="text-link"
-								href="https://github.com/obot-platform/obot/releases/latest"
-								>{m.profile_latest_release_notes()}</a
+		{#if !recoverySession}
+			<div class="mt-2 p-2">
+				{#if showMcpManagement}
+					<a
+						href={resolve(
+							profile.current.groups.includes(Group.POWERUSER) || profile.current.hasAdminAccess?.()
+								? '/dashboard'
+								: '/vmcps'
+						)}
+						rel="external"
+						class="dropdown-link"
+					>
+						<LayoutDashboard class="size-4" />
+						{m.profile_app_platform()}
+					</a>
+				{/if}
+				{#if version.current.obot}
+					{#if showUpgradeAvailable}
+						<div class="text-base-content flex items-center gap-1 p-1 text-[11px]">
+							<CircleFadingArrowUp class="text-primary size-4 shrink-0" />
+							<p>
+								{m.profile_upgrade_available()} <br />
+								{m.profile_check_out_the()}
+								<a
+									rel="external noopener noreferrer"
+									target="_blank"
+									class="text-link"
+									href="https://github.com/obot-platform/obot/releases/latest"
+									>{m.profile_latest_release_notes()}</a
+								>
+							</p>
+						</div>
+					{/if}
+					<div class="text-muted-content flex justify-end p-2 text-xs">
+						<div class="flex gap-2">
+							{#if version.current.obot}
+								{@const link = getLink('obot', version.current.obot)}
+								{#if link}
+									<a href={link} target="_blank" rel="external noopener noreferrer">
+										{version.current.obot}
+									</a>
+								{/if}
+							{/if}
+							<button
+								use:tooltip={{ disablePortal: true, text: m.profile_versions() }}
+								onclick={() => {
+									versionDialog?.showModal();
+								}}
 							>
-						</p>
+								<BadgeInfo class="size-3" />
+							</button>
+						</div>
 					</div>
 				{/if}
-				<div class="text-muted-content flex justify-end p-2 text-xs">
-					<div class="flex gap-2">
-						{#if version.current.obot}
-							{@const link = getLink('obot', version.current.obot)}
-							{#if link}
-								<a href={link} target="_blank" rel="external noopener noreferrer">
-									{version.current.obot}
-								</a>
-							{/if}
-						{/if}
-						<button
-							use:tooltip={{ disablePortal: true, text: m.profile_versions() }}
-							onclick={() => {
-								versionDialog?.showModal();
-							}}
-						>
-							<BadgeInfo class="size-3" />
-						</button>
-					</div>
-				</div>
-			{/if}
-		</div>
+			</div>
+		{/if}
 	{/snippet}
 </Menu>
 

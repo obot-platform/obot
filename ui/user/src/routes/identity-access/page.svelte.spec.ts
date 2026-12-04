@@ -5,7 +5,7 @@ import * as navigation from '$lib/navigation';
 import { AdminService, Group, Role } from '$lib/services';
 import type { AuthProvider } from '$lib/services/admin/types';
 import type { APIKey } from '$lib/services/api-keys/types';
-import { notifications } from '$lib/stores';
+import { notifications, version } from '$lib/stores';
 import { adminConfigStore } from '$lib/stores/adminConfig.svelte';
 import { createMockProfile, preparePageData } from '../../tests/helpers/pageData';
 import {
@@ -183,7 +183,8 @@ async function renderIdentityAccessPage({
 	users = [],
 	currentAuthProvider,
 	groupRoleAssignments = [],
-	orgGroups = []
+	orgGroups = [],
+	recovery = false
 }: {
 	authProviders?: AuthProvider[];
 	authEnabled?: boolean;
@@ -196,9 +197,14 @@ async function renderIdentityAccessPage({
 	currentAuthProvider?: string;
 	groupRoleAssignments?: PageData['groupRoleAssignments'];
 	orgGroups?: PageData['groups'];
+	recovery?: boolean;
 } = {}) {
 	const profile = createMockProfile(groups);
 	profile.currentAuthProvider = currentAuthProvider;
+	if (recovery) {
+		profile.currentAuthProvider = 'obot-recovery';
+		profile.isRecoverySession = () => true;
+	}
 	if (bootstrap) {
 		profile.currentAuthProvider = 'bootstrap';
 		profile.isBootstrapUser = () => true;
@@ -1996,5 +2002,286 @@ describe('Identity & Access Page', () => {
 					.toHaveAttribute('href', '/identity-access?view=auth-providers&subview=scim');
 			});
 		});
+	});
+});
+
+describe('Identity & Access during a support recovery session', () => {
+	it('shows only the auth providers, without the SCIM sub-tab', async () => {
+		await renderIdentityAccessPage({ groups: [Group.USER], recovery: true });
+
+		await expect.element(page.getByRole('heading', { name: 'Google' })).toBeVisible();
+		await expect
+			.element(page.getByRole('button', { name: 'Users', exact: true }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Agents', exact: true }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('navigation', { name: 'Auth Providers' }))
+			.not.toBeInTheDocument();
+	});
+});
+
+describe('auth providers during a support recovery session', () => {
+	const googleActive: AuthProvider = {
+		...googleProvider,
+		configured: true,
+		entitlementsMissing: false,
+		missingConfigurationParameters: []
+	};
+	const localActive: AuthProvider = {
+		...googleProvider,
+		id: CommonAuthProviderIds.LOCAL,
+		name: 'Local',
+		configured: true,
+		entitlementsMissing: false,
+		requiredConfigurationParameters: [],
+		optionalConfigurationParameters: []
+	};
+	const localUnconfigured: AuthProvider = { ...localActive, configured: false };
+	const stagedGoogle: AuthProvider = {
+		...googleProvider,
+		staged: true,
+		entitlementsMissing: false
+	};
+
+	beforeEach(() => {
+		worker.use(
+			http.get(
+				'/api/auth-providers/:id/configuration',
+				() => new HttpResponse(null, { status: 404 })
+			)
+		);
+	});
+
+	const renderRecovery = (authProviders: AuthProvider[]) =>
+		renderIdentityAccessPage({ authProviders, groups: [Group.USER], recovery: true });
+
+	it('edits the serving provider from its stored settings, never revealing secrets', async () => {
+		let revealed = 0;
+		const configure = vi.fn(() => new HttpResponse(null, { status: 204 }));
+		worker.use(
+			http.post(`/api/auth-providers/${googleActive.id}/reveal`, () => {
+				revealed++;
+				return HttpResponse.json({});
+			}),
+			http.get(`/api/auth-providers/${googleActive.id}/configuration`, () =>
+				HttpResponse.json({
+					OBOT_GOOGLE_AUTH_PROVIDER_CLIENT_ID: 'saved-client-id',
+					OBOT_AUTH_PROVIDER_EMAIL_DOMAINS: '*'
+				})
+			),
+			http.post(`/api/auth-providers/${googleActive.id}/configure`, configure),
+			http.get('/api/auth-providers', () => HttpResponse.json({ items: [googleActive] }))
+		);
+		await renderRecovery([googleActive]);
+
+		await providerCard('Google').getByRole('button', { name: 'Modify', exact: true }).click();
+		const dialog = page.getByRole('dialog');
+		await expect.element(dialog.getByText(/can't show stored secrets/)).toBeVisible();
+		const clientID = dialog.getByLabelText('Client ID', { exact: true });
+		await expect.element(clientID).toHaveValue('saved-client-id');
+		await expect.element(clientID).not.toBeDisabled();
+		await expect.element(dialog.getByLabelText('Client Secret', { exact: true })).toHaveValue('');
+		expect(revealed).toBe(0);
+
+		await dialog.getByLabelText('Client Secret', { exact: true }).fill('new-secret');
+		await dialog.getByRole('button', { name: /^(Save|Confirm)$/ }).click();
+		await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+		expect(revealed).toBe(0);
+		await expect.element(page.getByText(/Deconfigure/)).not.toBeInTheDocument();
+	});
+
+	it('resumes a staged switch as an owner would', async () => {
+		await renderRecovery([localActive, stagedGoogle]);
+
+		await expect.element(page.getByText(/becomes the owner of Obot/)).toBeVisible();
+		await expect
+			.element(page.getByRole('button', { name: /^Sign in with/, exact: false }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole('button', { name: 'Discard staged switch', exact: true }))
+			.toBeVisible();
+	});
+
+	it('completes a staged switch', async () => {
+		const activate = vi.fn(() => new HttpResponse(null, { status: 204 }));
+		worker.use(
+			http.post(`/api/auth-providers/${stagedGoogle.id}/activate`, activate),
+			http.get('/api/auth-providers', () =>
+				HttpResponse.json({ items: [{ ...stagedGoogle, staged: false, configured: true }] })
+			)
+		);
+		await renderRecovery([localActive, { ...stagedGoogle, verifiedEmail: 'verifier@example.com' }]);
+
+		await page.getByRole('button', { name: 'Switch to Google', exact: true }).click();
+		await expect.element(page.getByText(/Switch to Google\?/)).toBeVisible();
+		await page.getByRole('button', { name: 'Switch to Google', exact: true }).click();
+
+		await vi.waitFor(() => expect(activate).toHaveBeenCalledOnce());
+	});
+
+	it('discards a staged switch', async () => {
+		const unstage = vi.fn(() => new HttpResponse(null, { status: 204 }));
+		worker.use(
+			http.delete(`/api/auth-providers/${stagedGoogle.id}/stage`, unstage),
+			http.get('/api/auth-providers', () =>
+				HttpResponse.json({ items: [localActive, googleProvider] })
+			)
+		);
+		await renderRecovery([localActive, stagedGoogle]);
+
+		await page.getByRole('button', { name: 'Discard staged switch', exact: true }).click();
+		await page.getByRole('button', { name: 'Discard switch', exact: true }).click();
+
+		await vi.waitFor(() => expect(unstage).toHaveBeenCalledOnce());
+	});
+
+	it('leaves out the SCIM controls of a provider that SCIM manages', async () => {
+		const oktaActive: AuthProvider = {
+			...oktaProvider,
+			configured: true,
+			scimState: 'connected',
+			optionalConfigurationParameters: []
+		};
+		worker.use(
+			http.get(`/api/auth-providers/${oktaActive.id}/configuration`, () =>
+				HttpResponse.json({
+					OBOT_OKTA_AUTH_PROVIDER_CLIENT_ID: 'oidc-client',
+					OBOT_OKTA_AUTH_PROVIDER_ISSUER_URL: 'https://example.okta.com'
+				})
+			)
+		);
+		await renderRecovery([oktaActive]);
+
+		await providerCard('Okta').getByRole('button', { name: 'Modify', exact: true }).click();
+		await expect.element(page.getByLabelText('Org URL', { exact: true })).toBeVisible();
+		await expect
+			.element(page.getByRole('link', { name: 'Go to SCIM', exact: true }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Deconfigure', exact: true }))
+			.not.toBeInTheDocument();
+	});
+
+	it('does not offer Local as a switch target', async () => {
+		await renderRecovery([googleActive, localUnconfigured]);
+
+		await expect
+			.element(providerCard('Local').getByRole('button', { name: /Configure/ }))
+			.toBeDisabled();
+		await expect
+			.element(page.getByRole('button', { name: "Reset a Local account's password" }))
+			.not.toBeInTheDocument();
+	});
+
+	it('edits Local in place without its user management', async () => {
+		worker.use(
+			http.get(`/api/auth-providers/${localActive.id}/configuration`, () =>
+				HttpResponse.json({ OBOT_AUTH_PROVIDER_EMAIL_DOMAINS: '*' })
+			)
+		);
+		await renderRecovery([localActive]);
+
+		await providerCard('Local').getByRole('button', { name: 'Modify', exact: true }).click();
+		const dialog = page.getByRole('dialog').filter({ hasText: 'Set Up Local' });
+		await expect.element(dialog.getByText('Allowed Email Domains', { exact: true })).toBeVisible();
+		await expect.element(dialog.getByText(/Need to add another user/)).not.toBeInTheDocument();
+	});
+
+	it("resets a Local account's password, always forcing a change", async () => {
+		let body: unknown;
+		worker.use(
+			http.get('/api/local-auth/users', () =>
+				HttpResponse.json({
+					items: [{ id: '3', email: 'owner@example.com', requirePasswordChange: false }]
+				})
+			),
+			http.post('/api/local-auth/users/3/password', async ({ request }) => {
+				body = await request.json();
+				return new HttpResponse(null, { status: 204 });
+			})
+		);
+		await renderRecovery([localActive]);
+
+		await page.getByRole('button', { name: "Reset a Local account's password" }).click();
+		await page.getByRole('button', { name: 'Reset password', exact: true }).click();
+		// SensitiveInput has no accessible name of its own.
+		await page.getByCSS('#users-reset-password').fill('a-new-local-password');
+		await expect
+			.element(page.getByText('Require the user to change this password at next sign-in'))
+			.not.toBeInTheDocument();
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+		await vi.waitFor(() =>
+			expect(body).toMatchObject({
+				password: 'a-new-local-password',
+				requirePasswordChange: true
+			})
+		);
+	});
+});
+
+describe('support recovery opt-out', () => {
+	const googleActive: AuthProvider = {
+		...googleProvider,
+		configured: true,
+		entitlementsMissing: false
+	};
+
+	it('lets an Owner turn support recovery off', async () => {
+		let body: unknown;
+		worker.use(
+			http.get('/api/recovery/settings', () => HttpResponse.json({ enabled: true })),
+			http.put('/api/recovery/settings', async ({ request }) => {
+				body = await request.json();
+				return HttpResponse.json({ enabled: false });
+			})
+		);
+		await renderIdentityAccessPage({
+			authProviders: [googleActive],
+			groups: [Group.OWNER, Group.ADMIN]
+		});
+		version.initialize({ ...version.current, supportRecovery: true });
+
+		const toggle = page.getByRole('switch', { name: 'Allow Obot support to recover access' });
+		await expect.element(toggle).toBeChecked();
+		await toggle.click();
+		await vi.waitFor(() => expect(body).toEqual({ enabled: false }));
+		await expect.element(toggle).not.toBeChecked();
+	});
+
+	it('reports a failed change and shows the setting unchanged', async () => {
+		worker.use(
+			http.get('/api/recovery/settings', () => HttpResponse.json({ enabled: true })),
+			http.put('/api/recovery/settings', () => new HttpResponse('boom', { status: 500 }))
+		);
+		await renderIdentityAccessPage({
+			authProviders: [googleActive],
+			groups: [Group.OWNER, Group.ADMIN]
+		});
+		version.initialize({ ...version.current, supportRecovery: true });
+
+		const toggle = page.getByRole('switch', { name: 'Allow Obot support to recover access' });
+		await toggle.click();
+
+		await vi.waitFor(() =>
+			expect(notifications.items.some((item) => item.kind === 'error')).toBe(true)
+		);
+		await expect.element(toggle).toBeChecked();
+		notifications.items.splice(0);
+	});
+
+	it('does not show an Admin the toggle', async () => {
+		const settings = vi.fn(() => HttpResponse.json({ enabled: true }));
+		worker.use(http.get('/api/recovery/settings', settings));
+		await renderIdentityAccessPage({ authProviders: [googleActive], groups: [Group.ADMIN] });
+		version.initialize({ ...version.current, supportRecovery: true });
+
+		await expect.element(page.getByRole('heading', { name: 'Google' })).toBeVisible();
+		await expect
+			.element(page.getByRole('switch', { name: 'Allow Obot support to recover access' }))
+			.not.toBeInTheDocument();
+		expect(settings).not.toHaveBeenCalled();
 	});
 });

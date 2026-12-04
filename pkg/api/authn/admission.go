@@ -82,8 +82,8 @@ func (a *AdmissionCheck) AuthenticateRequest(req *http.Request) (*authenticator.
 		}
 	}
 
-	// Check the restriction. Admins and owners keep access so they can bring usage back within the limits.
-	if a.restriction == nil || principal.IsAdminOrOwner(resp.User) {
+	// Check the restriction. Admins, owners and recovery sessions keep access to fix things.
+	if a.restriction == nil || principal.IsAdminOrOwner(resp.User) || principal.IsRecovery(resp.User) {
 		return resp, true, nil
 	}
 	restricted, err := a.restriction.Restricted(req.Context())

@@ -128,6 +128,8 @@ To recover:
 
 The provider's reason for failing is in the Obot server log.
 
+If your environment has [support recovery](#support-recovery) configured, such as on Obot Cloud, Obot support can send you a recovery link instead.
+
 ## Next Steps {#enabling-authentication-next-steps}
 
 - Review [Auth Providers configuration](./auth-providers.md) for detailed provider setup
@@ -154,6 +156,40 @@ Obot will persist the value of the bootstrap token on its first launch (whether 
 supplied by `OBOT_BOOTSTRAP_TOKEN`), and all future server launches will use that same value.
 `OBOT_BOOTSTRAP_TOKEN` can always be used to override the stored value.
 :::
+
+## Support Recovery {#support-recovery}
+
+Support recovery lets Obot support restore sign-in to an environment whose auth provider no longer works, without a restart or the bootstrap token. It is available only when the environment sets [`OBOT_SERVER_RECOVERY_PUBLIC_KEYS`](./server-configuration.md#obot_server_recovery_public_keys). Obot Cloud sets it for you.
+
+### How a recovery link works {#support-recovery-link}
+
+Obot support sends a single-use link to your environment's contact on record. Opening it shows a **Start recovery session** button. Nothing is used up until you click it, so a mail scanner that opens the link can't consume it. Each link works once and expires within a day.
+
+The recovery session lasts one hour and is limited to repairing authentication. It opens on **Identity & Access > Auth Providers**, where you can:
+
+- Edit the active provider's settings. Stored secrets aren't shown, so re-enter every secret before saving.
+- Switch to another identity provider. As in any switch, the account you sign in with to verify the new provider becomes an **Owner**. A recovery session can't switch to Local.
+- Discard a staged switch.
+- While Local is the active provider, reset a Local account's password. The account must choose a new password at its next sign-in.
+
+The session can't reach any other part of Obot. It signs in as its own account, which appears on the **Users** page with a **Support recovery** badge. That account always has Basic access only and doesn't count toward your user limit.
+
+### When a recovery session ends {#support-recovery-ends}
+
+A recovery session ends at the first of these:
+
+- An hour passes.
+- You click **Finish recovery** or log out.
+- A provider switch completes.
+- Obot support sends a newer link and it is used.
+- An Owner turns support recovery off.
+- An Owner signs in through the active provider and uses Obot.
+
+### Seeing and controlling recovery {#support-recovery-visibility}
+
+For 14 days after a recovery link is used, Owners and Admins see a banner with when it was used, for which account, who at Obot support issued it, and why. The audit log records the exchange and tags each request the session makes with the link's ID.
+
+Owners can turn support recovery off with **Allow Obot support to recover access** on the **Auth Providers** tab. While it's off, every recovery link is refused.
 
 ## Access Control
 

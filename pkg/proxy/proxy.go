@@ -16,6 +16,7 @@ import (
 
 	"github.com/obot-platform/obot/pkg/accesstoken"
 	"github.com/obot-platform/obot/pkg/api"
+	"github.com/obot-platform/obot/pkg/api/authn"
 	"github.com/obot-platform/obot/pkg/auth"
 	"github.com/obot-platform/obot/pkg/gateway/server/dispatcher"
 	"github.com/obot-platform/obot/pkg/system"
@@ -36,12 +37,21 @@ var (
 	ErrInvalidSession = errors.New("invalid session")
 )
 
+type authProviderDispatcher interface {
+	GetConfiguredAuthProvider(ctx context.Context) (string, error)
+	GetStagedAuthProvider(ctx context.Context) (string, error)
+	LoginableAuthProvider(ctx context.Context, r *http.Request, name string) (bool, error)
+	URLForAuthProvider(ctx context.Context, namespace, authProviderName string) (url.URL, error)
+	GroupIDPrefixForAuthProvider(ctx context.Context, namespace, authProviderName string) (string, error)
+}
+
 type Manager struct {
-	dispatcher *dispatcher.Dispatcher
+	dispatcher authProviderDispatcher
 	// trustedOrigins are the origins of Obot's server and UI URLs, whose pages may send a user to sign out.
 	trustedOrigins map[string]bool
 	// secureCookies matches the Secure attribute of the cookies that Obot sets, so that clearing one replaces it.
-	secureCookies bool
+	secureCookies   bool
+	recoverySignOut func(http.ResponseWriter, *http.Request, user.Info) bool
 }
 
 type Proxy struct {
@@ -104,6 +114,10 @@ func (pm *Manager) forgedSignOut(r *http.Request) bool {
 	return !pm.trustedOrigins[auth.OriginOf(r.Header.Get("Referer"))]
 }
 
+func (pm *Manager) SetRecoverySignOut(signOut func(http.ResponseWriter, *http.Request, user.Info) bool) {
+	pm.recoverySignOut = signOut
+}
+
 func (pm *Manager) AuthenticateRequest(req *http.Request) (*authenticator.Response, bool, error) {
 	// Check for the access token cookie.
 	// This authenticator requires the cookie in order to authenticate any users.
@@ -125,26 +139,55 @@ func (pm *Manager) AuthenticateRequest(req *http.Request) (*authenticator.Respon
 		return nil, false, err
 	}
 
-	resp, ok, err := proxy.authenticateRequest(req)
-	if ok || !errors.Is(err, ErrInvalidSession) {
-		return resp, ok, err
-	}
+	return proxy.authenticateRequest(req)
+}
 
-	// A verification login is served by the staged provider, so the active one cannot validate its
-	// session. Fall back only for the browser holding the verification.
-	staged, stagedErr := pm.dispatcher.GetStagedAuthProvider(req.Context())
-	if stagedErr != nil || staged == "" {
-		return resp, ok, err
-	}
-	if loginable, loginErr := pm.dispatcher.LoginableAuthProvider(req.Context(), req, staged); loginErr != nil || !loginable {
-		return resp, ok, err
-	}
-	stagedProxy, stagedErr := pm.createProxy(req.Context(), system.DefaultNamespace+"/"+staged)
-	if stagedErr != nil {
-		return resp, ok, err
-	}
+// VerificationLegs sends the round trip's /oauth2/ requests straight to the staged provider.
+func (pm *Manager) VerificationLegs() authenticator.Request {
+	return authenticator.RequestFunc(func(req *http.Request) (*authenticator.Response, bool, error) {
+		if !strings.HasPrefix(req.URL.Path, "/oauth2/") || req.URL.Path == "/oauth2/sign_out" {
+			return nil, false, nil
+		}
+		if pm.verificationRequest(req) == "" {
+			return nil, false, nil
+		}
+		return authn.Anonymous{}.AuthenticateRequest(req)
+	})
+}
 
-	return stagedProxy.authenticateRequest(req)
+// VerificationAuthenticator checks the session against the staged provider first.
+func (pm *Manager) VerificationAuthenticator() authenticator.Request {
+	return authenticator.RequestFunc(func(req *http.Request) (*authenticator.Response, bool, error) {
+		if _, err := req.Cookie(ObotAccessTokenCookie); err != nil {
+			return nil, false, nil
+		}
+		staged := pm.verificationRequest(req)
+		if staged == "" {
+			return nil, false, nil
+		}
+
+		proxy, err := pm.createProxy(req.Context(), staged)
+		if err != nil {
+			return nil, false, err
+		}
+
+		resp, ok, err := proxy.authenticateRequest(req)
+		if errors.Is(err, ErrInvalidSession) {
+			return nil, false, nil
+		} else if err != nil && !strings.HasPrefix(req.URL.Path, "/oauth2/") {
+			// Don't let a broken staged provider break other requests.
+			slog.Warn("Staged auth provider failed to authenticate a verification request; falling back to the configured provider", "path", req.URL.Path, "error", err)
+			return nil, false, nil
+		}
+		return resp, ok, err
+	})
+}
+
+func (pm *Manager) verificationRequest(req *http.Request) string {
+	if auth.HasHeaderCredential(req) {
+		return ""
+	}
+	return pm.stagedVerificationProvider(req)
 }
 
 func overridesVerificationPin(r *http.Request, verification string) bool {
@@ -221,6 +264,9 @@ func (pm *Manager) ServeHTTP(user user.Info, w http.ResponseWriter, r *http.Requ
 		// Signing out ends any setup login, so its marker must not outlive it and let a later sign-out through.
 		if auth.HasSetupLoginCookie(r, pm.secureCookies) {
 			auth.ClearSetupLoginCookie(w, pm.secureCookies)
+		}
+		if pm.recoverySignOut != nil && pm.recoverySignOut(w, r, user) {
+			return
 		}
 	}
 

@@ -19,6 +19,8 @@ var (
 	adminReadonlyExcludedReads = map[string]string{
 		"GET /api/setup/explicit-role-emails":                                  "setup is for owners",
 		"GET /api/setup/temp-user":                                             "setup is for owners",
+		"GET /api/recovery/settings":                                           "support recovery is shown to owners and admins",
+		"GET /api/recovery/grants":                                             "support recovery is shown to owners and admins",
 		"GET /api/all-mcps/servers/{mcp_server_id}/tools":                      "resolves a connection, which can launch the server",
 		"GET /api/all-mcps/servers/{mcp_server_id}/resources":                  "resolves a connection, which can launch the server",
 		"GET /api/all-mcps/servers/{mcp_server_id}/resources/{resource_uri}":   "resolves a connection, which can launch the server",

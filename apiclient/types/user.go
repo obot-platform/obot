@@ -87,6 +87,7 @@ type User struct {
 	OriginalEmail          string   `json:"originalEmail,omitempty"`
 	OriginalUsername       string   `json:"originalUsername,omitempty"`
 	RequirePasswordChange  bool     `json:"requirePasswordChange,omitempty"`
+	Recovery               bool     `json:"recovery,omitempty"`
 
 	// Status is the user's lifecycle status. A disabled user keeps their account and data but is denied access.
 	Status UserStatus `json:"status,omitempty"`
@@ -96,6 +97,8 @@ type User struct {
 	DisabledReason string `json:"disabledReason,omitempty"`
 	// ManagementSource is what controls the user's lifecycle status.
 	ManagementSource UserManagementSource `json:"managementSource,omitempty"`
+
+	RecoverySessionExpiresAt *Time `json:"recoverySessionExpiresAt,omitempty"`
 }
 
 // UserStatus is a user's lifecycle status.

@@ -45,6 +45,8 @@
 		// signed in with immediately to prove the switch works, so a forced password change would
 		// put that sign-in behind the restricted-session wall. The toggle stays available.
 		switchingProvider?: boolean;
+		// Off in recovery sessions.
+		manageUsers?: boolean;
 	}
 
 	const {
@@ -57,7 +59,8 @@
 		animate,
 		required,
 		additionalActions,
-		switchingProvider
+		switchingProvider,
+		manageUsers = true
 	}: Props = $props();
 
 	const DOMAINS_KEY = 'OBOT_AUTH_PROVIDER_EMAIL_DOMAINS';
@@ -587,7 +590,7 @@
 				{m.identity_access_auth_providers_local_auth_provider_note()}
 			</div>
 
-			{#if !switchingProvider}
+			{#if !switchingProvider && manageUsers}
 				<div class="notification-info text-xs">
 					{m.identity_access_auth_providers_local_auth_add_user_prefix()}<a
 						class="link link-primary"
@@ -670,7 +673,7 @@
 			<form class="flex flex-col gap-4 grow max-w-full overflow-hidden" onsubmit={handleSave}>
 				<div class="flex items-center justify-between gap-2">
 					<h4 class="text-sm font-semibold">{m.identity_access_users_tab()}</h4>
-					{#if !readonly && canAddUser}
+					{#if !readonly && canAddUser && manageUsers}
 						{@render addNewUserButton()}
 					{/if}
 				</div>
@@ -719,7 +722,7 @@
 											</span>
 										{/if}
 									</div>
-									{#if !readonly}
+									{#if !readonly && manageUsers}
 										<div class="flex shrink-0 items-center gap-1">
 											{#if isDeleted}
 												<IconButton
