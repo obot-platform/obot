@@ -169,6 +169,21 @@ func TestProviderSubscriptionValidation(t *testing.T) {
 	require.False(t, view.SubscriptionPassthrough)
 }
 
+func TestProviderCreateSubscriptionWithoutKeys(t *testing.T) {
+	for _, name := range []string{"anthropic", "openai"} {
+		t.Run(name, func(t *testing.T) {
+			e, ctx := startTestEngine(t)
+			view, err := e.CreateProvider(ctx, mustJSON(t, map[string]any{"provider": name, "subscription_passthrough": true}))
+			require.NoError(t, err)
+			require.True(t, view.SubscriptionPassthrough)
+			stored, err := e.store.GetProvider(ctx, name)
+			require.NoError(t, err)
+			require.Empty(t, stored.Keys)
+			require.True(t, stored.RuntimeConfig().SubscriptionPassthrough)
+		})
+	}
+}
+
 func TestProviderSubscriptionNullRetainsValue(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {

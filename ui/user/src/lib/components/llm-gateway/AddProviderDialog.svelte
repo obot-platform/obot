@@ -45,6 +45,12 @@
 	// Completions. Many self-hosted servers serve only Chat Completions.
 	let responsesAPI = $state(false);
 	let allowPrivate = $state(false);
+	// Built-in Anthropic and OpenAI can run on CLI users' subscriptions alone, with no upstream key.
+	let subscriptionPassthrough = $state(false);
+	let canPassthrough = $derived(
+		selected !== 'custom' && (selected?.id === 'anthropic' || selected?.id === 'openai')
+	);
+	let openAI = $derived(selected !== 'custom' && selected?.id === 'openai');
 	let saving = $state(false);
 	let error = $state('');
 	let azureAccount = $state<Record<string, string>>({ subscription: '', group: '', account: '' });
@@ -77,6 +83,7 @@
 		keyless = false;
 		responsesAPI = false;
 		allowPrivate = false;
+		subscriptionPassthrough = false;
 		error = '';
 	}
 
@@ -109,7 +116,13 @@
 				(/^[a-z0-9][a-z0-9_-]*$/.test(providerID) &&
 					!configured.includes(providerID) &&
 					!!baseURL.trim())) &&
-			fields.every((f) => !('required' in f) || !f.required || !!values[f.path]?.trim())
+			fields.every(
+				(f) =>
+					!('required' in f) ||
+					!f.required ||
+					(canPassthrough && subscriptionPassthrough) ||
+					!!values[f.path]?.trim()
+			)
 	);
 
 	function keyName() {
@@ -134,7 +147,8 @@
 					retry_backoff_max: 5000,
 					...(baseURL.trim() ? { base_url: baseURL.trim() } : {}),
 					...(allowPrivate ? { allow_private_network: true } : {})
-				}
+				},
+				...(canPassthrough && subscriptionPassthrough ? { subscription_passthrough: true } : {})
 			};
 			if (selected === 'custom') {
 				body.custom_provider_config = { base_provider_type: customBase, is_key_less: keyless };
@@ -332,7 +346,9 @@
 				<div class="flex flex-col gap-1">
 					<label for={`new-${field.path}`} class="text-sm font-light">
 						{field.label}
-						{#if 'required' in field && field.required}<span class="text-error">*</span>{/if}
+						{#if 'required' in field && field.required && !(canPassthrough && subscriptionPassthrough)}<span
+								class="text-error">*</span
+							>{/if}
 					</label>
 					{#if field.sensitive}
 						<SensitiveInput
@@ -354,6 +370,21 @@
 					{/if}
 				</div>
 			{/each}
+
+			{#if canPassthrough}
+				<Toggle
+					classes={{
+						label:
+							'rounded-md border border-base-400 flex justify-between p-3 text-base-content text-sm'
+					}}
+					label={openAI
+						? m.models_providers_allow_chatgpt_subscriptions()
+						: m.models_providers_allow_subscriptions()}
+					labelInline
+					checked={subscriptionPassthrough}
+					onChange={(v) => (subscriptionPassthrough = v)}
+				/>
+			{/if}
 
 			{#if azure && authenticationMethod === 'credentials'}
 				{#each [{ key: 'subscription', label: m.models_providers_azure_subscription_id() }, { key: 'group', label: m.models_providers_azure_resource_group() }, { key: 'account', label: m.models_providers_azure_account_name() }] as field (field.key)}
