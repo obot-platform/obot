@@ -169,6 +169,31 @@ describe('Setup page', () => {
 			.not.toBeInTheDocument();
 	});
 
+	it('returns a stale owner setup tab to admin when setup has closed', async () => {
+		const { initiateTempLogin } = mockSetupApis();
+		const createOwner = vi.fn();
+		worker.use(
+			http.post('/api/setup/local-owner', async ({ request }) => {
+				createOwner(await request.json());
+				return HttpResponse.text('not found\n', { status: 404 });
+			})
+		);
+		vi.mocked(navigation.navigateTo).mockImplementation(() => {});
+		await renderSetupPage({ splashSeen: true, eulaAccepted: true, localProvider: localConfigured });
+
+		await completeOwnerForm('second@example.com');
+
+		await vi.waitFor(() => {
+			expect(createOwner).toHaveBeenCalledWith({
+				email: 'second@example.com',
+				password: validPassword
+			});
+			expect(navigation.navigateTo).toHaveBeenCalledWith('/admin');
+		});
+		await expect.element(page.getByRole('alert', { exact: true })).not.toBeInTheDocument();
+		expect(initiateTempLogin).not.toHaveBeenCalled();
+	});
+
 	it('keeps the owner form with the error for other failures', async () => {
 		mockSetupApis();
 		worker.use(
