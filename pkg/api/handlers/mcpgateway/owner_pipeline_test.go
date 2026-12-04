@@ -255,8 +255,16 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		require.NoError(t, err)
 		router := server.NewServer(storage, gateway, nil, system.DefaultNamespace, authenticator,
 			authz.NewAuthorizer(gateway, storage, storage, false, nil, nil, nil), nil, nil, limiter, base, "", nil, ownerTestEntitlements{})
-		public := func(req api.Context) error {
-			if forwarded, _ := tunnel.PublicCompositeCaller(req.Request); forwarded != nil {
+		router.HandleFunc("/mcp-connect/{mcp_id}", h.Proxy)
+		router.HandleFunc("/mcp-connect-composite/{mcp_id}", func(req api.Context) error {
+			// Inspect the handoff as ProxyComposite restores it, on a copy it consumes.
+			copied := req.Clone(req.Context())
+			copied.Header = req.Request.Header.Clone()
+			if public, present, err := r.tunnel.ConsumePublicComposite(copied); present && assert.NoError(t, err) {
+				assert.Contains(t, req.User.GetGroups(), types.GroupVMCPHandoff)
+				req := api.Context{Request: public}
+				req.User, _ = tunnel.PublicCompositeCaller(public)
+				assert.NotContains(t, req.User.GetGroups(), types.GroupVMCPHandoff)
 				assert.Contains(t, []string{resource.Name, resource.Spec.LegacySlug, instance.Spec.LegacySlug}, req.PathValue("mcp_id"))
 				assert.Equal(t, "public.example", req.Host)
 				assert.Equal(t, userID, req.User.GetUID())
@@ -278,10 +286,8 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 					}
 				}
 			}
-			return h.Proxy(req)
-		}
-		router.HandleFunc("/mcp-connect/{mcp_id}", public)
-		router.HandleCompositeMCP("/mcp-connect-composite/{mcp_id}", r.tunnel, public)
+			return h.ProxyComposite(req)
+		})
 		router.HTTPHandle("GET "+tunnel.PeerConnectPath, http.HandlerFunc(r.tunnel.ServePeer))
 		router.HTTPHandle("GET /tunnel/composite/register/{key}", http.HandlerFunc(r.tunnel.ServeCompositeRegistration))
 		listenerServer := httptest.NewUnstartedServer(cors.New(cors.Options{
@@ -330,7 +336,8 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		"X-API-Key": apiKey, "X-Obot-Composite-Owner": "forged", "X-Obot-Composite-Public-Request": "forged",
 	})
 	require.Equal(t, http.StatusForbidden, forged.StatusCode)
-	require.Zero(t, first.publicAuth.Load(), "reject a forged handoff before caller middleware")
+	// Without the owner marker the handoff authenticates nobody, so the caller's own credential is used and denied the route.
+	require.Equal(t, int32(1), first.publicAuth.Load(), "a forged handoff is an ordinary caller")
 	direct := browserRequest(http.MethodPost, "/mcp-connect-composite/"+instance.Name, initialize, map[string]string{"X-API-Key": apiKey})
 	require.Equal(t, http.StatusForbidden, direct.StatusCode)
 	unauthorized := browserRequest(http.MethodPost, "/mcp-connect/"+instance.Spec.LegacySlug, initialize, map[string]string{

@@ -261,8 +261,7 @@ func (h *Handler) Close() error {
 
 // forwardPublicVMCP selects the owner for an already authorized public vMCP
 // request. The owner resolves component configuration and runs the MCP pipeline.
-func (h *Handler) forwardPublicVMCP(req api.Context) error {
-	vmcp, instance := req.AuthorizedVMCP, req.AuthorizedVMCPInstance
+func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1.VMCPInstance) error {
 	// Connections are stored under the caller's encoded principal, as the owner looks them up.
 	userID, err := principal.CallerOwner(req.User)
 	if err != nil {
@@ -328,39 +327,46 @@ func (h *Handler) forwardPublicVMCP(req api.Context) error {
 	return nil
 }
 
-// checkForwardedConnection runs a forwarded request only for the connection
-// ingress selected. The owner resolves the client's connection ID again, and a
-// different answer means the connection changed after ingress chose its owner,
-// for example by being deleted. Running it anyway would execute another
-// connection on a replica that does not own it.
-func checkForwardedConnection(req api.Context, ownerInstance string) error {
-	vmcp, instance := req.AuthorizedVMCP, req.AuthorizedVMCPInstance
-	if vmcp == nil {
-		return types.NewErrHTTP(http.StatusForbidden, "forbidden")
-	}
-	if instance == nil {
-		owner, err := principal.CallerOwner(req.User)
-		if err != nil {
-			return err
-		}
-		if instance, err = vmcpaccess.FindInstance(req.Context(), req.Storage, vmcp.Namespace, vmcp.Name, owner); err != nil {
-			return err
-		}
-	}
-	if instance == nil || instance.Name != ownerInstance {
-		return types.NewErrHTTP(http.StatusServiceUnavailable, "composite connection changed")
-	}
-	return nil
+// Proxy serves the public MCP route. A vMCP request is forwarded to the
+// replica that owns its connection, so that one catalog supplies its tools for
+// both policy and execution.
+func (h *Handler) Proxy(req api.Context) error {
+	return h.proxy(req, false)
 }
 
-func (h *Handler) Proxy(req api.Context) error {
-	id := req.PathValue("mcp_id")
-	isCompositeRequest := strings.HasPrefix(req.URL.Path, "/mcp-connect-composite/")
-	internalComposite := authz.IsCompositeMCPRequest(req.User, id)
-	if isCompositeRequest && !internalComposite {
+// ProxyComposite serves the internal composite route: public vMCP requests
+// another replica forwarded to this connection's owner, and scoped composite
+// traffic, which runs here only on its owner.
+func (h *Handler) ProxyComposite(req api.Context) error {
+	public, present, err := h.tunnelManager.ConsumePublicComposite(req.Request)
+	if err != nil {
+		http.Error(req.ResponseWriter, "invalid composite forwarding", http.StatusForbidden)
+		return nil
+	}
+	if present {
+		req.Request = public
+		// The caller as ingress admitted it, without the handoff group.
+		req.User, _ = tunnel.PublicCompositeCaller(public)
+		return h.proxy(req, true)
+	}
+
+	if !authz.IsCompositeMCPRequest(req.User, req.PathValue("mcp_id")) {
 		http.Error(req.ResponseWriter, "forbidden", http.StatusForbidden)
 		return nil
 	}
+	present, valid := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
+	if present && !valid {
+		http.Error(req.ResponseWriter, "invalid composite owner marker", http.StatusForbidden)
+		return nil
+	}
+	return h.proxy(req, valid)
+}
+
+// proxy runs an MCP request. Unless this replica owns it, a public vMCP request
+// or scoped composite traffic is forwarded to its owner.
+func (h *Handler) proxy(req api.Context, owner bool) error {
+	isCompositeRequest := strings.HasPrefix(req.URL.Path, "/mcp-connect-composite/")
+	internalComposite := authz.IsCompositeMCPRequest(req.User, req.PathValue("mcp_id"))
 	if !req.UserIsAuthenticated() {
 		mcpAuthRequiredResponse(req, false).write(req.ResponseWriter, nil)
 
@@ -376,29 +382,17 @@ func (h *Handler) Proxy(req api.Context) error {
 		h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
 	}
 
-	// A vMCP request runs on the replica that owns its connection, so that one
-	// catalog supplies its tools for both policy and execution.
-	_, ownerInstance := tunnel.PublicCompositeCaller(req.Request)
-	ownerLocal := false
-	switch {
-	case isCompositeRequest:
-		// Internal composite traffic runs here on its owner, and is forwarded to
-		// the owner below otherwise.
-		present, valid := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
-		if present && !valid {
-			http.Error(req.ResponseWriter, "invalid composite owner marker", http.StatusForbidden)
-			return nil
-		}
-		ownerLocal = valid
-	case ownerInstance != "":
-		// A public vMCP request another replica forwarded runs here, on its owner.
-		if err := checkForwardedConnection(req, ownerInstance); err != nil {
+	if !isCompositeRequest && !owner {
+		// Resolved as authorization did, which already checked access to it.
+		vmcp, instance, err := vmcpaccess.ResolveConnectID(req.Context(), req.Storage, req.PathValue("mcp_id"), req.User.GetUID())
+		if err != nil {
 			return err
 		}
-	case req.AuthorizedVMCP != nil:
-		// A public vMCP request received here runs on its owner.
-		return h.forwardPublicVMCP(req)
+		if vmcp != nil {
+			return h.forwardPublicVMCP(req, vmcp, instance)
+		}
 	}
+	_, ownerInstance := tunnel.PublicCompositeCaller(req.Request)
 
 	serverConfig, err := h.ensureServerIsDeployed(req)
 	if err != nil {
@@ -429,7 +423,7 @@ func (h *Handler) Proxy(req api.Context) error {
 		return err
 	}
 
-	if isCompositeRequest && !ownerLocal {
+	if isCompositeRequest && !owner {
 		key := compositeSessionKey(serverConfig)
 		if !h.tunnelManager.HasCompositeSession(key) {
 			if err := h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key); err != nil {

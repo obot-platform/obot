@@ -2,16 +2,21 @@ package tunnel
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	apitypes "github.com/obot-platform/obot/apiclient/types"
 	"github.com/rancher/remotedialer"
+	"k8s.io/apiserver/pkg/authentication/user"
 )
 
 func TestCompositeSessionKey(t *testing.T) {
@@ -205,6 +210,41 @@ func TestCompositeOwnerMarkerAndControlHeaders(t *testing.T) {
 	present, valid = manager.ConsumeCompositeOwnerRequest(request)
 	if !present || !valid {
 		t.Fatalf("authentic marker result = present %v valid %v", present, valid)
+	}
+}
+
+func TestPublicCompositeAuthenticatesForwardedCaller(t *testing.T) {
+	manager := &Manager{bridgeAuthorization: "capability"}
+	handoff := func(t *testing.T, path, marker string) *http.Request {
+		t.Helper()
+		metadata, err := json.Marshal(compositePublicRequest{
+			Caller: user.DefaultInfo{UID: "7", Groups: []string{apitypes.GroupAuthenticated}},
+			Host:   "public.example", Path: "/mcp-connect/vmcp1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, path, nil)
+		request.Header.Set(compositePublicHeader, base64.RawURLEncoding.EncodeToString(metadata))
+		if marker != "" {
+			request.Header.Set(compositeOwnerHeader, marker)
+		}
+		return request
+	}
+
+	response, ok, err := manager.AuthenticateRequest(handoff(t, "/mcp-connect-composite/vmcpi1", "capability"))
+	if err != nil || !ok || response.User.GetUID() != "7" ||
+		!slices.Equal(response.User.GetGroups(), []string{apitypes.GroupAuthenticated, apitypes.GroupVMCPHandoff}) {
+		t.Fatalf("authentic handoff = %+v ok %v error %v", response, ok, err)
+	}
+	for _, request := range []*http.Request{
+		handoff(t, "/mcp-connect-composite/vmcpi1", ""),
+		handoff(t, "/mcp-connect-composite/vmcpi1", "forged"),
+		handoff(t, "/mcp-connect/vmcpi1", "capability"),
+	} {
+		if _, ok, err := manager.AuthenticateRequest(request); err != nil || ok {
+			t.Fatalf("%s authenticated: ok %v error %v", request.URL.Path, ok, err)
+		}
 	}
 }
 

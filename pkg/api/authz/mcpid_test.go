@@ -1133,7 +1133,7 @@ func TestVMCPTesterChatRequiresConnectionAccess(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/vmcp-instances/"+instance.Name+"/tester/chat", nil)
-			got := authorizer.authorizeAPIResources(req, newUser(&user.DefaultInfo{UID: tc.uid, Groups: tc.groups}), nil)
+			got := authorizer.authorizeAPIResources(req, newUser(&user.DefaultInfo{UID: tc.uid, Groups: tc.groups}))
 			if got != tc.want {
 				t.Fatalf("Authorize() = %v, want %v", got, tc.want)
 			}

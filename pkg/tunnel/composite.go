@@ -15,11 +15,13 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
+	apitypes "github.com/obot-platform/obot/apiclient/types"
 	"github.com/rancher/remotedialer"
 	"k8s.io/apiserver/pkg/authentication/user"
 )
@@ -326,7 +328,7 @@ func (m *Manager) ForwardPublicComposite(w http.ResponseWriter, r *http.Request,
 	return connected.Load() && !undelivered, err
 }
 
-// ConsumePublicComposite verifies the loopback capability before restoring public middleware inputs.
+// ConsumePublicComposite verifies the loopback capability before restoring the public request.
 func (m *Manager) ConsumePublicComposite(r *http.Request) (*http.Request, bool, error) {
 	values, present := r.Header[compositePublicHeader]
 	if !present {
@@ -336,14 +338,9 @@ func (m *Manager) ConsumePublicComposite(r *http.Request) (*http.Request, bool, 
 	if !trusted || len(values) != 1 {
 		return nil, true, errors.New("invalid public composite forwarding")
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(values[0])
+	metadata, id, err := decodePublicComposite(values[0])
 	if err != nil {
-		return nil, true, errors.New("invalid public composite metadata")
-	}
-	var metadata compositePublicRequest
-	if err := json.Unmarshal(raw, &metadata); err != nil || metadata.Caller.UID == "" || metadata.Host == "" ||
-		!strings.HasPrefix(metadata.Path, "/mcp-connect/") {
-		return nil, true, errors.New("invalid public composite metadata")
+		return nil, true, err
 	}
 	r = r.WithContext(context.WithValue(r.Context(), compositePublicContextKey{}, compositePublicCaller{
 		Info: &metadata.Caller, instance: r.PathValue("mcp_id"),
@@ -352,7 +349,43 @@ func (m *Manager) ConsumePublicComposite(r *http.Request) (*http.Request, bool, 
 	r.Host = metadata.Host
 	r.RemoteAddr = metadata.RemoteAddr
 	r.RequestURI = r.URL.RequestURI()
+	r.SetPathValue("mcp_id", id)
 	return r, true, nil
+}
+
+// authenticatePublicComposite returns the caller ingress admitted for a public
+// handoff carrying this replica's owner marker. It leaves the marker for
+// ConsumePublicComposite.
+func (m *Manager) authenticatePublicComposite(r *http.Request) (user.Info, bool) {
+	values, marker := r.Header[compositePublicHeader], r.Header.Get(compositeOwnerHeader)
+	if m == nil || marker == "" || len(values) != 1 || !strings.HasPrefix(r.URL.Path, "/mcp-connect-composite/") ||
+		subtle.ConstantTimeCompare([]byte(marker), []byte(m.bridgeAuthorization)) != 1 {
+		return nil, false
+	}
+	metadata, _, err := decodePublicComposite(values[0])
+	if err != nil {
+		return nil, false
+	}
+	caller := metadata.Caller
+	caller.Groups = append(slices.Clone(caller.Groups), apitypes.GroupVMCPHandoff)
+	return &caller, true
+}
+
+// decodePublicComposite decodes handoff metadata and the client's connection ID.
+func decodePublicComposite(value string) (compositePublicRequest, string, error) {
+	var metadata compositePublicRequest
+	raw, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return metadata, "", errors.New("invalid public composite metadata")
+	}
+	if err := json.Unmarshal(raw, &metadata); err != nil || metadata.Caller.UID == "" || metadata.Host == "" {
+		return metadata, "", errors.New("invalid public composite metadata")
+	}
+	id, ok := strings.CutPrefix(metadata.Path, "/mcp-connect/")
+	if !ok || id == "" || strings.Contains(id, "/") {
+		return metadata, "", errors.New("invalid public composite metadata")
+	}
+	return metadata, id, nil
 }
 
 func PublicCompositeCaller(r *http.Request) (caller user.Info, instance string) {

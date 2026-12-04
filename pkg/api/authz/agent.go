@@ -22,6 +22,8 @@ var (
 		types.GroupCompositeMCP,
 		types.GroupLLM,
 		types.GroupSkills,
+		// The caller of a public vMCP request ingress forwarded to its connection's owner (GroupVMCPHandoff).
+		types.GroupVMCPHandoff,
 	}
 
 	// agentRules are the routes an agent's principal can reach without a resource check, by the group that grants
@@ -61,6 +63,7 @@ var (
 		types.GroupMCP:          newPathMatcher(apiResources[types.GroupMCP]...),
 		types.GroupCompositeMCP: newPathMatcher(apiResources[types.GroupCompositeMCP]...),
 		types.GroupSkills:       newPathMatcher(apiResources[types.GroupSkills]...),
+		types.GroupVMCPHandoff:  newPathMatcher(apiResources[types.GroupVMCPHandoff]...),
 	}
 
 	// delegatedTokenRoutes are the routes on which a token with which an agent acts on behalf of a user is accepted
@@ -83,6 +86,10 @@ var (
 		{
 			group: types.GroupCompositeMCP,
 			paths: agentAPIResources[types.GroupCompositeMCP],
+		},
+		{
+			group: types.GroupVMCPHandoff,
+			paths: agentAPIResources[types.GroupVMCPHandoff],
 		},
 	}
 )
@@ -126,7 +133,7 @@ func authorizeDelegatedRoute(req *http.Request, userInfo user.Info, groups []str
 // GroupSkills, MCP connections with GroupMCP (and internal composite connections with GroupCompositeMCP), the API key
 // webhook, and with its own API key, the agent delegation routes, and nothing else. An agent acting on behalf of a
 // user reaches only the first three (authorizeDelegatedRoute).
-func (a *Authorizer) authorizeAgent(req *http.Request, userInfo user.Info, resolved *ResourcesAuthorized) bool {
+func (a *Authorizer) authorizeAgent(req *http.Request, userInfo user.Info) bool {
 	// A principal that claims to be an agent but is not a well-formed one, such as one whose UID and recorded kind
 	// disagree, reaches nothing. Nor does one with a group that no agent is granted, such as GroupAPI or the group of a
 	// role: no authenticator of agents grants one, so such a principal was not built by one.
@@ -159,7 +166,7 @@ func (a *Authorizer) authorizeAgent(req *http.Request, userInfo user.Info, resol
 		// always names what it may connect to: an API key without an MCP scope gets no GroupMCP, and a token issued
 		// for an MCP connection names its server. So an agent with none reaches no MCP connection, rather than every
 		// one it is granted.
-		if (group == types.GroupMCP || group == types.GroupCompositeMCP) && len(userInfo.GetExtra()["authorized_mcp_ids"]) == 0 {
+		if (group == types.GroupMCP || group == types.GroupCompositeMCP || group == types.GroupVMCPHandoff) && len(userInfo.GetExtra()["authorized_mcp_ids"]) == 0 {
 			continue
 		}
 		// Agents connect only through vMCPs. A system MCP server is authorized for any caller with a matching scope,
@@ -167,7 +174,7 @@ func (a *Authorizer) authorizeAgent(req *http.Request, userInfo user.Info, resol
 		if system.IsSystemMCPServerID(vars("mcp_id")) {
 			continue
 		}
-		if ok, err := a.evaluateResources(req, vars, agent, resolved); err == nil && ok {
+		if ok, err := a.evaluateResources(req, vars, agent); err == nil && ok {
 			return true
 		}
 	}

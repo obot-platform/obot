@@ -726,7 +726,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	// MCP Gateway Endpoints
 	mux.HandleFunc("/mcp-connect/{mcp_id}", mcpGateway.Proxy)
 	// This is a special path for internal MCP composite requests.
-	mux.HandleCompositeMCP("/mcp-connect-composite/{mcp_id}", services.TunnelManager, mcpGateway.Proxy)
+	mux.HandleFunc("/mcp-connect-composite/{mcp_id}", mcpGateway.ProxyComposite)
 
 	// Gateway APIs
 	services.GatewayServer.AddRoutes(services.APIServer, http.HandlerFunc(services.TunnelManager.ServeBridge))

@@ -31,7 +31,6 @@ import (
 	"github.com/obot-platform/obot/pkg/proxy"
 	"github.com/obot-platform/obot/pkg/scim"
 	"github.com/obot-platform/obot/pkg/storage"
-	"github.com/obot-platform/obot/pkg/tunnel"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
@@ -149,64 +148,6 @@ func (s *Server) HandleFunc(pattern string, f api.HandlerFunc) {
 		f = middleware(f)
 	}
 	s.mux.Handle(pattern, s.Wrap(f))
-}
-
-// HandleCompositeMCP registers the internal composite route. It carries scoped
-// composite traffic through the usual middleware, and public vMCP requests
-// another replica forwarded to this connection's owner (serveForwardedMCP).
-func (s *Server) HandleCompositeMCP(pattern string, manager *tunnel.Manager, f api.HandlerFunc) {
-	for _, middleware := range slices.Backward(s.middleware) {
-		f = middleware(f)
-	}
-	scoped := s.Wrap(f)
-	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		public, present, err := manager.ConsumePublicComposite(r)
-		if err != nil {
-			http.Error(w, "invalid composite forwarding", http.StatusForbidden)
-			return
-		}
-		if present {
-			s.serveForwardedMCP(w, public, f)
-			return
-		}
-		scoped.ServeHTTP(w, r)
-	})
-}
-
-// serveForwardedMCP runs a public vMCP request on its connection's owner. Ingress
-// already authenticated the caller, charged quota, checked entitlements, sent
-// refreshed cookies, and applied the cross-origin and password-change checks.
-// The owner rechecks access to the client's connection ID before the gateway
-// runs the request.
-func (s *Server) serveForwardedMCP(rw http.ResponseWriter, req *http.Request, f api.HandlerFunc) {
-	req = req.WithContext(i18n.WithLocale(req.Context(), i18n.Locale(req.Header.Get("Accept-Language"))))
-	rw = &headersResponseWriter{ResponseWriter: rw}
-	caller, _ := tunnel.PublicCompositeCaller(req)
-	id, ok := strings.CutPrefix(req.URL.Path, "/mcp-connect/")
-	if !ok || id == "" || strings.Contains(id, "/") {
-		http.Error(rw, "invalid composite forwarding", http.StatusForbidden)
-		return
-	}
-	req.SetPathValue("mcp_id", id)
-	req = req.WithContext(principal.WithAdmittedPrincipal(req.Context(), caller))
-
-	var resources authz.ResourcesAuthorized
-	if !s.authorizer.AuthorizeWithResources(req, caller, &resources) {
-		http.Error(rw, "forbidden", http.StatusForbidden)
-		return
-	}
-	writeHandlerError(rw, req, http.Error, false, f(api.Context{
-		ResponseWriter:         rw,
-		Request:                req,
-		Storage:                s.storageClient,
-		GatewayClient:          s.gatewayClient,
-		User:                   caller,
-		APIBaseURL:             s.baseURL,
-		LocalK8sClient:         s.localK8sClient,
-		ObotNamespace:          s.obotNamespace,
-		AuthorizedVMCP:         resources.VMCP,
-		AuthorizedVMCPInstance: resources.VMCPInstance,
-	}))
 }
 
 // WithMiddleware shares the server's mux and services, applying middleware only to
@@ -524,10 +465,10 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
+		var shouldLogError bool
 		err = s.providerEntitlementGate.Check(req)
 		if err == nil {
-			var resources authz.ResourcesAuthorized
-			if !s.authorizer.AuthorizeWithResources(req, user, &resources) {
+			if !s.authorizer.Authorize(req, user) {
 				if _, err := req.Cookie(auth.ObotAccessTokenCookie); err == nil && req.URL.Path == "/api/me" {
 					// Tell the browser to delete the obot_access_token cookie.
 					// If the user tried to access this path and was unauthorized, then something is wrong with their token.
@@ -565,48 +506,39 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 			}
 
 			err = f(api.Context{
-				ResponseWriter:         rw,
-				Request:                req,
-				Storage:                s.storageClient,
-				GatewayClient:          s.gatewayClient,
-				User:                   user,
-				APIBaseURL:             s.baseURL,
-				LocalK8sClient:         s.localK8sClient,
-				ObotNamespace:          s.obotNamespace,
-				AuthorizedVMCP:         resources.VMCP,
-				AuthorizedVMCPInstance: resources.VMCPInstance,
+				ResponseWriter: rw,
+				Request:        req,
+				Storage:        s.storageClient,
+				GatewayClient:  s.gatewayClient,
+				User:           user,
+				APIBaseURL:     s.baseURL,
+				LocalK8sClient: s.localK8sClient,
+				ObotNamespace:  s.obotNamespace,
 			})
 		}
-		writeHandlerError(rw, req, httpError, isSCIM, err)
-	}
-}
-
-// writeHandlerError answers a request whose handler failed with err, in the
-// format the route's clients understand.
-func writeHandlerError(rw http.ResponseWriter, req *http.Request, httpError func(http.ResponseWriter, string, int), isSCIM bool, err error) {
-	var shouldLogError bool
-	writeError := httpError
-	if isSCIM {
-		writeError = func(w http.ResponseWriter, message string, code int) {
-			scim.WriteError(w, code, message)
+		writeError := httpError
+		if isSCIM {
+			writeError = func(w http.ResponseWriter, message string, code int) {
+				scim.WriteError(w, code, message)
+			}
 		}
-	}
-	if withReasons := (*api.ErrHTTPWithReasons)(nil); errors.As(err, &withReasons) && !isSCIM && !llm.IsProxyPath(req.URL.Path) {
-		api.WriteErrorWithReasons(rw, withReasons)
-		shouldLogError = withReasons.Code == http.StatusInternalServerError
-	} else if errHTTP := (*types.ErrHTTP)(nil); errors.As(err, &errHTTP) {
-		writeError(rw, errHTTP.Message, errHTTP.Code)
-		shouldLogError = errHTTP.Code == http.StatusInternalServerError
-	} else if errStatus := (*apierrors.StatusError)(nil); errors.As(err, &errStatus) {
-		writeError(rw, errStatus.Error(), int(errStatus.ErrStatus.Code))
-		shouldLogError = errStatus.ErrStatus.Code == http.StatusInternalServerError
-	} else if err != nil {
-		writeError(rw, err.Error(), http.StatusInternalServerError)
-		shouldLogError = true
-	}
+		if withReasons := (*api.ErrHTTPWithReasons)(nil); errors.As(err, &withReasons) && !isSCIM && !llm.IsProxyPath(req.URL.Path) {
+			api.WriteErrorWithReasons(rw, withReasons)
+			shouldLogError = withReasons.Code == http.StatusInternalServerError
+		} else if errHTTP := (*types.ErrHTTP)(nil); errors.As(err, &errHTTP) {
+			writeError(rw, errHTTP.Message, errHTTP.Code)
+			shouldLogError = errHTTP.Code == http.StatusInternalServerError
+		} else if errStatus := (*apierrors.StatusError)(nil); errors.As(err, &errStatus) {
+			writeError(rw, errStatus.Error(), int(errStatus.ErrStatus.Code))
+			shouldLogError = errStatus.ErrStatus.Code == http.StatusInternalServerError
+		} else if err != nil {
+			writeError(rw, err.Error(), http.StatusInternalServerError)
+			shouldLogError = true
+		}
 
-	if shouldLogError {
-		slog.Error("Error handling request", "path", req.URL.Path, "error", err)
+		if shouldLogError {
+			slog.Error("Error handling request", "path", req.URL.Path, "error", err)
+		}
 	}
 }
 

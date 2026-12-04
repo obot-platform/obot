@@ -12,70 +12,59 @@
 ## Context
 
 Ingress and the vMCP owner cache tool catalogs independently. Ingress could
-reject a fresh revision from the owner's search against an older catalog
-before the call reached the owner. Repeating search could return the same
-revision.
+reject a fresh tool revision from the owner's search against its older
+catalog before the call reached the owner.
 
 ## Decision
 
-Forward public vMCP requests from `/mcp-connect/{id}` through the existing
-owner tunnel to `/mcp-connect-composite/{id}`, with or without tool search.
-Keep affinity keyed by the resolved live instance for local and remote owners.
-Canonical URLs select a connection using the authenticated caller. Instance
-URLs and migrated aliases can select a specific connection. Preserve routing
-and authorization for other MCP connections.
+Run every public vMCP request on the replica that owns its connection, so one
+catalog serves both policy and execution.
 
-Ingress verifies the caller's credential, checks connection access, charges
-quota once, and checks license entitlements before creating a first connection
-or claiming an owner. Charging at ingress also limits requests that never
-reach the owner. Ingress checks required administrator OAuth setup before
-creating a connection. Terminating resources are ineligible. The owner
-verifies the distinct, authenticated public handoff and binds it to the
-selected instance and original request. It uses the admitted caller and
-attribution from ingress and rechecks access. Ingress writes session-cookie
-updates from the single authentication. Direct requests to the internal route
-require a valid public handoff or existing scoped composite authorization.
+- **Ingress** (`Proxy`) authenticates the caller, charges quota, writes
+  refreshed cookies, and checks entitlements through the normal middleware.
+  It selects the caller's connection, creating it if needed, and forwards the
+  request through the owner tunnel to `/mcp-connect-composite/{instance}`
+  with a handoff carrying the admitted caller and the public request's host
+  and path. Other MCP connections are unchanged.
+- **The owner** (`ProxyComposite`) accepts the handoff only with the private
+  owner marker. The tunnel authenticator admits it as the forwarded caller
+  with `GroupVMCPHandoff`, which may reach only the composite route and is
+  exempt from quota. Normal middleware then rechecks access to the instance.
+  The handler restores the public request and the caller without the group,
+  then resolves configuration and runs inspection, hooks, guardrails, and
+  audit. MMMCP executes through a local loopback.
+- **Failures** return `503`. Ingress writes a transport audit entry only when
+  the owner certainly never received the request, and never replays it.
 
-Restore the public path, host, origin, and client metadata for middleware and
-OAuth challenges. Preserve browser credentials, MCP session and protocol
-headers, streaming, cancellation, and responses. Ingress handles preflight
-without claiming an owner and supplies the single CORS allowed-origin value.
-
-The owner resolves component configuration and runs inspection, hooks,
-guardrails, and audit. A capability-checked loopback executes in local MMMCP
-without re-entering the public pipeline or the affinity tunnel. Component
-calls keep their scoped authorization and configured upstream credentials.
-Strip tunnel metadata before dispatch and caller credentials before component
-egress.
-
-Owner forwarding failures return `503`. Ingress records a transport audit
-event when it knows the owner never received the request. The owner records
-normal audit events. If delivery is uncertain, use the application log and
-avoid replay or fallback execution.
+Public handoffs use their own owner key. Replicas that predate the handoff
+cannot verify it, so they never own a connection that newer replicas forward
+to. Scoped composite traffic keeps the original key.
 
 ## Rationale
 
-One replica's catalog supplies the tool identity for both policy and
-execution. Reusing instance affinity keeps aliases and sessions together.
-A separate catalog lookup would still leave policy and execution on different
-replicas. The trusted handoff lets ingress route by caller identity and the
-owner enforce policy without a second credential lookup or session refresh.
+Gatekeeping, which does not depend on the catalog, runs once at ingress.
+Everything that does depend on the catalog runs on the owner. Admitting the
+handoff through the existing authenticator keeps the API server middleware
+and authorizer unchanged and gives each route its own handler.
 
 ## Consequences
 
-- Owner loss can require MCP session reinitialization.
-- Concurrent first requests can create duplicate instances. The request
-  that selects the noncanonical instance can return `503`; a retry uses the
-  canonical instance.
-- Public handoffs use their own owner key, so replicas that predate the
-  handoff, which cannot verify it, never own a connection that newer replicas
-  forward. Both kinds of traffic share the existing peer address. Scoped composite traffic keeps the original key, so an
-  older replica's loopback reaches one owner whichever replica receives it.
-  During a rolling upgrade a connection can have both a public and a scoped
-  owner. A client that moves between them starts a new MCP session, as it
-  does when an old owner terminates.
+- The handoff's trust model spans the tunnel authenticator, authorization
+  routes, agent group allowlists, and the rate limiter, not one entry point.
+- Middleware runs again on the owner. Admission, password-change, and
+  entitlement checks repeat. A future middleware step that counts or has side
+  effects must exempt `GroupVMCPHandoff`.
+- Ingress resolves the vMCP again after authorization, as `main` already does
+  once per request on one replica.
+- A connection deleted between ingress and the owner fails authorization
+  instead of returning `503`.
+- Owner loss can require MCP session reinitialization. Concurrent first
+  requests can create duplicate connections; the one that loses returns `503`
+  and a retry succeeds.
+- During a rolling upgrade a connection can have both a public and a scoped
+  owner. A client moving between them starts a new MCP session.
 - The two-replica regression covers catalog divergence, forged handoffs,
-  failure audit, and browser credentials, CORS, cookies, sessions, and quota.
+  failure audit, browser credentials, CORS, cookies, sessions, and quota.
 
 ## References
 

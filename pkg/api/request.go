@@ -16,7 +16,6 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/storage"
-	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apiserver/pkg/authentication/user"
@@ -40,10 +39,6 @@ type (
 		GatewayClient *gclient.Client
 		User          user.Info
 		APIBaseURL    string
-
-		// The vMCP and, when already resolved, the instance authorized for this MCP URL.
-		AuthorizedVMCP         *v1.VMCP
-		AuthorizedVMCPInstance *v1.VMCPInstance
 
 		// LocalK8sClient is a kclient for the local Kubernetes cluster — the
 		// cluster the obot pod runs in, where source Secrets for
