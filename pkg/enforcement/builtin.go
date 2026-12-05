@@ -44,6 +44,8 @@ var (
 		AgentClaudeCode: {
 			"computer-use":                 {},
 			"claude-in-chrome":             {},
+			"claude-artifacts":             {},
+			"easel":                        {},
 			"Claude Browser":               {},
 			"Claude Preview":               {},
 			"Claude Code iOS Simulator":    {},
