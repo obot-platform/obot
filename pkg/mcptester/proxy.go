@@ -24,6 +24,35 @@ const (
 // than its public hostname, which may be unreachable from inside Obot's host.
 // The supplied context propagates cancellation.
 func NewLLMProxyRequest(ctx context.Context, serverURL string, model ResolvedModel, body []byte, inbound http.Header) (*http.Request, error) {
+	req, err := newLLMProxyRequest(ctx, serverURL, model, body)
+	if err != nil {
+		return nil, err
+	}
+	// Forwarding the caller's credentials is safe because serverURL is
+	// static configuration (services.Services.LocalServerURL, derived from the
+	// --http-listen-port flag) and therefore always points back at Obot itself.
+	for _, header := range []string{"Authorization", "Cookie"} {
+		for _, value := range inbound.Values(header) {
+			req.Header.Add(header, value)
+		}
+	}
+	return req, nil
+}
+
+// NewLLMProxyRequestWithAPIKey builds the same request as NewLLMProxyRequest,
+// but authenticates with the given Obot API key alone, so the LLM proxy runs
+// its own API key checks and attributes the request to that key. None of the
+// caller's other credentials are sent.
+func NewLLMProxyRequestWithAPIKey(ctx context.Context, serverURL string, model ResolvedModel, body []byte, apiKey string) (*http.Request, error) {
+	req, err := newLLMProxyRequest(ctx, serverURL, model, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	return req, nil
+}
+
+func newLLMProxyRequest(ctx context.Context, serverURL string, model ResolvedModel, body []byte) (*http.Request, error) {
 	base, err := url.Parse(serverURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse Obot server URL: %w", err)
@@ -39,15 +68,6 @@ func NewLLMProxyRequest(ctx context.Context, serverURL string, model ResolvedMod
 	req.Header.Set("User-Agent", types.MCPTesterClientName)
 	if model.Dialect == llmtypes.DialectAnthropicMessages {
 		req.Header.Set("anthropic-version", anthropicVersion)
-	}
-
-	// Forwarding the caller's credentials is safe because serverURL is
-	// static configuration (services.Services.LocalServerURL, derived from the
-	// --http-listen-port flag) and therefore always points back at Obot itself.
-	for _, header := range []string{"Authorization", "Cookie"} {
-		for _, value := range inbound.Values(header) {
-			req.Header.Add(header, value)
-		}
 	}
 	return req, nil
 }
