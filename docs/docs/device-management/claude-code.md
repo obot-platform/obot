@@ -177,7 +177,7 @@ Don't configure a `policyHelper`. A policy helper is a program that computes man
 
 An MDM policy holds the same JSON keys as `managed-settings.json`:
 
-- On macOS, deliver a configuration profile with a `com.anthropic.claudecode` payload. macOS writes it to `/Library/Managed Preferences/com.anthropic.claudecode.plist`.
+- On macOS, deliver a configuration profile with a `com.anthropic.claudecode` payload. macOS writes a device-level profile to `/Library/Managed Preferences/com.anthropic.claudecode.plist` and a user-level profile to `/Library/Managed Preferences/<username>/com.anthropic.claudecode.plist`. Claude Code checks the user's file before the device-level file, so set `managedSourcesBehavior` to `merge` in both.
 - On Windows, write a JSON string to the `Settings` value of `HKLM\SOFTWARE\Policies\ClaudeCode`, as `REG_SZ` or `REG_EXPAND_SZ`. The 32-bit and 64-bit registry views share this key.
 
 On Windows:
@@ -231,11 +231,13 @@ Obot Sentry restores its hooks and plugin settings in `managed-settings.json` at
 These scripts report a device as out of compliance when:
 
 - `managed-settings.json` is missing, or lacks Obot Sentry's `PreToolUse` enforcement hook or plugin settings.
-- A managed source isn't valid JSON. The Windows script checks `managed-settings.json`, each `managed-settings.d` file, and the `HKLM` policy. The macOS script reports an invalid `managed-settings.json` as a missing hook and plugin settings.
+- A managed source isn't valid JSON. Both scripts check `managed-settings.json` and each `managed-settings.d` file. The Windows script also checks the `HKLM` policy. The macOS script reports an MDM policy that it can't convert to JSON.
 - Users other than administrators can change the `ClaudeCode` folder, the `managed-settings.d` folder or a file in it, `managed-settings.json`, or `managed-mcp.json`.
+- On macOS, `obot-sentry` is missing, or users other than root can change it or the `/usr/local/bin` folder.
 - `managed-settings.json`, a `managed-settings.d` file, the MDM policy, or a user's cached server-managed settings set `disableAllHooks` to `true`.
-- A `managed-settings.d` file or the MDM policy sets `disableSideloadFlags` to `false`.
-- Server-managed settings or the MDM policy contain other settings but don't set `managedSourcesBehavior` to `merge`.
+- A `managed-settings.d` file or the MDM policy sets `disableSideloadFlags` to `false`. The macOS script also checks each user's cached server-managed settings.
+- Server-managed settings or the MDM policy contain other settings but don't set `managedSourcesBehavior` to `merge`. On macOS, the script checks the device-level policy and each user-level policy.
+- On macOS, any of these sources sets a `policyHelper`.
 - On Windows, a user's `HKCU` policy sets `disableAllHooks` to `true` or `disableSideloadFlags` to `false`. Claude Code ignores these, but Obot Sentry never sets them, so the script reports them.
 - Optionally, `managed-mcp.json` is missing.
 
@@ -251,7 +253,7 @@ Limits:
 <details>
 <summary>macOS: check-claude-code-sentry.sh</summary>
 
-Set `REQUIRE_MANAGED_MCP=1` to also require `managed-mcp.json`. The script uses only `plutil`, which reads JSON as well as plists.
+Set `REQUIRE_MANAGED_MCP=1` to also require `managed-mcp.json`. The script uses only tools that ship with macOS, so it needs no Python or jq. It exits with an error if it doesn't run as root.
 
 ```bash
 #!/bin/bash
@@ -259,24 +261,56 @@ Set `REQUIRE_MANAGED_MCP=1` to also require `managed-mcp.json`. The script uses 
 # Run as root from an MDM. Prints one line per problem and exits 1, or prints
 # "Compliant" and exits 0. Set REQUIRE_MANAGED_MCP=1 to also require managed-mcp.json.
 #
-# The CLAUDE_MANAGED_DIR, CLAUDE_MDM_PLIST and USERS_DIR variables override the
-# default paths, for testing the script against fixture files.
+# The CLAUDE_MANAGED_DIR, CLAUDE_MDM_DIR, USERS_DIR and OBOT_SENTRY_BIN variables
+# override the default paths, for testing the script against fixture files.
 #
-# Uses only plutil, which reads JSON as well as plists, so it needs no Python or jq.
+# Uses only tools that ship with macOS, so it needs no Python or jq. plutil reads
+# values from JSON files as well as plists. osascript checks that a file is strict JSON.
 
 DIR="${CLAUDE_MANAGED_DIR:-/Library/Application Support/ClaudeCode}"
 FILE="$DIR/managed-settings.json"
 DROPINS="$DIR/managed-settings.d"
-MDM_PLIST="${CLAUDE_MDM_PLIST:-/Library/Managed Preferences/com.anthropic.claudecode.plist}"
+MDM_DIR="${CLAUDE_MDM_DIR:-/Library/Managed Preferences}"
+MDM_NAME="com.anthropic.claudecode.plist"
 USERS_DIR="${USERS_DIR:-/Users}"
+SENTRY_BIN="${OBOT_SENTRY_BIN:-/usr/local/bin/obot-sentry}"
 problems=()
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "This script must run as root"
+  exit 1
+fi
 
 # value <file> <key path>: prints the raw value, or nothing if the key is absent.
 value() { plutil -extract "$2" raw -o - "$1" 2>/dev/null; }
+# bool <file> <key path>: prints true or false, or nothing if the value is not a boolean.
+bool() { plutil -extract "$2" raw -expect bool -o - "$1" 2>/dev/null; }
+# has_key <file> <key path>: true if the key is present, whatever its type.
+has_key() { plutil -extract "$2" raw -o - "$1" >/dev/null 2>&1; }
 # has_policy_keys <file>: true if the file sets anything other than the control keys.
 has_policy_keys() {
   plutil -convert json -o - "$1" 2>/dev/null | tr ',{' '\n\n' |
     grep -o '^ *"[A-Za-z]*" *:' | grep -v -E '"(managedSourcesBehavior|wslInheritsWindowsSettings)"' | grep -q .
+}
+# is_json_object <file>: true if the file is a strict JSON object, as Claude Code requires.
+# plutil also accepts comments, trailing commas and plists, so osascript parses the file.
+# If osascript can't run, the check falls back to plutil.
+is_json_object() {
+  local out
+  out="$(/usr/bin/osascript -l JavaScript -e 'function run(a) {
+    ObjC.import("Foundation");
+    var s = $.NSString.stringWithContentsOfFileEncodingError(a[0], $.NSUTF8StringEncoding, null);
+    if (s.isNil()) return "bad";
+    try {
+      var o = JSON.parse(s.js.replace(/^﻿/, ""));
+      return o !== null && typeof o === "object" && !Array.isArray(o) ? "ok" : "bad";
+    } catch (e) { return "bad"; }
+  }' "$1" 2>/dev/null)"
+  case "$out" in
+    ok) return 0 ;;
+    bad) return 1 ;;
+    *) plutil -convert json -o /dev/null "$1" >/dev/null 2>&1 ;;
+  esac
 }
 
 # check_writers <path>: reports the path if it exists and anyone other than root can change it.
@@ -291,53 +325,105 @@ check_writers() {
   return 0
 }
 
-# 1. The managed settings folder, its files, and its drop-in folder can only be changed by root.
+# check_keys <file> <label> [main]: reports settings that turn enforcement off.
+# Obot Sentry writes disableSideloadFlags to managed-settings.json, so step 3 checks it there.
+check_keys() {
+  [ "$(bool "$1" disableAllHooks)" = "true" ] && problems+=("disableAllHooks is true in $2")
+  if [ "$3" != "main" ] && has_key "$1" disableSideloadFlags; then
+    case "$(bool "$1" disableSideloadFlags)" in
+      true) ;;
+      false) problems+=("disableSideloadFlags is false in $2") ;;
+      *) problems+=("disableSideloadFlags is not a boolean in $2") ;;
+    esac
+  fi
+  has_key "$1" policyHelper && problems+=("policyHelper is set in $2")
+  return 0
+}
+
+# 1. Only root can change the managed settings folder, its files, its drop-in folder,
+#    the obot-sentry program, and the folder that holds it.
 check_writers "$DIR"
 check_writers "$DROPINS"
 for f in "$FILE" "$DROPINS"/*.json "$DIR/managed-mcp.json"; do check_writers "$f"; done
+check_writers "$(dirname "$SENTRY_BIN")"
+check_writers "$SENTRY_BIN"
+[ -e "$SENTRY_BIN" ] || [ -L "$SENTRY_BIN" ] || problems+=("$SENTRY_BIN is missing")
 
 if [ ! -f "$FILE" ]; then
   problems+=("managed-settings.json is missing")
+elif ! is_json_object "$FILE"; then
+  problems+=("managed-settings.json is not a JSON object, so Claude Code will not start")
 else
 
-  # 2. Obot Sentry's enforcement hook is installed.
-  plutil -extract hooks.PreToolUse json -o - "$FILE" 2>/dev/null | grep -q 'obot-sentry enforce' ||
-    problems+=("Obot Sentry's PreToolUse enforcement hook is missing from managed-settings.json")
+  # 2. Obot Sentry's enforcement hook is installed: a command hook that runs
+  #    "obot-sentry enforce", in a PreToolUse group that matches every tool.
+  hook=0
+  i=0
+  while has_key "$FILE" "hooks.PreToolUse.$i"; do
+    matcher="$(value "$FILE" "hooks.PreToolUse.$i.matcher")"
+    if [ -z "$matcher" ] || [ "$matcher" = "*" ]; then
+      j=0
+      while has_key "$FILE" "hooks.PreToolUse.$i.hooks.$j"; do
+        if [ "$(value "$FILE" "hooks.PreToolUse.$i.hooks.$j.type")" = "command" ]; then
+          case "$(value "$FILE" "hooks.PreToolUse.$i.hooks.$j.command")" in "$SENTRY_BIN enforce "*) hook=1 ;; esac
+        fi
+        j=$((j + 1))
+      done
+    fi
+    i=$((i + 1))
+  done
+  [ "$hook" = 1 ] || problems+=("Obot Sentry's PreToolUse enforcement hook is missing from managed-settings.json")
 
   # 3. The plugin settings that Obot Sentry writes are in place.
-  [ "$(value "$FILE" disableSideloadFlags)" = "true" ] || problems+=("disableSideloadFlags is not true in managed-settings.json")
-  plutil -extract blockedMarketplaces json -o - "$FILE" 2>/dev/null | grep -q '"skills-dir"' ||
-    problems+=("blockedMarketplaces has no skills-dir entry in managed-settings.json")
+  [ "$(bool "$FILE" disableSideloadFlags)" = "true" ] || problems+=("disableSideloadFlags is not true in managed-settings.json")
+  skills=0
+  i=0
+  while has_key "$FILE" "blockedMarketplaces.$i"; do
+    [ "$(value "$FILE" "blockedMarketplaces.$i.source")" = "skills-dir" ] && skills=1
+    i=$((i + 1))
+  done
+  [ "$skills" = 1 ] || problems+=("blockedMarketplaces has no skills-dir entry in managed-settings.json")
+
+  check_keys "$FILE" "$FILE" main
 fi
 
-# 4. No managed source turns hooks off or re-enables sideload flags.
-for f in "$FILE" "$DROPINS"/*.json "$MDM_PLIST"; do
+# 4. No drop-in file is invalid, turns hooks off, re-enables sideload flags, or sets a policy helper.
+for f in "$DROPINS"/*.json; do
   [ -f "$f" ] || continue
-  [ "$(value "$f" disableAllHooks)" = "true" ] && problems+=("disableAllHooks is true in $f")
-  [ "$f" != "$FILE" ] && [ "$(value "$f" disableSideloadFlags)" = "false" ] && problems+=("disableSideloadFlags is false in $f")
+  if ! is_json_object "$f"; then problems+=("$f is not a JSON object, so Claude Code will not start"); continue; fi
+  check_keys "$f" "$f"
 done
 
 # 5. Every source ranked above the file must set managedSourcesBehavior to merge,
 #    or Claude Code ignores the file and Obot Sentry's hooks with it.
 #    Server-managed settings rank first, then the MDM policy, then the file.
 #    Server-managed settings differ per user, so the MDM policy needs merge as well.
-#    The cache is in the user's home folder, so the check doesn't follow a symbolic
-#    link there or read a file larger than 1 MB. It reports either instead.
+#    macOS stores a device-level policy in the Managed Preferences folder and a
+#    user-level policy in a subfolder named after the user. Claude Code reads both.
+for f in "$MDM_DIR/$MDM_NAME" "$MDM_DIR"/*/"$MDM_NAME"; do
+  [ -f "$f" ] || continue
+  if ! plutil -convert json -o /dev/null "$f" >/dev/null 2>&1; then
+    problems+=("$f can't be converted to JSON, so it was not checked")
+    continue
+  fi
+  check_keys "$f" "$f"
+  has_policy_keys "$f" || continue
+  [ "$(value "$f" managedSourcesBehavior)" = "merge" ] ||
+    problems+=("the MDM policy in $f does not set managedSourcesBehavior to merge")
+done
+#    The cache of server-managed settings is in the user's home folder, so the check
+#    doesn't follow a symbolic link there or read a file larger than 1 MB. It reports
+#    either instead.
 for home in "$USERS_DIR"/*; do
   cache="$home/.claude/remote-settings.json"
   if [ -L "$cache" ]; then problems+=("$cache is a symbolic link, so it was not checked"); continue; fi
   [ -f "$cache" ] || continue
   if [ "$(stat -f %z "$cache")" -gt 1048576 ]; then problems+=("$cache is larger than 1 MB, so it was not checked"); continue; fi
-  [ "$(value "$cache" disableAllHooks)" = "true" ] &&
-    problems+=("server-managed settings for $(basename "$home") set disableAllHooks to true")
+  check_keys "$cache" "the cached server-managed settings of $(basename "$home")"
   has_policy_keys "$cache" || continue
   [ "$(value "$cache" managedSourcesBehavior)" = "merge" ] ||
-    problems+=("server-managed settings for $(basename "$home") do not set managedSourcesBehavior to merge")
+    problems+=("the cached server-managed settings of $(basename "$home") do not set managedSourcesBehavior to merge")
 done
-if [ -f "$MDM_PLIST" ] && has_policy_keys "$MDM_PLIST"; then
-  [ "$(value "$MDM_PLIST" managedSourcesBehavior)" = "merge" ] ||
-    problems+=("the com.anthropic.claudecode MDM policy does not set managedSourcesBehavior to merge")
-fi
 
 # 6. Optional: the fixed server list is deployed.
 if [ "${REQUIRE_MANAGED_MCP:-0}" = 1 ] && [ ! -f "$DIR/managed-mcp.json" ]; then
@@ -566,7 +652,7 @@ On a test device, signed in as a user:
    - `Enterprise managed settings (remote + HKLM + file, merged)`
 
    A `Skipped sources` line that names `Enterprise managed settings (file)` means Claude Code is ignoring Obot Sentry's hooks.
-2. Run `claude --mcp-config '{}'`. It must fail with `--mcp-config is disabled by your organization's managed settings (disableSideloadFlags)`.
+2. Run `claude --plugin-dir /tmp`. It must fail with `--plugin-dir is disabled by your organization's managed settings (disableSideloadFlags)`.
 3. Run `claude mcp list` and check that it lists only the servers you expect.
 4. Check that Obot Sentry blocks a server that has no Obot allow rule. On the test device only, add a server that isn't on your Obot instance, such as `https://mcp.deepwiki.com/mcp`. Add it to `managed-mcp.json` if the device has that file, or to `managedMcpServers` in a `managed-settings.d` file if it doesn't. Adding a `managed-mcp.json` to a device without one would remove the vMCPs users added. Call a tool on it and a tool on a vMCP. Both calls must appear in [Enforcement Decisions](./enforcement.md#review-enforcement-decisions), the test server's call blocked and the vMCP's call allowed. Then remove the test server.
 
