@@ -233,9 +233,9 @@ These scripts report a device as out of compliance when:
 - `managed-settings.json` is missing, or lacks Obot Sentry's `PreToolUse` enforcement hook or plugin settings.
 - A managed source isn't valid JSON. Both scripts check `managed-settings.json` and each `managed-settings.d` file. The Windows script also checks the `HKLM` policy. The macOS script reports an MDM policy that it can't convert to JSON.
 - Users other than administrators can change the `ClaudeCode` folder, the `managed-settings.d` folder or a file in it, `managed-settings.json`, or `managed-mcp.json`.
-- On macOS, `obot-sentry` is missing, or users other than root can change it or the `/usr/local/bin` folder.
+- On macOS, `obot-sentry` is missing, isn't an executable file, or is a link, or users other than root can change it or the `/usr/local/bin` folder. On an Intel Mac, the user who installed Homebrew usually owns that folder, so the script reports the device.
 - `managed-settings.json`, a `managed-settings.d` file, the MDM policy, or a user's cached server-managed settings set `disableAllHooks` to `true`.
-- A `managed-settings.d` file or the MDM policy sets `disableSideloadFlags` to `false`. The macOS script also checks each user's cached server-managed settings.
+- A `managed-settings.d` file or the MDM policy sets `disableSideloadFlags` to `false`. The macOS script also checks each user's cached server-managed settings, and reports a value that isn't `true` or `false`.
 - Server-managed settings or the MDM policy contain other settings but don't set `managedSourcesBehavior` to `merge`. On macOS, the script checks the device-level policy and each user-level policy.
 - On macOS, any of these sources sets a `policyHelper`.
 - On Windows, a user's `HKCU` policy sets `disableAllHooks` to `true` or `disableSideloadFlags` to `false`. Claude Code ignores these, but Obot Sentry never sets them, so the script reports them.
@@ -287,29 +287,39 @@ value() { plutil -extract "$2" raw -o - "$1" 2>/dev/null; }
 bool() { plutil -extract "$2" raw -expect bool -o - "$1" 2>/dev/null; }
 # has_key <file> <key path>: true if the key is present, whatever its type.
 has_key() { plutil -extract "$2" raw -o - "$1" >/dev/null 2>&1; }
-# has_policy_keys <file>: true if the file sets anything other than the control keys.
+# has_policy_keys <file>: true if the file sets anything that makes Claude Code rank it
+# above managed-settings.json. Any top-level key counts, apart from the two control keys
+# and keys whose value is an empty object. The function empties the control keys, removes
+# every top-level empty object, and checks whether anything is left.
 has_policy_keys() {
-  plutil -convert json -o - "$1" 2>/dev/null | tr ',{' '\n\n' |
-    grep -o '^ *"[A-Za-z]*" *:' | grep -v -E '"(managedSourcesBehavior|wslInheritsWindowsSettings)"' | grep -q .
+  local json
+  json="$(plutil -convert json -o - "$1" 2>/dev/null |
+    plutil -replace managedSourcesBehavior -json '{}' -o - - 2>/dev/null |
+    plutil -replace wslInheritsWindowsSettings -json '{}' -o - - 2>/dev/null |
+    sed 's/"[^"\\]*":{},\{0,1\}//g')"
+  case "$json" in "" | "{}") return 1 ;; "{"*) return 0 ;; *) return 1 ;; esac
 }
-# is_json_object <file>: true if the file is a strict JSON object, as Claude Code requires.
-# plutil also accepts comments, trailing commas and plists, so osascript parses the file.
-# If osascript can't run, the check falls back to plutil.
+# is_json_object <file>: true if Claude Code can load the file, which means it is empty
+# or a strict JSON object. plutil also accepts comments, trailing commas and plists,
+# so osascript parses the file. If osascript can't run, the check falls back to plutil.
 is_json_object() {
   local out
   out="$(/usr/bin/osascript -l JavaScript -e 'function run(a) {
     ObjC.import("Foundation");
     var s = $.NSString.stringWithContentsOfFileEncodingError(a[0], $.NSUTF8StringEncoding, null);
     if (s.isNil()) return "bad";
+    var t = s.js;
+    if (t.charCodeAt(0) === 0xFEFF) t = t.slice(1);
+    if (t.trim() === "") return "ok";
     try {
-      var o = JSON.parse(s.js.replace(/^﻿/, ""));
+      var o = JSON.parse(t);
       return o !== null && typeof o === "object" && !Array.isArray(o) ? "ok" : "bad";
     } catch (e) { return "bad"; }
   }' "$1" 2>/dev/null)"
   case "$out" in
     ok) return 0 ;;
     bad) return 1 ;;
-    *) plutil -convert json -o /dev/null "$1" >/dev/null 2>&1 ;;
+    *) [ ! -s "$1" ] || plutil -convert json -o /dev/null "$1" >/dev/null 2>&1 ;;
   esac
 }
 
@@ -347,7 +357,7 @@ check_writers "$DROPINS"
 for f in "$FILE" "$DROPINS"/*.json "$DIR/managed-mcp.json"; do check_writers "$f"; done
 check_writers "$(dirname "$SENTRY_BIN")"
 check_writers "$SENTRY_BIN"
-[ -e "$SENTRY_BIN" ] || [ -L "$SENTRY_BIN" ] || problems+=("$SENTRY_BIN is missing")
+{ [ -f "$SENTRY_BIN" ] && [ -x "$SENTRY_BIN" ]; } || problems+=("$SENTRY_BIN is missing or is not an executable file")
 
 if [ ! -f "$FILE" ]; then
   problems+=("managed-settings.json is missing")
@@ -413,8 +423,14 @@ for f in "$MDM_DIR/$MDM_NAME" "$MDM_DIR"/*/"$MDM_NAME"; do
 done
 #    The cache of server-managed settings is in the user's home folder, so the check
 #    doesn't follow a symbolic link there or read a file larger than 1 MB. It reports
-#    either instead.
-for home in "$USERS_DIR"/*; do
+#    either instead. It skips the Shared folder and checks a home folder once, even
+#    if another name links to it.
+seen=""
+for home in "$USERS_DIR"/* "$USERS_DIR"/.[!.]*; do
+  [ "$(basename "$home")" = "Shared" ] && continue
+  real="$(cd "$home" 2>/dev/null && pwd -P)" || continue
+  case "$seen" in *"|$real|"*) continue ;; esac
+  seen="$seen|$real|"
   cache="$home/.claude/remote-settings.json"
   if [ -L "$cache" ]; then problems+=("$cache is a symbolic link, so it was not checked"); continue; fi
   [ -f "$cache" ] || continue
