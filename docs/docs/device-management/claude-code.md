@@ -16,7 +16,7 @@ The setting names come from Anthropic's [managed MCP](https://code.claude.com/do
 
 When enforcement is on, Obot Sentry writes its hooks and two [plugin settings](./enforcement.md#claude-code-plugin-settings) to Claude Code's managed settings file, `managed-settings.json`. One of those settings, `disableSideloadFlags`, makes Claude Code refuse `--mcp-config`, `--plugin-dir`, `--plugin-url`, and `--agents`. You don't need to set it yourself.
 
-Put your own managed settings in a file in the `managed-settings.d` folder next to `managed-settings.json`, such as `managed-settings.d/50-obot.json`. Claude Code merges every file in that folder with `managed-settings.json`. Obot Sentry doesn't change the folder.
+Put your own managed settings in a file in the `managed-settings.d` folder next to `managed-settings.json`, such as `managed-settings.d/50-obot.json`. Claude Code merges every `.json` file in that folder with `managed-settings.json`. Obot Sentry doesn't change the folder.
 
 Claude Code reads `managed-settings.json` first and then the drop-in files in alphabetical order. When two files set the same single value, the later file wins, so a drop-in file can override a setting that Obot Sentry writes. Obot Sentry's hook checks don't correct that. Don't set `disableSideloadFlags` or `disableAllHooks` in a drop-in file.
 
@@ -36,6 +36,7 @@ Managed settings decide which servers Claude Code loads. The Obot allowlist deci
 
 - Make these files and their folders writable only by administrators. On macOS, root owns them. On Windows, SYSTEM and Administrators have full control, and Users can only read.
 - On macOS, make sure users can't write to `/usr/local/bin`, where Obot Sentry installs `obot-sentry`. On Intel Macs, Homebrew gives the user who installed it write access to that folder. A user who can write to it can replace `obot-sentry` with their own program. Claude Code then runs that program as Obot Sentry's hook, and macOS runs it as root at the next hook check.
+- Give each `managed-settings.d` file a name that ends in `.json` in lower case and doesn't start with a dot. On Windows, Claude Code ignored files named `50-obot.JSON` and `.50-obot.json` in our tests.
 - Claude Code doesn't read the older `C:\ProgramData\ClaudeCode\` folder. Files there have no effect.
 - Any user on the device can read these files, so don't put secrets in them.
 - Claude Code applies a change to these files in sessions that are already running. Users don't need to restart.
@@ -183,7 +184,8 @@ An MDM policy holds the same JSON keys as `managed-settings.json`:
 On Windows:
 
 - A policy that holds only `managedSourcesBehavior`, or an empty object, doesn't make Claude Code skip `managed-settings.json`.
-- Claude Code ignores `HKCU\SOFTWARE\Policies\ClaudeCode` while `managed-settings.json` exists, so a user policy can't set `disableAllHooks` or `disableSideloadFlags: false`. A standard user can't write that key by default.
+- Claude Code doesn't start if the `Settings` value is an empty string or has another type, such as `REG_MULTI_SZ` or `REG_DWORD`. To remove the policy, delete the value.
+- Claude Code ignores `HKCU\SOFTWARE\Policies\ClaudeCode` while `managed-settings.json`, a `managed-settings.d` file, or the `HKLM` policy sets anything. Obot Sentry's hooks are in `managed-settings.json`, so a user policy can't set `disableAllHooks` or `disableSideloadFlags: false`. If `managed-settings.json` is missing or holds no settings, and no other managed source does, Claude Code applies the user policy. A standard user can't write that key by default.
 
 ### Server-managed settings {#server-managed-settings}
 
@@ -230,24 +232,29 @@ Obot Sentry restores its hooks and plugin settings in `managed-settings.json` at
 
 These scripts report a device as out of compliance when:
 
-- `managed-settings.json` is missing, or lacks Obot Sentry's `PreToolUse` enforcement hook or plugin settings.
-- A managed source isn't valid JSON. Both scripts check `managed-settings.json` and each `managed-settings.d` file. The Windows script also checks the `HKLM` policy. The macOS script reports an MDM policy that it can't convert to JSON.
-- Users other than administrators can change the `ClaudeCode` folder, the `managed-settings.d` folder or a file in it, `managed-settings.json`, or `managed-mcp.json`.
-- On macOS, `obot-sentry` is missing, isn't an executable file, or is a link, or users other than root can change it or the `/usr/local/bin` folder. On an Intel Mac, the user who installed Homebrew usually owns that folder, so the script reports the device.
+- `managed-settings.json` is missing, or lacks Obot Sentry's `PreToolUse` enforcement hook or plugin settings. The hook must be a command hook that runs `obot-sentry enforce`, in a group that matches every tool.
+- A managed source isn't valid JSON. Both scripts check `managed-settings.json` and each `managed-settings.d` file, and accept an empty file. The Windows script also checks the `HKLM` policy, and reports a `Settings` value that is empty or isn't a string. The macOS script reports an MDM policy that it can't convert to JSON.
+- Users other than administrators can change the `ClaudeCode` folder, the `managed-settings.d` folder or a file in it, `managed-settings.json`, or `managed-mcp.json`, or one of them is a link.
+- `obot-sentry` is missing, isn't a file, or is a link, or on macOS isn't executable, or users other than administrators can change it or the folder that holds it. That folder is `/usr/local/bin` on macOS and `C:\Program Files\Obot\obot-sentry` on Windows. On an Intel Mac, the user who installed Homebrew usually owns `/usr/local/bin`, so the script reports the device.
 - `managed-settings.json`, a `managed-settings.d` file, the MDM policy, or a user's cached server-managed settings set `disableAllHooks` to `true`.
-- A `managed-settings.d` file or the MDM policy sets `disableSideloadFlags` to `false`. The macOS script also checks each user's cached server-managed settings, and reports a value that isn't `true` or `false`.
+- A `managed-settings.d` file, the MDM policy, or a user's cached server-managed settings set `disableSideloadFlags` to `false`, or to a value that isn't `true` or `false`.
 - Server-managed settings or the MDM policy contain other settings but don't set `managedSourcesBehavior` to `merge`. On macOS, the script checks the device-level policy and each user-level policy.
-- On macOS, any of these sources sets a `policyHelper`.
-- On Windows, a user's `HKCU` policy sets `disableAllHooks` to `true` or `disableSideloadFlags` to `false`. Claude Code ignores these, but Obot Sentry never sets them, so the script reports them.
+- Any of these sources sets a `policyHelper`.
+- On Windows, a user's `HKCU` policy sets `disableAllHooks` to `true`, `disableSideloadFlags` to a value other than `true`, or a `policyHelper`. Claude Code ignores these while a higher-ranked managed source sets anything, but Obot Sentry never sets them, so the script reports them.
 - Optionally, `managed-mcp.json` is missing.
 
-Each script prints one line for each problem and exits with status 1, or prints `Compliant` and exits with status 0. Run it as root on macOS, or as SYSTEM or an administrator on Windows.
+Each script prints one line for each problem and exits with status 1, or prints `Compliant` and exits with status 0. Run it as root on macOS, or as SYSTEM or an administrator on Windows. Otherwise, the script prints an error and exits with status 1.
 
 Limits:
 
-- The server-managed settings check reads each user's cached `remote-settings.json` in their Claude configuration folder. The user can edit that file.
-- The scripts report a cached `remote-settings.json` that is a link or is larger than 1 MB, and don't read it. The Windows script also reports a `.claude` folder that is a link, and skips profile folders that are junctions, such as `All Users`. The macOS script follows a `.claude` folder that is a link, because some users link it to another folder.
+- The server-managed settings check reads each user's cached `remote-settings.json` in the `.claude` folder of their home folder. The user can edit or delete that file, and the scripts don't follow `CLAUDE_CONFIG_DIR`. The check finds a misconfigured organization. It doesn't stop a user who hides the cache.
+- The scripts report a cached `remote-settings.json` that is a link or is larger than 1 MB, and don't read it. The Windows script also reports a cache that is a folder, that it can't read, or that isn't a JSON object, and accepts an empty cache. It reports a `.claude` folder that is a link, and skips profile folders that are junctions, such as `All Users`. The macOS script follows a `.claude` folder that is a link, because some users link it to another folder.
+- The scripts check the home folders in `/Users` on macOS and `C:\Users` on Windows. They skip the `Shared` folder on macOS and the `Public` folder on Windows, and don't find home folders in other locations.
+- The scripts check the cache's type and size before they read it. A user who replaces the file between those two steps can make a script read a different file.
+- The hook check looks at the hook's type and the start of its command. It doesn't check the rest of the command or the hook's other fields, such as `shell` or `async`.
+- The permission check covers the `ClaudeCode` folder, the folder that holds `obot-sentry`, and the files named above. It doesn't cover other files in those folders, their parent folders, or, on Windows, the permissions of the `HKLM` policy key.
 - On Windows, the `HKCU` check covers only users whose registry hive is loaded.
+- On Windows, the permission check trusts only SYSTEM, the Administrators group, and TrustedInstaller. It reports any other user or group that owns the item or has a right to change it, even a right that can't be used on its own. It doesn't report a CREATOR OWNER entry, because it checks the owner. This includes an administrator's own account, so make the Administrators group the owner.
 - We tested the scripts from a root shell on macOS and from a shell and a SYSTEM scheduled task on Windows. We didn't test them from Jamf Pro or Intune. Adapt the output to your MDM, for example to a Jamf Pro extension attribute or an Intune custom compliance policy.
 
 <details>
@@ -459,7 +466,7 @@ exit 1
 <details>
 <summary>Windows: Check-ClaudeCodeSentry.ps1</summary>
 
-The script runs in Windows PowerShell 5.1, 32-bit or 64-bit. Pass `-RequireManagedMcp` to also require `managed-mcp.json`. Pass `-IntuneJson` to print one JSON object with the keys `ClaudeCodeSentryCompliant` and `ClaudeCodeSentryProblems`, for an Intune custom compliance discovery script. Intune can't pass parameters to a discovery script, so for Intune, change the defaults in the `param` block instead, as in `[switch]$IntuneJson = $true`.
+The script runs in Windows PowerShell 5.1, 32-bit or 64-bit, and needs no modules. It exits with an error if it doesn't run as SYSTEM or in an elevated administrator session. It parses JSON itself, because `ConvertFrom-Json` accepts single quotes, unquoted keys, and numbers such as `01`, and each of those stops Claude Code from starting. Pass `-RequireManagedMcp` to also require `managed-mcp.json`. Pass `-IntuneJson` to print one JSON object with the keys `ClaudeCodeSentryCompliant` and `ClaudeCodeSentryProblems`, for an Intune custom compliance discovery script. Intune can't pass parameters to a discovery script, so for Intune, change the defaults in the `param` block instead, as in `[switch]$IntuneJson = $true`.
 
 ```powershell
 <#
@@ -471,14 +478,15 @@ or prints "Compliant" and exits 0. Works in Windows PowerShell 5.1, 32-bit or 64
   -IntuneJson          print one compressed JSON object instead of text (for an Intune
                        custom compliance discovery script) and always exit 0
 
-The -ManagedDir, -UsersDir and -PolicySubKey parameters override the default locations,
-for testing the script against fixtures.
+The -ManagedDir, -UsersDir, -PolicySubKey and -SentryBin parameters override the default
+locations, for testing the script against fixtures.
 #>
 [CmdletBinding()]
 param(
   [string]$ManagedDir = 'C:\Program Files\ClaudeCode',
   [string]$UsersDir = 'C:\Users',
   [string]$PolicySubKey = 'SOFTWARE\Policies\ClaudeCode',
+  [string]$SentryBin = 'C:\Program Files\Obot\obot-sentry\obot-sentry.exe',
   [switch]$RequireManagedMcp,
   [switch]$IntuneJson
 )
@@ -486,37 +494,156 @@ $ErrorActionPreference = 'Stop'
 $problems = New-Object System.Collections.Generic.List[string]
 $file = Join-Path $ManagedDir 'managed-settings.json'
 $dropins = Join-Path $ManagedDir 'managed-settings.d'
+$mcpFile = Join-Path $ManagedDir 'managed-mcp.json'
 # Keys that do not count as "other settings" when Claude Code ranks managed sources.
 $controlKeys = @('managedSourcesBehavior', 'wslInheritsWindowsSettings')
+$reparse = [System.IO.FileAttributes]::ReparsePoint
 
-# Read-Json <text>: the parsed object, or $null when the text is not a JSON object.
-function Read-Json([string]$Text) {
-  if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
-  try { $o = $Text.TrimStart([char]0xFEFF) | ConvertFrom-Json } catch { return $null }
-  if ($o -is [System.Management.Automation.PSCustomObject]) { return $o }
-  return $null
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not (New-Object System.Security.Principal.WindowsPrincipal($identity)).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  'This script must run as SYSTEM or an administrator'
+  exit 1
 }
-# Get-Key <object> <name>: the value of an exactly-cased key, or $null. Claude Code's keys are case-sensitive.
+
+# Read-Json <text> [-NotEmpty]: the parsed JSON object as a dictionary, an empty dictionary when
+# the text is empty, or $null when Claude Code can't load the text. Claude Code loads an empty
+# file but not an empty registry value, so -NotEmpty returns $null for empty text.
+# ConvertFrom-Json accepts single quotes, unquoted keys and numbers such as 01, and each of
+# those stops Claude Code from starting, so this is a strict parser. It returns true and
+# false as booleans, so a string is never taken for one.
+$jsonToken = New-Object System.Text.RegularExpressions.Regex('\G[ \t\r\n]*(?:(?<s>"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*")|(?<n>-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)|(?<l>true|false|null)|(?<p>[{}\[\],:]))')
+$jsonEscape = New-Object System.Text.RegularExpressions.Regex('\\(u[0-9a-fA-F]{4}|.)')
+$jsonUnescape = [System.Text.RegularExpressions.MatchEvaluator] {
+  param($m)
+  $e = $m.Groups[1].Value
+  switch -CaseSensitive ($e[0]) {
+    'u' { return [string][char][Convert]::ToInt32($e.Substring(1), 16) }
+    'b' { return [string][char]8 }
+    'f' { return [string][char]12 }
+    'n' { return [string][char]10 }
+    'r' { return [string][char]13 }
+    't' { return [string][char]9 }
+  }
+  return $e
+}
+function Read-Json([string]$Text, [switch]$NotEmpty) {
+  if ($Text.Length -gt 0 -and [int]$Text[0] -eq 0xFEFF) { $Text = $Text.Substring(1) }
+  $root = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+  if ($Text.Trim().Length -eq 0) { if ($NotEmpty) { return $null }; return , $root }
+  $stack = New-Object System.Collections.Stack
+  $pos = 0; $key = $null; $started = $false
+  # $expect is what may come next: value, valueOrEnd, key, keyOrEnd, colon, or after (a comma or a closing bracket).
+  $expect = 'value'
+  while ($true) {
+    $m = $jsonToken.Match($Text, $pos)
+    if (-not $m.Success) { break }
+    $pos = $m.Index + $m.Length
+    $p = $m.Groups['p'].Value
+    $isValue = $false; $value = $null
+    if ($m.Groups['s'].Success) {
+      $s = $m.Groups['s'].Value
+      $s = $s.Substring(1, $s.Length - 2)
+      if ($s.IndexOf('\') -ge 0) { $s = $jsonEscape.Replace($s, $jsonUnescape) }
+      if ($expect -eq 'key' -or $expect -eq 'keyOrEnd') { $key = $s; $expect = 'colon'; continue }
+      $isValue = $true; $value = $s
+    } elseif ($m.Groups['n'].Success) {
+      $isValue = $true; $value = 0.0
+      [void][double]::TryParse($m.Groups['n'].Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$value)
+    } elseif ($m.Groups['l'].Success) {
+      $isValue = $true
+      switch -CaseSensitive ($m.Groups['l'].Value) { 'true' { $value = $true } 'false' { $value = $false } }
+    } elseif ($p -eq '{') {
+      $isValue = $true; $value = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+    } elseif ($p -eq '[') {
+      $isValue = $true; $value = [System.Collections.ArrayList]::new()
+    }
+    if ($isValue) {
+      if ($expect -ne 'value' -and $expect -ne 'valueOrEnd') { return $null }
+      if ($stack.Count -eq 0) {
+        if ($started -or $p -ne '{') { return $null }
+        $root = $value; $started = $true
+      } elseif ($stack.Peek() -is [System.Collections.IDictionary]) { $stack.Peek()[$key] = $value }
+      else { [void]$stack.Peek().Add($value) }
+      if ($p -eq '{') { $stack.Push($value); $expect = 'keyOrEnd' }
+      elseif ($p -eq '[') { $stack.Push($value); $expect = 'valueOrEnd' }
+      else { $expect = 'after' }
+      continue
+    }
+    if ($p -eq ':') {
+      if ($expect -ne 'colon') { return $null }
+      $expect = 'value'; continue
+    }
+    if ($stack.Count -eq 0) { return $null }
+    $inObject = $stack.Peek() -is [System.Collections.IDictionary]
+    if ($p -eq ',') {
+      if ($expect -ne 'after') { return $null }
+      if ($inObject) { $expect = 'key' } else { $expect = 'value' }
+    } elseif ($p -eq '}') {
+      if (-not $inObject -or ($expect -ne 'after' -and $expect -ne 'keyOrEnd')) { return $null }
+      [void]$stack.Pop(); $expect = 'after'
+    } else {
+      if ($inObject -or ($expect -ne 'after' -and $expect -ne 'valueOrEnd')) { return $null }
+      [void]$stack.Pop(); $expect = 'after'
+    }
+  }
+  if (-not $started -or $stack.Count -ne 0 -or $expect -ne 'after') { return $null }
+  if ($Text.Substring($pos).Trim(" `t`r`n".ToCharArray()).Length -ne 0) { return $null }
+  return , $root
+}
+# Read-JsonFile <path>: Read-Json of the file's text. Claude Code reads a file as UTF-8,
+# or as UTF-16 if it starts with the little-endian byte order mark that Out-File and > write.
+# It opens the file with full sharing, so it can read a file that Claude Code has open.
+function Read-JsonFile([string]$Path) {
+  try {
+    $stream = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]'ReadWrite, Delete'))
+    try { $bytes = New-Object byte[] $stream.Length; $read = 0; while ($read -lt $bytes.Length) { $n = $stream.Read($bytes, $read, $bytes.Length - $read); if ($n -le 0) { break }; $read += $n } } finally { $stream.Close() }
+  } catch { return $null }
+  if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) { return Read-Json ([System.Text.Encoding]::Unicode.GetString($bytes)) }
+  return Read-Json ((New-Object System.Text.UTF8Encoding($false)).GetString($bytes))
+}
+# Test-Key <object> <name>: true if the object has the key, whatever its value. Claude Code's keys are case-sensitive.
+function Test-Key($Object, [string]$Name) {
+  return ($Object -is [System.Collections.IDictionary]) -and $Object.ContainsKey($Name)
+}
+# Get-Key <object> <name>: the value of the key, or $null.
 function Get-Key($Object, [string]$Name) {
-  if ($null -eq $Object) { return $null }
-  foreach ($p in $Object.PSObject.Properties) { if ($p.Name -ceq $Name) { return $p.Value } }
+  if (Test-Key $Object $Name) { return , $Object[$Name] }
   return $null
 }
+# Test-String <value> <text>: true if the value is a string equal to the text. PowerShell's own
+# comparison converts the text to the value's type, so true would equal any text.
+function Test-String($Value, [string]$Text) {
+  return ($Value -is [string]) -and ($Value -ceq $Text)
+}
+# Get-List <object> <name>: the items of the key's value if it is an array, or nothing.
+function Get-List($Object, [string]$Name) {
+  $v = Get-Key $Object $Name
+  if ($v -is [System.Collections.ArrayList]) { return $v.ToArray() }
+}
+# Test-PolicyKeys <object>: true if the source sets anything that makes Claude Code rank it
+# above managed-settings.json. Any top-level key counts, apart from the two control keys
+# and keys whose value is an empty object.
 function Test-PolicyKeys($Object) {
-  if ($null -eq $Object) { return $false }
-  foreach ($p in $Object.PSObject.Properties) { if ($controlKeys -cnotcontains $p.Name) { return $true } }
+  if ($Object -isnot [System.Collections.IDictionary]) { return $false }
+  # get_Keys() and get_Count(), because .Keys and .Count would return a JSON key of that name.
+  foreach ($k in $Object.get_Keys()) {
+    if ($controlKeys -ccontains $k) { continue }
+    $v = $Object[$k]
+    if ($v -is [System.Collections.IDictionary] -and $v.get_Count() -eq 0) { continue }
+    return $true
+  }
   return $false
 }
-# Read-Policy <hive> <view> [<prefix>]: the Settings value of the Claude Code policy key, or $null.
+# Read-Policy <hive> <view> [<prefix>]: the Settings value of the Claude Code policy key, or $null
+# if the key or the value is absent. The value is a string unless its type is wrong.
 function Read-Policy([Microsoft.Win32.RegistryHive]$Hive, [Microsoft.Win32.RegistryView]$View, [string]$Prefix = '') {
   try {
     $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($Hive, $View)
     $key = $base.OpenSubKey($Prefix + $PolicySubKey)
-    if ($null -eq $key) { return $null }
+    if ($null -eq $key) { $base.Close(); return $null }
     $v = $key.GetValue('Settings', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     $key.Close(); $base.Close()
-    if ($null -eq $v) { return $null }
-    return [string]$v
+    return , $v
   } catch { return $null }
 }
 # Get-NonAdminWriters <path>: names of non-administrator principals that may change the item.
@@ -534,80 +661,119 @@ function Get-NonAdminWriters([string]$Path) {
       try { $out += $r.IdentityReference.Translate([System.Security.Principal.NTAccount]).Value } catch { $out += $r.IdentityReference.Value }
     }
   }
-  $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-  if ($trusted -notcontains $owner) { $out += "owner $owner" }
+  $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier])
+  if ($trusted -notcontains $owner.Value) {
+    try { $out += 'owner ' + $owner.Translate([System.Security.Principal.NTAccount]).Value } catch { $out += "owner $($owner.Value)" }
+  }
   return ($out | Select-Object -Unique)
 }
-
-# 1. Only administrators can change the managed settings folder, its drop-in folder,
-#    managed-settings.json, and managed-mcp.json. Drop-in files are checked in step 4.
-foreach ($p in @($ManagedDir, $dropins, $file, (Join-Path $ManagedDir 'managed-mcp.json'))) {
-  if (-not (Test-Path -LiteralPath $p)) { continue }
-  $w = @(Get-NonAdminWriters $p)
-  if ($w.Count -gt 0) { $problems.Add("$p is writable by non-administrators: " + ($w -join ', ')) }
+# Add-WriterProblems <path>: reports the path if it exists and it is a link or
+# non-administrators can change it.
+function Add-WriterProblems([string]$Path) {
+  $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+  if ($null -eq $item) { return }
+  if ($item.Attributes -band $reparse) { $problems.Add("$Path is a link"); return }
+  try { $w = @(Get-NonAdminWriters $Path) } catch { $problems.Add("the permissions of $Path can't be read"); return }
+  if ($w.Count -gt 0) { $problems.Add("$Path is writable by non-administrators: " + ($w -join ', ')) }
 }
-$settings = $null
+# Get-UserItem <path>: the item, or $null if it is absent. Reports an item that can't be read.
+function Get-UserItem([string]$Path) {
+  try { return Get-Item -LiteralPath $Path -Force -ErrorAction Stop }
+  catch [System.Management.Automation.ItemNotFoundException] { return $null }
+  catch { $problems.Add("$Path can't be read, so it was not checked"); return $null }
+}
+# Add-KeyProblems <object> <label> [-Main] [-Note <text>]: reports settings that turn enforcement off.
+# Obot Sentry writes disableSideloadFlags to managed-settings.json, so step 3 checks it there.
+function Add-KeyProblems($Object, [string]$Label, [switch]$Main, [string]$Note = '') {
+  if ((Get-Key $Object 'disableAllHooks') -is [bool] -and (Get-Key $Object 'disableAllHooks')) { $problems.Add("disableAllHooks is true in $Label$Note") }
+  if (-not $Main -and (Test-Key $Object 'disableSideloadFlags')) {
+    $v = Get-Key $Object 'disableSideloadFlags'
+    if ($v -isnot [bool]) { $problems.Add("disableSideloadFlags is not a boolean in $Label$Note") }
+    elseif (-not $v) { $problems.Add("disableSideloadFlags is false in $Label$Note") }
+  }
+  if (Test-Key $Object 'policyHelper') { $problems.Add("policyHelper is set in $Label$Note") }
+}
+
+# 1. Only administrators can change the managed settings folder, its files, its drop-in
+#    folder, the obot-sentry program, and the folder that holds it. None of them is a link.
+$dropinFiles = @()
+if (Test-Path -LiteralPath $dropins -PathType Container) {
+  # Claude Code reads the files whose name ends in .json, in lower case, and doesn't start with a dot.
+  try {
+    $dropinFiles = @(Get-ChildItem -LiteralPath $dropins -File -Force | Where-Object { $_.Name -clike '*.json' -and $_.Name -cnotlike '.*' } | Sort-Object Name)
+  } catch { $problems.Add("$dropins can't be read") }
+}
+foreach ($p in @($ManagedDir, $dropins, $file) + @($dropinFiles | ForEach-Object { $_.FullName }) + @($mcpFile, (Split-Path -Parent $SentryBin), $SentryBin)) {
+  Add-WriterProblems $p
+}
+if (-not (Test-Path -LiteralPath $SentryBin -PathType Leaf)) { $problems.Add("$SentryBin is missing or is not a file") }
+
+# $higher: true once the file, a drop-in file or the HKLM policy sets anything. Step 4 uses it.
+$higher = $false
 if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
   $problems.Add('managed-settings.json is missing')
 } else {
-  $settings = Read-Json (Get-Content -LiteralPath $file -Raw)
+  $settings = Read-JsonFile $file
   if ($null -eq $settings) {
-    $problems.Add('managed-settings.json is not a JSON object')
+    $problems.Add('managed-settings.json is not a JSON object, so Claude Code will not start')
   } else {
-    # 2. Obot Sentry's enforcement hook is installed.
+    # 2. Obot Sentry's enforcement hook is installed: a command hook that runs
+    #    "obot-sentry enforce", in a PreToolUse group that matches every tool.
+    $prefix = '& "' + $SentryBin + '" enforce '
     $found = $false
-    foreach ($group in @(Get-Key (Get-Key $settings 'hooks') 'PreToolUse')) {
-      foreach ($h in @(Get-Key $group 'hooks')) {
-        $cmd = [string](Get-Key $h 'command')
-        if ($cmd -match 'obot-sentry' -and $cmd -match '\senforce\s') { $found = $true }
+    foreach ($group in @(Get-List (Get-Key $settings 'hooks') 'PreToolUse')) {
+      $matcher = Get-Key $group 'matcher'
+      if ((Test-Key $group 'matcher') -and -not (Test-String $matcher '') -and -not (Test-String $matcher '*')) { continue }
+      foreach ($h in @(Get-List $group 'hooks')) {
+        $cmd = Get-Key $h 'command'
+        if ((Test-String (Get-Key $h 'type') 'command') -and $cmd -is [string] -and $cmd.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { $found = $true }
       }
     }
     if (-not $found) { $problems.Add("Obot Sentry's PreToolUse enforcement hook is missing from managed-settings.json") }
 
     # 3. The plugin settings that Obot Sentry writes are in place.
-    if ((Get-Key $settings 'disableSideloadFlags') -ne $true) { $problems.Add('disableSideloadFlags is not true in managed-settings.json') }
+    $sideload = Get-Key $settings 'disableSideloadFlags'
+    if (-not ($sideload -is [bool] -and $sideload)) { $problems.Add('disableSideloadFlags is not true in managed-settings.json') }
     $skills = $false
-    foreach ($m in @(Get-Key $settings 'blockedMarketplaces')) { if ((Get-Key $m 'source') -ceq 'skills-dir') { $skills = $true } }
+    foreach ($m in @(Get-List $settings 'blockedMarketplaces')) { if (Test-String (Get-Key $m 'source') 'skills-dir') { $skills = $true } }
     if (-not $skills) { $problems.Add('blockedMarketplaces has no skills-dir entry in managed-settings.json') }
+
+    Add-KeyProblems $settings $file -Main
+    if (Test-PolicyKeys $settings) { $higher = $true }
   }
 }
 
-# 4. No managed source turns hooks off or re-enables sideload flags.
-$sources = New-Object System.Collections.Generic.List[object]
-if ($null -ne $settings) { $sources.Add(@{ Name = $file; Object = $settings; IsFile = $true }) }
-if (Test-Path -LiteralPath $dropins -PathType Container) {
-  foreach ($f in Get-ChildItem -LiteralPath $dropins -Filter '*.json' -File | Sort-Object Name) {
-    $w = @(Get-NonAdminWriters $f.FullName)
-    if ($w.Count -gt 0) { $problems.Add("$($f.FullName) is writable by non-administrators: " + ($w -join ', ')) }
-    $o = Read-Json (Get-Content -LiteralPath $f.FullName -Raw)
-    if ($null -eq $o) { $problems.Add("$($f.FullName) is not a JSON object"); continue }
-    $sources.Add(@{ Name = $f.FullName; Object = $o; IsFile = $false })
-  }
+# 4. No drop-in file or policy is invalid, turns hooks off, re-enables sideload flags, or sets a policy helper.
+foreach ($f in $dropinFiles) {
+  $o = Read-JsonFile $f.FullName
+  if ($null -eq $o) { $problems.Add("$($f.FullName) is not a JSON object, so Claude Code will not start"); continue }
+  Add-KeyProblems $o $f.FullName
+  if (Test-PolicyKeys $o) { $higher = $true }
 }
 # HKLM\SOFTWARE\Policies is shared between the 32-bit and 64-bit registry views, so one read covers both.
+# Claude Code doesn't start if the value is empty or is not a string.
 $hklm = $null
 $raw = Read-Policy LocalMachine Default
 if ($null -ne $raw) {
-  $name = "HKLM\$PolicySubKey"
-  $hklm = Read-Json $raw
-  if ($null -eq $hklm) { $problems.Add("$name\Settings is not a JSON object, so Claude Code will not start") }
-  else { $sources.Add(@{ Name = $name; Object = $hklm; IsFile = $false }) }
+  if ($raw -is [string]) { $hklm = Read-Json $raw -NotEmpty }
+  if ($null -eq $hklm) { $problems.Add("HKLM\$PolicySubKey\Settings is not a JSON object, so Claude Code will not start") }
+  else { Add-KeyProblems $hklm "HKLM\$PolicySubKey" }
 }
-foreach ($s in $sources) {
-  if ((Get-Key $s.Object 'disableAllHooks') -eq $true) { $problems.Add("disableAllHooks is true in $($s.Name)") }
-  if (-not $s.IsFile -and $null -ne (Get-Key $s.Object 'disableSideloadFlags') -and (Get-Key $s.Object 'disableSideloadFlags') -ne $true) { $problems.Add("disableSideloadFlags is false in $($s.Name)") }
-}
-# HKCU ranks below the file and Claude Code ignores it while a higher source exists.
+if (Test-PolicyKeys $hklm) { $higher = $true }
+# HKCU ranks below the file, and Claude Code ignores it while a higher source sets anything.
 # A user policy that tries to turn the hooks off is still worth a report.
+$hkcuNote = ' (not set by Obot Sentry)'
+if ($higher) { $hkcuNote = ' (ignored by Claude Code, but not set by Obot Sentry)' }
 try {
   $users = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::Users, [Microsoft.Win32.RegistryView]::Default)
   foreach ($sid in $users.GetSubKeyNames()) {
     if ($sid -notmatch '^S-1-5-21-[\d-]+$' -and $sid -notmatch '^S-1-12-1-[\d-]+$') { continue }
-    $o = Read-Json (Read-Policy Users Default "$sid\")
+    $raw = Read-Policy Users Default "$sid\"
+    if ($raw -isnot [string]) { continue }
+    $o = Read-Json $raw -NotEmpty
     if ($null -eq $o) { continue }
     try { $who = (New-Object System.Security.Principal.SecurityIdentifier($sid)).Translate([System.Security.Principal.NTAccount]).Value } catch { $who = $sid }
-    if ((Get-Key $o 'disableAllHooks') -eq $true) { $problems.Add("the HKCU policy of $who sets disableAllHooks (ignored by Claude Code, but not set by Obot Sentry)") }
-    if ($null -ne (Get-Key $o 'disableSideloadFlags') -and (Get-Key $o 'disableSideloadFlags') -ne $true) { $problems.Add("the HKCU policy of $who sets disableSideloadFlags to false (ignored by Claude Code, but not set by Obot Sentry)") }
+    Add-KeyProblems $o "the HKCU policy of $who" -Note $hkcuNote
   }
   $users.Close()
 } catch { }
@@ -616,34 +782,38 @@ try {
 #    ignores the file and Obot Sentry's hooks with it. Server-managed settings rank first,
 #    then the HKLM policy, then the file. Server-managed settings differ per user, so the
 #    HKLM policy needs merge as well.
+if ((Test-PolicyKeys $hklm) -and -not (Test-String (Get-Key $hklm 'managedSourcesBehavior') 'merge')) {
+  $problems.Add("the HKLM\$PolicySubKey policy does not set managedSourcesBehavior to merge")
+}
 if (Test-Path -LiteralPath $UsersDir -PathType Container) {
-  # The cache is in the user's profile folder, so the check skips junctions such as
-  # "All Users", doesn't follow a link inside the profile, and doesn't read a file larger
-  # than 1 MB. It reports a link or a large file instead.
-  $reparse = [System.IO.FileAttributes]::ReparsePoint
+  # The cache of server-managed settings is in the user's profile folder, so the check
+  # doesn't follow a link inside the profile or read a file larger than 1 MB. It reports
+  # either instead, and a cache that it can't read or parse. It skips the Public folder
+  # and junctions such as "All Users", so it checks each profile folder once.
   foreach ($userDir in Get-ChildItem -LiteralPath $UsersDir -Directory -Force -ErrorAction SilentlyContinue) {
     if ($userDir.Attributes -band $reparse) { continue }
-    $claudeDir = Get-Item -LiteralPath (Join-Path $userDir.FullName '.claude') -Force -ErrorAction SilentlyContinue
+    if ($userDir.Name -ieq 'Public') { continue }
+    $claudeDir = Get-UserItem (Join-Path $userDir.FullName '.claude')
     if ($null -eq $claudeDir) { continue }
     if ($claudeDir.Attributes -band $reparse) { $problems.Add("$($claudeDir.FullName) is a link, so it was not checked"); continue }
     $cache = Join-Path $claudeDir.FullName 'remote-settings.json'
-    $item = Get-Item -LiteralPath $cache -Force -ErrorAction SilentlyContinue
+    $item = Get-UserItem $cache
     if ($null -eq $item) { continue }
     if ($item.Attributes -band $reparse) { $problems.Add("$cache is a link, so it was not checked"); continue }
-    if ($item.PSIsContainer) { continue }
+    if ($item.PSIsContainer) { $problems.Add("$cache is a folder, so it was not checked"); continue }
     if ($item.Length -gt 1MB) { $problems.Add("$cache is larger than 1 MB, so it was not checked"); continue }
-    $o = Read-Json (Get-Content -LiteralPath $cache -Raw -ErrorAction SilentlyContinue)
-    if ((Get-Key $o 'disableAllHooks') -eq $true) { $problems.Add("server-managed settings for $($userDir.Name) set disableAllHooks to true") }
-    if (-not (Test-PolicyKeys $o)) { continue }
-    if ((Get-Key $o 'managedSourcesBehavior') -cne 'merge') { $problems.Add("server-managed settings for $($userDir.Name) do not set managedSourcesBehavior to merge") }
+    $o = Read-JsonFile $cache
+    # Claude Code may be writing the file at this moment, so try once more before reporting it.
+    if ($null -eq $o) { Start-Sleep -Milliseconds 300; $o = Read-JsonFile $cache }
+    if ($null -eq $o) { $problems.Add("$cache can't be read or is not a JSON object, so it was not checked"); continue }
+    $label = "the cached server-managed settings of $($userDir.Name)"
+    Add-KeyProblems $o $label
+    if ((Test-PolicyKeys $o) -and -not (Test-String (Get-Key $o 'managedSourcesBehavior') 'merge')) { $problems.Add("$label do not set managedSourcesBehavior to merge") }
   }
-}
-if (Test-PolicyKeys $hklm) {
-  if ((Get-Key $hklm 'managedSourcesBehavior') -cne 'merge') { $problems.Add("the HKLM\$PolicySubKey policy does not set managedSourcesBehavior to merge") }
 }
 
 # 6. Optional: the fixed server list is deployed.
-if ($RequireManagedMcp -and -not (Test-Path -LiteralPath (Join-Path $ManagedDir 'managed-mcp.json') -PathType Leaf)) {
+if ($RequireManagedMcp -and -not (Test-Path -LiteralPath $mcpFile -PathType Leaf)) {
   $problems.Add('managed-mcp.json is missing')
 }
 
