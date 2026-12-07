@@ -38,7 +38,8 @@ catalog serves both policy and execution.
   the owner certainly never received the request, and never replays it.
 
 Internal composite traffic runs only on the owner, through its own loopback.
-Unmarked internal requests are refused.
+Unmarked internal requests are refused, and the owner's tunnel delivers only
+handoffs for the connection it owns.
 
 ## Rationale
 
@@ -64,7 +65,8 @@ the handoff group, and gives each route its own handler.
   requests can create duplicate connections, each served on its own owner.
 - During a rolling upgrade, a public request forwarded to an owner that
   predates the handoff is refused, because that replica authorizes the
-  caller's own credential on the composite route. An old replica can also
+  caller's own credential on the composite route. Internal composite traffic
+  an old replica forwards to a new owner is refused too. An old replica can also
   relay a client-supplied handoff header to a new owner, which then runs the
   pipeline as that forged caller on the client's own connection. Deploy
   without old and new replicas serving traffic at the same time.

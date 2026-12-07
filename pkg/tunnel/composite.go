@@ -228,17 +228,13 @@ func (c compositeOwnerRoundTripper) RoundTrip(req *http.Request) (*http.Response
 	outbound.Header = req.Header.Clone()
 	public := outbound.Header.Get(compositePublicHeader)
 	stripCompositeControlHeaders(outbound.Header)
-	// A handoff is bound to the connection the registration owns.
-	var publicHost string
-	if public != "" {
-		id, ok := strings.CutPrefix(outbound.URL.Path, "/mcp-connect-composite/")
-		metadata, _, err := decodePublicComposite(public)
-		if !ok || id == "" || strings.Contains(id, "/") || CompositeSessionKey(id) != c.key || err != nil {
-			return nil, compositeUndeliveredError{errors.New("invalid public composite exchange")}
-		}
-		outbound.Header.Set(compositePublicHeader, public)
-		publicHost = metadata.Host
+	// The owner accepts only handoffs, each bound to the connection the registration owns.
+	id, ok := strings.CutPrefix(outbound.URL.Path, "/mcp-connect-composite/")
+	metadata, _, err := decodePublicComposite(public)
+	if public == "" || !ok || id == "" || strings.Contains(id, "/") || CompositeSessionKey(id) != c.key || err != nil {
+		return nil, compositeUndeliveredError{errors.New("invalid public composite exchange")}
 	}
+	outbound.Header.Set(compositePublicHeader, public)
 	outbound.Header.Set(compositeOwnerHeader, c.manager.bridgeAuthorization)
 	ownerBase, err := url.Parse(c.manager.bridgeBaseURL)
 	if err != nil {
@@ -246,13 +242,9 @@ func (c compositeOwnerRoundTripper) RoundTrip(req *http.Request) (*http.Response
 	}
 	outbound.URL.Scheme = ownerBase.Scheme
 	outbound.URL.Host = ownerBase.Host
-	outbound.Host = ownerBase.Host
-	if public == "" {
-		return c.next.RoundTrip(outbound)
-	}
 	// The owner's middleware checks a handoff against the public host, as ingress did,
 	// such as the cross-origin check comparing it with Origin.
-	outbound.Host = publicHost
+	outbound.Host = metadata.Host
 	var wroteHeaders atomic.Bool
 	ctx := httptrace.WithClientTrace(outbound.Context(), &httptrace.ClientTrace{
 		WroteHeaders: func() { wroteHeaders.Store(true) },
@@ -292,14 +284,9 @@ func (m *Manager) ServeCompositeRegistration(w http.ResponseWriter, r *http.Requ
 	m.remoteDialer.ServeHTTP(w, request)
 }
 
-// ForwardComposite forwards a complete HTTP exchange to the advertised owner.
+// ForwardPublicComposite sends the already admitted caller to the owner of key.
 // Any disappearance or transport failure is returned to the caller, which must
 // surface it as 503 rather than executing against a different local MMMCP.
-func (m *Manager) ForwardComposite(w http.ResponseWriter, r *http.Request, key, mcpServerName string) error {
-	return m.forwardComposite(w, r, key, mcpServerName, "")
-}
-
-// ForwardPublicComposite sends the already admitted caller to the owner of key.
 func (m *Manager) ForwardPublicComposite(w http.ResponseWriter, r *http.Request, key, instance string, caller user.Info) (mayHaveReachedOwner bool, err error) {
 	// Refresh cookies belong to the ingress response and are unnecessary in the caller identity.
 	extra := maps.Clone(caller.GetExtra())
@@ -404,9 +391,7 @@ func (m *Manager) forwardComposite(w http.ResponseWriter, r *http.Request, key, 
 	header := r.Header.Clone()
 	stripCompositeControlHeaders(header)
 	removeHopHeaders(header)
-	if public != "" {
-		header.Set(compositePublicHeader, public)
-	}
+	header.Set(compositePublicHeader, public)
 	_ = http.NewResponseController(w).EnableFullDuplex()
 	response, err := m.roundTripAddress(r.Context(), key, compositeNetwork, compositeAddress, "", r.Method, targetURL.String(), header, r.ContentLength, r.Body)
 	if err != nil {
@@ -416,11 +401,9 @@ func (m *Manager) forwardComposite(w http.ResponseWriter, r *http.Request, key, 
 
 	responseHeader := response.Header.Clone()
 	stripCompositeControlHeaders(responseHeader)
-	if public != "" {
-		for name := range responseHeader {
-			if strings.HasPrefix(strings.ToLower(name), "access-control-") {
-				responseHeader.Del(name)
-			}
+	for name := range responseHeader {
+		if strings.HasPrefix(strings.ToLower(name), "access-control-") {
+			responseHeader.Del(name)
 		}
 	}
 	removeHopHeaders(responseHeader)
