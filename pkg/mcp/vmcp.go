@@ -73,11 +73,8 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 	}
 
 	if instance == nil {
-		instance, err = wait.For(ctx, sm.storageClient, newVMCPConnection(vmcp, userID), func(i *v1.VMCPInstance) (bool, error) {
-			return i.Status.ConfigurationCheckHash != "", nil
-		}, wait.Option{Timeout: 15 * time.Second, Create: true})
-		if err != nil {
-			return ServerConfig{}, fmt.Errorf("failed to create vMCP connection: %w", err)
+		if instance, err = CreateVMCPConnection(ctx, sm.storageClient, vmcp, userID); err != nil {
+			return ServerConfig{}, err
 		}
 	}
 
@@ -384,9 +381,13 @@ func contributingProfileIDs(user kuser.Info, vmcp v1.VMCP) []string {
 	return vmcpaccess.ProfileIDs(vmcpaccess.CallerProfiles(user, vmcp))
 }
 
-func CreateVMCPConnection(ctx context.Context, client kclient.Client, vmcp *v1.VMCP, userID string) (*v1.VMCPInstance, error) {
-	instance := newVMCPConnection(vmcp, userID)
-	if err := client.Create(ctx, instance); err != nil {
+// CreateVMCPConnection creates userID's connection to vmcp and waits briefly for the controller's first configuration
+// check, so that a slow or stuck controller fails a first connect rather than holding it open.
+func CreateVMCPConnection(ctx context.Context, client kclient.WithWatch, vmcp *v1.VMCP, userID string) (*v1.VMCPInstance, error) {
+	instance, err := wait.For(ctx, client, newVMCPConnection(vmcp, userID), func(i *v1.VMCPInstance) (bool, error) {
+		return i.Status.ConfigurationCheckHash != "", nil
+	}, wait.Option{Timeout: 15 * time.Second, Create: true})
+	if err != nil {
 		return nil, fmt.Errorf("failed to create vMCP connection: %w", err)
 	}
 	return instance, nil
