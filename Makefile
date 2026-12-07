@@ -136,7 +136,7 @@ gen-docs-release:
 		echo "invalid version (expected version=vX.Y.Z)"; \
 		exit 1; \
 	fi
-	docker run --rm --workdir=/docs -v $${PWD}/docs:/docs node:24-bookworm yarn docusaurus docs:version ${version}
+	docker run --rm --workdir=/docs -v $${PWD}/docs:/docs node:24.23.0-bookworm npx docusaurus docs:version ${version}
 
 # Completely remove doc version from docs site
 remove-docs-version:
