@@ -4,39 +4,42 @@
 
 	interface Props {
 		label: string;
-		value: number | undefined;
+		value: number | string | undefined;
 		format?: (n: number) => string;
 		/** Highlights the number when it needs attention. */
 		tone?: 'error' | 'warning';
+		/** Merged over the default number styling, so a stat can be smaller text. */
+		valueClass?: string;
+		/** Muted text shown after the value, e.g. a license limit. */
+		suffix?: string;
 		class?: string;
 	}
 
-	let { label, value, format, tone, class: klass }: Props = $props();
+	let { label, value, format, tone, valueClass, suffix, class: klass }: Props = $props();
 </script>
 
-<div
-	class={twMerge(
-		'flex min-w-0 flex-col gap-1 items-center justify-center border border-base-300 rounded-md dark:border-base-400 shadow-xs',
-		klass
-	)}
->
+<div class={twMerge('flex min-w-0 flex-col items-center justify-center gap-1.5 px-3 py-2', klass)}>
 	<div
-		class="truncate text-[9px] tracking-wider uppercase font-medium border-b border-base-300 dark:border-base-400 px-2 py-1 text-center w-full"
+		class="w-full truncate text-center text-[9px] font-medium tracking-wider text-base-content/75 uppercase"
 		title={label}
 	>
 		{label}
 	</div>
 	<div
 		class={twMerge(
-			'p-2 text-xl font-semibold tabular-nums tracking-tight leading-none',
+			'text-xl leading-none font-semibold tracking-tight tabular-nums',
+			typeof value === 'string' && 'w-full truncate',
 			tone === 'error' && value ? 'text-error' : '',
-			tone === 'warning' && value ? 'text-warning' : ''
+			tone === 'warning' && value ? 'text-warning' : '',
+			valueClass
 		)}
 	>
-		{#if value === undefined}
-			<span class="text-muted-content">—</span>
-		{:else}
+		{#if typeof value === 'number'}
 			<TweenedMetric target={value} {format} />
-		{/if}
+		{:else if value}
+			{value}
+		{:else}
+			<span class="text-muted-content">—</span>
+		{/if}{#if suffix}<span class="pl-1 text-sm font-normal text-muted-content">{suffix}</span>{/if}
 	</div>
 </div>

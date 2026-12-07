@@ -44,7 +44,7 @@
 						</div>
 						<div class="bg-base-200 dark:bg-base-300 h-2 w-full rounded-full">
 							<div
-								class="bg-primary h-2 rounded-full"
+								class="bg-[#4575b4] h-2 rounded-full"
 								style={`width: ${maxProviderSpend ? Math.max(2, (provider.spend / maxProviderSpend) * 100) : 0}%`}
 							></div>
 						</div>

@@ -1431,6 +1431,7 @@ describe('Dashboard data loading', () => {
 		await page.getByRole('button', { name: 'Last 24 Hour', exact: true }).click();
 
 		await vi.waitFor(() => expect(statsCalls).toBe(2));
+		await expect.element(main.getByText('No recent top servers data.')).toBeVisible();
 		await expect.element(main.getByText('Stale Server')).not.toBeInTheDocument();
 		// The HTTP client reports the failure; the page must not report it a second time.
 		expect(notifications.items.filter((item) => item.message.includes('/mcp-stats'))).toHaveLength(

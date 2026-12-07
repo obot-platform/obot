@@ -5,12 +5,19 @@
 	import { PAGE_TRANSITION_DURATION } from '$lib/constants';
 	import { formatNumber } from '$lib/format';
 	import { m } from '$lib/i18n';
+	import {
+		catalogEntry,
+		PROVIDER_CATALOG,
+		providerIcon,
+		providerIconClass
+	} from '$lib/services/llm-gateway/providers';
 	import { profile, version } from '$lib/stores';
 	import { getTimeRangeFilter } from '$lib/time';
 	import { resolve } from '$lib/url';
 	import DashboardTrendControls from './DashboardTrendControls.svelte';
 	import DashboardTrends from './DashboardTrends.svelte';
 	import HubCard from './HubCard.svelte';
+	import HubRankList, { type HubRankItem } from './HubRankList.svelte';
 	import Sparkline from './Sparkline.svelte';
 	import { HubLoad, combinedStatus, type LoadStatus } from './hub.svelte';
 	import {
@@ -38,7 +45,6 @@
 	} from '@lucide/svelte';
 	import { onMount, type Component, type ComponentProps, type Snippet } from 'svelte';
 	import { fade } from 'svelte/transition';
-	import { twMerge } from 'tailwind-merge';
 
 	// The Dashboard is the hub: a headline band for the last 7 days, then either one card per area
 	// of Obot or the Trends charts. Every card loads on its own; cards for areas the viewer can't
@@ -113,8 +119,10 @@
 				value: llm.data?.spend,
 				format: formatTokenUsageUSD,
 				hint: llm.data
-					? llm.data.topModel
-						? m.dashboard_hub_top_model_name({ model: llm.data.topModel.model })
+					? llm.data.modelCount > 0
+						? (llm.data.modelCount === 1
+								? m.dashboard_hub_over_models_one
+								: m.dashboard_hub_over_models_other)({ count: llm.data.modelCount })
 						: m.dashboard_hub_no_model_usage()
 					: undefined,
 				icon: Coins,
@@ -165,6 +173,26 @@
 			}
 		].filter((h) => h.status !== 'off' && h.status !== 'hidden') as Headline[]
 	);
+
+	function headlineCellClass(index: number, count: number) {
+		const wideColumns = count % 3 === 0 ? 3 : 4;
+		const showLeftAtTwo = index % 2 === 1;
+		const showLeftAtWide = index % wideColumns !== 0;
+		const top =
+			'before:pointer-events-none before:absolute before:top-0 before:left-1/2 before:block before:h-px before:w-[calc(100%-2rem)] before:-translate-x-1/2 before:bg-base-300 dark:before:bg-base-400';
+		const left =
+			'after:pointer-events-none after:absolute after:top-1/2 after:left-0 after:hidden after:h-[calc(100%-2rem)] after:w-px after:-translate-y-1/2 after:bg-base-300 dark:after:bg-base-400';
+		return [
+			'relative',
+			index > 0 && top,
+			index === 1 && '@sm:before:hidden',
+			index > 0 && '@5xl:before:hidden',
+			(showLeftAtTwo || showLeftAtWide) && left,
+			showLeftAtTwo && '@sm:after:block',
+			showLeftAtWide && '@5xl:after:block',
+			showLeftAtTwo && !showLeftAtWide && '@5xl:after:hidden'
+		];
+	}
 
 	// Attention lines, worst first.
 
@@ -236,6 +264,7 @@
 				id: 'llm',
 				title: m.nav_llm_gateway(),
 				description: m.dashboard_hub_llm_description(),
+				badge: m.dashboard_hub_badge_this_week(),
 				icon: BrainCircuit,
 				href: '/models',
 				status: llm.status,
@@ -272,6 +301,7 @@
 				id: 'mcp',
 				title: m.dashboard_hub_mcp_title(),
 				description: m.dashboard_hub_mcp_description(),
+				badge: m.dashboard_hub_badge_this_week(),
 				icon: Server,
 				href: '/mcp-servers',
 				status: combinedStatus(mcpInventory, mcpUsage),
@@ -298,6 +328,7 @@
 				id: 'devices',
 				title: m.nav_inventory(),
 				description: m.dashboard_hub_devices_description(),
+				badge: m.dashboard_hub_badge_last_30_days(),
 				icon: Laptop,
 				href: '/inventory?view=overview',
 				status: devices.status,
@@ -417,14 +448,111 @@
 				href: '/admin/platform',
 				status: hasAdminAccess ? 'ready' : 'off',
 				attention: platformAttention,
+				stats: [
+					{
+						label: m.dashboard_hub_version(),
+						value: version.current.obot || undefined,
+						valueClass: 'text-xs font-medium text-center'
+					},
+					{
+						label: m.dashboard_hub_engine(),
+						value: version.current.engine || undefined,
+						valueClass: 'text-xs font-medium text-center capitalize'
+					},
+					...(version.current.userLimit
+						? [
+								{
+									label: m.dashboard_hub_licensed_users(),
+									value: version.current.userCount ?? 0,
+									suffix: `/ ${version.current.userLimit}`
+								}
+							]
+						: [])
+				],
 				links: [
 					{ label: m.dashboard_hub_license(), href: '/admin/platform?view=license' },
 					{ label: m.dashboard_hub_settings(), href: '/admin/platform?view=settings' }
 				]
-			},
-			extra: platformExtra
+			}
 		}
 	]);
+
+	function mcpIconUrl(server: { mcpID: string; name?: string; serverName?: string }) {
+		const icons = mcpInventory.data?.icons ?? [];
+		const byId = icons.find((icon) => icon.id === server.mcpID);
+		if (byId) return byId.icon;
+		const names = [server.name, server.serverName].flatMap((name) =>
+			name ? [name.trim().toLowerCase()] : []
+		);
+		return icons.find((icon) =>
+			icon.name ? names.includes(icon.name.trim().toLowerCase()) : false
+		)?.icon;
+	}
+
+	function providerCatalogId(model: string, provider?: string) {
+		if (provider && catalogEntry(provider)) return provider;
+		const head = model.split('/')[0]?.trim().toLowerCase();
+		if (head && catalogEntry(head)) return head;
+		const haystack = model.toLowerCase();
+		return [...PROVIDER_CATALOG]
+			.sort((a, b) => b.id.length - a.id.length)
+			.find((item) => {
+				const id = item.id.replace(/[.*+?^${}()|[\]\\]/g, (char) => `\\${char}`);
+				return new RegExp(`(?:^|[^a-z0-9])${id}(?:[^a-z0-9]|$)`).test(haystack);
+			})?.id;
+	}
+
+	const mcpServerRows = $derived.by((): HubRankItem[] => {
+		const data = mcpUsage.data;
+		if (!data || data.toolCalls <= 0) return [];
+		return data.topServers.map((server) => ({
+			key: `${server.mcpID}:${server.name}`,
+			name: server.name,
+			valueLabel: formatNumber(server.count),
+			percentLabel: percent((server.count / data.toolCalls) * 100),
+			share: (server.count / data.toolCalls) * 100,
+			iconUrl: mcpIconUrl(server),
+			icon: 'server'
+		}));
+	});
+
+	const deviceRows = $derived.by((): HubRankItem[] => {
+		const data = devices.data;
+		if (!data || data.devices <= 0) return [];
+		const badge = {
+			client: m.dashboard_hub_kind_client(),
+			mcp: m.dashboard_hub_kind_mcp_server()
+		};
+		return data.highlights.map((item) => ({
+			key: `${item.kind}:${item.name}`,
+			name: item.name,
+			valueLabel: (item.devices === 1
+				? m.dashboard_hub_on_devices_one
+				: m.dashboard_hub_on_devices_other)({ count: item.devices }),
+			percentLabel: percent((item.devices / data.devices) * 100),
+			share: (item.devices / data.devices) * 100,
+			badge: badge[item.kind]
+		}));
+	});
+
+	const topModelRow = $derived.by((): HubRankItem | undefined => {
+		const data = llm.data;
+		const top = data?.topModel;
+		if (!data || !top || data.spend <= 0) return undefined;
+		const providerId = providerCatalogId(top.model, top.provider);
+		const iconUrl = providerId ? providerIcon(providerId) : undefined;
+		const head = top.model.split('/')[0]?.trim() || top.model;
+		return {
+			key: top.model,
+			name: top.model,
+			valueLabel: formatTokenUsageUSD(top.spend),
+			percentLabel: percent((top.spend / data.spend) * 100),
+			share: (top.spend / data.spend) * 100,
+			iconUrl,
+			iconClass: providerId ? providerIconClass(providerId) : undefined,
+			letter: iconUrl ? undefined : head.charAt(0).toUpperCase()
+		};
+	});
 </script>
 
 <svelte:head>
@@ -436,7 +564,7 @@
 		<!-- Headline band: the last 7 days at a glance -->
 		<section class="paper gap-0 p-0" aria-labelledby="hub-headline-title">
 			<div
-				class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300 px-4 py-2"
+				class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300 dark:border-base-400 px-4 py-2"
 			>
 				<div>
 					<h2 id="hub-headline-title" class="text-xs font-semibold tracking-wider uppercase">
@@ -444,18 +572,25 @@
 					</h2>
 				</div>
 			</div>
-			<div class={twMerge("grid grid-cols-1 @sm:grid-cols-2 py-3 px-4 gap-3", 
-				headlines.length % 3 === 0 ? '@5xl:grid-cols-3' : '@5xl:grid-cols-4'
-			)}>
-				{#each headlines as h (h.id)}
+			<div
+				class={[
+					'grid grid-cols-1 overflow-hidden rounded-lg',
+					'@sm:grid-cols-2',
+					headlines.length % 3 === 0 ? '@5xl:grid-cols-3' : '@5xl:grid-cols-4'
+				]}
+			>
+				{#each headlines as h, i (h.id)}
 					{@const Icon = h.icon}
 					<a
 						href={resolve(h.href)}
-						class="group flex items-center justify-between gap-3 bg-base-200/35 dark:bg-base-300/50 px-4 py-2 transition-colors hover:bg-base-200 dark:hover:bg-base-300 rounded-sm"
+						class={[
+							'group flex items-center justify-between gap-3 p-4 transition-colors hover:bg-base-200 dark:hover:bg-base-300',
+							headlineCellClass(i, headlines.length)
+						]}
 						aria-label={h.label}
 					>
-						<span class="flex flex-col gap-1">
-							<span class="text-xs font-medium text-base-content">{h.label}</span>
+						<span class="flex flex-col gap-1 max-w-[calc(100%-2rem)]">
+							<span class="text-xs font-medium text-base-content/75">{h.label}</span>
 							{#if h.status === 'loading'}
 								<span
 									class="skeleton h-7 w-20 rounded"
@@ -476,8 +611,8 @@
 							{#if h.hint}
 								<span
 									class={[
-										'text-[11px] font-light',
-										h.hintTone === 'error' ? 'text-error' : 'text-muted-content'
+										'text-xs truncate line-clamp-1',
+										h.hintTone === 'error' ? 'text-error font-medium' : 'text-base-content/75'
 									]}
 								>
 									{h.hint}
@@ -499,9 +634,9 @@
 
 		<!-- Areas and Trends share this spot; the boxed tabs choose which one is showing. -->
 		<div class="flex flex-col gap-3">
-			<div class="flex w-full flex-wrap items-center justify-between gap-3">
+			<div class="flex flex-col @md:flex-row w-full flex-wrap items-center justify-between gap-3">
 				<div
-					class="tabs tabs-box bg-base-300 shadow-inner flex grow items-center flex-nowrap font-semibold h-12.5"
+					class="tabs tabs-box bg-base-300 shadow-inner w-full @md:w-fit flex items-center flex-nowrap font-semibold h-12.5"
 					role="tablist"
 					aria-label={m.dashboard_hub_views_label()}
 				>
@@ -580,72 +715,39 @@
 {#snippet llmExtra()}
 	{#if llm.data}
 		<Sparkline values={llm.data.buckets} label={m.dashboard_hub_requests_over_time()} />
-		{#if llm.data.topModel}
-			<p class="truncate text-xs text-muted-content">
-				{m.dashboard_hub_top_model({
-					model: llm.data.topModel.model,
-					spend: formatTokenUsageUSD(llm.data.topModel.spend)
-				})}
-			</p>
+		{#if topModelRow}
+			<HubRankList
+				title={m.dashboard_hub_top_model_label()}
+				caption={m.dashboard_hub_of_spend({ spend: formatTokenUsageUSD(llm.data.spend) })}
+				items={[topModelRow]}
+			/>
 		{/if}
 	{/if}
 {/snippet}
 
 {#snippet mcpExtra()}
-	{#if mcpUsage.data?.topServer}
-		<p class="truncate text-xs text-muted-content">
-			{(mcpUsage.data.topServer.count === 1
-				? m.dashboard_hub_top_server_one
-				: m.dashboard_hub_top_server_other)({
-				server: mcpUsage.data.topServer.name,
-				count: formatNumber(mcpUsage.data.topServer.count)
+	{#if mcpServerRows.length > 0 && mcpUsage.data}
+		<HubRankList
+			title={m.dashboard_hub_most_used_servers()}
+			caption={(mcpUsage.data.toolCalls === 1
+				? m.dashboard_hub_of_tool_calls_one
+				: m.dashboard_hub_of_tool_calls_other)({
+				count: formatNumber(mcpUsage.data.toolCalls)
 			})}
-		</p>
+			items={mcpServerRows}
+		/>
 	{/if}
 {/snippet}
 
 {#snippet devicesExtra()}
-	{#if devices.data?.topClient}
-		<p class="truncate text-xs text-muted-content">
-			{(devices.data.topClient.devices === 1
-				? m.dashboard_hub_top_client_one
-				: m.dashboard_hub_top_client_other)({
-				client: devices.data.topClient.name,
-				count: devices.data.topClient.devices
-			})}
-		</p>
+	{#if deviceRows.length > 0 && devices.data}
+		<HubRankList
+			title={m.dashboard_hub_most_common()}
+			caption={(devices.data.devices === 1
+				? m.dashboard_hub_across_devices_one
+				: m.dashboard_hub_across_devices_other)({ count: devices.data.devices })}
+			items={deviceRows}
+			icons={false}
+		/>
 	{/if}
-{/snippet}
-
-{#snippet platformExtra()}
-	<dl class="grid grid-cols-2 gap-3 text-sm">
-		<div class="flex min-w-0 flex-col gap-1">
-			<dt class="text-[11px] tracking-wide text-muted-content">
-				{m.dashboard_hub_version()}
-			</dt>
-			<dd class="truncate font-semibold">{version.current.obot || '—'}</dd>
-		</div>
-		<div class="flex min-w-0 flex-col gap-1">
-			<dt class="text-[11px] tracking-wide text-muted-content">
-				{m.dashboard_hub_engine()}
-			</dt>
-			<dd class="truncate font-semibold capitalize">{version.current.engine || '—'}</dd>
-		</div>
-		{#if version.current.userLimit}
-			<div
-				class="col-span-2 flex min-w-0 flex-col gap-1 border border-base-300 rounded-md shadow-xs dark:border-base-400"
-			>
-				<dt
-					class="text-[9px] uppercase tracking-wide border-b border-base-300 dark:border-base-400 px-2 py-1 text-center w-full"
-				>
-					{m.dashboard_hub_licensed_users()}
-				</dt>
-				<dd class="font-semibold tabular-nums text-center p-2">
-					{version.current.userCount ?? 0}<span class="font-normal text-muted-content pl-1">
-						/ {version.current.userLimit}</span
-					>
-				</dd>
-			</div>
-		{/if}
-	</dl>
 {/snippet}

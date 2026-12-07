@@ -146,7 +146,8 @@
 	<button
 		type="button"
 		class={twMerge(
-			'dark:border-base-400 dark:hover:bg-base-300/70 dark:active:bg-base-300 dark:bg-base-100 hover:bg-base-100/70 active:bg-base-100 bg-base-100 relative z-40 flex min-h-12.5 flex-1 shrink-0 items-center gap-2 truncate rounded-l-sm border border-r-0 border-transparent px-4 text-sm shadow-sm transition-colors duration-200 disabled:opacity-50',
+			'dark:border-base-400 dark:hover:bg-base-300/70 dark:active:bg-base-300 dark:bg-base-100 hover:bg-base-100/70 active:bg-base-100 bg-base-100 relative z-40 flex min-h-12.5 flex-1 shrink-0 items-center gap-2 truncate rounded-l-sm border border-transparent px-4 text-sm shadow-sm transition-colors duration-200 disabled:opacity-50',
+			!hideCustomRangeButton ? 'border-r-0' : 'rounded-r-sm',
 			classes?.input
 		)}
 		{disabled}

@@ -38,6 +38,18 @@ function mockHubApis(overrides: Parameters<typeof worker.use> = []) {
 						outputTokens: 1,
 						totalTokens: 2,
 						totalSpend: 30
+					},
+					{
+						model: 'gpt-5',
+						provider: 'openai',
+						requests: 400,
+						successes: 280,
+						fallbacks: 0,
+						avgDurationMs: 900,
+						inputTokens: 1,
+						outputTokens: 1,
+						totalTokens: 2,
+						totalSpend: 12.5
 					}
 				]
 			})
@@ -142,13 +154,16 @@ describe('Dashboard hub', () => {
 		await renderDashboard([Group.ADMIN]);
 
 		await expect
-			.element(page.getByRole('link', { name: 'LLM spend' }).getByText('Top model: claude-sonnet'))
+			.element(page.getByRole('link', { name: 'LLM spend' }).getByText('over 2 models'))
 			.toBeVisible();
 		await expect
 			.element(page.getByRole('link', { name: 'LLM requests' }).getByText('90% succeeded'))
 			.toBeVisible();
 		await expect
 			.element(page.getByRole('link', { name: 'MCP tool calls' }).getByText('by 4 users'))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole('link', { name: 'Active users' }).getByText('of 1 total user'))
 			.toBeVisible();
 	});
 
@@ -198,10 +213,18 @@ describe('Dashboard hub', () => {
 		mockHubApis();
 		await renderDashboard([Group.ADMIN]);
 
-		await expect.element(card('llm').getByText('Top model: claude-sonnet · $30.00')).toBeVisible();
+		await expect.element(card('llm').getByText('Top model')).toBeVisible();
+		await expect.element(card('llm').getByText('claude-sonnet')).toBeVisible();
 		await expect
-			.element(card('devices').getByText('Most common client: Claude Code on 12 devices'))
+			.element(card('llm').getByCSS('img[src="/admin/assets/anthropic_icon.svg"]'))
 			.toBeVisible();
+		await expect.element(card('llm').getByText('$30.00')).toBeVisible();
+		await expect.element(card('devices').getByText('Claude Code')).toBeVisible();
+		await expect.element(card('devices').getByText('12 devices')).toBeVisible();
+		await expect.element(card('devices').getByText('Client', { exact: true })).toBeVisible();
+		await expect.element(card('mcp').getByText('Most used MCP servers')).toBeVisible();
+		await expect.element(card('mcp').getByText('Search')).toBeVisible();
+		await expect.element(card('mcp').getByText('of 321 tool calls')).toBeVisible();
 		for (const id of ['mcp', 'skills', 'identity', 'platform']) {
 			await expect.element(card(id)).toBeVisible();
 		}

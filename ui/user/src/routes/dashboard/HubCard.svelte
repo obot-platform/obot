@@ -20,6 +20,8 @@
 		id: string;
 		title: string;
 		description: string;
+		/** Time frame the card's numbers cover, e.g. "This week". */
+		badge?: string;
 		icon: Component;
 		href: string;
 		status: LoadStatus;
@@ -35,6 +37,7 @@
 		id,
 		title,
 		description,
+		badge,
 		icon: Icon,
 		href,
 		status,
@@ -104,23 +107,39 @@
 						<Icon class="size-5" />
 					</div>
 					<div class="min-w-0 grow">
-						<h3 id={titleId} class="text-base font-semibold leading-tight">
+						<h3 id={titleId} class="flex items-center text-base font-semibold leading-tight">
 							<span class="inline-flex items-center gap-1 hover:text-primary transition-colors">
 								{title}
 							</span>
+
+							<ChevronRight
+								class="size-4 text-muted-content opacity-0 transition-all group-hover:translate-x-0.5 group-hover:opacity-100"
+							/>
 						</h3>
-						<p class="text-xs text-muted-content mt-0.5 min-h-[2lh]">{description}</p>
+						<p class="text-xs text-base-content font-light mt-0.5 truncate text-wrap line-clamp-1">
+							{description}
+						</p>
 					</div>
 				</div>
-				<ChevronRight
-					class="opacity-0 text-muted-content group-hover:opacity-100 size-6 transition-all group-hover:translate-x-0.5"
-				/>
+				<div class="flex flex-col shrink-0 items-end gap-1 self-start">
+					{#if badge}
+						<span
+							class="rounded-full bg-base-300 px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-base-content/80 dark:bg-base-400"
+						>
+							{badge}
+						</span>
+					{/if}
+				</div>
 			</header>
 		</a>
 
-		<div class="flex grow flex-col gap-3 min-h-32">
+		<div class="flex grow flex-col gap-3">
 			{#if status === 'loading'}
-				<div class="grid grid-cols-3 gap-3" role="status" aria-label={m.dashboard_hub_loading()}>
+				<div
+					class="grid grid-cols-3 gap-3 rounded-lg bg-base-300 px-3 py-3"
+					role="status"
+					aria-label={m.dashboard_hub_loading()}
+				>
 					{#each [0, 1, 2] as i (i)}
 						<div class="flex flex-col gap-2">
 							<div class="skeleton h-3 w-2/3 rounded"></div>
@@ -136,8 +155,13 @@
 					{#if stats.length > 0}
 						<div
 							class={[
-								'grid gap-3 grid-cols-1',
-								stats.length === 2 ? '@xs/hub-card:grid-cols-2' : '@xs/hub-card:grid-cols-3'
+								'grid grid-cols-1 divide-y divide-base-300 rounded-lg bg-base-200/50 dark:bg-base-300/50 py-2 dark:divide-base-400',
+								'@xs/hub-card:divide-y-0 @xs/hub-card:divide-x',
+								stats.length === 1
+									? '@xs/hub-card:grid-cols-1'
+									: stats.length === 2
+										? '@xs/hub-card:grid-cols-2'
+										: '@xs/hub-card:grid-cols-3'
 							]}
 						>
 							{#each stats as stat (stat.label)}

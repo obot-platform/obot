@@ -1,6 +1,6 @@
 // Data for the Dashboard hub's headline band and area cards.
 import { AdminService, UserService } from '$lib/services';
-import { topServersFromStats, withoutInternalServers } from '$lib/services/dashboard/utils';
+import { withoutInternalServers } from '$lib/services/dashboard/utils';
 
 const DAY_MS = 86_400_000;
 const quiet = { dontLogErrors: true };
@@ -25,7 +25,8 @@ export interface LLMSummary {
 	spend: number;
 	requests: number;
 	successRate?: number;
-	topModel?: { model: string; spend: number; requests: number };
+	modelCount: number;
+	topModel?: { model: string; provider: string; spend: number; requests: number };
 	buckets: number[];
 }
 
@@ -37,17 +38,30 @@ export async function loadLLM(): Promise<LLMSummary> {
 		requests: stats.totals.requests,
 		successRate:
 			stats.totals.requests > 0 ? stats.totals.successes / stats.totals.requests : undefined,
-		topModel: top ? { model: top.model, spend: top.totalSpend, requests: top.requests } : undefined,
+		modelCount: Math.max(
+			stats.topModelsBySpend?.length ?? 0,
+			stats.topModelsByRequests?.length ?? 0
+		),
+		topModel: top
+			? { model: top.model, provider: top.provider, spend: top.totalSpend, requests: top.requests }
+			: undefined,
 		buckets: (stats.buckets ?? []).map((b) => b.requests)
 	};
 }
 
 // MCP
 
+export interface MCPServerUsage {
+	name: string;
+	count: number;
+	mcpID: string;
+	serverName: string;
+}
+
 export interface MCPUsageSummary {
 	toolCalls: number;
 	uniqueUsers: number;
-	topServer?: { name: string; count: number };
+	topServers: MCPServerUsage[];
 }
 
 export async function loadMCPUsage(): Promise<MCPUsageSummary> {
@@ -58,23 +72,47 @@ export async function loadMCPUsage(): Promise<MCPUsageSummary> {
 			quiet
 		)
 	);
-	const top = topServersFromStats(stats)[0];
 	// totalCalls and uniqueUsers count every MCP request (initialize, tools/list, …) and include
 	// internal servers, so both come from the external servers' tools/call rows instead.
 	const toolCalls = stats.items.flatMap((s) => s.toolCalls ?? []);
 	const users = new Set(
 		toolCalls.flatMap((t) => (t.items ?? []).map((i) => i.userID)).filter(Boolean)
 	);
+	const servers = new Map<string, MCPServerUsage>();
+	for (const server of stats.items) {
+		const count = (server.toolCalls ?? []).reduce((sum, call) => sum + call.callCount, 0);
+		if (count <= 0) continue;
+		const name = server.mcpServerDisplayName || server.mcpServerName || server.mcpID;
+		if (!name) continue;
+		const existing = servers.get(name);
+		if (existing) {
+			existing.count += count;
+		} else {
+			servers.set(name, {
+				name,
+				count,
+				mcpID: server.mcpID,
+				serverName: server.mcpServerName ?? ''
+			});
+		}
+	}
 	return {
 		toolCalls: toolCalls.reduce((sum, t) => sum + t.callCount, 0),
 		uniqueUsers: users.size,
-		topServer: top ? { name: top.serverName, count: top.count } : undefined
+		topServers: [...servers.values()].sort((a, b) => b.count - a.count).slice(0, 3)
 	};
+}
+
+export interface MCPCatalogIcon {
+	id: string;
+	name: string;
+	icon: string;
 }
 
 export interface MCPInventorySummary {
 	vmcps?: number;
 	catalogEntries?: number;
+	icons: MCPCatalogIcon[];
 }
 
 export async function loadMCPInventory(allVMCPs: boolean): Promise<MCPInventorySummary> {
@@ -84,7 +122,16 @@ export async function loadMCPInventory(allVMCPs: boolean): Promise<MCPInventoryS
 	]);
 	requireOne(results);
 	const [vmcps, entries] = results;
-	return { vmcps: valueOf(vmcps)?.length, catalogEntries: valueOf(entries)?.length };
+	const entryList = valueOf(entries);
+	return {
+		vmcps: valueOf(vmcps)?.length,
+		catalogEntries: entryList?.length,
+		icons: (entryList ?? []).flatMap((entry) => {
+			const icon = entry.manifest?.icon;
+			if (entry.deleted || !icon) return [];
+			return [{ id: entry.id, name: entry.manifest.name ?? '', icon }];
+		})
+	};
 }
 
 // Skills
@@ -149,13 +196,19 @@ export async function loadClaude(admin: boolean, sessionsEnabled: boolean): Prom
 
 // Devices
 
+export interface DeviceHighlight {
+	kind: 'client' | 'mcp';
+	name: string;
+	devices: number;
+}
+
 export interface DevicesSummary {
 	devices: number;
 	users: number;
 	clients: number;
 	mcpServers: number;
 	skills: number;
-	topClient?: { name: string; devices: number };
+	highlights: DeviceHighlight[];
 }
 
 export async function loadDevices(): Promise<DevicesSummary> {
@@ -164,14 +217,24 @@ export async function loadDevices(): Promise<DevicesSummary> {
 		{ start: start.toISOString(), end: end.toISOString() },
 		quiet
 	);
-	const top = [...(stats.clients ?? [])].sort((a, b) => b.deviceCount - a.deviceCount)[0];
+	const topOf = <T extends { name: string; deviceCount: number }>(
+		rows: T[] | null | undefined,
+		kind: DeviceHighlight['kind']
+	): DeviceHighlight | undefined => {
+		const top = [...(rows ?? [])].sort((a, b) => b.deviceCount - a.deviceCount)[0];
+		return top && top.deviceCount > 0
+			? { kind, name: top.name, devices: top.deviceCount }
+			: undefined;
+	};
 	return {
 		devices: stats.deviceCount ?? 0,
 		users: stats.userCount ?? 0,
 		clients: stats.clients?.length ?? 0,
 		mcpServers: stats.mcpServers?.length ?? 0,
 		skills: stats.skills?.length ?? 0,
-		topClient: top ? { name: top.name, devices: top.deviceCount } : undefined
+		highlights: [topOf(stats.clients, 'client'), topOf(stats.mcpServers, 'mcp')]
+			.filter((item): item is DeviceHighlight => !!item)
+			.sort((a, b) => b.devices - a.devices)
 	};
 }
 
