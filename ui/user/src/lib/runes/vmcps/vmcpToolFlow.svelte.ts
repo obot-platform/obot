@@ -11,14 +11,16 @@ import {
 } from '$lib/services';
 import { compositeEffectiveToolNames, toolOverridesFromRows } from '$lib/services/user/mcp';
 import {
+	catalogConfigurationFields,
 	getToolCounts,
+	hasSensitiveCatalogValue,
 	hasVMcpComponentConfiguration,
 	resolveVMcpComponents,
 	vmcpComponentId,
 	vmcpManifest
 } from '$lib/services/vmcps/utils';
-import { errors, profile } from '$lib/stores';
-import { success } from '$lib/stores/success';
+import { notifications, profile } from '$lib/stores';
+import type { VMcpComponentSettings } from '$lib/vmcpComponentLinks';
 import { SvelteSet } from 'svelte/reactivity';
 
 export type VMcpToolDialog =
@@ -27,7 +29,8 @@ export type VMcpToolDialog =
 	| 'edit'
 	| 'actions'
 	| 'configure'
-	| 'details';
+	| 'details'
+	| 'oauth';
 
 interface PendingAddedServer {
 	component: VMCPComponent;
@@ -212,7 +215,7 @@ export function createVMcpToolFlow() {
 		const id = vmcpComponentId(component);
 		const entry = catalogEntryForComponent(component);
 		if (!id || !entry) {
-			errors.append(m.vmcps_could_not_load_server_tools());
+			notifications.add(m.vmcps_could_not_load_server_tools());
 			return false;
 		}
 		refreshToolsRequested = refresh;
@@ -257,10 +260,29 @@ export function createVMcpToolFlow() {
 		dialog = 'setup';
 	}
 
-	function openComponent(component: { id?: string }, vmcp: VMCP) {
+	/**
+	 * Opens a component's settings: the list of what can be done with it or, when `settings` names one
+	 * the viewer can see, that dialog directly.
+	 */
+	function openComponent(
+		component: { id?: string },
+		vmcp: VMCP,
+		options?: { settings?: VMcpComponentSettings; readonly?: boolean; onDismissed?: () => void }
+	) {
 		const raw = findComponent(vmcp, component.id);
-		if (!raw) return;
-		if (configure(vmcp, raw, true)) dialog = 'actions';
+		if (!raw || !configure(vmcp, raw, true)) return false;
+		if (options?.settings === 'oauth' && canSeeComponentOAuth()) {
+			dialog = 'oauth';
+		} else if (
+			options?.settings === 'configuration' &&
+			canSeeComponentConfiguration(Boolean(options.readonly))
+		) {
+			dialog = 'configure';
+		} else {
+			dialog = 'actions';
+		}
+		onDialogDismissed = options?.onDismissed;
+		return true;
 	}
 
 	/** Skip the actions chooser: setup when there are no stored overrides, otherwise edit them. */
@@ -328,9 +350,42 @@ export function createVMcpToolFlow() {
 		dialog = 'configure';
 	}
 
+	function canRevealComponentConfiguration() {
+		const vmcp = modifyingVMcp;
+		return Boolean(vmcp && (profile.current.isAdmin?.() || profile.current.id === vmcp.userID));
+	}
+
 	function editDetails() {
 		if (!configuringComponent || !modifyingVMcp) return;
 		dialog = 'details';
+	}
+
+	function editOAuth() {
+		if (!canSeeComponentOAuth()) return;
+		dialog = 'oauth';
+	}
+
+	// A read-only view also lists catalog values that are set but hidden, so it is shown for a
+	// component that has only those.
+	function canSeeComponentConfiguration(readonly: boolean) {
+		if (!modifyingVMcp || !configuringEntry) return false;
+		if (!(profile.current.hasAdminAccess?.() || canRevealComponentConfiguration())) return false;
+		return (
+			hasVMcpComponentConfiguration(configuringEntry) ||
+			(readonly && catalogConfigurationFields(configuringEntry).some(hasSensitiveCatalogValue))
+		);
+	}
+
+	// Preconfigured OAuth belongs to a remote component of a shared vMCP. Administrators, read-only
+	// administrators and auditors see it; only administrators change it, which VMcpComponentOAuth
+	// decides. It is kept outside the manifest, so it stays available on a catalog-synced vMCP.
+	function canSeeComponentOAuth() {
+		return Boolean(
+			modifyingVMcp?.id &&
+			!modifyingVMcp.userID &&
+			configuringComponent?.catalogEntry?.manifest?.runtime === 'remote' &&
+			profile.current.hasAdminAccess?.()
+		);
 	}
 
 	function returnToActions() {
@@ -385,11 +440,12 @@ export function createVMcpToolFlow() {
 				components: nextComponents
 			});
 			modifyingVMcp = updated;
-			success.add(
+			notifications.add(
 				m.vmcps_configuration_updated_for({
 					server: component.catalogEntry?.manifest?.name ?? component.name ?? m.vmcps_this_server(),
 					vmcp: updated.displayName
-				})
+				}),
+				'success'
 			);
 			onVMcpChanged?.(updated);
 			if (postCreateConfiguration) {
@@ -405,7 +461,7 @@ export function createVMcpToolFlow() {
 			}
 			close();
 		} catch {
-			errors.append(m.vmcps_failed_to_update_vmcp_configuration());
+			notifications.add(m.vmcps_failed_to_update_vmcp_configuration());
 			throw new Error(m.vmcps_failed_to_update_vmcp_configuration());
 		}
 	}
@@ -445,16 +501,17 @@ export function createVMcpToolFlow() {
 				components: latest.components
 			});
 			modifyingVMcp = updated;
-			success.add(
+			notifications.add(
 				m.vmcps_details_updated_for({
 					server: trimmedName || component.name,
 					vmcp: updated.displayName
-				})
+				}),
+				'success'
 			);
 			onVMcpChanged?.(updated);
 			close();
 		} catch {
-			errors.append(m.vmcps_failed_to_update_details());
+			notifications.add(m.vmcps_failed_to_update_details());
 			throw new Error(m.vmcps_failed_to_update_details());
 		}
 	}
@@ -580,20 +637,21 @@ export function createVMcpToolFlow() {
 				components: nextComponents
 			});
 			modifyingVMcp = updated;
-			success.add(
+			notifications.add(
 				m.vmcps_tools_updated_for({
 					server:
 						componentConfig.catalogEntry?.manifest?.name ??
 						componentConfig.name ??
 						m.vmcps_this_server(),
 					vmcp: updated.displayName
-				})
+				}),
+				'success'
 			);
 			onVMcpChanged?.(updated);
 			offerToolSearchRecommendation(updated);
 			return true;
 		} catch {
-			errors.append(m.vmcps_failed_to_update_tools());
+			notifications.add(m.vmcps_failed_to_update_tools());
 			return false;
 		} finally {
 			close();
@@ -626,7 +684,7 @@ export function createVMcpToolFlow() {
 		const { component, vmcp } = pendingRemoval;
 		const lastComponentWarning = m.vmcps_cannot_remove_last_component();
 		if ((vmcp.components ?? []).length <= 1) {
-			errors.append(lastComponentWarning);
+			notifications.add(lastComponentWarning);
 			pendingRemoval = undefined;
 			return;
 		}
@@ -635,7 +693,7 @@ export function createVMcpToolFlow() {
 		try {
 			const latest = await UserService.getVMCP(vmcp.id);
 			if ((latest.components ?? []).length <= 1) {
-				errors.append(lastComponentWarning);
+				notifications.add(lastComponentWarning);
 				return;
 			}
 			const updated = await UserService.updateVMCP(latest.id, {
@@ -646,12 +704,13 @@ export function createVMcpToolFlow() {
 						candidate.mcpServerCatalogEntryID !== component.id
 				)
 			});
-			success.add(
-				m.vmcps_server_removed_from({ server: component.name ?? '', vmcp: updated.displayName })
+			notifications.add(
+				m.vmcps_server_removed_from({ server: component.name ?? '', vmcp: updated.displayName }),
+				'success'
 			);
 			onVMcpChanged?.(updated);
 		} catch {
-			errors.append(m.vmcps_failed_to_remove_server());
+			notifications.add(m.vmcps_failed_to_remove_server());
 		} finally {
 			removing = false;
 			pendingRemoval = undefined;
@@ -720,12 +779,11 @@ export function createVMcpToolFlow() {
 		get excludedComponentIds() {
 			return excludedComponentIds;
 		},
-		get canSeeComponentConfiguration() {
-			if (!configuringEntry || !hasVMcpComponentConfiguration(configuringEntry)) return false;
-			const vmcp = modifyingVMcp;
-			if (!vmcp) return false;
-			return Boolean(profile.current.isAdmin?.() || profile.current.id === vmcp.userID);
+		canSeeComponentConfiguration,
+		get canSeeComponentOAuth() {
+			return canSeeComponentOAuth();
 		},
+		canRevealComponentConfiguration,
 		get postCreateConfiguration() {
 			return postCreateConfiguration;
 		},
@@ -744,6 +802,7 @@ export function createVMcpToolFlow() {
 		selectToolsForAdded,
 		editConfiguration,
 		editDetails,
+		editOAuth,
 		returnToActions,
 		saveConfiguration,
 		saveDetails,

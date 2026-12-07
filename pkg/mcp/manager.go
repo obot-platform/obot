@@ -17,6 +17,7 @@ import (
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/obot-platform/obot/pkg/tunnel"
 	"github.com/obot-platform/obot/pkg/utils"
+	vmcpaccess "github.com/obot-platform/obot/pkg/vmcp"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
@@ -102,7 +103,10 @@ type SessionManager struct {
 	remoteURLValidationConfig RemoteMCPURLValidationConfig
 	resourceMaximums          ResourceMaximums
 	storageClient             kclient.WithWatch
-	gatewayClient             *gateway.Client
+	// storageCache reads Obot's storage from the controllers' cache, so that lookups made on every request to a vMCP
+	// component never reach storage. Without one, they read storageClient.
+	storageCache  kclient.Reader
+	gatewayClient *gateway.Client
 	// localCachedClient reads from the local router's cache, so lookups made on
 	// every request, such as resolving secret bindings, never reach the API server.
 	localCachedClient         kclient.Client
@@ -111,6 +115,11 @@ type SessionManager struct {
 	tunnelManager             *tunnel.Manager
 
 	webhookHelper *WebhookHelper
+
+	// preconfiguredOAuth holds the preconfigured OAuth grants of vMCPs, which agents' connections to vMCP components use,
+	// and which decide, with the configuration the vMCP fixes, whether an agent can connect to a vMCP
+	// (vmcpaccess.AgentReadiness). Without it, agents use no OAuth token at all, and cannot connect to a vMCP.
+	preconfiguredOAuth *vmcpaccess.PreconfiguredOAuthStore
 }
 
 type RemoteMCPURLValidationConfig struct {
@@ -128,7 +137,7 @@ func (c RemoteMCPURLValidationConfig) SafeHTTPOptions() safehttp.Options {
 	}
 }
 
-func NewSessionManager(ctx context.Context, authEnabled, devMode bool, globalTokenStore GlobalTokenStore, tokenService *persistent.TokenService, baseURL string, httpListenPort int, opts Options, webhookHelper *WebhookHelper, localK8sConfig *rest.Config, client, cachedClient, obotStorageClient kclient.WithWatch, gatewayClient *gateway.Client, obotNamespace string, tunnelManager *tunnel.Manager) (*SessionManager, error) {
+func NewSessionManager(ctx context.Context, authEnabled, devMode bool, globalTokenStore GlobalTokenStore, tokenService *persistent.TokenService, baseURL string, httpListenPort int, opts Options, webhookHelper *WebhookHelper, localK8sConfig *rest.Config, client, cachedClient, obotStorageClient kclient.WithWatch, gatewayClient *gateway.Client, obotNamespace string, tunnelManager *tunnel.Manager, preconfiguredOAuth *vmcpaccess.PreconfiguredOAuthStore, storageCache kclient.Reader) (*SessionManager, error) {
 	var backend backend
 	resourceMaximums, err := ParseResourceMaximums(opts)
 	if err != nil {
@@ -198,6 +207,7 @@ func NewSessionManager(ctx context.Context, authEnabled, devMode bool, globalTok
 	}
 
 	sm := &SessionManager{
+		preconfiguredOAuth:        preconfiguredOAuth,
 		devMode:                   devMode,
 		webhookHelper:             webhookHelper,
 		tokenService:              tokenService,
@@ -208,6 +218,7 @@ func NewSessionManager(ctx context.Context, authEnabled, devMode bool, globalTok
 		httpListenPort:            httpListenPort,
 		resourceMaximums:          resourceMaximums,
 		storageClient:             obotStorageClient,
+		storageCache:              storageCache,
 		gatewayClient:             gatewayClient,
 		localCachedClient:         cachedClient,
 		obotNamespace:             obotNamespace,
@@ -511,6 +522,8 @@ func serverID(server ServerConfig) string {
 	server.PassthroughHeaderValues = nil
 	// The Webhooks are handled dynamically and are not part of the server ID.
 	server.Webhooks = nil
+	// Nor is the OAuth grant a connection uses, which is per caller.
+	server.OAuthGrant = nil
 	// Attribution selection is applied by the gateway, without changing the deployment.
 	server.InjectObotHeaders = nil
 

@@ -364,6 +364,14 @@ export async function configureAuthProvider(
 	await doPost(`/auth-providers/${authProviderID}/configure`, envs, opts);
 }
 
+export async function getAuthProviderConfiguration(
+	authProviderID: string
+): Promise<Record<string, string>> {
+	return (await doGet(`/auth-providers/${encodeURIComponent(authProviderID)}/configuration`, {
+		dontLogErrors: true
+	})) as Record<string, string>;
+}
+
 export async function revealAuthProvider(
 	authProviderID: string,
 	opts?: { fetch?: Fetcher }
@@ -1783,6 +1791,16 @@ export async function confirmTempUserAsOwner(email: string) {
 	return response;
 }
 
+export async function createLocalOwner(email: string, password: string) {
+	return (await doPost(
+		'/setup/local-owner',
+		{ email, password },
+		{
+			dontLogErrors: true
+		}
+	)) as { email: string; redirect: string };
+}
+
 export async function cancelTempLogin() {
 	await doPost(
 		'/setup/cancel-temp-login',
@@ -2169,6 +2187,8 @@ export async function getTokenUsageStats(
 ): Promise<TokenUsageStats> {
 	const params = new URLSearchParams(tokenUsageQueryString(timeRange));
 	for (const id of filters.userIDs ?? []) params.append('user_id', id);
+	if (filters.includeOnBehalfOf) params.set('include_on_behalf_of', 'true');
+	for (const id of filters.onBehalfOf ?? []) params.append('on_behalf_of', id);
 	for (const model of filters.models ?? []) params.append('model', model);
 	for (const id of filters.apiKeyIDs ?? []) params.append('api_key_id', id);
 	return (await doGet(`/token-usage-stats?${params}`, opts)) as TokenUsageStats;

@@ -5,11 +5,6 @@ import (
 )
 
 const (
-	// Subject types of MCP guardrail filters.
-	LLMGatewayBudgetSubjectUser     = "user"
-	LLMGatewayBudgetSubjectGroup    = "group"
-	LLMGatewayBudgetSubjectEveryone = "everyone"
-
 	// LLM gateway budget limit metrics.
 	LLMGatewayBudgetMetricSpend        = "spend"
 	LLMGatewayBudgetMetricTokens       = "tokens"
@@ -60,8 +55,10 @@ type LLMGatewayBudgetLimit struct {
 
 // LLMGatewayBudgetUsage is one request's usage counted against one budget.
 type LLMGatewayBudgetUsage struct {
-	ID           uint      `gorm:"primaryKey"`
-	BudgetID     string    `gorm:"type:text;not null;index:idx_llm_gateway_budget_usage_budget_created,priority:1;index:idx_llm_gateway_budget_usage_budget_user_created,priority:1"`
+	ID       uint   `gorm:"primaryKey"`
+	BudgetID string `gorm:"type:text;not null;index:idx_llm_gateway_budget_usage_budget_created,priority:1;index:idx_llm_gateway_budget_usage_budget_user_created,priority:1"`
+	// UserID is the storage encoding of the principal the usage is counted for ("<id>" for a user, "agent:<id>"
+	// for an agent), the key per-user budgets count by. An agent and the user with its numeric ID count separately.
 	UserID       string    `gorm:"type:text;not null;index:idx_llm_gateway_budget_usage_budget_user_created,priority:2"`
 	CreatedAt    time.Time `gorm:"index;index:idx_llm_gateway_budget_usage_budget_created,priority:2;index:idx_llm_gateway_budget_usage_budget_user_created,priority:3"`
 	Model        string    `gorm:"type:text"`
@@ -71,13 +68,15 @@ type LLMGatewayBudgetUsage struct {
 	Spend        float64
 }
 
-// LLMGatewaySettings are the LLM gateway settings Obot enforces itself, as opposed to the
-// engine's own configuration.
-type LLMGatewaySettings struct {
-	// SubscriptionPassthrough lets Claude Code users signed in with a Claude subscription use
+// SubscriptionPassthroughSettings is the safe, read-only summary derived from provider aggregates.
+type SubscriptionPassthroughSettings struct {
+	// ClaudeSubscriptionPassthrough lets Claude Code users signed in with a Claude subscription use
 	// it through the gateway: their Anthropic OAuth token is forwarded to Anthropic for Claude
 	// models instead of a configured provider key.
-	SubscriptionPassthrough bool `json:"subscriptionPassthrough"`
+	// Keep the JSON name compatible with existing connection-setup clients.
+	ClaudeSubscriptionPassthrough bool `json:"subscriptionPassthrough"`
+	// ChatGPTSubscriptionPassthrough forwards Codex CLI ChatGPT credentials to OpenAI's Codex endpoint.
+	ChatGPTSubscriptionPassthrough bool `json:"chatgptSubscriptionPassthrough"`
 }
 
 func (LLMGatewayBudget) TableName() string {

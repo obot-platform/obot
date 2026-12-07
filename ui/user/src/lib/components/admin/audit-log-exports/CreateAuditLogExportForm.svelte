@@ -1,11 +1,20 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { toAuditLogFilterSelectOption, toStringFilterSelectOptions } from '$lib/auditlogs';
+	import {
+		auditLogActorKindLabel,
+		toAuditLogFilterSelectOption,
+		toStringFilterSelectOptions
+	} from '$lib/auditlogs';
 	import type { DateRange } from '$lib/components/Calendar.svelte';
 	import Select from '$lib/components/Select.svelte';
+	import AdminExportFilters, {
+		toAdminAuditEventExportFilters,
+		toAdminExportFilterValues
+	} from '$lib/components/admin/audit-log-exports/AdminExportFilters.svelte';
 	import {
 		ALL_SOURCE_TYPES,
 		clearSourceScopedFilters,
+		defaultExportKeyPrefix,
 		COMMON_FILTER_KEYS,
 		eventTypeParamFromSourceTypes,
 		filterVisibleExportFields,
@@ -18,21 +27,24 @@
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
 	import { parseMultiValue, serializeMultiValue } from '$lib/multiValue';
+	import { createAgentLookup } from '$lib/runes/agentLookup.svelte';
 	import {
 		AdminService,
 		Group,
 		UserService,
 		type AuditLogExport,
+		type AuditLogType,
 		type AuditLogFilterOption,
 		type LLMAuditLogURLFilters,
 		type OrgUser,
 		type AuditLogURLFilters
 	} from '$lib/services';
+	import { agentDisplayName, parseAgentActor } from '$lib/services/agent-identities/helpers';
 	import { profile } from '$lib/stores';
 	import { getUserDisplayName, withDisabledMarker } from '$lib/utils';
 	import { TriangleAlert, ChevronDown, ChevronUp } from '@lucide/svelte';
 	import { subDays, set } from 'date-fns';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { slide } from 'svelte/transition';
 	import { twMerge } from 'tailwind-merge';
@@ -40,12 +52,14 @@
 	type AuditLogExportMultiSelectFilterKey =
 		| 'api_key_id'
 		| 'actor'
+		| 'on_behalf_of'
 		| 'operation'
 		| 'mcp_server'
 		| 'tool'
 		| 'outcome'
 		| 'client'
 		| 'user_id'
+		| 'actor_kind'
 		| 'mcp_id'
 		| 'mcp_server_display_name'
 		| 'mcp_server_catalog_entry_name'
@@ -64,6 +78,8 @@
 	type LLMAuditLogExportMultiSelectFilterKey =
 		| 'api_key_id'
 		| 'user_id'
+		| 'actor_kind'
+		| 'on_behalf_of'
 		| 'user_agent'
 		| 'client_session_id'
 		| 'model_provider'
@@ -120,12 +136,25 @@
 				title: m.audit_usage_exports_filter_title_api_keys(),
 				description: m.audit_usage_exports_filter_desc_api_keys_used()
 			},
+			// As are the users agents acted for.
+			{
+				filterKey: 'on_behalf_of',
+				title: m.identity_access_on_behalf_of(),
+				description: m.identity_access_on_behalf_of_description(),
+				useUserDisplayNames: true
+			},
 			// Single-source filters. Shown only when exactly one log source is selected.
 			{
 				filterKey: 'user_id',
 				title: m.audit_usage_exports_filter_title_users(),
 				description: m.audit_usage_exports_filter_desc_list_users(),
 				useUserDisplayNames: true
+			},
+			{
+				filterKey: 'actor_kind',
+				title: m.audit_usage_actor_kind(),
+				description: m.audit_usage_exports_filter_desc_list_actor_kinds(),
+				getOptionLabel: auditLogActorKindLabel
 			},
 			{
 				filterKey: 'mcp_id',
@@ -217,6 +246,18 @@
 				useUserDisplayNames: true
 			},
 			{
+				filterKey: 'actor_kind',
+				title: m.audit_usage_actor_kind(),
+				description: m.audit_usage_exports_filter_desc_list_actor_kinds(),
+				getOptionLabel: auditLogActorKindLabel
+			},
+			{
+				filterKey: 'on_behalf_of',
+				title: m.identity_access_on_behalf_of(),
+				description: m.identity_access_on_behalf_of_description(),
+				useUserDisplayNames: true
+			},
+			{
 				filterKey: 'model_provider',
 				title: m.audit_usage_exports_filter_title_model_providers(),
 				description: m.audit_usage_exports_filter_desc_list_model_providers()
@@ -258,14 +299,14 @@
 		onSubmit: (result?: AuditLogExport) => void;
 		mode?: 'create' | 'view' | 'edit';
 		initialData?: AuditLogExport;
-		logType?: 'mcp' | 'llm';
+		logType?: AuditLogType;
 	}
 
 	let { onCancel, onSubmit, mode = 'create', initialData, logType = 'mcp' }: Props = $props();
 
 	let showAdvancedOptions = $state(false);
 	let isViewMode = $derived(mode === 'view');
-	let defaultKeyPrefix = $derived(logType === 'llm' ? 'llm-audit-logs' : 'mcp-audit-logs');
+	let defaultKeyPrefix = $derived(defaultExportKeyPrefix(logType));
 
 	const hasAuditorPermissions = $derived(profile.current.groups.includes(Group.AUDITOR));
 
@@ -286,6 +327,8 @@
 			tool: '',
 			client: '',
 			user_id: '',
+			actor_kind: '',
+			on_behalf_of: '',
 			mcp_id: '',
 			mcp_server_display_name: '',
 			mcp_server_catalog_entry_name: '',
@@ -311,11 +354,20 @@
 		} as Partial<AuditLogURLFilters & LLMAuditLogURLFilters>
 	});
 
+	// Whether the user filters also match what agents did on behalf of those users. The audit log
+	// pages hand it over as include_on_behalf_of, as they send it to the list endpoints.
+	let includeOnBehalfOf = $state(false);
+
+	// The admin change audit has its own filters, with fixed options, so they are kept apart from
+	// the MCP and LLM ones.
+	let adminFilters = $state(toAdminExportFilterValues(untrack(() => initialData?.adminFilters)));
+
 	let creating = $state(false);
 	let error = $state('');
 
 	let mcpFiltersIds = [
 		'actor',
+		'on_behalf_of',
 		'operation',
 		'mcp_server',
 		'tool',
@@ -324,6 +376,7 @@
 		'api_key_id',
 		'mcp_id',
 		'user_id',
+		'actor_kind',
 		'mcp_server_catalog_entry_name',
 		'mcp_server_display_name',
 		'call_identifier',
@@ -342,6 +395,8 @@
 	let llmFiltersIds = [
 		'api_key_id',
 		'user_id',
+		'actor_kind',
+		'on_behalf_of',
 		'user_agent',
 		'client_session_id',
 		'model_provider',
@@ -350,10 +405,19 @@
 		'response_status',
 		'target_model'
 	];
-	let filtersIds = $derived(logType === 'llm' ? llmFiltersIds : mcpFiltersIds);
+	// The filters whose options are read from the audit log. The admin filters' options are fixed.
+	let filtersIds = $derived(
+		logType === 'llm' ? llmFiltersIds : logType === 'admin' ? [] : mcpFiltersIds
+	);
 
 	let usersMap = new SvelteMap<string, OrgUser>();
 	let filtersOptions: Record<string, AuditLogFilterOption[]> = $state({});
+	// The users filter lists agents as "agent:<id>", which are named from the agents, and only loaded when listed.
+	const agents = createAgentLookup(() =>
+		(filtersOptions['user_id'] ?? []).some(
+			(option) => typeof option === 'string' && Boolean(parseAgentActor(option))
+		)
+	);
 
 	onMount(async () => {
 		if (initialData && (mode === 'view' || mode === 'edit')) {
@@ -363,11 +427,18 @@
 			form.startTime = initialData.startTime ? new Date(initialData.startTime) : form.startTime;
 			form.endTime = initialData.endTime ? new Date(initialData.endTime) : form.endTime;
 
+			if (logType === 'admin') {
+				showAdvancedOptions = true;
+				return;
+			}
+
 			if (logType === 'llm' && initialData.llmFilters) {
 				const filters = initialData.llmFilters;
 				form.filters = {
 					api_key_id: join(filters.apiKeyIDs),
 					user_id: join(filters.userIDs),
+					actor_kind: join(filters.actorKinds),
+					on_behalf_of: join(filters.onBehalfOf),
 					model_provider: join(filters.modelProviders),
 					target_model: join(filters.targetModels),
 					request_path: join(filters.requestPaths),
@@ -377,6 +448,7 @@
 					client_session_id: join(filters.clientSessionIDs),
 					query: filters.query ?? ''
 				};
+				includeOnBehalfOf = filters.includeOnBehalfOf ?? false;
 				showAdvancedOptions = true;
 				return;
 			}
@@ -392,7 +464,9 @@
 					tool: join(filters.tools),
 					outcome: join(filters.outcomes),
 					client: join(filters.clients),
+					on_behalf_of: join(filters.onBehalfOf),
 					user_id: join(filters.userIDs),
+					actor_kind: join(filters.actorKinds),
 					mcp_id: join(filters.mcpIDs),
 					mcp_server_display_name: join(filters.mcpServerDisplayNames),
 					mcp_server_catalog_entry_name: join(filters.mcpServerCatalogEntryNames),
@@ -410,6 +484,7 @@
 					device_id: join(filters.deviceIDs),
 					query: filters.query ?? ''
 				};
+				includeOnBehalfOf = filters.includeOnBehalfOf ?? false;
 				showAdvancedOptions = true;
 			}
 		} else if (mode === 'create') {
@@ -436,7 +511,7 @@
 			}
 
 			// Set filters if provided
-			const filterKeys = logType === 'llm' ? llmFiltersIds : mcpFiltersIds;
+			const filterKeys = filtersIds;
 
 			let hasFilters = false;
 			filterKeys.forEach((key) => {
@@ -447,8 +522,12 @@
 				}
 			});
 			const query = params.get('query');
-			if (query) {
+			if (query && logType !== 'admin') {
 				form.filters.query = query;
+				hasFilters = true;
+			}
+			if (params.get('include_on_behalf_of') === 'true' && logType !== 'admin') {
+				includeOnBehalfOf = true;
 				hasFilters = true;
 			}
 
@@ -495,6 +574,8 @@
 
 	const commonFilterKeys = new Set<AuditLogExportMultiSelectFilterKey>(COMMON_FILTER_KEYS);
 	const mcpFilterKeys = new Set<AuditLogExportMultiSelectFilterKey>([
+		// Local agent tool calls have no actor kind.
+		'actor_kind',
 		'mcp_id',
 		'mcp_server_display_name',
 		'mcp_server_catalog_entry_name',
@@ -550,6 +631,8 @@
 	}
 
 	async function handleSubmit() {
+		if (isViewMode) return;
+
 		try {
 			creating = true;
 			error = '';
@@ -560,6 +643,20 @@
 			}
 			if (!form.bucket) {
 				throw new Error(m.audit_usage_exports_bucket_required());
+			}
+
+			if (logType === 'admin') {
+				const result = await AdminService.createAuditLogExport({
+					name: form.name,
+					type: 'admin',
+					bucket: form.bucket,
+					keyPrefix: form.keyPrefix,
+					startTime: form.startTime.toISOString(),
+					endTime: form.endTime.toISOString(),
+					adminFilters: toAdminAuditEventExportFilters(adminFilters)
+				});
+				onSubmit(result);
+				return;
 			}
 
 			if (logType === 'llm') {
@@ -573,6 +670,9 @@
 					llmFilters: {
 						apiKeyIDs: splitNumbers(form.filters.api_key_id),
 						userIDs: split(form.filters.user_id),
+						actorKinds: split(form.filters.actor_kind),
+						includeOnBehalfOf,
+						onBehalfOf: split(form.filters.on_behalf_of),
 						modelProviders: split(form.filters.model_provider),
 						targetModels: split(form.filters.target_model),
 						requestPaths: split(form.filters.request_path),
@@ -610,7 +710,10 @@
 					tools: split(form.filters.tool),
 					outcomes: split(form.filters.outcome),
 					clients: split(form.filters.client),
+					includeOnBehalfOf,
+					onBehalfOf: split(form.filters.on_behalf_of),
 					userIDs: split(form.filters.user_id),
+					actorKinds: split(form.filters.actor_kind),
 					mcpIDs: split(form.filters.mcp_id),
 					mcpServerDisplayNames: split(form.filters.mcp_server_display_name),
 					mcpServerCatalogEntryNames: split(form.filters.mcp_server_catalog_entry_name),
@@ -654,10 +757,14 @@
 	): { id: string; label: string }[] {
 		const opts = filtersOptions[field.filterKey];
 		if (!opts?.map) return [];
-		const resolveUserDisplayName = (id: string) =>
-			usersMap.has(id)
+		const resolveUserDisplayName = (id: string) => {
+			// An "agent:<id>" option names an agent, which is never looked up as a user.
+			const agentId = parseAgentActor(id);
+			if (agentId) return agentDisplayName(agents.current, agentId);
+			return usersMap.has(id)
 				? withDisabledMarker(getUserDisplayName(usersMap, id), usersMap.get(id))
 				: id;
+		};
 		if (field.useUserDisplayNames) {
 			return toStringFilterSelectOptions(opts, resolveUserDisplayName);
 		}
@@ -678,7 +785,8 @@
 			handleSubmit();
 		}}
 	>
-		{#if !hasAuditorPermissions}
+		<!-- The admin change audit records no request or response content to withhold. -->
+		{#if !isViewMode && !hasAuditorPermissions && logType !== 'admin'}
 			<div class="flex items-start gap-3 rounded-md border border-warning bg-warning/10 p-4">
 				<TriangleAlert class="size-5 text-warning" />
 				<div class="text-sm">
@@ -822,66 +930,87 @@
 						{m.audit_usage_exports_leave_filters_empty()}
 					</p>
 
-					<div class="flex flex-col gap-1">
-						<label class="text-sm font-medium" for="query"
-							>{m.audit_usage_exports_search_query()}</label
-						>
-						<input
-							id="query"
-							class={twMerge(
-								'text-input-filled',
-								isViewMode && 'text-[currentColor] disabled:opacity-100'
-							)}
-							bind:value={form.filters.query}
-							placeholder={m.audit_usage_exports_search_placeholder()}
-							readonly={isViewMode}
-							disabled={isViewMode}
-						/>
-						<p class="text-muted-content text-xs">
-							{m.audit_usage_exports_search_help()}
-						</p>
-					</div>
-
-					{#snippet auditLogExportFilterSelect(
-						filterKey: AuditLogExportMultiSelectFilterKey | LLMAuditLogExportMultiSelectFilterKey,
-						title: string,
-						description: string,
-						selectOptions: { id: string; label: string }[]
-					)}
+					{#if logType === 'admin'}
+						<AdminExportFilters bind:values={adminFilters} users={usersMap} disabled={isViewMode} />
+					{:else}
 						<div class="flex flex-col gap-1">
-							<label class="text-sm font-medium" for={filterKey}>{title}</label>
-							<Select
-								id={filterKey}
-								class={twMerge(isViewMode && 'text-[currentColor] disabled:opacity-100')}
-								classes={{
-									root: 'w-full',
-									clear: 'hover:bg-base-400 bg-transparent'
-								}}
-								options={selectOptions}
-								bind:selected={
-									() => form.filters[filterKey] ?? '', (v) => (form.filters[filterKey] = v ?? '')
-								}
-								disabled={isViewMode}
+							<label class="text-sm font-medium" for="query"
+								>{m.audit_usage_exports_search_query()}</label
+							>
+							<input
+								id="query"
+								class={twMerge(
+									'text-input-filled',
+									isViewMode && 'text-[currentColor] disabled:opacity-100'
+								)}
+								bind:value={form.filters.query}
+								placeholder={m.audit_usage_exports_search_placeholder()}
 								readonly={isViewMode}
-								multiple
-								valueFormat={filterKey === 'mcp_server' ? 'json' : 'comma-separated'}
+								disabled={isViewMode}
 							/>
-							{#if (isViewMode && form.filters[filterKey]) || !isViewMode}
-								<p class="text-muted-content text-xs">{description}</p>
+							<p class="text-muted-content text-xs">
+								{m.audit_usage_exports_search_help()}
+							</p>
+						</div>
+
+						<div class="flex flex-col gap-1">
+							<label class="flex items-center gap-2 text-sm font-medium">
+								<input
+									type="checkbox"
+									class="checkbox checkbox-xs"
+									bind:checked={includeOnBehalfOf}
+									disabled={isViewMode}
+								/>
+								{m.audit_usage_exports_include_on_behalf_of()}
+							</label>
+							{#if !isViewMode}
+								<p class="text-muted-content text-xs">
+									{m.audit_usage_exports_include_on_behalf_of_help()}
+								</p>
 							{/if}
 						</div>
-					{/snippet}
 
-					<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-						{#each logType === 'llm' ? LLM_AUDIT_LOG_EXPORT_FILTER_FIELDS : visibleAuditLogExportFields as field (field.filterKey)}
-							{@render auditLogExportFilterSelect(
-								field.filterKey,
-								field.title,
-								field.description,
-								selectOptionsForField(field)
-							)}
-						{/each}
-					</div>
+						{#snippet auditLogExportFilterSelect(
+							filterKey: AuditLogExportMultiSelectFilterKey | LLMAuditLogExportMultiSelectFilterKey,
+							title: string,
+							description: string,
+							selectOptions: { id: string; label: string }[]
+						)}
+							<div class="flex flex-col gap-1">
+								<label class="text-sm font-medium" for={filterKey}>{title}</label>
+								<Select
+									id={filterKey}
+									class={twMerge(isViewMode && 'text-[currentColor] disabled:opacity-100')}
+									classes={{
+										root: 'w-full',
+										clear: 'hover:bg-base-400 bg-transparent'
+									}}
+									options={selectOptions}
+									bind:selected={
+										() => form.filters[filterKey] ?? '', (v) => (form.filters[filterKey] = v ?? '')
+									}
+									disabled={isViewMode}
+									readonly={isViewMode}
+									multiple
+									valueFormat={filterKey === 'mcp_server' ? 'json' : 'comma-separated'}
+								/>
+								{#if (isViewMode && form.filters[filterKey]) || !isViewMode}
+									<p class="text-muted-content text-xs">{description}</p>
+								{/if}
+							</div>
+						{/snippet}
+
+						<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+							{#each logType === 'llm' ? LLM_AUDIT_LOG_EXPORT_FILTER_FIELDS : visibleAuditLogExportFields as field (field.filterKey)}
+								{@render auditLogExportFilterSelect(
+									field.filterKey,
+									field.title,
+									field.description,
+									selectOptionsForField(field)
+								)}
+							{/each}
+						</div>
+					{/if}
 				</div>
 			{/if}
 		</div>

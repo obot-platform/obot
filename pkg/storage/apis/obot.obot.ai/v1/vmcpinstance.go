@@ -2,9 +2,11 @@ package v1
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/obot-platform/nah/pkg/fields"
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/principal"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -70,12 +72,23 @@ func (in *VMCPInstance) Get(field string) string {
 		return in.Spec.UserID
 	case "spec.manifest.vmcpID":
 		return in.Spec.Manifest.VMCPID
+	case "spec.pairAgentID", "spec.pairUserID":
+		// The agent and the user of an instance a user set up through an agent, so that what an agent's or a user's
+		// cleanup removes is listed by selector rather than read from every instance. Empty for any other instance.
+		pair, ok := principal.ParseDelegatedOwner(in.Spec.UserID)
+		if !ok {
+			return ""
+		}
+		if field == "spec.pairAgentID" {
+			return strconv.FormatUint(uint64(pair.AgentID), 10)
+		}
+		return strconv.FormatUint(uint64(pair.UserID), 10)
 	}
 	return ""
 }
 
 func (*VMCPInstance) FieldNames() []string {
-	return []string{"spec.userID", "spec.manifest.vmcpID", "spec.legacySlug"}
+	return []string{"spec.userID", "spec.manifest.vmcpID", "spec.legacySlug", "spec.pairAgentID", "spec.pairUserID"}
 }
 
 func (in *VMCPInstance) DeleteRefs() []Ref {

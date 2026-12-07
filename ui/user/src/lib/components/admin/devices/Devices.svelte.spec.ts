@@ -141,12 +141,18 @@ describe('Devices', () => {
 		await expect.element(page.getByText(/selected$/)).not.toBeInTheDocument();
 	});
 
-	it('hides remove actions from read-only admins', async () => {
-		mockDevices([device()]);
+	it.each([Group.ADMIN_READONLY, Group.AUDITOR])(
+		'hides device selection and remove actions from %s',
+		async (group) => {
+			mockDevices([device()]);
 
-		renderDevices({ groups: [Group.AUDITOR] });
+			renderDevices({ groups: [group] });
 
-		await expect.element(page.getByText('host-1')).toBeVisible();
-		await expect.element(page.getByRole('button', { name: 'Row actions' })).not.toBeInTheDocument();
-	});
+			await expect.element(row('host-1')).toBeVisible();
+			await expect
+				.element(page.getByCSS('thead:not(.hidden) th').first())
+				.toHaveTextContent('Hostname');
+			await expect.element(row('host-1').getByRole('button')).not.toBeInTheDocument();
+		}
+	);
 });

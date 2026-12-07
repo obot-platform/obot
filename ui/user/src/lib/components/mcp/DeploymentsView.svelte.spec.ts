@@ -1,5 +1,6 @@
 import { goto } from '$app/navigation';
-import { errors, mcpServersAndEntries } from '$lib/stores';
+import type { OrgUser } from '$lib/services';
+import { notifications, mcpServersAndEntries } from '$lib/stores';
 import { createMCPCatalogServer } from '../../../tests/helpers/mcp';
 import { worker } from '../../../tests/mocks/worker';
 import DeploymentsView from './DeploymentsView.svelte';
@@ -99,7 +100,7 @@ it.each(['View vMCP', 'View vMCP Deployment'])('shows one error when %s fails', 
 			HttpResponse.json({ error: 'Unavailable' }, { status: 500 })
 		)
 	);
-	errors.items = [];
+	notifications.items = [];
 	vi.mocked(goto).mockClear();
 	render(DeploymentsView, {
 		servers: [
@@ -116,10 +117,41 @@ it.each(['View vMCP', 'View vMCP Deployment'])('shows one error when %s fails', 
 	await page.getByRole('button', { name: 'Row actions' }).click();
 	await page.getByRole('button', { name: action, exact: true }).click();
 	await vi.waitFor(() => {
-		expect(errors.items.map((error) => error.message)).toEqual([
+		expect(notifications.items.map((error) => error.message)).toEqual([
 			action === 'View vMCP' ? 'Failed to open vMCP.' : 'Failed to open vMCP deployment.'
 		]);
 	});
 	expect(goto).not.toHaveBeenCalled();
-	errors.items = [];
+	notifications.items = [];
+});
+
+it('names the user, agent and deleted agent that own servers', async () => {
+	worker.use(
+		http.get('/api/agents', () =>
+			HttpResponse.json({
+				items: [
+					{ id: '7', displayName: 'Build Bot', status: 'active', activeAPIKeyCount: 1 },
+					{ id: '9', displayName: 'Old Bot', status: 'deleted', activeAPIKeyCount: 0 }
+				]
+			})
+		)
+	);
+	const owned = (id: string, userID: string) =>
+		createMCPCatalogServer({ id, name: `Server ${id}`, userID });
+
+	render(DeploymentsView, {
+		servers: [owned('s-user', 'user-1'), owned('s-agent', 'agent:7'), owned('s-gone', 'agent:9')],
+		usersMap: new Map([
+			['user-1', { id: 'user-1', displayName: 'Ada Admin', email: 'ada@example.com' } as OrgUser]
+		]),
+		skipLoadMcpsOnMount: true,
+		onReload: () => {}
+	});
+
+	await expect.element(page.getByText('Ada Admin', { exact: true })).toBeVisible();
+	await expect.element(page.getByText('Build Bot', { exact: true })).toBeVisible();
+	await expect.element(page.getByText('Old Bot (Deleted)', { exact: true })).toBeVisible();
+	await expect.element(page.getByText('Agent', { exact: true }).nth(1)).toBeVisible();
+	await expect.element(page.getByText('Agent', { exact: true }).nth(2)).not.toBeInTheDocument();
+	await expect.element(page.getByText(/agent:/)).not.toBeInTheDocument();
 });

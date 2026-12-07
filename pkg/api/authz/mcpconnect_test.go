@@ -122,7 +122,8 @@ func TestMCPConnectVMCPSubpaths(t *testing.T) {
 				t.Run(id+suffix+uid, func(t *testing.T) {
 					req := httptest.NewRequest(http.MethodPost, "/mcp-connect/"+id+suffix, nil)
 					caller := &user.DefaultInfo{UID: uid, Groups: []string{types.GroupMCP, types.GroupAuthenticated}}
-					require.Equal(t, uid == "7", authorizer.Authorize(req, caller))
+					// Only the exact connect path is routed; subpaths are denied even for the owner.
+					require.Equal(t, uid == "7" && suffix == "", authorizer.Authorize(req, caller))
 				})
 			}
 		}

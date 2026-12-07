@@ -40,6 +40,118 @@ func TestParseAuditLogOptsParsesAPIKeyIDs(t *testing.T) {
 	}
 }
 
+func TestParseAuditLogOptsParsesActorFilters(t *testing.T) {
+	opts := parseAuditLogOpts(map[string][]string{
+		"actor_kind": {"agent"},
+		"actor":      {"agent:7"},
+	})
+
+	if !slices.Equal(opts.ActorKind, []string{"agent"}) || !slices.Equal(opts.Actor, []string{"agent:7"}) {
+		t.Fatalf("actor filters = kind %v, actor %v", opts.ActorKind, opts.Actor)
+	}
+}
+
+// TestOnBehalfOfFilterNarrowsAuditLogsOptionsAndStats checks the on_behalf_of parameter of the MCP audit log list, its
+// filter options and the MCP usage stats: with an agent as the actor, it selects what that agent did for the user.
+func TestOnBehalfOfFilterNarrowsAuditLogsOptionsAndStats(t *testing.T) {
+	gatewayClient := newLocalAgentAuditLogTestGatewayClient(t)
+	now := time.Now().UTC()
+	call := func(agentID, onBehalfOf, tool string) gatewaytypes.MCPAuditLog {
+		return gatewaytypes.MCPAuditLog{
+			CreatedAt: now, SourceType: types.AuditLogSourceTypeMCP, PrincipalKind: "agent", PrincipalID: agentID, OnBehalfOf: onBehalfOf,
+			MCPFields: &gatewaytypes.MCPAuditLogFields{MCPID: "mcp-1", CallType: "tools/call", CallIdentifier: tool},
+		}
+	}
+	seedMCPAuditLogs(t, gatewayClient,
+		call("7", "12", "seven-for-twelve"),
+		call("8", "12", "eight-for-twelve"),
+		call("7", "13", "seven-for-thirteen"),
+		gatewaytypes.MCPAuditLog{
+			CreatedAt: now, SourceType: types.AuditLogSourceTypeMCP, UserID: "12", PrincipalKind: "user",
+			MCPFields: &gatewaytypes.MCPAuditLogFields{MCPID: "mcp-1", CallType: "tools/call", CallIdentifier: "twelve"},
+		},
+	)
+	admin := &user.DefaultInfo{UID: "1", Groups: types.RoleAdmin.Groups()}
+
+	for query, want := range map[string][]string{
+		"actor=agent:7&on_behalf_of=12":                      {"seven-for-twelve"},
+		"on_behalf_of=12":                                    {"eight-for-twelve", "seven-for-twelve"},
+		"on_behalf_of=12,13":                                 {"eight-for-twelve", "seven-for-thirteen", "seven-for-twelve"},
+		"actor=12&on_behalf_of=12":                           nil,
+		"actor=12&include_on_behalf_of=true&on_behalf_of=12": {"eight-for-twelve", "seven-for-twelve"},
+	} {
+		rec := httptest.NewRecorder()
+		if err := NewAuditLogHandler(gatewayClient).ListAuditLogs(newAuditLogListContextWithRecorder(t, gatewayClient, "operation=tools/call&"+query, admin, rec)); err != nil {
+			t.Fatalf("list audit logs for %s: %v", query, err)
+		}
+		var response types.AuditLogEventResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, item := range response.Items {
+			got = append(got, item.Action.Name)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) || response.Total != int64(len(want)) {
+			t.Errorf("audit logs for %s = %v (total %d), want %v", query, got, response.Total, want)
+		}
+	}
+
+	for query, want := range map[string][]string{
+		"":              {"12", "13"},
+		"actor=agent:8": {"12"},
+	} {
+		rec := httptest.NewRecorder()
+		ctx := newAuditLogListContextWithRecorder(t, gatewayClient, query, admin, rec)
+		ctx.SetPathValue("filter", "on_behalf_of")
+		if err := NewAuditLogHandler(gatewayClient).ListAuditLogFilterOptions(ctx); err != nil {
+			t.Fatalf("list on_behalf_of options for %q: %v", query, err)
+		}
+		var response struct {
+			Options []string `json:"options"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(response.Options, want) {
+			t.Errorf("on_behalf_of options for %q = %v, want %v", query, response.Options, want)
+		}
+	}
+
+	for query, want := range map[string]int64{
+		"on_behalf_of=12":                     2,
+		"user_ids=agent:7&on_behalf_of=12":    1,
+		"user_ids=agent:7&on_behalf_of=12,13": 2,
+	} {
+		rec := httptest.NewRecorder()
+		if err := NewAuditLogHandler(gatewayClient).GetUsageStats(newAuditLogListContextWithRecorder(t, gatewayClient, query, admin, rec)); err != nil {
+			t.Fatalf("get usage stats for %s: %v", query, err)
+		}
+		var stats types.MCPUsageStats
+		if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+			t.Fatal(err)
+		}
+		if stats.TotalCalls != want {
+			t.Errorf("usage stats for %s = %d calls, want %d", query, stats.TotalCalls, want)
+		}
+	}
+}
+
+// TestConvertMCPAuditLogNeverRecordsOnBehalfOf checks that an entry an MCP server submits cannot say that an agent acted
+// for a user: the attribution comes from the subject alone.
+func TestConvertMCPAuditLogNeverRecordsOnBehalfOf(t *testing.T) {
+	var input auditLogInput
+	if err := json.Unmarshal([]byte(`{"subject":"agent:7","onBehalfOf":"9","callType":"tools/call"}`), &input); err != nil {
+		t.Fatal(err)
+	}
+	input.OnBehalfOf = "9"
+	convertMCPAuditLog(&input)
+	if input.PrincipalKind != "agent" || input.PrincipalID != "7" || input.UserID != "" || input.OnBehalfOf != "" {
+		t.Fatalf("attribution = kind %q, principal %q, user %q, on behalf of %q", input.PrincipalKind, input.PrincipalID, input.UserID, input.OnBehalfOf)
+	}
+}
+
 func TestAuditLogInputUnmarshalFlatMCPFields(t *testing.T) {
 	var input auditLogInput
 	if err := json.Unmarshal([]byte(`{
@@ -184,7 +296,7 @@ func TestListAuditLogAPIKeyFilterOptionsReturnsStructuredOptions(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	ctx := newAuditLogListContextWithRecorder(t, gatewayClient, "event_type=mcp_call", &user.DefaultInfo{
-		UID: "1", Groups: []string{types.GroupAuthenticated, types.GroupAdmin},
+		UID: "1", Groups: types.RoleAdmin.Groups(),
 	}, recorder)
 	ctx.SetPathValue("filter", "api_key_id")
 	if err := NewAuditLogHandler(gatewayClient).ListAuditLogFilterOptions(ctx); err != nil {
@@ -222,7 +334,7 @@ func TestListAuditLogAPIKeyFilterOptionsIncludesLocalAgentKeysForMixedSources(t 
 
 	recorder := httptest.NewRecorder()
 	ctx := newAuditLogListContextWithRecorder(t, gatewayClient, "event_type=mcp_call,local_agent_tool_call", &user.DefaultInfo{
-		UID: "1", Groups: []string{types.GroupAuthenticated, types.GroupAdmin},
+		UID: "1", Groups: types.RoleAdmin.Groups(),
 	}, recorder)
 	ctx.SetPathValue("filter", "api_key_id")
 
@@ -313,7 +425,7 @@ func TestLocalAgentAuditLogSubmitAPIKeyAttribution(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			gatewayClient := newLocalAgentAuditLogTestGatewayClient(t)
-			attribution := principal.NewAPIKeyAttribution(42, 7, tt.apiKeyName)
+			attribution := principal.NewAPIKeyAttribution(42, principal.User(7), tt.apiKeyName)
 			events := []types.LocalAgentToolCallAuditLogInput{
 				validLocalAgentAuditLogInput(time.Now().UTC(), "entry-1", types.AuditLogOutcomeStatusSuccess),
 				validLocalAgentAuditLogInput(time.Now().UTC(), "entry-2", types.AuditLogOutcomeStatusSuccess),
@@ -487,7 +599,7 @@ func TestListAuditLogsRejectsSourceTypeQuery(t *testing.T) {
 	handler := NewAuditLogHandler(gatewayClient)
 	ctx := newAuditLogListContext(t, gatewayClient, "source_type=mcp", &user.DefaultInfo{
 		UID:    "1",
-		Groups: []string{types.GroupAuthenticated, types.GroupAdmin},
+		Groups: types.RoleAdmin.Groups(),
 	})
 	err := handler.ListAuditLogs(ctx)
 	var errHTTP *types.ErrHTTP
@@ -504,7 +616,7 @@ func TestListAuditLogsLocalAgentAdminSeesMetadataNoPayload(t *testing.T) {
 	rec := httptest.NewRecorder()
 	adminCtx := newAuditLogListContextWithRecorder(t, gatewayClient, "event_type=local_agent_tool_call", &user.DefaultInfo{
 		UID:    "1",
-		Groups: []string{types.GroupAuthenticated, types.GroupAdmin},
+		Groups: types.RoleAdmin.Groups(),
 	}, rec)
 
 	if err := handler.ListAuditLogs(adminCtx); err != nil {
@@ -550,7 +662,7 @@ func TestListAuditLogsAdminGetsOneMixedPage(t *testing.T) {
 	rec := httptest.NewRecorder()
 	ctx := newAuditLogListContextWithRecorder(t, gatewayClient,
 		"event_type=mcp_call,local_agent_tool_call", &user.DefaultInfo{
-			UID: "1", Groups: []string{types.GroupAuthenticated, types.GroupAdmin},
+			UID: "1", Groups: types.RoleAdmin.Groups(),
 		}, rec)
 	if err := NewAuditLogHandler(gatewayClient).ListAuditLogs(ctx); err != nil {
 		t.Fatal(err)
@@ -599,7 +711,7 @@ func TestListAuditLogsDefaultsToAllAuthorizedSources(t *testing.T) {
 	rec := httptest.NewRecorder()
 	// No event_type in the query string: the handler must default to all authorized sources.
 	ctx := newAuditLogListContextWithRecorder(t, gatewayClient, "", &user.DefaultInfo{
-		UID: "1", Groups: []string{types.GroupAuthenticated, types.GroupAdmin},
+		UID: "1", Groups: types.RoleAdmin.Groups(),
 	}, rec)
 	if err := NewAuditLogHandler(gatewayClient).ListAuditLogs(ctx); err != nil {
 		t.Fatal(err)
@@ -613,7 +725,7 @@ func TestListAuditLogsDefaultsToAllAuthorizedSources(t *testing.T) {
 	}
 }
 
-func TestListAuditLogsScopesBasicAndPowerUserPlus(t *testing.T) {
+func TestListAuditLogsScopesByRole(t *testing.T) {
 	tests := []struct {
 		name      string
 		groups    []string
@@ -628,6 +740,11 @@ func TestListAuditLogsScopesBasicAndPowerUserPlus(t *testing.T) {
 			name:      "power user plus sees owned server, workspace, and owned vMCP",
 			groups:    types.RolePowerUserPlus.Groups(),
 			wantCalls: []string{"vmcp-call", "workspace-call", "owned-call"},
+		},
+		{
+			name:      "read-only admin sees organization-wide metadata",
+			groups:    (types.RoleBasic | types.RoleAdminReadonly).Groups(),
+			wantCalls: []string{"vmcp-unrelated-call", "vmcp-call", "unrelated-call", "workspace-call", "owned-call"},
 		},
 	}
 
@@ -657,6 +774,40 @@ func TestListAuditLogsScopesBasicAndPowerUserPlus(t *testing.T) {
 				if got := response.Items[i].Action.Name; got != wantCall {
 					t.Fatalf("item %d action name = %q, want %q", i, got, wantCall)
 				}
+			}
+		})
+	}
+}
+
+func TestReadOnlyAdminPreservesOwnMCPPayloadAccess(t *testing.T) {
+	gatewayClient := newLocalAgentAuditLogTestGatewayClient(t)
+	storageClient, logs := newAuditLogScopeTestFixture(t, "42")
+	seedMCPAuditLogs(t, gatewayClient, logs...)
+
+	events, _, err := gatewayClient.GetMCPAuditLogs(t.Context(), gatewayclient.MCPAuditLogOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewAuditLogHandler(gatewayClient)
+	for _, event := range events {
+		t.Run(event.MCP().MCPID, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			ctx := newAuditLogDetailContext(t, gatewayClient, fmt.Sprint(event.ID), &user.DefaultInfo{
+				UID:    "42",
+				Groups: (types.RoleBasic | types.RoleAdminReadonly).Groups(),
+			}, rec)
+			ctx.Storage = storageClient
+			if err := handler.GetAuditLog(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var detail types.AuditLogEvent
+			if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+				t.Fatal(err)
+			}
+			id := event.MCP().MCPID
+			wantPayload := id == "mcp-owned" || id == "vmcp-owned"
+			if detail.Details == nil || detail.Details.PayloadRedacted == wantPayload {
+				t.Fatalf("detail = %#v, want payload=%t", detail.Details, wantPayload)
 			}
 		})
 	}
@@ -746,7 +897,7 @@ func TestGetAuditLogLocalAgentAccessByRole(t *testing.T) {
 	auditorRec := httptest.NewRecorder()
 	auditorCtx := newAuditLogDetailContext(t, gatewayClient, "1", &user.DefaultInfo{
 		UID:    "2",
-		Groups: []string{types.GroupAuthenticated, types.GroupAuditor},
+		Groups: (types.RoleBasic | types.RoleAdminReadonly | types.RoleAuditor).Groups(),
 	}, auditorRec)
 	if err := handler.GetAuditLog(auditorCtx); err != nil {
 		t.Fatalf("auditor get local-agent log: %v", err)
@@ -759,24 +910,27 @@ func TestGetAuditLogLocalAgentAccessByRole(t *testing.T) {
 		t.Fatalf("expected auditor to see decrypted normalized payload, got %#v", auditorLog.Details)
 	}
 
-	// Admin (non-auditor) sees metadata but not the encrypted payload.
-	adminRec := httptest.NewRecorder()
-	adminCtx := newAuditLogDetailContext(t, gatewayClient, "1", &user.DefaultInfo{
-		UID:    "1",
-		Groups: []string{types.GroupAuthenticated, types.GroupAdmin},
-	}, adminRec)
-	if err := handler.GetAuditLog(adminCtx); err != nil {
-		t.Fatalf("admin get local-agent log: %v", err)
-	}
-	var adminLog types.AuditLogEvent
-	if err := json.Unmarshal(adminRec.Body.Bytes(), &adminLog); err != nil {
-		t.Fatalf("decode admin response: %v", err)
-	}
-	if adminLog.Details == nil || !adminLog.Details.PayloadRedacted {
-		t.Fatal("expected admin detail to explicitly report payload redaction")
-	}
-	if adminLog.Details.Request != nil && !isBlankJSON(adminLog.Details.Request.Body) {
-		t.Fatalf("expected admin to be denied encrypted payload, got %#v", adminLog.Details)
+	for _, role := range []types.Role{types.RoleAdmin, types.RoleBasic | types.RoleAdminReadonly} {
+		t.Run(fmt.Sprint(role), func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			ctx := newAuditLogDetailContext(t, gatewayClient, "1", &user.DefaultInfo{
+				UID:    "1",
+				Groups: role.Groups(),
+			}, rec)
+			if err := handler.GetAuditLog(ctx); err != nil {
+				t.Fatalf("get local-agent log: %v", err)
+			}
+			var event types.AuditLogEvent
+			if err := json.Unmarshal(rec.Body.Bytes(), &event); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if event.Details == nil || !event.Details.PayloadRedacted {
+				t.Fatal("expected detail to report payload redaction")
+			}
+			if event.Details.Request != nil && !isBlankJSON(event.Details.Request.Body) {
+				t.Fatalf("expected request body to be redacted, got %#v", event.Details)
+			}
+		})
 	}
 
 	// Normal user is denied entirely.
@@ -1023,5 +1177,72 @@ func validLocalAgentAuditLogInput(occurredAt time.Time, idempotencyKey string, s
 			Response:    types.LocalAgentToolCallAuditLogPayload{Body: json.RawMessage(`{"ok":true}`)},
 			RawEvent:    json.RawMessage(`{"native":true}`),
 		},
+	}
+}
+
+func TestConvertMCPAuditLogAttributesTheCallerByPrincipal(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		subject       string
+		wantUserID    string
+		wantKind      string
+		wantPrincipal string
+	}{
+		{
+			name:       "user",
+			subject:    "7",
+			wantUserID: "7",
+			wantKind:   "user",
+		},
+		{
+			name:          "agent has no user ID",
+			subject:       "agent:7",
+			wantKind:      "agent",
+			wantPrincipal: "7",
+		},
+		{
+			name:       "a subject that is not a principal keeps being the user ID",
+			subject:    "someone@example.com",
+			wantUserID: "someone@example.com",
+		},
+		{
+			name: "no subject",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			input := auditLogInput{Subject: tt.subject}
+
+			convertMCPAuditLog(&input)
+
+			if input.UserID != tt.wantUserID || input.PrincipalKind != tt.wantKind || input.PrincipalID != tt.wantPrincipal {
+				t.Errorf("attribution = user %q, kind %q, principal %q; want user %q, kind %q, principal %q",
+					input.UserID, input.PrincipalKind, input.PrincipalID, tt.wantUserID, tt.wantKind, tt.wantPrincipal)
+			}
+		})
+	}
+}
+
+func TestLocalAgentAuditLogSubmitDoesNotAttributeAnAgentAsAUser(t *testing.T) {
+	gatewayClient := newLocalAgentAuditLogTestGatewayClient(t)
+	events := []types.LocalAgentToolCallAuditLogInput{
+		validLocalAgentAuditLogInput(time.Now().UTC(), "entry-1", types.AuditLogOutcomeStatusSuccess),
+	}
+	extra := map[string][]string{}
+	principal.RecordKind(extra, types.PrincipalKindAgent)
+
+	err := NewLocalAgentAuditLogHandler().Submit(newLocalAgentAuditLogTestContext(t, gatewayClient, events, &user.DefaultInfo{
+		UID:   "agent:7",
+		Extra: extra,
+	}))
+	if err != nil {
+		t.Fatalf("submit local-agent audit logs: %v", err)
+	}
+
+	got, err := gatewayClient.GetMCPAuditLog(t.Context(), 1, true)
+	if err != nil {
+		t.Fatalf("get local-agent audit log: %v", err)
+	}
+	if got.LocalAgentToolCallFields.ActorType != types.AuditLogActorTypeUnknown || got.UserID != "" {
+		t.Errorf("reported actor = %q, user %q; want unknown and no user", got.LocalAgentToolCallFields.ActorType, got.UserID)
 	}
 }

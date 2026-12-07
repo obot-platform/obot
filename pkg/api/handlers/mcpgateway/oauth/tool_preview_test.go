@@ -80,9 +80,9 @@ func TestToolPreviewAuthDetectsLateChallenge(t *testing.T) {
 			tokens := mcp.NewGlobalTokenStore(gateway)
 			manager, err := mcp.NewSessionManager(t.Context(), false, false, tokens, nil, "http://obot.example", 8080,
 				mcp.Options{MCPRuntimeBackend: mcp.RuntimeBackendKubernetes, MCPNamespace: "mcp"}, nil,
-				&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil)
+				&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil, nil, nil)
 			require.NoError(t, err)
-			factory := NewMCPOAuthHandlerFactory("http://obot.example", manager, storage, gateway, tokens, "", false)
+			factory := NewMCPOAuthHandlerFactory("http://obot.example", manager, storage, gateway, tokens, "", false, nil)
 			req := vmcpComponentRequest(storage, "vmcp", "component")
 			req.GatewayClient = gateway
 			preview := v1.MCPServer{

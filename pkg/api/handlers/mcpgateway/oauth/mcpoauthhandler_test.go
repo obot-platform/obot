@@ -88,7 +88,7 @@ func TestCheckForMCPAuthDistinguishesMissingStaticCredentialsFromLookupFailure(t
 		TunnelName:          "test-tunnel",
 		MCPCatalogEntryName: "source",
 	}
-	factory := NewMCPOAuthHandlerFactory("", nil, nil, gw, nil, "", false)
+	factory := NewMCPOAuthHandlerFactory("", nil, nil, gw, nil, "", false, nil)
 	check := func(ctx context.Context) error {
 		req := api.Context{
 			Request:       httptest.NewRequest(http.MethodGet, "/oauth-url", nil).WithContext(ctx),
@@ -135,7 +135,7 @@ func TestNewMCPOAuthHandlerFactoryConfiguresCIMD(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			factory := NewMCPOAuthHandlerFactory(tt.baseURL, nil, nil, nil, nil, "", tt.forceDynamicClient)
+			factory := NewMCPOAuthHandlerFactory(tt.baseURL, nil, nil, nil, nil, "", tt.forceDynamicClient, nil)
 			require.Equal(t, tt.want, factory.cimdDocumentURL)
 		})
 	}

@@ -57,6 +57,7 @@
 				}
 			]}
 			noDataMessage={m.mcps_sources_no_git_source_urls_added()}
+			tableSelectActions={readonly ? undefined : selectionActions}
 			setRowClasses={(d) => {
 				if (catalog?.syncErrors?.[d.url]) {
 					return 'bg-warning/10';
@@ -119,21 +120,6 @@
 					</div>
 				{/if}
 			{/snippet}
-			{#snippet tableSelectActions(currentSelected)}
-				<div class="flex grow items-center justify-end gap-2 px-4 py-2">
-					<button
-						class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
-						onclick={() => {
-							selected = Object.values(currentSelected).map((d) => d.url);
-							deletingSource = { type: 'multi' };
-						}}
-						disabled={readonly}
-					>
-						<Trash2 class="size-4" />
-						{m.core_delete()}
-					</button>
-				</div>
-			{/snippet}
 		</Table>
 	{:else}
 		<div class="my-12 flex w-md flex-col items-center gap-4 self-center text-center">
@@ -148,6 +134,21 @@
 		</div>
 	{/if}
 </div>
+
+{#snippet selectionActions(currentSelected: Record<string, { url: string }>)}
+	<div class="flex grow items-center justify-end gap-2 px-4 py-2">
+		<button
+			class="btn btn-secondary flex items-center gap-1 text-sm font-normal"
+			onclick={() => {
+				selected = Object.values(currentSelected).map((d) => d.url);
+				deletingSource = { type: 'multi' };
+			}}
+		>
+			<Trash2 class="size-4" />
+			{m.core_delete()}
+		</button>
+	</div>
+{/snippet}
 
 <Confirm
 	msg={deletingSource?.type === 'single'

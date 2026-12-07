@@ -65,10 +65,7 @@ func newLLMAuditRecorder(req *http.Request, user user.Info, responseCaptureLimit
 		requestID = uuid.New().String()
 	}
 
-	userID := ""
-	if user != nil {
-		userID = user.GetUID()
-	}
+	actor := types.ActorForCaller(user)
 	var apiKeyID *uint
 	apiKeyName := ""
 	if attribution, ok := principal.APIKeyAttributionFromUser(user); ok {
@@ -80,7 +77,10 @@ func newLLMAuditRecorder(req *http.Request, user user.Info, responseCaptureLimit
 		log: types.LLMAuditLog{
 			ID:             uuid.New().String(),
 			CreatedAt:      now,
-			UserID:         userID,
+			UserID:         actor.UserID,
+			PrincipalKind:  actor.PrincipalKind,
+			PrincipalID:    actor.PrincipalID,
+			OnBehalfOf:     actor.OnBehalfOf,
 			APIKeyID:       apiKeyID,
 			APIKeyName:     apiKeyName,
 			RequestPath:    req.URL.Path,
@@ -203,7 +203,6 @@ func (r *llmAuditRecorder) finish(c *client.Client, err error) {
 			r.log.ProviderKey = route.Key
 			r.log.Fallback = route.Fallback
 			r.log.Subscription = route.Subscription
-			r.log.ClaudeSubscription = route.Subscription && route.Provider == string(schemas.Anthropic)
 		}
 		r.finishBody()
 		c.LogLLMAuditEntry(r.log)
@@ -277,7 +276,7 @@ func shouldRedactHeader(key string) bool {
 		"anthropic-ratelimit-tokens-reset":
 		return false
 	}
-	if k == "authorization" || k == "cookie" || k == "set-cookie" || k == "x-api-key" || k == "x-obot-machine-fingerprint" {
+	if k == "chatgpt-account-id" || k == "authorization" || k == "cookie" || k == "set-cookie" || k == "x-api-key" || k == "x-obot-machine-fingerprint" {
 		return true
 	}
 	return strings.Contains(k, "token") || strings.Contains(k, "secret") || strings.Contains(k, "key") || strings.Contains(k, "credential")

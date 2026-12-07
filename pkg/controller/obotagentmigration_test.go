@@ -2,8 +2,10 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"testing"
 
+	apitypes "github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -16,13 +18,22 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
+// fakeAPIKeys holds users' keys, and agents' keys, which only a list of every owner kind or of agents' returns.
 type fakeAPIKeys struct {
-	keys    []gatewaytypes.APIKey
-	revoked []uint
+	keys      []gatewaytypes.APIKey
+	agentKeys []gatewaytypes.APIKey
+	revoked   []uint
 }
 
-func (f *fakeAPIKeys) ListAllAPIKeys(context.Context, gclient.APIKeyListOptions) ([]gatewaytypes.APIKey, error) {
-	return f.keys, nil
+func (f *fakeAPIKeys) ListAllAPIKeys(_ context.Context, opts gclient.APIKeyListOptions) ([]gatewaytypes.APIKey, error) {
+	switch opts.OwnerKind {
+	case apitypes.PrincipalKindUser:
+		return f.keys, nil
+	case apitypes.PrincipalKindAgent:
+		return f.agentKeys, nil
+	default:
+		return append(slices.Clone(f.keys), f.agentKeys...), nil
+	}
 }
 
 func (f *fakeAPIKeys) RevokeAPIKeyByID(_ context.Context, keyID uint) error {
@@ -72,6 +83,13 @@ func TestDeleteObotAgentResources(t *testing.T) {
 			{
 				ID:   3,
 				Name: "my key",
+			},
+		},
+		// An agent identity's key that happens to have the name of an Obot Agent server's key.
+		agentKeys: []gatewaytypes.APIKey{
+			{
+				ID:   4,
+				Name: obotAgentAPIKeyNamePrefix + agentServer.Name,
 			},
 		},
 	}

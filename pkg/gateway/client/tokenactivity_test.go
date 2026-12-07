@@ -1,6 +1,7 @@
 package client
 
 import (
+	"database/sql"
 	"math"
 	"testing"
 	"time"
@@ -57,7 +58,7 @@ func TestTokenActivityRoundTrip(t *testing.T) {
 		}
 	}
 
-	got, err := c.TokenUsageForUser(ctx, "u1", now.Add(-time.Hour), now.Add(time.Hour))
+	got, err := c.TokenUsageForUser(ctx, "u1", now.Add(-time.Hour), now.Add(time.Hour), false, nil)
 	if err != nil {
 		t.Fatalf("TokenUsageForUser: %v", err)
 	}
@@ -102,5 +103,49 @@ func TestTokenActivityRoundTrip(t *testing.T) {
 	}
 	if want := 0.07025 + 0.0033475; math.Abs(total.Usage.TotalSpend-want) > 1e-9 {
 		t.Errorf("summed total spend = %v, want %v", total.Usage.TotalSpend, want)
+	}
+}
+
+// TestTokenUsageTotalsSpanAgentUpgrade checks that a user's records from before agents existed, whose principal_id is
+// NULL, and later ones, whose principal_id is empty, total as one user.
+func TestTokenUsageTotalsSpanAgentUpgrade(t *testing.T) {
+	c := newTestClient(t)
+	ctx := t.Context()
+	now := time.Now()
+
+	before := types.RunTokenActivity{UserID: "7", CreatedAt: now.Add(-time.Minute), Usage: types.TokenUsage{TotalTokens: 100}}
+	after := types.RunTokenActivity{UserID: "7", CreatedAt: now, Usage: types.TokenUsage{TotalTokens: 20}}
+	for _, row := range []*types.RunTokenActivity{&before, &after} {
+		if err := c.InsertTokenUsage(ctx, row); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
+	// A record written before agents existed has no principal_id at all.
+	if err := c.db.WithContext(ctx).Exec("UPDATE run_token_activities SET principal_id = NULL WHERE id = ?", before.ID).Error; err != nil {
+		t.Fatalf("clear principal_id: %v", err)
+	}
+	// Scanned into a string, a NULL reads as empty, so check that the rows really differ.
+	var principalIDs []sql.NullString
+	if err := c.db.WithContext(ctx).Raw("SELECT principal_id FROM run_token_activities ORDER BY id").Scan(&principalIDs).Error; err != nil {
+		t.Fatalf("read principal_id: %v", err)
+	}
+	if len(principalIDs) != 2 || principalIDs[0].Valid || !principalIDs[1].Valid || principalIDs[1].String != "" {
+		t.Fatalf("principal_id = %+v, want NULL and empty", principalIDs)
+	}
+
+	start, end := now.Add(-time.Hour), now.Add(time.Hour)
+	total, err := c.TotalTokenUsageForUser(ctx, "7", start, end)
+	if err != nil {
+		t.Fatalf("total: %v", err)
+	}
+	if total.Usage.TotalTokens != 120 {
+		t.Fatalf("total tokens = %d, want 120", total.Usage.TotalTokens)
+	}
+	byUser, err := c.TokenUsageByUser(ctx, start, end)
+	if err != nil {
+		t.Fatalf("by user: %v", err)
+	}
+	if len(byUser) != 1 || byUser[0].Usage.TotalTokens != 120 {
+		t.Fatalf("by user = %+v, want one user with 120 tokens", byUser)
 	}
 }

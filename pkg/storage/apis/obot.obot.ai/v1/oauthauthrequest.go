@@ -33,6 +33,9 @@ type UpstreamOAuthRequirement struct {
 	Scope            string `json:"scope,omitempty"`
 	ErrorCode        string `json:"errorCode,omitempty"`
 	ErrorDescription string `json:"errorDescription,omitempty"`
+	// TokenFingerprint identifies the upstream token the user held for the component when challenged,
+	// empty when there was none, so a later token shows the requirement was met.
+	TokenFingerprint string `json:"tokenFingerprint,omitempty"`
 	Started          bool   `json:"started,omitempty"`
 	// StartedAt is Unix time, used to distinguish in-flight setup from lost pending state.
 	StartedAt int64 `json:"startedAt,omitempty"`

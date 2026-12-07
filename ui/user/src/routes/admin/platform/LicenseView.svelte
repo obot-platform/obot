@@ -13,8 +13,8 @@
 	import { getLocale, m } from '$lib/i18n';
 	import { reloadPage } from '$lib/navigation';
 	import { AdminService, UserService, type License, type SubscriptionStatus } from '$lib/services';
-	import { errors, license as licenseStore, profile, version } from '$lib/stores';
-	import { emptyLicense } from '$lib/stores/license.svelte';
+	import { notifications, license as licenseStore, profile, version } from '$lib/stores';
+	import { canRegisterCommunity, emptyLicense } from '$lib/stores/license.svelte';
 	import { setUrlParamAndUpdateUrl } from '$lib/url';
 	import { validateVersionUserLimit } from '$lib/utils';
 	import {
@@ -46,6 +46,8 @@
 
 	let updateLicenseDialog = $state<ReturnType<typeof ResponsiveDialog>>();
 	let updateLicenseKey = $state('');
+	let licenseFileError = $state('');
+	let licenseFileInput = $state<HTMLInputElement>();
 	let updating = $state(false);
 	let updateError = $state('');
 
@@ -65,6 +67,8 @@
 		}
 	);
 	let hasLicenseKey = $derived(Boolean(license.licenseKey) && !isCommunityEdition);
+	// A registered Community key doesn't count.
+	let hasOwnLicense = $derived(hasLicenseKey || Boolean(license.licenseFile));
 	let canManage = $derived(
 		billing &&
 			Boolean(subscription?.selfService) &&
@@ -261,11 +265,11 @@
 			// The banners read violations from the version.
 			version.initialize(await UserService.getVersion());
 			if (updated.syncError) {
-				errors.append(m.platform_billing_check_failed({ error: updated.syncError }));
+				notifications.add(m.platform_billing_check_failed({ error: updated.syncError }));
 			}
 		} catch (err) {
 			const error = parseErrorContent(err).message;
-			errors.append(
+			notifications.add(
 				billing
 					? m.platform_billing_check_failed({ error })
 					: m.platform_license_recheck_failed({ error })
@@ -294,7 +298,9 @@
 			// Don't leave a blank tab behind.
 			tab?.close();
 			// Billing's conflict messages are meant to be shown as is.
-			errors.append(m.platform_billing_manage_failed({ error: parseErrorContent(err).message }));
+			notifications.add(
+				m.platform_billing_manage_failed({ error: parseErrorContent(err).message })
+			);
 		}
 		opening = false;
 	}
@@ -304,6 +310,44 @@
 		updateLicenseKey = '';
 		updateError = '';
 		updateLicenseDialog?.open();
+	}
+
+	// Without this the browser opens a dropped file itself.
+	function allowLicenseFileDrop(event: DragEvent) {
+		if (license.airgap && event.dataTransfer?.types.includes('Files')) event.preventDefault();
+	}
+
+	async function dropLicenseFile(event: DragEvent) {
+		const file = event.dataTransfer?.files?.[0];
+		if (!license.airgap || !file) return;
+		event.preventDefault();
+		if (billing || isAdminReadonly || updating) return;
+		await installLicenseFile(file);
+	}
+
+	async function uploadLicenseFile(event: Event & { currentTarget: HTMLInputElement }) {
+		const file = event.currentTarget.files?.[0];
+		event.currentTarget.value = '';
+		if (file) await installLicenseFile(file);
+	}
+
+	// Reload on success so every view picks up the new entitlements.
+	async function installLicenseFile(file: File) {
+		if (license.locked) {
+			licenseFileError = m.platform_license_locked();
+			return;
+		}
+
+		updating = true;
+		licenseFileError = '';
+		try {
+			await AdminService.updateLicense({ licenseFile: await file.text() }, { dontLogErrors: true });
+			reloadPage();
+		} catch (err) {
+			licenseFileError = parseErrorContent(err).message;
+		} finally {
+			updating = false;
+		}
 	}
 
 	async function updateLicense() {
@@ -326,7 +370,7 @@
 			await AdminService.deleteLicense();
 			reloadPage();
 		} catch (err) {
-			errors.append(m.platform_license_delete_failed({ error: `${err}` }));
+			notifications.add(m.platform_license_delete_failed({ error: `${err}` }));
 		} finally {
 			deleting = false;
 		}
@@ -334,11 +378,22 @@
 </script>
 
 <!-- Re-enable the button when the browser restores this page after billing. -->
-<svelte:window onpageshow={() => (opening = false)} />
+<svelte:window
+	onpageshow={() => (opening = false)}
+	ondragover={allowLicenseFileDrop}
+	ondrop={dropLicenseFile}
+/>
 
 <div class="flex h-full w-full flex-col gap-4 @container" in:fade={{ duration }}>
 	{#if showUserLimitNotice}
 		<UserLimitNotice />
+	{/if}
+
+	{#if billing && isAdminReadonly && license.syncError}
+		<div class="notification-alert flex items-center gap-3 p-3 text-sm" role="status">
+			<CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+			{m.platform_billing_check_failed({ error: license.syncError })}
+		</div>
 	{/if}
 
 	{#if banner}
@@ -428,7 +483,7 @@
 				>
 					{statusLabels[subscription.status]?.() ?? subscription.status}
 				</span>
-			{:else if !billing && hasLicenseKey}
+			{:else if !billing && hasOwnLicense}
 				<span
 					class={twMerge(
 						'badge badge-soft badge-sm',
@@ -449,11 +504,25 @@
 			{/if}
 		{:else}
 			<p class="text-sm">{edition}</p>
-			{#if hasLicenseKey}
+			{#if license.licenseFile}
+				<p class="text-sm text-muted-content">{m.platform_license_file()}</p>
+				{#if license.expiresAt}
+					<p class="text-sm text-muted-content">
+						{m.platform_license_file_expires({
+							date: new Date(license.expiresAt).toLocaleDateString(getLocale(), {
+								dateStyle: 'medium'
+							})
+						})}
+					</p>
+				{/if}
+			{:else if hasLicenseKey}
 				<p class="font-mono text-sm text-muted-content">{license.licenseKey}</p>
 			{/if}
 			{#if license.locked}
 				<p class="text-sm text-muted-content">{m.platform_license_managed_by_configuration()}</p>
+			{/if}
+			{#if license.licenseFileError}
+				<p class="text-sm text-error">{license.licenseFileError}</p>
 			{/if}
 		{/if}
 		{#if !isAdminReadonly && (canManage || !billing)}
@@ -473,21 +542,45 @@
 						{m.platform_billing_manage()}
 					</button>
 				{:else}
-					<div
-						use:tooltip={{
-							text: license.locked ? m.platform_license_locked() : undefined,
-							classes: ['text-xs']
-						}}
-					>
-						<button
-							class="btn btn-secondary btn-sm"
-							onclick={openUpdateLicenseDialog}
-							disabled={license.locked}
+					{#if license.airgap}
+						<div
+							use:tooltip={{
+								text: license.locked ? m.platform_license_locked() : undefined,
+								classes: ['text-xs']
+							}}
 						>
-							{updateLicenseTitle}
-						</button>
-					</div>
-					{#if hasLicenseKey}
+							<button
+								class="btn btn-secondary btn-sm"
+								onclick={() => licenseFileInput?.click()}
+								disabled={license.locked || updating}
+							>
+								{m.platform_license_upload_file()}
+							</button>
+							<input
+								bind:this={licenseFileInput}
+								type="file"
+								class="hidden"
+								aria-label={m.platform_license_file()}
+								onchange={uploadLicenseFile}
+							/>
+						</div>
+					{:else}
+						<div
+							use:tooltip={{
+								text: license.locked ? m.platform_license_locked() : undefined,
+								classes: ['text-xs']
+							}}
+						>
+							<button
+								class="btn btn-secondary btn-sm"
+								onclick={openUpdateLicenseDialog}
+								disabled={license.locked}
+							>
+								{updateLicenseTitle}
+							</button>
+						</div>
+					{/if}
+					{#if hasOwnLicense}
 						<div
 							use:tooltip={{
 								text: license.locked ? m.platform_license_locked() : undefined,
@@ -505,6 +598,20 @@
 					{/if}
 				{/if}
 			</div>
+		{/if}
+		{#if !billing && !isAdminReadonly}
+			{#if licenseFileError}
+				<div
+					in:slide={{ duration: 150, axis: 'y' }}
+					class="alert alert-error alert-soft mt-3"
+					role="alert"
+				>
+					{licenseFileError}
+				</div>
+			{/if}
+			{#if license.airgap && !license.locked}
+				<p class="mt-3 text-xs font-light text-muted-content">{m.platform_license_drop_file()}</p>
+			{/if}
 		{/if}
 	</section>
 
@@ -593,7 +700,7 @@
 		{/if}
 	</div>
 
-	{#if !billing && !isAdminReadonly && !hasLicenseKey && !isCommunityEdition}
+	{#if !billing && !isAdminReadonly && !hasOwnLicense && !isCommunityEdition && canRegisterCommunity(license)}
 		<CommunitySignupPanel as="aside" class="mx-auto md:max-w-md" labelledBy="community-cta-heading">
 			<div class="flex flex-col gap-4 p-4 sm:p-6">
 				<BetaLogo class="mx-auto" />

@@ -5,6 +5,7 @@ import {
 } from '$lib/runes/vmcps/vmcpToolFlow.svelte';
 import {
 	Group,
+	UserService,
 	type MCPCatalogEntry,
 	type ToolOverride,
 	type VMCP,
@@ -248,6 +249,8 @@ describe('VMcpDesigner.svelte', () => {
 		(appPage.url as URL).searchParams.delete('profile');
 		(appPage.url as URL).searchParams.delete('tab');
 		(appPage.url as URL).searchParams.delete('modify-tools');
+		(appPage.url as URL).searchParams.delete('component');
+		(appPage.url as URL).searchParams.delete('settings');
 		vmcpInstances.current = { items: [], loading: false };
 		responsive.isMobile = false;
 		finishVMcpCreateHandoff();
@@ -2260,9 +2263,7 @@ describe('VMcpDesigner.svelte', () => {
 
 			await componentBlock().click();
 			await expect.element(page.getByRole('button', { name: 'View Tools' })).toBeVisible();
-			await expect
-				.element(page.getByRole('button', { name: 'View Configuration' }))
-				.not.toBeInTheDocument();
+			await expect.element(page.getByRole('button', { name: 'View Configuration' })).toBeVisible();
 			await expect
 				.element(page.getByRole('button', { name: 'Modify Tools' }))
 				.not.toBeInTheDocument();
@@ -2274,8 +2275,132 @@ describe('VMcpDesigner.svelte', () => {
 				.not.toBeInTheDocument();
 		});
 
+		it('lets a Read-Only Admin view shared vMCP details without an edit or Reset action', async () => {
+			await renderDesigner([componentEntry], orgVMcp(), {
+				groups: [Group.USER, Group.ADMIN_READONLY]
+			});
+
+			await page.getByRole('button', { name: 'Actions for Issue Tracker vMCP' }).click();
+			await expect.element(page.getByRole('link', { name: 'View Audit Logs' })).toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Reset', exact: true }))
+				.not.toBeInTheDocument();
+			await expect
+				.element(page.getByRole('button', { name: 'Edit Details', exact: true }))
+				.not.toBeInTheDocument();
+			await page.getByRole('button', { name: 'View Details', exact: true }).click();
+			const details = page.getByRole('dialog').filter({ hasText: 'Tool search' });
+			await expect.element(details.getByRole('heading', { name: 'View Details' })).toBeVisible();
+			await expect
+				.element(details.getByRole('textbox', { name: /Name/ }))
+				.toHaveValue('Issue Tracker vMCP');
+			await expect.element(details.getByRole('textbox', { name: /Name/ })).toBeDisabled();
+			await expect.element(details.getByRole('textbox', { name: /Description/ })).toBeDisabled();
+			await expect.element(details.getByRole('checkbox', { name: 'Tool search' })).toBeDisabled();
+			await expect.element(details.getByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+		});
+
+		it.each([
+			{ role: 'Read-Only Admin', group: Group.ADMIN_READONLY, canReadPresence: true },
+			{ role: 'Auditor', group: Group.AUDITOR, canReadPresence: false }
+		])('shows component configuration policies to $role', async ({ group, canReadPresence }) => {
+			const entry: MCPCatalogEntry = {
+				...componentEntry,
+				manifest: {
+					...componentEntry.manifest,
+					config: [
+						{
+							key: 'API_TOKEN',
+							name: 'API token',
+							description: 'Token',
+							required: true,
+							sensitive: true,
+							value: '',
+							usage: 'env'
+						},
+						{
+							key: 'CATALOG_TOKEN',
+							name: 'Catalog token',
+							description: 'Catalog-provided token',
+							required: true,
+							sensitive: true,
+							static: true,
+							value: '',
+							usage: 'env'
+						},
+						{
+							key: 'REGION',
+							name: 'Region',
+							description: 'Deployment region',
+							required: true,
+							sensitive: false,
+							value: '',
+							usage: 'env'
+						}
+					]
+				}
+			};
+			const vmcp = {
+				...orgVMcp(),
+				components: [
+					createVMCPComponent(entry, {
+						configuration: [
+							{ key: 'API_TOKEN', policy: 'fixed' },
+							{ key: 'REGION', policy: 'fixed' }
+						]
+					})
+				]
+			} satisfies VMCP;
+			const presence = vi.fn();
+			worker.use(
+				http.get(
+					`/api/vmcps/${vmcp.id}/components/${vmcp.components[0].id}/configuration-presence`,
+					() => {
+						presence();
+						return HttpResponse.json({ configuredFields: ['API_TOKEN', 'REGION'] });
+					}
+				)
+			);
+			const reveal = vi.spyOn(UserService, 'revealVMCP');
+			await renderDesigner([entry], vmcp, { groups: [Group.USER, group] });
+
+			await componentBlock().click();
+			await expect
+				.element(page.getByRole('button', { name: 'Change Configuration' }))
+				.not.toBeInTheDocument();
+			await page.getByRole('button', { name: 'View Configuration' }).click();
+
+			const configuration = page
+				.getByRole('dialog')
+				.filter({ hasText: 'Configuration for GitHub' });
+			await expect
+				.element(configuration.getByRole('heading', { name: 'View GitHub' }))
+				.toBeVisible();
+			const policy = configuration.getByRole('combobox', { name: 'API token policy' });
+			await expect.element(policy).toBeDisabled();
+			await expect.element(policy).toHaveValue('fixed');
+			expect(
+				configuration.getByText('Configured (hidden)', { exact: true }).elements()
+			).toHaveLength(canReadPresence ? 3 : 1);
+			const region = configuration.getByCSS('#fixed-REGION');
+			if (canReadPresence) {
+				await expect.element(region).not.toBeInTheDocument();
+			} else {
+				await expect.element(region).toBeDisabled();
+				await expect.element(region).toHaveValue('');
+			}
+			await expect
+				.element(configuration.getByRole('button', { name: 'Reveal' }))
+				.not.toBeInTheDocument();
+			await expect
+				.element(configuration.getByRole('button', { name: 'Save' }))
+				.not.toBeInTheDocument();
+			expect(presence).toHaveBeenCalledTimes(canReadPresence ? 1 : 0);
+			expect(reveal).not.toHaveBeenCalled();
+		});
+
 		it('shows component name and tool prefix as read-only', async () => {
-			await renderDesigner([componentEntry], orgVMcp(), { groups: [Group.AUDITOR] });
+			await renderDesigner([componentEntry], orgVMcp(), { groups: [Group.ADMIN_READONLY] });
 
 			await componentBlock().click();
 			await page.getByRole('button', { name: 'View Details' }).click();
@@ -2286,9 +2411,10 @@ describe('VMcpDesigner.svelte', () => {
 			await expect
 				.element(details.getByRole('textbox', { name: 'Tool name prefix' }))
 				.toHaveValue('github_');
+			await expect.element(details.getByRole('textbox', { name: 'Name *' })).toBeDisabled();
 			await expect
-				.element(details.getByRole('textbox', { name: 'Name *' }))
-				.toHaveAttribute('readonly', '');
+				.element(details.getByRole('textbox', { name: 'Tool name prefix' }))
+				.toBeDisabled();
 			await expect.element(details.getByRole('button', { name: 'Save' })).not.toBeInTheDocument();
 		});
 
@@ -2441,9 +2567,9 @@ describe('VMcpDesigner.svelte', () => {
 			await expectViewTabs(['Designer', 'Profiles', 'Inspector']);
 		});
 
-		it('opens profiles as readonly for a readonly admin', async () => {
+		it('opens profiles as readonly for Read-Only Admin', async () => {
 			(appPage.url as URL).searchParams.set('view', 'profiles');
-			await renderDesigner([componentEntry], orgVMcp(), { groups: [Group.AUDITOR] });
+			await renderDesigner([componentEntry], orgVMcp(), { groups: [Group.ADMIN_READONLY] });
 
 			await expectViewTabs(['Designer', 'Profiles', 'Inspector']);
 			await expect
@@ -2458,6 +2584,198 @@ describe('VMcpDesigner.svelte', () => {
 				.element(page.getByRole('button', { name: 'Save changes' }))
 				.not.toBeInTheDocument();
 			await expect.element(page.getByRole('button', { name: /^Delete / })).not.toBeInTheDocument();
+		});
+		it('keeps the inspector available on a Read-Only Admin user’s personal vMCP', async () => {
+			await renderDesigner([componentEntry], personalVMcp(), {
+				groups: [Group.ADMIN_READONLY]
+			});
+
+			await expectViewTabs(['Designer', 'Profiles', 'Inspector']);
+		});
+	});
+
+	// Preconfigured OAuth is in the settings of each remote component of a shared vMCP: one account that
+	// everyone who uses the vMCP, users and agents, connects upstream as.
+	describe('preconfigured OAuth in component settings', () => {
+		const remoteEntry = createMCPCatalogEntry({
+			id: 'entry-remote',
+			name: 'Remote Server',
+			runtime: 'remote',
+			manifest: {
+				remoteConfig: { fixedURL: 'https://example.com/mcp' },
+				config: [
+					{
+						key: 'API_KEY',
+						name: 'API key',
+						description: 'Key',
+						required: true,
+						sensitive: false,
+						value: '',
+						usage: 'header'
+					}
+				]
+			}
+		});
+		const componentID = `component-${remoteEntry.id}`;
+		const oauthPath = `/api/vmcps/vmcp-1/components/${componentID}/preconfigured-oauth`;
+
+		function remoteVMcp(overrides: Partial<VMCP> = {}) {
+			return createVMCP(
+				{
+					id: 'vmcp-1',
+					displayName: 'Remote vMCP',
+					components: [
+						createVMCPComponent(remoteEntry, {
+							configuration: [{ key: 'API_KEY', policy: 'userAllowed' }]
+						})
+					],
+					...overrides
+				},
+				[remoteEntry]
+			);
+		}
+
+		function mockOAuthState(state = 'needs_authorization') {
+			const read = vi.fn();
+			worker.use(
+				http.get(oauthPath, () => {
+					read();
+					return HttpResponse.json({ vmcpID: 'vmcp-1', componentID, state });
+				})
+			);
+			return read;
+		}
+
+		const remoteBlock = () => page.getByRole('button', { name: 'Remote Server', exact: true });
+		const oauthDialog = () =>
+			page
+				.getByRole('dialog')
+				.filter({ has: page.getByRole('heading', { name: 'Preconfigured OAuth' }) });
+
+		it("opens the OAuth of a remote component from the component's settings", async () => {
+			const read = mockOAuthState();
+			await renderDesigner([remoteEntry], remoteVMcp());
+
+			await remoteBlock().click();
+			await page.getByRole('button', { name: 'Manage OAuth' }).click();
+
+			await expect
+				.element(oauthDialog().getByText('Not authorized', { exact: true }))
+				.toBeVisible();
+			expect(read).toHaveBeenCalled();
+		});
+
+		it('keeps the OAuth changeable on a catalog-synced vMCP', async () => {
+			mockOAuthState();
+			await renderDesigner(
+				[remoteEntry],
+				remoteVMcp({ sourceURL: 'https://github.com/example/catalog' })
+			);
+
+			await remoteBlock().click();
+			// The manifest is read-only, but preconfigured OAuth is kept outside it.
+			await expect.element(page.getByRole('button', { name: 'View Tools' })).toBeVisible();
+			await page.getByRole('button', { name: 'Manage OAuth' }).click();
+			await expect
+				.element(oauthDialog().getByRole('button', { name: 'Authorize', exact: true }))
+				.toBeEnabled();
+		});
+
+		it.each([
+			{ name: 'an auditor', groups: [Group.USER, Group.AUDITOR] },
+			{ name: 'a read-only admin', groups: [Group.USER, Group.ADMIN_READONLY] }
+		])('offers $name the OAuth to view, not manage', async ({ groups }) => {
+			mockOAuthState('authorized');
+			await renderDesigner([remoteEntry], remoteVMcp(), { groups });
+
+			await remoteBlock().click();
+			await expect
+				.element(page.getByRole('button', { name: 'Manage OAuth' }))
+				.not.toBeInTheDocument();
+			await page.getByRole('button', { name: 'View OAuth' }).click();
+			// Which buttons the dialog shows each role is tested in VMcpComponentOAuth.svelte.spec.ts.
+			await expect.element(oauthDialog().getByText('Authorized', { exact: true })).toBeVisible();
+		});
+
+		it('offers no OAuth for a component that is not remote', async () => {
+			const read = mockOAuthState();
+			await renderDesigner([componentEntry], orgVMcp());
+
+			await componentBlock().click();
+			await expect.element(page.getByRole('button', { name: 'Modify Tools' })).toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Manage OAuth' }))
+				.not.toBeInTheDocument();
+			expect(read).not.toHaveBeenCalled();
+		});
+
+		it('offers no OAuth on a personal vMCP', async () => {
+			const read = mockOAuthState();
+			await renderDesigner([remoteEntry], remoteVMcp({ userID: getProfileResponse.id }));
+
+			await remoteBlock().click();
+			await expect.element(page.getByRole('button', { name: 'Modify Tools' })).toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Manage OAuth' }))
+				.not.toBeInTheDocument();
+			expect(read).not.toHaveBeenCalled();
+		});
+
+		it('offers no OAuth to a user who is neither an administrator nor an auditor', async () => {
+			const read = mockOAuthState();
+			const vmcp = remoteVMcp();
+			// A user opens a shared component only to view the tools it was set up with.
+			vmcp.components[0].toolOverrides = [{ name: 'search', enabled: true }];
+			(appPage.url as URL).searchParams.set('component', componentID);
+			(appPage.url as URL).searchParams.set('settings', 'oauth');
+			await renderDesigner([remoteEntry], vmcp, { groups: [Group.USER] });
+
+			// A link to the OAuth opens nothing.
+			await vi.waitFor(() => expect((appPage.url as URL).searchParams.get('component')).toBeNull());
+			await remoteBlock().click();
+			await expect.element(page.getByRole('button', { name: 'View Tools' })).toBeVisible();
+			await expect.element(page.getByRole('button', { name: /OAuth/ })).not.toBeInTheDocument();
+			expect(read).not.toHaveBeenCalled();
+		});
+
+		it("opens the component's OAuth a link from the agent page names, and drops the link when closed", async () => {
+			mockOAuthState();
+			(appPage.url as URL).searchParams.set('component', componentID);
+			(appPage.url as URL).searchParams.set('settings', 'oauth');
+			await renderDesigner([remoteEntry], remoteVMcp());
+
+			await expect
+				.element(oauthDialog().getByText('Not authorized', { exact: true }))
+				.toBeVisible();
+			await userEvent.keyboard('{Escape}');
+			await expect.element(oauthDialog()).not.toBeInTheDocument();
+			await vi.waitFor(() => {
+				expect((appPage.url as URL).searchParams.get('component')).toBeNull();
+				expect((appPage.url as URL).searchParams.get('settings')).toBeNull();
+			});
+		});
+
+		it("opens the component's configuration a link from the agent page names", async () => {
+			(appPage.url as URL).searchParams.set('component', componentID);
+			(appPage.url as URL).searchParams.set('settings', 'configuration');
+			await renderDesigner([remoteEntry], remoteVMcp());
+
+			const configuration = page.getByRole('dialog', { name: 'Supply Configuration' });
+			await expect
+				.element(configuration.getByRole('heading', { name: 'Configure Remote Server' }))
+				.toBeVisible();
+			await expect
+				.element(configuration.getByRole('combobox', { name: 'API key policy' }))
+				.toHaveValue('userAllowed');
+		});
+
+		it('drops a link to a component the vMCP does not have', async () => {
+			(appPage.url as URL).searchParams.set('component', 'component-gone');
+			(appPage.url as URL).searchParams.set('settings', 'oauth');
+			await renderDesigner([remoteEntry], remoteVMcp());
+
+			await vi.waitFor(() => expect((appPage.url as URL).searchParams.get('component')).toBeNull());
+			await expect.element(page.getByCSS('dialog[open]')).not.toBeInTheDocument();
 		});
 	});
 
@@ -2680,6 +2998,39 @@ describe('VMcpDesigner.svelte', () => {
 			await expectViewTabs(['Designer', 'Inspector']);
 			await expect.element(page.getByCSS('[data-vmcp-canvas]')).not.toBeInTheDocument();
 		});
+
+		it.each([
+			{ subjectId: getProfileResponse.id, canConnect: true },
+			{ subjectId: 'another-user', canConnect: false }
+		])(
+			'requires a profile grant for a Read-Only Admin to use the shared vMCP Inspector ($canConnect)',
+			async ({ subjectId, canConnect }) => {
+				const vmcp = orgVMcp();
+				vmcp.profiles = [
+					{
+						name: 'Engineering',
+						subjects: [{ type: 'user', id: subjectId }],
+						vmcpPermissions: { allowAllComponents: true }
+					}
+				];
+				(appPage.url as URL).searchParams.set('view', 'inspector');
+				await renderDesigner([componentEntry], vmcp, {
+					groups: [Group.USER, Group.ADMIN_READONLY]
+				});
+
+				const startSession = page.getByRole('button', { name: 'Start Session' });
+				const graph = page.getByCSS('[data-vmcp-canvas]');
+				if (canConnect) {
+					await expectViewTabs(['Designer', 'Profiles', 'Inspector']);
+					await expect.element(startSession).toBeVisible();
+					await expect.element(graph).not.toBeInTheDocument();
+				} else {
+					await expectViewTabs(['Designer', 'Profiles']);
+					await expect.element(startSession).not.toBeInTheDocument();
+					await expect.element(graph).toBeInTheDocument();
+				}
+			}
+		);
 
 		it('stays on the graph when a viewer asks for inspector', async () => {
 			(appPage.url as URL).searchParams.set('view', 'inspector');

@@ -14,7 +14,7 @@ Audit records, device inventories, and product analytics have different purposes
 
 MCP audit logs, LLM audit logs, and device scans have separate retention settings in [Server Configuration](../configuration/server-configuration.md). Their documented defaults are 90 days; setting the corresponding retention value to zero disables its automatic cleanup. Export records before expiration when longer retention is required.
 
-Admin and Owner can view audit metadata; sensitive gateway request/response payloads require the Auditor add-on role. Export permissions follow the same distinction. Device scan access and captured-file behavior are documented separately—do not assume every collected field has identical restrictions.
+Admins, Owners, and users with Read-Only Admin can view organization-wide audit metadata. The Auditor add-on grants sensitive gateway request and response payloads. Users can also view MCP payloads for their own servers. Read-Only Admin grants inventory visibility, with captured file contents limited to scans the user submitted unless another role grants access.
 
 Captured configuration files can contain sensitive content even when structured scan fields omit secret values. Field encryption does not protect exported objects or all metadata; configure destination storage permissions and encryption separately.
 
@@ -68,10 +68,12 @@ Click on any log entry to see additional details:
 
 Filter logs by:
 - Date range
-- User
+- User or [agent](./agent-identities.md#audit), and actor kind
 - MCP Server
 - Operation type
 - Status
+
+An agent's calls are attributed to the agent and its key, with an **Agent** badge, and name the vMCP, the component, and the IDs of the profiles that granted the agent the vMCP. Profiles carry no configuration or OAuth grants. See [Audit fields](../reference/agent-identities.md#activity-audit).
 
 ### Retention {#audit-logs-and-usage-retention}
 
@@ -187,3 +189,10 @@ The overlap covers brief write and commit delays. This is best-effort delivery: 
    - View and manage schedules in the "Export Schedules" tab
    - Enable/disable schedules as needed
    - Edit schedule configuration
+
+### Admin Change Exports {#audit-log-export-admin-change-exports}
+
+The [admin change history](../reference/agent-identities.md#admin-audit) records changes to agents, their API keys, the policies and profiles that name agents, and vMCPs' preconfigured OAuth, and the requests, approvals and revocations of agents acting on behalf of users. To export it, go to Operations → Audit Logs and click "Admin Change Exports", then click "Add Export" → "Create One-time Export" or "Create Export Schedule". The forms are the same as above, with these differences:
+
+- **Key Prefix**: If empty, defaults to `admin-audit-events/YYYY/MM/DD/`.
+- **Filters**: Resource kinds, actions, actors (users, agents, which make their own requests to act on behalf of users, or System for changes Obot makes itself), and resource IDs. The history has no free-text search.

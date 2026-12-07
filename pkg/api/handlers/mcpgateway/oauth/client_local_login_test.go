@@ -95,9 +95,9 @@ func TestHTTPClientLocalLoginResumesOriginalRequest(t *testing.T) {
 	tokens := mcp.NewGlobalTokenStore(gateway)
 	manager, err := mcp.NewSessionManager(t.Context(), false, false, tokens, nil, "https://obot.example", 8080,
 		mcp.Options{MCPRuntimeBackend: mcp.RuntimeBackendKubernetes, MCPNamespace: "mcp"}, nil,
-		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil)
+		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil, nil, nil)
 	require.NoError(t, err)
-	factory := NewMCPOAuthHandlerFactory("https://obot.example", manager, storage, gateway, tokens, "", false)
+	factory := NewMCPOAuthHandlerFactory("https://obot.example", manager, storage, gateway, tokens, "", false, nil)
 	factory.resolveOAuthClient = func(context.Context, kclient.Client, string) (v1.OAuthClient, error) {
 		return v1.OAuthClient{Spec: v1.OAuthClientSpec{Manifest: types.OAuthClientManifest{ClientName: "HTTP client"}}}, nil
 	}

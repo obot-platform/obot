@@ -26,6 +26,8 @@ import {
 	sortMcpServers,
 	sortVMcps,
 	vmcpComponentDiffServers,
+	vmcpComponentForConnection,
+	vmcpComponentsForConnection,
 	vmcpComponentStatus,
 	vmcpConnectURL,
 	vmcpHasUserAllowedConfiguration,
@@ -646,6 +648,58 @@ describe('vmcpHasUserAllowedConfiguration', () => {
 		expect(vmcpHasUserAllowedConfiguration(vmcp)).toBe(false);
 		vmcp.components![0].configuration = [{ key: 'API_TOKEN', policy: 'userAllowed' }];
 		expect(vmcpHasUserAllowedConfiguration(vmcp)).toBe(true);
+	});
+});
+
+describe('vmcpComponentForConnection', () => {
+	function hostnameVMcp(remoteConfig: { hostname?: string; fixedURL?: string }) {
+		const vmcp = createVMCP({ id: 'vmcp-hostname' });
+		vmcp.components![0].catalogEntry.manifest.runtime = 'remote';
+		vmcp.components![0].catalogEntry.manifest.remoteConfig = remoteConfig;
+		return vmcp;
+	}
+
+	it('asks each connection for the URL of a hostname-constrained remote', () => {
+		const vmcp = hostnameVMcp({ hostname: 'gitmcp.io' });
+		expect(vmcpHasUserAllowedConfiguration(vmcp)).toBe(true);
+
+		const component = vmcpComponentForConnection(vmcp.components![0]);
+		expect(component.configuration).toEqual([{ key: '__url', policy: 'userAllowed' }]);
+		expect(component.catalogEntry.manifest.config).toEqual([
+			expect.objectContaining({
+				key: '__url',
+				name: 'Server URL',
+				description: 'URL must have hostname gitmcp.io',
+				usage: 'interpolated',
+				required: true
+			})
+		]);
+		// The vMCP itself is unchanged, so saving it never stores the connection's field.
+		expect(vmcp.components![0].configuration).toBeUndefined();
+
+		// A component that already carries the field is not given a second one.
+		expect(vmcpComponentForConnection(component)).toEqual(component);
+	});
+
+	it('asks only for the URLs the backend lists for the connection', () => {
+		const vmcp = hostnameVMcp({ hostname: 'gitmcp.io' });
+		const id = vmcp.components![0].id!;
+
+		// A migrated connection that retains a fixed URL is not asked for one.
+		vmcp.connectionURLComponents = [];
+		expect(vmcpHasUserAllowedConfiguration(vmcp)).toBe(false);
+		expect(vmcpComponentsForConnection(vmcp)[0]).toBe(vmcp.components![0]);
+
+		vmcp.connectionURLComponents = [id];
+		expect(vmcpComponentsForConnection(vmcp)[0].configuration).toEqual([
+			{ key: '__url', policy: 'userAllowed' }
+		]);
+	});
+
+	it('leaves remotes with a fixed URL unchanged', () => {
+		const vmcp = hostnameVMcp({ hostname: 'gitmcp.io', fixedURL: 'https://gitmcp.io/docs' });
+		expect(vmcpHasUserAllowedConfiguration(vmcp)).toBe(false);
+		expect(vmcpComponentForConnection(vmcp.components![0])).toBe(vmcp.components![0]);
 	});
 });
 

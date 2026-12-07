@@ -2,6 +2,7 @@ package mcpgateway
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	"gorm.io/gorm"
 )
 
 type upstreamCaptureConfigKey struct{}
@@ -42,6 +44,22 @@ func compositeAuthorizationResponse(manager *mcp.SessionManager) func(http.Respo
 }
 
 func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.SessionManager, challenges []*component.AuthorizationError) (*mcpResponse, error) {
+	if len(challenges) == 0 {
+		return nil, fmt.Errorf("invalid upstream challenge count")
+	}
+
+	// An agent, or a composite loopback acting for one, cannot authorize interactively. It is told which components
+	// need OAuth, and no challenge is retained for it.
+	if headlessCaller(req) {
+		return agentOAuthRequiredResponse(req, cfg, challenges)
+	}
+
+	// A component that uses the vMCP's preconfigured OAuth is not the user's to authorize: the user is told that an
+	// administrator must authorize it again, and is never challenged for it.
+	if response, err := userPreconfiguredOAuthResponse(cfg, challenges); err != nil || response != nil {
+		return response, err
+	}
+
 	connectionID := req.PathValue("mcp_id")
 	if slices.Contains(req.User.GetGroups(), types.GroupCompositeMCP) {
 		// The original connection comes only from Obot's signed loopback token.
@@ -49,10 +67,6 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 		if connectionID == "" {
 			return nil, fmt.Errorf("missing original vMCP connection")
 		}
-	}
-
-	if len(challenges) == 0 {
-		return nil, fmt.Errorf("invalid upstream challenge count")
 	}
 
 	batch := gatewaytypes.MCPOAuthChallenge{
@@ -64,6 +78,7 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 	}
 
 	matched := make([]bool, len(challenges))
+	needsConfiguration := false
 
 	// Walk configuration order, not goroutine completion order, to keep the UI stable.
 	for _, target := range cfg.Components {
@@ -77,6 +92,13 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 			matched[i] = true
 			server, current, err := manager.ServerForAction(req.Context(), target.ConnectID(), req.User)
 			if err != nil {
+				// A component that lacks required configuration answers with a 401 too. That is
+				// not an upstream OAuth challenge; it is answered below, once every challenge is
+				// known to belong to this connection.
+				if errors.Is(err, mcp.ErrMissingRequiredConfig) {
+					needsConfiguration = true
+					continue
+				}
 				return nil, err
 			}
 
@@ -104,6 +126,14 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 			if requirement.TargetHash == "" {
 				return nil, fmt.Errorf("invalid upstream target configuration")
 			}
+			// Remember the token the challenge was issued against, so a later token shows the user authorized since.
+			token, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), requirement.ConnectID, requirement.URL)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, fmt.Errorf("failed to read upstream token: %w", err)
+			}
+			if token != nil {
+				requirement.TokenFingerprint = client.MCPOAuthTokenFingerprint(token.AccessToken)
+			}
 
 			duplicate := slices.ContainsFunc(batch.Requirements, func(existing v1.UpstreamOAuthRequirement) bool { return existing == requirement })
 			if !duplicate {
@@ -114,6 +144,13 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 
 	if slices.Contains(matched, false) {
 		return nil, fmt.Errorf("upstream challenge does not belong to this connection")
+	}
+
+	// Configuration comes first: the client reauthorizes through consent, which collects the
+	// missing values, and any upstream OAuth that is still needed is challenged on the next
+	// request rather than recorded against a connection that cannot start yet.
+	if needsConfiguration {
+		return mcpAuthRequiredResponse(req, true), nil
 	}
 
 	if len(batch.Requirements) == 0 {
@@ -147,6 +184,12 @@ func rewriteUpstreamOAuthResponse(req api.Context, resp *http.Response) error {
 	challenges := component.AuthorizationChallenges(resp)
 
 	if len(challenges) == 0 {
+		return nil
+	}
+
+	if headlessCaller(req) {
+		rewriteHeadlessAuthorizationResponse(req, resp)
+
 		return nil
 	}
 

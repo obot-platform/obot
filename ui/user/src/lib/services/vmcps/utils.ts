@@ -117,11 +117,62 @@ export function vmcpNeedsAdminConfiguration(vmcp: VMCP): boolean {
 	);
 }
 
+export const VMCP_COMPONENT_URL_KEY = '__url';
+
+/**
+ * A remote component constrained to a hostname, with no fixed URL, needs each connection
+ * to supply its URL. The backend adds this as a required, user-allowed `__url` value per
+ * connection (ComponentsForInstance in pkg/vmcp/legacy.go), but vMCP responses carry the
+ * components without it, so add it here wherever the user's connection is configured.
+ */
+export function vmcpComponentForConnection(component: VMCPComponent): VMCPComponent {
+	const manifest = component.catalogEntry?.manifest;
+	const remote = manifest?.remoteConfig;
+	if (!manifest || !remote || remote.fixedURL || !remote.hostname) return component;
+
+	const config = manifest.config ?? [];
+	const configuration = component.configuration ?? [];
+	const urlField: MCPConfig = {
+		key: VMCP_COMPONENT_URL_KEY,
+		name: m.vmcps_server_url(),
+		description: m.vmcps_url_must_have_hostname({ hostname: remote.hostname }),
+		usage: 'interpolated',
+		required: true,
+		sensitive: false,
+		value: ''
+	};
+	return {
+		...component,
+		catalogEntry: {
+			...component.catalogEntry,
+			manifest: {
+				...manifest,
+				config: config.some((field) => field.key === VMCP_COMPONENT_URL_KEY)
+					? config
+					: [...config, urlField]
+			}
+		},
+		configuration: configuration.some((policy) => policy.key === VMCP_COMPONENT_URL_KEY)
+			? configuration
+			: [...configuration, { key: VMCP_COMPONENT_URL_KEY, policy: 'userAllowed' }]
+	};
+}
+
+/** The vMCP's components with every value the user's connection must supply. */
+export function vmcpComponentsForConnection(vmcp: VMCP): VMCPComponent[] {
+	const urlComponents = vmcp.connectionURLComponents;
+	// The backend lists the components that need a URL from the user's effective snapshots: a
+	// migrated connection may retain a fixed URL, and components it disabled are omitted.
+	return (vmcp.components ?? []).map((component) =>
+		!urlComponents || (component.id && urlComponents.includes(component.id))
+			? vmcpComponentForConnection(component)
+			: component
+	);
+}
+
 export function vmcpHasUserAllowedConfiguration(vmcp: VMCP) {
-	return Boolean(
-		vmcp.components?.some((component) =>
-			component.configuration?.some((field) => field.policy === 'userAllowed')
-		)
+	return vmcpComponentsForConnection(vmcp).some((component) =>
+		component.configuration?.some((field) => field.policy === 'userAllowed')
 	);
 }
 
@@ -342,6 +393,11 @@ export function hasVMcpComponentConfiguration(entry: {
 	return editable || entry.manifest.runtime !== 'remote';
 }
 
+export function hasSensitiveCatalogValue(field: MCPConfig): boolean {
+	// Current catalog entries expose the static marker, while legacy snapshots can carry a redacted value.
+	return field.sensitive && Boolean(field.static || field.value);
+}
+
 export function catalogConfigurationFields(entry: {
 	manifest: MCPCatalogEntry['manifest'];
 }): MCPConfig[] {
@@ -370,6 +426,15 @@ export function catalogConfigurationFields(entry: {
 
 export function vmcpComponentId(component: VMCPComponent) {
 	return component.id || component.mcpServerCatalogEntryID || '';
+}
+
+// vmcpComponentName names a component of a vMCP by its ID, as the vMCP editor shows it. A component
+// the vMCP does not have, or a vMCP not known, leaves the ID.
+export function vmcpComponentName(vmcp: VMCP | undefined, componentID: string): string {
+	const component = vmcp?.components?.find(
+		(candidate) => vmcpComponentId(candidate) === componentID
+	);
+	return component?.name || component?.catalogEntry?.manifest?.name || componentID;
 }
 
 export function vmcpInstancePath(vmcpID: string, instanceID: string) {

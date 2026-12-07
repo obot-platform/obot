@@ -4,6 +4,103 @@ import versions from '../versions.json';
 
 const olderVersionPrefixes = versions.slice(1).map(version => `/${version}`);
 
+test('analytics follow the published CookieYes rules and stop in both tabs after withdrawal', async ({ page, context }) => {
+  const analyticsRequests: string[] = [];
+  await context.route(
+    /^https:\/\/www\.(clarity\.ms\/tag\/|googletagmanager\.com\/gtag\/js)/,
+    async route => {
+      analyticsRequests.push(route.request().url());
+      await route.fulfill({ contentType: 'application/javascript', body: '' });
+    },
+  );
+  await context.route('https://cdn-cookieyes.com/client_data/*/script.js', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `
+      const mode = location.search.slice(1);
+      const savedConsent = () => document.cookie.match(/(?:^|; )cookieyes-consent=([^;]+)/)?.[1];
+      window.getCkyConsent = () => ({
+        isUserActionCompleted: savedConsent() !== undefined,
+        categories: {
+          analytics: savedConsent() === 'accepted' ||
+            (savedConsent() === undefined && mode !== ''),
+        },
+      });
+      document.addEventListener('DOMContentLoaded', () => {
+        const prompt = document.createElement('dialog');
+        prompt.setAttribute('aria-label', 'Cookie preferences');
+        prompt.innerHTML = '<button>Accept analytics</button><button>Reject analytics</button>';
+        document.body.appendChild(prompt);
+        prompt.addEventListener('click', event => {
+          if (event.target.tagName !== 'BUTTON') return;
+          const accepted = event.target.textContent === 'Accept analytics';
+          document.cookie = 'cookieyes-consent=' + (accepted ? 'accepted' : 'rejected') + '; Path=/';
+          prompt.close();
+          document.dispatchEvent(new CustomEvent('cookieyes_consent_update', {
+            detail: { accepted: accepted ? ['analytics'] : [], rejected: accepted ? [] : ['analytics'] },
+          }));
+        });
+        document.addEventListener('click', event => {
+          if (event.target.closest('.cky-banner-element')) prompt.showModal();
+        });
+        if (savedConsent() === undefined && mode === '') prompt.showModal();
+        if (mode !== 'pending') {
+          document.dispatchEvent(new CustomEvent('cookieyes_banner_load', { detail: getCkyConsent() }));
+        }
+      });
+    `,
+  }));
+
+  await page.goto('/?pending');
+  expect(await page.evaluate(() => typeof window.obotDocsAnalyticsDataLayer)).toBe('undefined');
+  expect(analyticsRequests).toHaveLength(0);
+  for (const mode of ['opt-out', 'no-banner']) {
+    await page.goto(`/?${mode}`);
+    await expect.poll(() => analyticsRequests.length).toBe(2);
+    analyticsRequests.length = 0;
+  }
+
+  await page.goto('/');
+  const settings = page.getByRole('contentinfo').getByRole('button', { name: 'Cookie settings' });
+  const preferences = page.getByRole('dialog', { name: 'Cookie preferences' });
+  await expect(preferences).toBeVisible();
+  expect(analyticsRequests).toHaveLength(0);
+
+  await preferences.getByRole('button', { name: 'Reject analytics' }).click();
+  await expect(preferences).toBeHidden();
+  await page.reload();
+  await settings.click();
+  await expect(preferences).toBeVisible();
+  expect(analyticsRequests).toHaveLength(0);
+
+  await preferences.getByRole('button', { name: 'Accept analytics' }).click();
+  await expect.poll(() => analyticsRequests).toEqual(expect.arrayContaining([
+    expect.stringContaining('clarity.ms/tag/'),
+    expect.stringContaining('googletagmanager.com/gtag/js'),
+  ]));
+  expect(analyticsRequests).toHaveLength(2);
+
+  const secondTab = await context.newPage();
+  await secondTab.goto('/next/');
+  await expect.poll(() => analyticsRequests.length).toBe(4);
+  await expect(secondTab.getByRole('dialog', { name: 'Cookie preferences' })).toBeHidden();
+
+  await settings.click();
+  await Promise.all([
+    page.waitForEvent('load'),
+    secondTab.waitForEvent('load'),
+    preferences.getByRole('button', { name: 'Reject analytics' }).click(),
+  ]);
+  for (const tab of [page, secondTab]) {
+    await tab.getByRole('contentinfo').getByRole('button', { name: 'Cookie settings' }).click();
+    await expect(tab.getByRole('dialog', { name: 'Cookie preferences' })).toBeVisible();
+    expect(await tab.evaluate(() => [typeof window.obotDocsAnalyticsDataLayer, typeof window.clarity])).toEqual([
+      'undefined',
+      'undefined',
+    ]);
+  }
+  expect(analyticsRequests).toHaveLength(4);
+});
+
 test('current documentation navigation and direct loads', async ({ page }) => {
   test.setTimeout(240_000);
   await page.goto('/next/');

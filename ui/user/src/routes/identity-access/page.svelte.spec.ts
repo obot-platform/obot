@@ -2,12 +2,13 @@ import { replaceState } from '$app/navigation';
 import { page as appPage } from '$app/state';
 import { CommonAuthProviderIds, LOCAL_AUTH_MIN_PASSWORD_LENGTH } from '$lib/constants';
 import * as navigation from '$lib/navigation';
-import { Group } from '$lib/services';
+import { AdminService, Group, Role } from '$lib/services';
 import type { AuthProvider } from '$lib/services/admin/types';
 import type { APIKey } from '$lib/services/api-keys/types';
+import { notifications } from '$lib/stores';
 import { adminConfigStore } from '$lib/stores/adminConfig.svelte';
-import errors from '$lib/stores/errors.svelte';
 import { createMockProfile, preparePageData } from '../../tests/helpers/pageData';
+import { createAgent } from '../../tests/mocks/agentIdentities';
 import {
 	getProfileResponse,
 	initiateTempLoginResponse,
@@ -181,7 +182,10 @@ async function renderIdentityAccessPage({
 	groups,
 	apiKeys = [],
 	users = [],
-	currentAuthProvider
+	currentAuthProvider,
+	groupRoleAssignments = [],
+	orgGroups = [],
+	agents = []
 }: {
 	authProviders?: AuthProvider[];
 	authEnabled?: boolean;
@@ -192,6 +196,9 @@ async function renderIdentityAccessPage({
 	apiKeys?: APIKey[];
 	users?: PageData['users'];
 	currentAuthProvider?: string;
+	groupRoleAssignments?: PageData['groupRoleAssignments'];
+	orgGroups?: PageData['groups'];
+	agents?: PageData['agents'];
 } = {}) {
 	const profile = createMockProfile(groups);
 	profile.currentAuthProvider = currentAuthProvider;
@@ -209,12 +216,13 @@ async function renderIdentityAccessPage({
 
 	const data = await preparePageData<PageData>({
 		users,
-		groups: [],
-		groupRoleAssignments: [],
+		groups: orgGroups,
+		groupRoleAssignments,
 		defaultUsersRole: undefined,
 		authProviders,
 		authEnabled,
 		apiKeys,
+		agents,
 		profile
 	});
 
@@ -382,6 +390,62 @@ describe('Identity & Access Page', () => {
 		}
 	);
 
+	it('adds Read-Only Admin to an existing IdP group role', async () => {
+		const group = { id: 'idp/reviewers', name: 'Security reviewers' };
+		const role = Role.POWERUSER_PLUS | Role.AUDITOR;
+		const updateRole = vi
+			.spyOn(AdminService, 'updateGroupRoleAssignment')
+			.mockImplementation(async (_groupName, assignment) => assignment);
+		await renderIdentityAccessPage({
+			view: 'groups',
+			groups: [Group.ADMIN],
+			orgGroups: [group],
+			groupRoleAssignments: [{ groupName: group.id, role }]
+		});
+
+		await page.getByRole('row').filter({ hasText: group.name }).getByRole('button').click();
+		await page.getByRole('button', { name: 'Update Role', exact: true }).click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByRole('checkbox', { name: /^Read-Only Admin/ }).click();
+		await dialog.getByRole('button', { name: 'Update', exact: true }).click();
+
+		await vi.waitFor(() =>
+			expect(updateRole).toHaveBeenCalledWith(
+				group.id,
+				expect.objectContaining({ role: role | Role.ADMIN_READONLY })
+			)
+		);
+	});
+
+	it('drops Read-Only Admin when a group mapping is changed to Admin', async () => {
+		const group = { id: 'idp/reviewers', name: 'Security reviewers' };
+		const updateRole = vi
+			.spyOn(AdminService, 'updateGroupRoleAssignment')
+			.mockImplementation(async (_groupName, assignment) => assignment);
+		await renderIdentityAccessPage({
+			view: 'groups',
+			groups: [Group.ADMIN, Group.ADMIN_READONLY],
+			orgGroups: [group],
+			groupRoleAssignments: [{ groupName: group.id, role: Role.ADMIN_READONLY }]
+		});
+
+		await page.getByRole('row').filter({ hasText: group.name }).getByRole('button').click();
+		await page.getByRole('button', { name: 'Update Role', exact: true }).click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByRole('radio', { name: /^Admin / }).click();
+		await expect
+			.element(dialog.getByRole('checkbox', { name: /^Read-Only Admin/ }))
+			.not.toBeInTheDocument();
+		await dialog.getByRole('button', { name: 'Update', exact: true }).click();
+
+		await vi.waitFor(() =>
+			expect(updateRole).toHaveBeenCalledWith(
+				group.id,
+				expect.objectContaining({ role: Role.ADMIN })
+			)
+		);
+	});
+
 	describe('local bootstrap setup', () => {
 		const localConfigured: AuthProvider = {
 			...googleProvider,
@@ -476,9 +540,9 @@ describe('Identity & Access Page', () => {
 			createdAt: '2026-01-01T00:00:00.000Z'
 		};
 
-		it('non-admin users only see the Agents tab and can create a scope', async () => {
+		it('non-admin users only see the API Keys tab and can create a scope', async () => {
 			await renderIdentityAccessPage({
-				view: 'agents',
+				view: 'api-keys',
 				groups: [Group.USER],
 				apiKeys: [apiKey]
 			});
@@ -496,22 +560,109 @@ describe('Identity & Access Page', () => {
 				.element(page.getByRole('button', { name: 'Auth Providers', exact: true }))
 				.not.toBeInTheDocument();
 			await expect
-				.element(page.getByRole('button', { name: 'Create Agent Identity', exact: true }))
+				.element(page.getByRole('button', { name: 'Create API Key', exact: true }))
 				.toBeVisible();
 			await expect.element(page.getByText(apiKey.name, { exact: true })).toBeVisible();
 		});
 
-		it('hides create for readonly admins', async () => {
+		it('allows readonly admins to create personal API keys', async () => {
 			await renderIdentityAccessPage({
-				view: 'agents',
-				groups: [Group.AUDITOR],
+				view: 'api-keys',
+				groups: [Group.ADMIN_READONLY],
 				apiKeys: [apiKey]
 			});
 
 			await expect
-				.element(page.getByRole('button', { name: 'Create Agent Identity', exact: true }))
-				.not.toBeInTheDocument();
+				.element(page.getByRole('button', { name: 'Create API Key', exact: true }))
+				.toBeVisible();
 		});
+
+		// Agents authenticate with their own keys whether or not authentication is on, so admins
+		// manage them either way.
+		it.each([
+			{ authEnabled: true, state: 'on' },
+			{ authEnabled: false, state: 'off' }
+		])('shows admins the Agents tab when authentication is $state', async ({ authEnabled }) => {
+			await renderIdentityAccessPage({ authEnabled, groups: [Group.OWNER, Group.ADMIN] });
+
+			await expect.element(page.getByRole('button', { name: 'Agents', exact: true })).toBeVisible();
+		});
+
+		// Read-only admins and auditors see the agents, but only admins create them.
+		it.each([
+			{ name: 'admins', groups: [Group.ADMIN_READONLY, Group.ADMIN], creates: true },
+			{ name: 'read-only admins', groups: [Group.USER, Group.ADMIN_READONLY], creates: false },
+			{ name: 'auditors', groups: [Group.USER, Group.AUDITOR], creates: false }
+		])('shows $name the agents, with Create Agent: $creates', async ({ groups, creates }) => {
+			await renderIdentityAccessPage({
+				view: 'agent-identities',
+				groups,
+				agents: [createAgent()]
+			});
+
+			await expect.element(page.getByText('Build Bot', { exact: true })).toBeVisible();
+			const create = page.getByRole('button', { name: 'Create Agent', exact: true });
+			if (creates) await expect.element(create).toBeVisible();
+			else await expect.element(create).not.toBeInTheDocument();
+		});
+	});
+
+	describe('auth provider credentials', () => {
+		it.each([
+			{ name: 'an admin', groups: [Group.ADMIN_READONLY, Group.ADMIN], reveals: true },
+			{
+				name: 'a read-only admin with auditor',
+				groups: [Group.ADMIN_READONLY, Group.AUDITOR],
+				reveals: true
+			},
+			{ name: 'an auditor', groups: [Group.USER, Group.AUDITOR], reveals: true },
+			{ name: 'a read-only admin', groups: [Group.ADMIN_READONLY], reveals: false }
+		])(
+			'loads the appropriate saved configuration when $name opens a provider',
+			async ({ name, groups, reveals }) => {
+				// Give each case its own provider so its requests can be counted independently.
+				const provider: AuthProvider = {
+					...googleConfigured,
+					id: `${googleConfigured.id}-${name.replaceAll(' ', '-')}`
+				};
+				let revealed = 0;
+				let configurationReads = 0;
+				worker.use(
+					http.post(`/api/auth-providers/${provider.id}/reveal`, () => {
+						revealed++;
+						return HttpResponse.json({});
+					}),
+					http.get(`/api/auth-providers/${provider.id}/configuration`, () => {
+						configurationReads++;
+						return HttpResponse.json({
+							OBOT_GOOGLE_AUTH_PROVIDER_CLIENT_ID: 'saved-client-id',
+							OBOT_AUTH_PROVIDER_EMAIL_DOMAINS: 'example.test'
+						});
+					})
+				);
+				await renderIdentityAccessPage({ authProviders: [provider], groups });
+
+				await providerCard('Google')
+					.getByRole('button', { name: /^(View|Modify)$/ })
+					.click();
+				const dialog = page.getByRole('dialog');
+				await expect.element(dialog).toBeVisible();
+				if (reveals) {
+					expect(revealed).toBe(1);
+					expect(configurationReads).toBe(0);
+				} else {
+					expect(configurationReads).toBe(1);
+					expect(revealed).toBe(0);
+					const clientID = dialog.getByLabelText('Client ID', { exact: true });
+					await expect.element(clientID).toHaveValue('saved-client-id');
+					await expect.element(clientID).toBeDisabled();
+					await expect.element(dialog.getByText('example.test', { exact: true })).toBeVisible();
+					await expect
+						.element(dialog.getByLabelText('Client Secret', { exact: true }))
+						.toHaveValue('');
+				}
+			}
+		);
 	});
 
 	describe('auth providers tab', () => {
@@ -1102,7 +1253,7 @@ describe('Identity & Access Page', () => {
 					configured: true,
 					entitlementsMissing: false
 				};
-				errors.items = [];
+				notifications.items = [];
 				worker.use(
 					http.post(`/api/auth-providers/${oktaProvider.id}/reveal`, () =>
 						HttpResponse.json(null, { status: 404 })
@@ -1140,7 +1291,7 @@ describe('Identity & Access Page', () => {
 					const box = error.element();
 					expect(box.clientHeight).toBeGreaterThanOrEqual(box.scrollHeight);
 					// The dialog shows the refusal, so it is not also raised behind the dialog.
-					expect(errors.items).toHaveLength(0);
+					expect(notifications.items).toHaveLength(0);
 					await expect
 						.element(dialog.getByLabelText('API Services Client ID', { exact: true }))
 						.toHaveValue('service-client');
@@ -1376,7 +1527,7 @@ describe('Identity & Access Page', () => {
 			// Without the stored configuration, the form would offer SCIM to a provider that chose
 			// Microsoft Graph, and the server would take a confirmation as choosing SCIM.
 			it('does not open the form when its stored configuration cannot be read', async () => {
-				errors.items = [];
+				notifications.items = [];
 				worker.use(
 					http.post(`/api/auth-providers/${entraSCIMProvider.id}/reveal`, () =>
 						HttpResponse.json({ error: 'unavailable' }, { status: 500 })
@@ -1390,13 +1541,13 @@ describe('Identity & Access Page', () => {
 					.getByRole('button', { name: 'Configure', exact: true })
 					.click();
 
-				await vi.waitFor(() => expect(errors.items).toHaveLength(1));
+				await vi.waitFor(() => expect(notifications.items).toHaveLength(1));
 				await expect
 					.element(page.getByLabelText('Tenant ID', { exact: true }))
 					.not.toBeInTheDocument();
 				await expect.element(choiceButton('SCIM')).not.toBeInTheDocument();
 				// The error is not for any other test.
-				errors.items = [];
+				notifications.items = [];
 			});
 
 			it('shows Microsoft Graph as made once Microsoft Entra is configured', async () => {

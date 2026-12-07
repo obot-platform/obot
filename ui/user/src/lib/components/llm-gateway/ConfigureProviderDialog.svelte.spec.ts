@@ -1,7 +1,6 @@
 import { Group } from '$lib/services';
 import { CHAT_COMPLETIONS_ONLY_REQUESTS } from '$lib/services/llm-gateway/providers';
-import { errors } from '$lib/stores';
-import { success } from '$lib/stores/success';
+import { notifications } from '$lib/stores';
 import { createMockProfile, preparePageData } from '../../../tests/helpers/pageData';
 import { worker } from '../../../tests/mocks/worker';
 import ConfigureProviderDialog from './ConfigureProviderDialog.svelte';
@@ -16,6 +15,9 @@ const openai = {
 	concurrency_and_buffer_size: { concurrency: 1000, buffer_size: 5000 },
 	provider_status: 'active'
 };
+
+const chatgptHeadersNotice =
+	'When ChatGPT subscriptions are enabled, this provider’s extra headers are also sent to chatgpt.com. Only configure values that may be shared with OpenAI.';
 
 const existingKey = {
 	id: 'k1',
@@ -73,7 +75,7 @@ async function renderProviderPage(groups: string[] = [Group.ADMIN], name = 'open
 describe('ConfigureProviderDialog', () => {
 	it('reports a queued Azure refresh without issuing another sync request', async () => {
 		const { synced } = mockProvider({ provider: { ...openai, name: 'azure' }, keys: [] });
-		const notified = vi.spyOn(success, 'add');
+		const notified = vi.spyOn(notifications, 'add');
 		worker.use(
 			http.post('/api/llm-gateway/admin/providers/azure/refresh-models', () =>
 				HttpResponse.json({ status: 'pending' }, { status: 202 })
@@ -81,7 +83,9 @@ describe('ConfigureProviderDialog', () => {
 		);
 		await renderProviderPage([Group.ADMIN], 'azure');
 		await page.getByRole('button', { name: 'Refresh models', exact: true }).click();
-		await vi.waitFor(() => expect(notified).toHaveBeenCalledWith('Model refresh requested.'));
+		await vi.waitFor(() =>
+			expect(notified).toHaveBeenCalledWith('Model refresh requested.', 'success')
+		);
 		expect(synced).not.toHaveBeenCalled();
 		notified.mockRestore();
 	});
@@ -159,7 +163,6 @@ describe('ConfigureProviderDialog', () => {
 		await renderProviderPage();
 
 		await page.getByRole('button', { name: 'Edit key' }).click();
-		await expect.element(page.getByRole('dialog', { name: 'OpenAI', exact: true })).toBeVisible();
 		const dialog = page.getByRole('dialog', { name: 'Edit Key' });
 		await expect.element(dialog.getByLabelText('Name')).toHaveValue('openai-key-1');
 		await dialog.getByLabelText('Blocked models').fill('o1-pro');
@@ -176,6 +179,22 @@ describe('ConfigureProviderDialog', () => {
 			// The redacted value the API returned is sent back unchanged.
 			value: { value: 'sk-***' }
 		});
+		await expect.element(page.getByRole('dialog', { name: 'OpenAI', exact: true })).toBeVisible();
+	});
+
+	it('returns to the provider after cancelling Edit Key', async () => {
+		mockProvider();
+		const { onClosed } = await renderProviderPage();
+
+		await page.getByRole('button', { name: 'Edit key' }).click();
+		await page
+			.getByRole('dialog', { name: 'Edit Key' })
+			.getByRole('button', { name: 'Cancel' })
+			.click();
+
+		await expect.element(page.getByRole('dialog', { name: 'OpenAI', exact: true })).toBeVisible();
+		await expect.element(page.getByRole('heading', { name: 'Keys' })).toBeVisible();
+		expect(onClosed).not.toHaveBeenCalled();
 	});
 
 	it('disables a key from its row toggle', async () => {
@@ -410,12 +429,12 @@ describe('ConfigureProviderDialog', () => {
 				)
 			)
 		);
-		errors.items = [];
+		notifications.items = [];
 		await renderProviderPage();
 
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
-		await vi.waitFor(() => expect(errors.items).toHaveLength(1));
-		expect(errors.items[0].message).toBe('Queue size must be at least the concurrency.');
+		await vi.waitFor(() => expect(notifications.items).toHaveLength(1));
+		expect(notifications.items[0].message).toBe('Queue size must be at least the concurrency.');
 		await expect.element(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
 	});
 
@@ -525,10 +544,7 @@ describe('ConfigureProviderDialog', () => {
 		mockProvider({ provider: { ...openai, name: 'anthropic' } });
 		const saved = vi.fn();
 		worker.use(
-			http.get('/api/llm-gateway/settings', () =>
-				HttpResponse.json({ subscriptionPassthrough: false })
-			),
-			http.put('/api/llm-gateway/settings', async ({ request }) => {
+			http.put('/api/llm-gateway/admin/providers/anthropic', async ({ request }) => {
 				const body = await request.json();
 				saved(body);
 				return HttpResponse.json(body);
@@ -536,13 +552,65 @@ describe('ConfigureProviderDialog', () => {
 		);
 		await renderProviderPage([Group.ADMIN], 'anthropic');
 
+		await expect.element(page.getByText(chatgptHeadersNotice)).not.toBeInTheDocument();
 		const toggle = page.getByRole('switch', { name: 'Allow Claude subscriptions' });
 		await expect.element(toggle).not.toBeChecked();
 		await toggle.click();
 
 		await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
-		expect(saved).toHaveBeenCalledWith({ subscriptionPassthrough: true });
+		expect(saved).toHaveBeenCalledWith({ subscription_passthrough: true });
 		await expect.element(toggle).toBeChecked();
+	});
+
+	it('controls ChatGPT subscriptions independently on the OpenAI provider', async () => {
+		mockProvider();
+		const saved = vi.fn();
+		worker.use(
+			http.put('/api/llm-gateway/admin/providers/openai', async ({ request }) => {
+				const body = await request.json();
+				saved(body);
+				return HttpResponse.json(body);
+			})
+		);
+		await renderProviderPage([Group.ADMIN], 'openai');
+		const toggle = page.getByRole('switch', { name: 'Allow ChatGPT subscriptions' });
+		await expect.element(toggle).not.toBeChecked();
+		// Disclose the destination at both settings before the administrator enables passthrough.
+		await expect.element(page.getByText(chatgptHeadersNotice).nth(0)).toBeVisible();
+		await expect.element(page.getByText(chatgptHeadersNotice).nth(1)).toBeVisible();
+		await expect
+			.element(page.getByRole('switch', { name: 'Allow Claude subscriptions' }))
+			.not.toBeInTheDocument();
+		await toggle.click();
+		await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
+		expect(saved).toHaveBeenCalledWith({
+			subscription_passthrough: true
+		});
+		await expect.element(toggle).toBeChecked();
+	});
+
+	it('does not offer ChatGPT subscriptions for a custom OpenAI provider', async () => {
+		mockProvider({
+			provider: {
+				...openai,
+				name: 'custom',
+				custom_provider_config: { base_provider_type: 'openai' }
+			}
+		});
+		await renderProviderPage([Group.ADMIN], 'custom');
+		await expect.element(page.getByText('openai-key-1')).toBeInTheDocument();
+		await expect.element(page.getByText(chatgptHeadersNotice)).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('switch', { name: 'Allow ChatGPT subscriptions' }))
+			.not.toBeInTheDocument();
+	});
+
+	it('shows the ChatGPT subscription setting read-only to auditors', async () => {
+		mockProvider({ provider: { ...openai, subscription_passthrough: true } });
+		await renderProviderPage([Group.USER, Group.AUDITOR], 'openai');
+		const toggle = page.getByRole('switch', { name: 'Allow ChatGPT subscriptions' });
+		await expect.element(toggle).toBeChecked();
+		await expect.element(toggle).toBeDisabled();
 	});
 
 	it('only offers Claude subscriptions on the built-in Anthropic provider', async () => {
@@ -562,12 +630,7 @@ describe('ConfigureProviderDialog', () => {
 	});
 
 	it('shows the Claude subscription setting read-only to auditors', async () => {
-		mockProvider({ provider: { ...openai, name: 'anthropic' } });
-		worker.use(
-			http.get('/api/llm-gateway/settings', () =>
-				HttpResponse.json({ subscriptionPassthrough: true })
-			)
-		);
+		mockProvider({ provider: { ...openai, name: 'anthropic', subscription_passthrough: true } });
 		await renderProviderPage([Group.USER, Group.AUDITOR], 'anthropic');
 
 		const toggle = page.getByRole('switch', { name: 'Allow Claude subscriptions' });

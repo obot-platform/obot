@@ -13,14 +13,12 @@
 		deleteProvider,
 		deleteProviderKey,
 		getProvider,
-		getSettings,
 		listProviderKeys,
 		refreshProviderModels,
 		secretDisplay,
 		syncModels,
 		updateProvider,
 		updateProviderKey,
-		updateSettings,
 		type Provider,
 		type ProviderKey
 	} from '$lib/services/llm-gateway/gateway';
@@ -30,8 +28,7 @@
 		providerIconClass,
 		providerLabel
 	} from '$lib/services/llm-gateway/providers';
-	import { errors, profile } from '$lib/stores';
-	import { success } from '$lib/stores/success';
+	import { notifications, profile } from '$lib/stores';
 	import { resolve } from '$lib/url';
 	import { Pencil, Plus, RefreshCw, Trash2 } from '@lucide/svelte';
 	import { onDestroy, tick } from 'svelte';
@@ -64,7 +61,7 @@
 	let requestId = 0;
 	// Stops the background model reload once the dialog is closed.
 	let left = false;
-	// Add Key borrows the screen, so this close should not dismiss the provider.
+	// The key dialog borrows the screen, so this close should not dismiss the provider.
 	let pausedForKey = false;
 	// Saving a new base URL removes the provider's keys, so they aren't sent to the new
 	// address; the admin confirms first.
@@ -94,8 +91,8 @@
 		Number(bufferSize) < Number(concurrency) ? m.models_providers_queue_size_too_small() : ''
 	);
 
-	// Whether Claude Code users may use their own Claude subscription through this provider.
-	// Only the built-in Anthropic provider can forward a subscription.
+	// Whether this provider accepts its CLI users’ subscription credentials.
+	// Only the built-in Anthropic and OpenAI providers accept subscription credentials.
 	let subscriptionPassthrough = $state(false);
 	let savingSubscriptions = $state(false);
 
@@ -103,6 +100,7 @@
 	let base = $derived(provider?.custom_provider_config?.base_provider_type);
 	let isAnthropic = $derived(name === 'anthropic' && !base);
 	let title = $derived(base ? name : providerLabel(name));
+	let isOpenAI = $derived(name === 'openai' && !base);
 
 	// A provider serves the Responses API unless its allowed requests leave it out.
 	function servesResponses(p: Provider) {
@@ -132,10 +130,10 @@
 		dialog?.close();
 	}
 
-	function addKey() {
+	function openKey(key?: ProviderKey) {
 		pausedForKey = true;
 		dialog?.close();
-		keyDialog?.open();
+		keyDialog?.open(key);
 	}
 
 	function resumeAfterKey() {
@@ -171,31 +169,29 @@
 		concurrency = next.concurrency_and_buffer_size?.concurrency ?? 1000;
 		bufferSize = next.concurrency_and_buffer_size?.buffer_size ?? 5000;
 		responsesAPI = servesResponses(next);
-		await Promise.all([loadKeys(), loadModels(), loadSubscriptionSetting()]);
-	}
-
-	async function loadSubscriptionSetting() {
-		if (!isAnthropic) return;
-		const id = requestId;
-		const allowed = (await getSettings()).subscriptionPassthrough;
-		if (id !== requestId) return;
-		subscriptionPassthrough = allowed;
+		subscriptionPassthrough = !!next.subscription_passthrough;
+		await Promise.all([loadKeys(), loadModels()]);
 	}
 
 	async function setSubscriptionPassthrough(allowed: boolean) {
 		savingSubscriptions = true;
 		try {
-			await updateSettings({ ...(await getSettings()), subscriptionPassthrough: allowed });
+			await updateProvider(name, { subscription_passthrough: allowed });
 			subscriptionPassthrough = allowed;
-			success.add(
+			notifications.add(
 				allowed
-					? m.models_providers_subscriptions_allowed()
-					: m.models_providers_subscriptions_turned_off()
+					? isOpenAI
+						? m.models_providers_chatgpt_subscriptions_allowed()
+						: m.models_providers_subscriptions_allowed()
+					: isOpenAI
+						? m.models_providers_chatgpt_subscriptions_turned_off()
+						: m.models_providers_subscriptions_turned_off(),
+				'success'
 			);
 		} finally {
 			savingSubscriptions = false;
 		}
-		// Saving the setting syncs models: an Anthropic provider without keys lists its models
+		// Saving the setting syncs models: a subscription provider without keys lists its models
 		// only while subscriptions are allowed.
 		void loadModelsAfterSync();
 	}
@@ -293,13 +289,13 @@
 				{ removeKeys, dontLogErrors: true }
 			);
 			responsesAPI = servesResponses(provider);
-			success.add(m.models_providers_settings_saved());
+			notifications.add(m.models_providers_settings_saved(), 'success');
 			if (removeKeys) await loadKeys();
 			saved = true;
 		} catch (e) {
 			// The gateway calls the queue size the buffer size; use the field's name instead.
 			const { message } = parseErrorContent(e);
-			errors.append(
+			notifications.add(
 				/concurrency must be less than or equal to buffer size/i.test(message)
 					? new Error(m.models_providers_queue_size_too_small())
 					: e
@@ -315,10 +311,11 @@
 		try {
 			const result = await refreshProviderModels(name);
 			if (result?.status !== 'pending') await syncModels();
-			success.add(
+			notifications.add(
 				result?.status === 'pending'
 					? m.models_providers_models_refresh_requested()
-					: m.models_providers_models_refreshed()
+					: m.models_providers_models_refreshed(),
+				'success'
 			);
 			void loadModelsAfterSync();
 		} finally {
@@ -396,7 +393,10 @@
 							</p>
 						</div>
 						{#if !readonly && !provider.custom_provider_config?.is_key_less}
-							<button class="btn btn-primary flex items-center gap-1 btn-sm" onclick={addKey}>
+							<button
+								class="btn btn-primary flex items-center gap-1 btn-sm"
+								onclick={() => openKey()}
+							>
 								<Plus class="size-4" />
 								{m.models_providers_add_key()}
 							</button>
@@ -440,46 +440,65 @@
 						{/snippet}
 						{#snippet actions(row)}
 							{#if !readonly}
-								<IconButton
-									tooltip={{ text: m.models_providers_edit_key() }}
-									onclick={() => keyDialog?.open(row)}
-								>
-									<Pencil class="size-4" />
-								</IconButton>
-								<IconButton
-									variant="danger"
-									tooltip={{ text: m.models_providers_delete_key() }}
-									onclick={() => (keyToDelete = row)}
-								>
-									<Trash2 class="size-4" />
-								</IconButton>
+								<div class="flex gap-1">
+									<IconButton
+										tooltip={{ text: m.models_providers_edit_key(), disablePortal: true }}
+										onclick={() => openKey(row)}
+									>
+										<Pencil class="size-4" />
+									</IconButton>
+									<IconButton
+										variant="danger"
+										tooltip={{ text: m.models_providers_delete_key(), disablePortal: true }}
+										onclick={() => (keyToDelete = row)}
+									>
+										<Trash2 class="size-4" />
+									</IconButton>
+								</div>
 							{/if}
 						{/snippet}
 					</Table>
 				</div>
 			</section>
 
-			{#if isAnthropic}
+			{#if isAnthropic || isOpenAI}
 				<section class="flex flex-col gap-4">
 					<div>
-						<h2 class="text-lg font-semibold">{m.models_providers_subscriptions_heading()}</h2>
+						<h2 class="text-lg font-semibold">
+							{isOpenAI
+								? m.models_providers_chatgpt_subscriptions_heading()
+								: m.models_providers_subscriptions_heading()}
+						</h2>
 						<p class="text-muted-content text-xs">
-							{m.models_providers_subscriptions_description_prefix()}
+							{isOpenAI
+								? m.models_providers_chatgpt_subscriptions_description_prefix()
+								: m.models_providers_subscriptions_description_prefix()}
 							<code>X-Obot-Api-Key</code>
 							{m.models_providers_subscriptions_description_suffix()}
 						</p>
 						<p class="text-muted-content text-xs mt-2">
 							{m.models_providers_subscriptions_forwarded_prefix()}
-							<code>https://api.anthropic.com</code>
+							<code
+								>{isOpenAI
+									? 'https://chatgpt.com/backend-api/codex'
+									: 'https://api.anthropic.com'}</code
+							>
 							{m.models_providers_subscriptions_forwarded_suffix()}
 						</p>
+						{#if isOpenAI}
+							<p class="text-muted-content text-xs mt-2">
+								{m.models_providers_chatgpt_extra_headers_help()}
+							</p>
+						{/if}
 					</div>
 					<Toggle
 						classes={{
 							label:
 								'rounded-md border border-base-400 flex justify-between p-3 text-base-content text-sm'
 						}}
-						label={m.models_providers_allow_subscriptions()}
+						label={isOpenAI
+							? m.models_providers_allow_chatgpt_subscriptions()
+							: m.models_providers_allow_subscriptions()}
 						labelInline
 						checked={subscriptionPassthrough}
 						disabled={readonly || savingSubscriptions}
@@ -597,6 +616,11 @@
 					{/if}
 					<div class="flex flex-col gap-2 md:col-span-2">
 						<span class="text-sm font-light">{m.models_providers_extra_headers()}</span>
+						{#if isOpenAI}
+							<p class="text-muted-content text-xs">
+								{m.models_providers_chatgpt_extra_headers_help()}
+							</p>
+						{/if}
 						{#each headers as h, i (i)}
 							<div class="flex gap-2">
 								<input
@@ -728,7 +752,7 @@
 	baseProvider={base}
 	existingKeyNames={allKeyNames}
 	onSaved={async () => {
-		success.add(m.models_providers_key_saved());
+		notifications.add(m.models_providers_key_saved(), 'success');
 		await loadKeys();
 		await syncModels().catch(() => {});
 		void loadModelsAfterSync();
@@ -770,7 +794,7 @@
 			return;
 		}
 		deleting = false;
-		success.add(m.models_providers_removed({ name: label }));
+		notifications.add(m.models_providers_removed({ name: label }), 'success');
 		dialog?.close();
 	}}
 	oncancel={() => (deleting = false)}

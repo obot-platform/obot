@@ -36,19 +36,48 @@ function isAllowedSrc(url: string): boolean {
 	}
 }
 
+const MEDIA_TAG_REGEX = /<(iframe|video)(\s[^<>]*)><\/\1>/g;
+const SRC_ATTR_REGEX = /\ssrc="([^"]*)"/;
+
+function iframeSandbox(src: string): string {
+	// allow-scripts: Embedded video players (YouTube, Vimeo, etc.) need scripts and their
+	// own origin's storage to play
+	// allow-presentation: Casting or presenting is still allowed.
+	const tokens = ['allow-scripts', 'allow-presentation'];
+	if (new URL(src, document.baseURI).origin !== window.location.origin) {
+		// allow-same-origin: Players need it for their own cookies and storage.
+		// But we don't want the sandbox to be removable via same-origin script
+		// so only pass this when the src is not same-origin.
+		tokens.push('allow-same-origin');
+	}
+	return tokens.join(' ');
+}
+
+function createMediaElement(tag: 'iframe' | 'video', src: string): HTMLElement {
+	if (tag === 'iframe') {
+		const iframe = document.createElement('iframe');
+		iframe.src = src;
+		iframe.setAttribute('sandbox', iframeSandbox(src));
+		iframe.setAttribute('frameborder', '0');
+		iframe.setAttribute('allowfullscreen', 'true');
+		return iframe;
+	}
+	const video = document.createElement('video');
+	video.src = src;
+	video.setAttribute('controls', 'true');
+	return video;
+}
+
 const processVideoAndIframeTags = (html: string): string => {
-	// Create a temporary DOM element to parse and manipulate the HTML
 	const tempDiv = document.createElement('div');
 	tempDiv.innerHTML = html;
 
-	// Find all text nodes that contain iframe or video tags as strings
 	const walker = document.createTreeWalker(tempDiv, NodeFilter.SHOW_TEXT, {
 		acceptNode: (node) => {
 			const text = node.textContent || '';
-			if (text.includes('<iframe') || text.includes('<video')) {
-				return NodeFilter.FILTER_ACCEPT;
-			}
-			return NodeFilter.FILTER_REJECT;
+			return text.includes('<iframe') || text.includes('<video')
+				? NodeFilter.FILTER_ACCEPT
+				: NodeFilter.FILTER_REJECT;
 		}
 	});
 
@@ -60,58 +89,31 @@ const processVideoAndIframeTags = (html: string): string => {
 
 	textNodesToProcess.forEach((textNode) => {
 		const text = textNode.textContent || '';
+		const fragment = document.createDocumentFragment();
+		let lastIndex = 0;
+		let changed = false;
 
-		// Find iframe tags in the text
-		const iframeRegex = /<iframe[^>]*src="([^"]*)"[^>]*><\/iframe>/g;
-		let match;
-		let newText = text;
+		for (const match of text.matchAll(MEDIA_TAG_REGEX)) {
+			const [fullMatch, tag, attrs] = match;
+			const src = SRC_ATTR_REGEX.exec(attrs)?.[1];
+			if (src === undefined) continue;
+			const index = match.index ?? 0;
 
-		while ((match = iframeRegex.exec(text)) !== null) {
-			const fullMatch = match[0];
-			const src = match[1];
-
-			if (!isAllowedSrc(src)) {
-				newText = newText.replace(fullMatch, '');
-				continue;
+			if (index > lastIndex) {
+				fragment.appendChild(document.createTextNode(text.slice(lastIndex, index)));
 			}
-
-			const iframe = document.createElement('iframe');
-			iframe.src = src;
-			iframe.setAttribute('frameborder', '0');
-			iframe.setAttribute('allowfullscreen', 'true');
-
-			newText = newText.replace(fullMatch, iframe.outerHTML);
+			if (isAllowedSrc(src)) {
+				fragment.appendChild(createMediaElement(tag as 'iframe' | 'video', src));
+			}
+			lastIndex = index + fullMatch.length;
+			changed = true;
 		}
 
-		const videoRegex = /<video[^>]*src="([^"]*)"[^>]*><\/video>/g;
-		while ((match = videoRegex.exec(text)) !== null) {
-			const fullMatch = match[0];
-			const src = match[1];
-
-			if (!isAllowedSrc(src)) {
-				newText = newText.replace(fullMatch, '');
-				continue;
-			}
-
-			const video = document.createElement('video');
-			video.src = src;
-			video.setAttribute('controls', 'true');
-
-			newText = newText.replace(fullMatch, video.outerHTML);
+		if (!changed) return;
+		if (lastIndex < text.length) {
+			fragment.appendChild(document.createTextNode(text.slice(lastIndex)));
 		}
-
-		if (newText !== text) {
-			const container = document.createElement('div');
-			container.innerHTML = newText;
-
-			const parent = textNode.parentNode;
-			if (parent) {
-				while (container.firstChild) {
-					parent.insertBefore(container.firstChild, textNode);
-				}
-				parent.removeChild(textNode);
-			}
-		}
+		textNode.replaceWith(fragment);
 	});
 
 	return tempDiv.innerHTML;

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strconv"
 
 	"github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
@@ -22,6 +24,13 @@ var (
 	// because the running Obot version is outside its supported range.
 	errComponentVersionSkipped = errors.New("component catalog entry is outside the supported Obot version range")
 )
+
+// catalogAgentIDs holds the IDs of every agent of the deployment, deleted ones included, read at most once per sync,
+// and only when a catalog vMCP names an agent. ids is nil when they could not be read.
+type catalogAgentIDs struct {
+	ids    map[string]struct{}
+	loaded bool
+}
 
 // prepareCatalogVMCPs resolves catalog vMCP components. vMCPs that reference an entry in
 // versionSkippedRefs are unavailable on this Obot version, like the entry, and are left out
@@ -79,6 +88,7 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 	retained = make(map[string]struct{})
 	syncErrors = make(map[string]string)
 	seenNames := make(map[string]struct{}, len(vmcps))
+	agentIDs := &catalogAgentIDs{}
 	for _, vmcp := range vmcps {
 		sourceURL := vmcp.Spec.SourceURL
 		existing := existingByName[vmcp.Name]
@@ -112,9 +122,16 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
 			continue
 		}
+		// A profile whose YAML sets no ID gets one derived from the vMCP and profile names, so syncing unchanged YAML
+		// keeps every profile's ID, which audit records name it by. Renaming such a profile makes it a new profile.
+		vmcpconfig.AssignDerivedProfileIDs(vmcp.Name, &vmcp.Spec.Manifest)
 		if err := vmcp.Spec.Manifest.Validate(); err != nil {
 			addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
 			continue
+		}
+		if unassigned := h.unassignedAgentIDs(ctx, agentIDs, vmcp.Spec.Manifest); len(unassigned) > 0 {
+			slog.Warn("Catalog vMCP names agent IDs that no agent has yet; each grants the agent that gets its ID once one is created",
+				"vmcp", vmcp.Spec.Manifest.DisplayName, "source", sourceURL, "agentIDs", unassigned)
 		}
 		if err := mcp.ValidateSecretBindingsVMCP(vmcp.Spec.Manifest, h.mcpBackend); err != nil {
 			addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
@@ -297,4 +314,41 @@ func reconcileRemovedVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MC
 		}
 	}
 	return nil
+}
+
+// unassignedAgentIDs returns the agent IDs that profiles of manifest name and no agent of this deployment, deleted or
+// not, has yet. Agent IDs are assigned in order and never reused, so such an ID grants whichever agent gets it next,
+// unlike a deleted agent's, which grants nobody. It returns none when the agents can't be read: this only informs.
+func (h *Handler) unassignedAgentIDs(ctx context.Context, known *catalogAgentIDs, manifest types.VMCPManifest) []string {
+	var unassigned []string
+	for _, profile := range manifest.Profiles {
+		for _, subject := range profile.Subjects {
+			if subject.Type != types.SubjectTypeAgent || slices.Contains(unassigned, subject.ID) {
+				continue
+			}
+			if !known.loaded {
+				known.loaded = true
+				if h.gatewayClient == nil {
+					return nil
+				}
+				agents, err := h.gatewayClient.ListAgents(ctx, true)
+				if err != nil {
+					slog.Warn("Failed to list agents to check the agents catalog vMCPs name", "error", err)
+					return nil
+				}
+				known.ids = make(map[string]struct{}, len(agents))
+				for _, agent := range agents {
+					known.ids[strconv.FormatUint(uint64(agent.ID), 10)] = struct{}{}
+				}
+			}
+			// The agents could not be read.
+			if known.ids == nil {
+				return nil
+			}
+			if _, ok := known.ids[subject.ID]; !ok {
+				unassigned = append(unassigned, subject.ID)
+			}
+		}
+	}
+	return unassigned
 }

@@ -78,6 +78,8 @@
 	"auth_oauth_complete_redirect_now": "to redirect now.",
 	"auth_oauth_complete_redirecting": "Redirecting...",
 	"auth_oauth_complete_title": "Authentication Complete",
+	"auth_oauth_failed_close": "The window you started it from says why. You can now close this window.",
+	"auth_oauth_failed_title": "Authentication Failed",
 	"auth_password_confirm_password": "Confirm password",
 	"auth_password_description": "Choose a new password before continuing to Obot.",
 	"auth_password_heading": "Set your password",

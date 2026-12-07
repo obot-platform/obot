@@ -87,6 +87,38 @@ describe('AddProviderDialog', () => {
 		});
 	});
 
+	it.each([
+		{ id: 'anthropic', label: 'Anthropic', toggle: 'Allow Claude subscriptions' },
+		{ id: 'openai', label: 'OpenAI ', toggle: 'Allow ChatGPT subscriptions' }
+	])('creates $id with subscriptions allowed and no key', async ({ id, label, toggle }) => {
+		const { created, keyCreated } = mockCreate();
+		const { dialog, onCreated } = await openDialog();
+
+		await dialog.getByRole('button', { name: new RegExp(`^${label}`) }).click();
+		const submit = dialog.getByRole('button', { name: 'Add Provider' });
+		await expect.element(submit).toBeDisabled();
+		await dialog.getByLabelText(toggle).click();
+		await expect.element(submit).toBeEnabled();
+		await submit.click();
+
+		await vi.waitFor(() => expect(onCreated).toHaveBeenCalledWith(id));
+		expect(created).toHaveBeenCalledWith(
+			expect.objectContaining({ provider: id, subscription_passthrough: true })
+		);
+		expect(keyCreated).not.toHaveBeenCalled();
+	});
+
+	it('still requires a key when subscriptions are turned back off', async () => {
+		const { dialog } = await openDialog();
+
+		await dialog.getByRole('button', { name: /^Anthropic/ }).click();
+		const submit = dialog.getByRole('button', { name: 'Add Provider' });
+		await dialog.getByLabelText('Allow Claude subscriptions').click();
+		await expect.element(submit).toBeEnabled();
+		await dialog.getByLabelText('Allow Claude subscriptions').click();
+		await expect.element(submit).toBeDisabled();
+	});
+
 	it('creates a keyless custom provider without a key', async () => {
 		const { created, keyCreated } = mockCreate();
 		const { dialog, onCreated } = await openDialog(['taken']);

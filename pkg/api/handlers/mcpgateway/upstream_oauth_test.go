@@ -22,11 +22,10 @@ import (
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
-	"k8s.io/apiserver/pkg/authentication/user"
-	"k8s.io/client-go/rest"
-
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"k8s.io/apiserver/pkg/authentication/user"
+	"k8s.io/client-go/rest"
 )
 
 func TestResponseChallengesSelectFirstAlternative(t *testing.T) {
@@ -148,7 +147,7 @@ func TestCompositeCapturePersistsOriginalConnectionAndRewritesAtGateway(t *testi
 			MCPRuntimeBackend: mcp.RuntimeBackendKubernetes,
 			MCPNamespace:      "mcp",
 		}, nil,
-		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil)
+		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil, nil, nil)
 	require.NoError(t, err)
 
 	cfg := mcp.ServerConfig{
@@ -299,6 +298,127 @@ func TestCompositeCapturePersistsOriginalConnectionAndRewritesAtGateway(t *testi
 	challenge.URL = "https://unrelated.test/mcp"
 	_, err = upstreamOAuthResponse(req, cfg, manager, []*mmmcpcomponent.AuthorizationError{challenge})
 	require.ErrorContains(t, err, "does not belong to this connection")
+
+	// A challenge records the token the user held for the component, so refresh can tell when
+	// the user authorizes the component again.
+	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "42", component.Name, upstream.URL, "", &oauth2.Config{}, &oauth2.Token{AccessToken: "rejected-token"}))
+	captured, err := upstreamOAuthResponse(req, cfg, manager, []*mmmcpcomponent.AuthorizationError{{URL: upstream.URL, StatusCode: http.StatusUnauthorized}})
+	require.NoError(t, err)
+	scope = mmmcpcomponent.AuthorizationChallenges(&http.Response{StatusCode: captured.status, Header: captured.headers})[0].Scope
+	batch, err = gateway.ClaimMCPOAuthChallenge(t.Context(), strings.TrimPrefix(scope, client.UpstreamOAuthScopePrefix), "42", system.DefaultNamespace, "vmcpi1original", "downstream-client", "https://obot.example/mcp-connect/vmcpi1original", "oar1fingerprint")
+	require.NoError(t, err)
+	require.Len(t, batch.Requirements, 1)
+	require.Equal(t, client.MCPOAuthTokenFingerprint("rejected-token"), batch.Requirements[0].TokenFingerprint)
+}
+
+func TestUpstreamOAuthResponseAsksForMissingComponentConfiguration(t *testing.T) {
+	gateway := newLocalAgentAuditLogTestGatewayClient(t)
+	storage := newMCPProxyTestStorage()
+	// A hostname-constrained remote server needs a URL from the user, so the component
+	// endpoint answers with a 401 asking for configuration rather than an OAuth challenge.
+	component := &v1.MCPServer{
+		Name:      "ms1unconfigured",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerSpec{
+			UserID:          "42",
+			VMCPInstanceID:  "vmcpi1test",
+			VMCPComponentID: "component1",
+			Manifest: types.MCPServerManifest{
+				Runtime:      types.RuntimeRemote,
+				RemoteConfig: &types.RemoteRuntimeConfig{Hostname: "gitmcp.io"},
+			},
+		},
+	}
+	require.NoError(t, storage.Create(t.Context(), component))
+
+	manager, err := mcp.NewSessionManager(t.Context(), false, false, mcp.NewGlobalTokenStore(gateway), nil, "https://obot.example", 8080,
+		mcp.Options{
+			MCPRuntimeBackend: mcp.RuntimeBackendKubernetes,
+			MCPNamespace:      "mcp",
+		}, nil,
+		&rest.Config{Host: "http://kubernetes.invalid"}, storage, storage, storage, gateway, system.DefaultNamespace, nil, nil, nil)
+	require.NoError(t, err)
+
+	// API callers still receive a bad request, while the gateway can recognize the cause.
+	_, _, err = manager.ServerForAction(t.Context(), component.Name, &user.DefaultInfo{UID: "42"})
+	require.ErrorIs(t, err, mcp.ErrMissingRequiredConfig)
+	var httpErr *types.ErrHTTP
+	require.ErrorAs(t, err, &httpErr)
+	require.Equal(t, http.StatusBadRequest, httpErr.Code)
+
+	componentURL := system.LocalMCPConnectURL(component.Name, 8080)
+	cfg := mcp.ServerConfig{
+		Runtime: types.RuntimeVMCP,
+		Components: []mcp.ComponentServer{{
+			Name: component.Name,
+			URL:  componentURL,
+		}},
+	}
+	request := httptest.NewRequest(http.MethodPost, "https://obot.example/mcp-connect-composite/vmcpi1test", nil)
+	request.SetPathValue("mcp_id", "vmcpi1test")
+	req := api.Context{
+		Request:       request,
+		APIBaseURL:    "https://obot.example/api",
+		Storage:       storage,
+		GatewayClient: gateway,
+		User: &user.DefaultInfo{
+			UID:    "42",
+			Groups: []string{types.GroupAuthenticated, types.GroupCompositeMCP},
+			Extra: map[string][]string{
+				"oauth_connection_id": {"vmcpi1test"},
+			},
+		},
+	}
+
+	response, err := upstreamOAuthResponse(req, cfg, manager, []*mmmcpcomponent.AuthorizationError{{
+		URL:        componentURL,
+		StatusCode: http.StatusUnauthorized,
+	}})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, response.status)
+	require.Equal(t, mcpAuthChallenge(req), response.headers.Get("WWW-Authenticate"))
+	require.Contains(t, string(response.body), "requires configuration")
+
+	// Configuration comes before another component's upstream OAuth challenge.
+	oauthComponent := component.DeepCopy()
+	oauthComponent.Name = "ms1oauth"
+	oauthComponent.ResourceVersion = ""
+	oauthComponent.Spec.VMCPComponentID = "component2"
+	oauthComponent.Spec.Manifest.RemoteConfig = &types.RemoteRuntimeConfig{URL: "https://provider.test/mcp"}
+	require.NoError(t, storage.Create(t.Context(), oauthComponent))
+	oauthURL := system.LocalMCPConnectURL(oauthComponent.Name, 8080)
+	mixed := cfg
+	mixed.Components = append(slices.Clone(cfg.Components), mcp.ComponentServer{Name: oauthComponent.Name, URL: oauthURL})
+	response, err = upstreamOAuthResponse(req, mixed, manager, []*mmmcpcomponent.AuthorizationError{
+		{URL: oauthURL, StatusCode: http.StatusUnauthorized, ResourceMetadata: "https://provider.test/metadata"},
+		{URL: componentURL, StatusCode: http.StatusUnauthorized},
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, response.status)
+	require.Contains(t, string(response.body), "requires configuration")
+
+	// A challenge that does not belong to this connection is refused, even when a component
+	// of the connection needs configuration.
+	_, err = upstreamOAuthResponse(req, cfg, manager, []*mmmcpcomponent.AuthorizationError{
+		{URL: componentURL, StatusCode: http.StatusUnauthorized},
+		{URL: "https://unrelated.test/mcp", StatusCode: http.StatusUnauthorized},
+	})
+	require.ErrorContains(t, err, "does not belong to this connection")
+
+	// A server that must update its URL is missing configuration as well.
+	needsURL := oauthComponent.DeepCopy()
+	needsURL.Name = "ms1needsurl"
+	needsURL.ResourceVersion = ""
+	needsURL.Spec.NeedsURL = true
+	require.NoError(t, storage.Create(t.Context(), needsURL))
+	needsURLConnect := system.LocalMCPConnectURL(needsURL.Name, 8080)
+	response, err = upstreamOAuthResponse(req, mcp.ServerConfig{
+		Runtime:    types.RuntimeVMCP,
+		Components: []mcp.ComponentServer{{Name: needsURL.Name, URL: needsURLConnect}},
+	}, manager, []*mmmcpcomponent.AuthorizationError{{URL: needsURLConnect, StatusCode: http.StatusUnauthorized}})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, response.status)
+	require.Contains(t, string(response.body), "requires configuration")
 }
 
 func TestCompositeLoopbackChallengeWithoutTicketRemainsUnauthorized(t *testing.T) {

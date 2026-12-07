@@ -1,11 +1,14 @@
 package vmcp
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"uuid"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/utils"
 )
@@ -14,6 +17,16 @@ const (
 	configurationCredentialName = "configuration"
 	configurationKeyPrefix      = "vmcp.v1."
 )
+
+// fixedConfigurationReads holds the fixed configurations of vMCPs read during one call, so that a call that resolves
+// many components of a vMCP, such as AgentReadiness, reads and decrypts its fixed configuration once. It lives only as
+// long as the context of that call: nothing is kept across requests.
+type fixedConfigurationReads struct {
+	lock   sync.Mutex
+	values map[string]map[string]string
+}
+
+type fixedConfigurationReadsKey struct{}
 
 // SetStaticConfigurationHashes records both the deployment-wide synchronization
 // hash and the component hashes used to retain unrelated migrated overrides.
@@ -61,6 +74,16 @@ func StaticConfigurationCredentialContext(vmcpID string) string {
 // InstanceConfigurationCredentialContext scopes user configuration to a VMCP instance.
 func InstanceConfigurationCredentialContext(instanceID string) string {
 	return "vmcp-instance/" + instanceID
+}
+
+// InstanceTakesUserConfiguration reports whether the configuration credential of instance
+// (InstanceConfigurationCredentialContext) is read for its component servers and connections: a user's holds the
+// values the user entered, and the instance of a user's setup through an agent (PairOwner) the values the user entered
+// through the agent. An agent never enters configuration and is given only values fixed for everyone, by the vMCP or
+// the catalog entry, so an agent's own is never read, whatever is stored there.
+func InstanceTakesUserConfiguration(instance v1.VMCPInstance) bool {
+	_, agent := principal.ParseAgent(instance.Spec.UserID)
+	return !agent
 }
 
 // ConfigurationKey qualifies a configuration key with its VMCP component ID.
@@ -193,4 +216,56 @@ func ValidateAndEncodeUserConfiguration(manifest types.VMCPManifest, configurati
 		}
 	}
 	return result, nil
+}
+
+// ComponentServerConfiguration returns the configuration a component's server is given, by plain key: the vMCP's
+// fixed values (staticConfiguration, keyed by ConfigurationKey) for its fixed keys, and the connection's own values
+// (userConfiguration, likewise keyed) for its user-allowed keys, which an agent's connection never has: nothing enters
+// configuration for an agent.
+func ComponentServerConfiguration(component types.VMCPComponent, staticConfiguration, userConfiguration map[string]string) map[string]string {
+	configuration := make(map[string]string)
+	for _, policy := range component.Configuration {
+		var source map[string]string
+		switch policy.Policy {
+		case types.VMCPConfigurationPolicyFixed:
+			source = staticConfiguration
+		case types.VMCPConfigurationPolicyUserAllowed:
+			source = userConfiguration
+		default:
+			continue
+		}
+
+		if value, ok := source[ConfigurationKey(component.ID, policy.Key)]; ok {
+			configuration[policy.Key] = value
+		}
+	}
+	return configuration
+}
+
+// WithFixedConfigurationReads returns ctx in which ReadFixedConfiguration reads each vMCP's fixed configuration once.
+func WithFixedConfigurationReads(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(fixedConfigurationReadsKey{}).(*fixedConfigurationReads); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, fixedConfigurationReadsKey{}, &fixedConfigurationReads{values: map[string]map[string]string{}})
+}
+
+// ReadFixedConfiguration returns the fixed configuration of the vMCP named vmcpName, as read returns it, reading it at
+// most once in a context from WithFixedConfigurationReads, and on every call otherwise. A failed read is not kept.
+func ReadFixedConfiguration(ctx context.Context, vmcpName string, read func() (map[string]string, error)) (map[string]string, error) {
+	reads, ok := ctx.Value(fixedConfigurationReadsKey{}).(*fixedConfigurationReads)
+	if !ok {
+		return read()
+	}
+	reads.lock.Lock()
+	defer reads.lock.Unlock()
+	if values, ok := reads.values[vmcpName]; ok {
+		return values, nil
+	}
+	values, err := read()
+	if err != nil {
+		return nil, err
+	}
+	reads.values[vmcpName] = values
+	return values, nil
 }

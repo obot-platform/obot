@@ -75,11 +75,13 @@ make serve-docs       # Start local docs server
 ```
 When reviewing changes under docs/, read and follow docs/REVIEW.md. These rules apply only to documentation changes.
 
-## Design Proposals and Architecture Decisions
+## Design and Architecture Decisions
 
-- Design significant or architecturally important changes first in the [Obot Design Proposals repository](https://github.com/obot-platform/obot-design-proposals). A merged ODP is the signal that implementation may proceed.
-- When an implementation introduces a meaningful architectural decision, include an ADR in the implementation pull request and follow the [`adr/README.md`](adr/README.md) guidance. The ADR records the decision that shipped and links to its related issues and ODP when applicable.
-- If implementation differs materially from the accepted ODP, resolve the change through a follow-up ODP rather than documenting the surprise only in the ADR.
+Follow [`adr/README.md`](adr/README.md). Do not open new proposals in the retired `obot-design-proposals` repository.
+
+- Design significant or architecturally important changes first: open a pull request that adds only an ADR with status `Proposed`. A merged `Proposed` ADR is the signal that implementation may proceed. The implementation pull request sets it to `Accepted` and updates it to match what shipped.
+- If implementation must differ materially from a merged `Proposed` ADR, stop and revise that ADR in its own pull request for review rather than documenting the change only in the implementation pull request.
+- Smaller decisions worth recording do not need a separate design review. Agree on the decision with the developer during implementation and include the ADR, with status `Accepted`, in the implementation pull request.
 
 ## Pull Requests and Issues
 
@@ -154,6 +156,10 @@ Users with Power User role (or higher) have their own PowerUserWorkspace for cre
 ### API Structure
 
 REST API handlers are in `/pkg/api/handlers/`. Each handler file corresponds to a resource type (agents, assistants, threads, credentials, etc.). The API server runs on port 8080 by default.
+
+## Generated Go Code
+
+Do not edit generated Go files by hand, such as `zz_generated.*.go` and `pkg/storage/openapi/generated/openapi_generated.go`. After changing the types they are generated from (for example, in `pkg/storage/apis/obot.obot.ai/v1/` or `apiclient/types/`), run `go generate` from the repository root (or `make generate`) to regenerate them.
 
 ## Go Testing Conventions
 

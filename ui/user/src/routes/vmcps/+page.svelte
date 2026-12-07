@@ -25,7 +25,13 @@
 		sortVMcps,
 		resolveVMcpComponents
 	} from '$lib/services/vmcps/utils';
-	import { errors, mcpServersAndEntries, profile, responsive, vmcpInstances } from '$lib/stores';
+	import {
+		notifications,
+		mcpServersAndEntries,
+		profile,
+		responsive,
+		vmcpInstances
+	} from '$lib/stores';
 	import { goto, setFilterUrlParams, setSortUrlParams } from '$lib/url';
 	import { Layers, Pencil, Plus } from '@lucide/svelte';
 	import { onMount } from 'svelte';
@@ -163,7 +169,7 @@
 			.catch(() => {
 				if (!active) return;
 				listedVMcps = [];
-				errors.append(m.vmcps_failed_to_load_vmcps());
+				notifications.add(m.vmcps_failed_to_load_vmcps());
 			})
 			.finally(() => {
 				if (active) isLoading = false;
@@ -304,18 +310,19 @@
 		{creatorFilterOptions}
 	>
 		{#snippet actions()}
-			{#if sortedVMcps.length > 0 && variant === 'grid' && !vmcpList?.isInSelectMode()}
-				<div in:fade>
-					<button class="btn btn-secondary" onclick={() => vmcpList?.toggleSelectMode()}>
-						<Pencil class="size-4" />
-						{m.vmcps_edit_mode()}
+			{#if variant === 'grid' && vmcpList?.hasSelectableItems()}
+				{#if vmcpList.isInSelectMode()}
+					<button class="btn btn-secondary" onclick={() => vmcpList?.toggleSelectAll()}>
+						{vmcpList.isAllSelected() ? m.vmcps_deselect_all() : m.vmcps_select_all()}
 					</button>
-				</div>
-			{/if}
-			{#if sortedVMcps.length > 0 && variant === 'grid' && vmcpList?.isInSelectMode()}
-				<button class="btn btn-secondary" onclick={() => vmcpList?.toggleSelectAll()}>
-					{vmcpList?.isAllSelected() ? m.vmcps_deselect_all() : m.vmcps_select_all()}
-				</button>
+				{:else}
+					<div in:fade>
+						<button class="btn btn-secondary" onclick={() => vmcpList?.toggleSelectMode()}>
+							<Pencil class="size-4" />
+							{m.vmcps_edit_mode()}
+						</button>
+					</div>
+				{/if}
 			{/if}
 		{/snippet}
 	</VMcpListSettings>

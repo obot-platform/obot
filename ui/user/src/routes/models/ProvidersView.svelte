@@ -10,7 +10,6 @@
 	import type { BaseProvider } from '$lib/services/admin/types';
 	import {
 		deleteProvider,
-		getSettings,
 		getStatus,
 		listProviderKeys,
 		listProviders,
@@ -24,9 +23,8 @@
 		providerIconClass,
 		providerLabel
 	} from '$lib/services/llm-gateway/providers';
-	import { profile } from '$lib/stores';
+	import { profile, notifications } from '$lib/stores';
 	import { adminConfigStore } from '$lib/stores/adminConfig.svelte';
-	import { success } from '$lib/stores/success';
 	import { replaceState } from '$lib/url';
 	import { TriangleAlert } from '@lucide/svelte';
 	import { onMount } from 'svelte';
@@ -50,8 +48,6 @@
 	let openingProvider = $state<string>();
 	let openRequest = 0;
 	let removing = $state<string>();
-	// With Claude subscriptions allowed, Anthropic works without keys of its own.
-	let subscriptionPassthrough = $state(false);
 
 	let readonly = $derived(profile.current.isAdminReadonly?.());
 	let keyNamesByProvider = $derived(
@@ -71,12 +67,6 @@
 				providers.map(async (p) => [p.name, await listProviderKeys(p.name).catch(() => [])])
 			);
 			keys = Object.fromEntries(entries);
-			if (providers.some((p) => p.name === 'anthropic')) {
-				subscriptionPassthrough = (await getSettings().catch(() => undefined))
-					?.subscriptionPassthrough
-					? true
-					: false;
-			}
 		} finally {
 			if (!options?.silent) loading = false;
 		}
@@ -193,7 +183,9 @@
 								{/if}
 								{#if p.custom_provider_config?.is_key_less}
 									<span>{m.models_providers_no_keys()}</span>
-								{:else if ks.length === 0 && p.name === 'anthropic' && subscriptionPassthrough}
+								{:else if ks.length === 0 && p.name === 'openai' && p.subscription_passthrough}
+									<span>{m.models_providers_chatgpt_subscriptions_only()}</span>
+								{:else if ks.length === 0 && p.name === 'anthropic' && p.subscription_passthrough}
 									<span>{m.models_providers_subscriptions_only()}</span>
 								{:else if ks.length === 0}
 									<span class="text-warning">{m.models_providers_no_keys_add_one()}</span>
@@ -232,7 +224,7 @@
 		if (removing) {
 			const name = providerLabel(removing);
 			await deleteProvider(removing);
-			success.add(m.models_providers_removed({ name }));
+			notifications.add(m.models_providers_removed({ name }), 'success');
 		}
 		removing = undefined;
 		await load();
@@ -247,7 +239,7 @@
 	existingKeyNames={allKeyNames}
 	onCreated={async (name) => {
 		adminConfigStore.setModelProviderConfigured(true);
-		success.add(m.models_providers_added({ name: providerLabel(name) }));
+		notifications.add(m.models_providers_added({ name: providerLabel(name) }), 'success');
 		await openProvider(name);
 	}}
 />

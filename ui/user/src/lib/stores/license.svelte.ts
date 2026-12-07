@@ -33,4 +33,12 @@ function initialize(license?: License) {
 	}
 }
 
+export function hasLicense(license: License): boolean {
+	return Boolean(license.licenseKey) || Boolean(license.licenseFile);
+}
+
+export function canRegisterCommunity(license: License): boolean {
+	return !license.airgap;
+}
+
 export default store;

@@ -202,6 +202,18 @@ func TestMCPServerSpec_IsOwnedBy(t *testing.T) {
 			userID: "user-1",
 			want:   true,
 		},
+		{
+			name:   "shared vMCP component server — not owned by the vMCP's creator",
+			spec:   MCPServerSpec{UserID: "user-1", MCPCatalogID: "default", VMCPID: "vmcp1", VMCPComponentID: "c1"},
+			userID: "user-1",
+			want:   false,
+		},
+		{
+			name:   "dedicated vMCP component server — owned by the instance's user",
+			spec:   MCPServerSpec{UserID: "user-1", VMCPInstanceID: "vmcpi1", VMCPComponentID: "c1"},
+			userID: "user-1",
+			want:   true,
+		},
 	}
 
 	for _, tt := range tests {

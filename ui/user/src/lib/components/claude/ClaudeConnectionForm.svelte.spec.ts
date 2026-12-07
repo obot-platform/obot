@@ -1,6 +1,5 @@
 import { Group, UserService, type ClaudeEnvironment, type VMCP } from '$lib/services';
-import { profile } from '$lib/stores';
-import { success } from '$lib/stores/success';
+import { profile, notifications } from '$lib/stores';
 import { createMockProfile } from '../../../tests/helpers/pageData';
 import { worker } from '../../../tests/mocks/worker';
 import ClaudeConnectionForm from './ClaudeConnectionForm.svelte';
@@ -352,7 +351,7 @@ it('keeps a new profile on an unsaved environment until the connection form is s
 	});
 	const saved = vi.fn();
 	const updated = vi.fn();
-	const notified = vi.spyOn(success, 'add');
+	const notified = vi.spyOn(notifications, 'add');
 	worker.use(
 		http.get('*/api/claude-environments', () =>
 			HttpResponse.json({
@@ -674,4 +673,58 @@ it('asks for confirmation before deleting an environment', async () => {
 	await dialog.getByRole('button', { name: "Yes, I'm sure", exact: true }).click();
 	await vi.waitFor(() => expect(deleted).toHaveBeenCalled());
 	await vi.waitFor(() => expect(submitted).toHaveBeenCalled());
+});
+
+it('lets readonly admins inspect an environment without saving or deleting it', async () => {
+	profile.initialize(createMockProfile([Group.ADMIN_READONLY, Group.USER]));
+	vi.spyOn(UserService, 'listVMCPs').mockResolvedValue([]);
+	worker.use(
+		http.get('*/api/claude-environments', () =>
+			HttpResponse.json({ enabled: true, environments: [environment] })
+		)
+	);
+	render(ClaudeConnectionForm, { environment: 'one', onCancel: vi.fn(), onSubmit: vi.fn() });
+	await expect
+		.element(page.getByLabelText('Display name', { exact: true }))
+		.toHaveValue('Development');
+	await expect.element(page.getByLabelText('Display name', { exact: true })).toBeDisabled();
+	await expect
+		.element(page.getByRole('button', { name: 'Save', exact: true }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole('button', { name: 'Delete environment', exact: true }))
+		.not.toBeInTheDocument();
+	await page.getByRole('button', { name: 'Profiles', exact: true }).click();
+	await expect
+		.element(page.getByRole('button', { name: 'Create profile', exact: true }))
+		.toBeDisabled();
+});
+
+it('opens an existing profile for readonly inspection and keeps its controls disabled', async () => {
+	profile.initialize(createMockProfile([Group.ADMIN_READONLY, Group.USER]));
+	vi.spyOn(UserService, 'listVMCPs').mockResolvedValue([]);
+	worker.use(
+		http.get('*/api/claude-environments', () =>
+			HttpResponse.json({
+				enabled: true,
+				environments: [
+					{
+						...environment,
+						profiles: [{ name: 'team', subjects: [], mcpServerIDs: [], resources: {} }]
+					}
+				]
+			})
+		)
+	);
+	render(ClaudeConnectionForm, { environment: 'one', onCancel: vi.fn(), onSubmit: vi.fn() });
+	await page.getByRole('button', { name: 'Profiles', exact: true }).click();
+	await page.getByRole('button', { name: 'Edit team', exact: true }).click();
+	await expect
+		.element(page.getByRole('textbox', { name: 'Profile name', exact: true }))
+		.toBeDisabled();
+	await expect
+		.element(page.getByRole('button', { name: 'Save', exact: true }))
+		.not.toBeInTheDocument();
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect.element(page.getByRole('button', { name: 'Edit team', exact: true })).toBeVisible();
 });

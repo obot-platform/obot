@@ -22,6 +22,7 @@
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
 	import { CREATE_VMCP_DROP_ID, createEntryDrag } from '$lib/runes/vmcps/entryDrag.svelte';
+	import { vmcpItemContext } from '$lib/runes/vmcps/vmcpItem.svelte';
 	import {
 		claimCreationHintForVMcp,
 		claimToolSetupForVMcp,
@@ -57,9 +58,15 @@
 		vmcpComponentId,
 		vmcpManifest
 	} from '$lib/services/vmcps/utils';
-	import { errors, mcpServersAndEntries, profile, responsive, vmcpInstances } from '$lib/stores';
-	import { success } from '$lib/stores/success';
+	import {
+		notifications,
+		mcpServersAndEntries,
+		profile,
+		responsive,
+		vmcpInstances
+	} from '$lib/stores';
 	import { goto, setUrlParamAndUpdateUrl } from '$lib/url';
+	import { vmcpComponentTarget, withoutVMcpComponentTarget } from '$lib/vmcpComponentLinks';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { twMerge } from 'tailwind-merge';
@@ -128,6 +135,7 @@
 	let duplicateComponentName = $state('');
 	const toolFlow = createVMcpToolFlow();
 	let openedModifyToolsFor: string | undefined;
+	let openedComponentTarget: string | undefined;
 	let selectedVMcp = $state<VMCP | undefined>(untrack(() => vmcp));
 
 	let query = $derived(page.url.searchParams.get('query') ?? '');
@@ -140,7 +148,18 @@
 		profile.current.id === selectedVMcp?.userID ||
 			(!selectedVMcp?.userID && profile.current.hasAdminAccess?.())
 	);
-	let canAccessTester = $derived(Boolean(selectedVMcp?.id && (isOwner || !selectedVMcp?.userID)));
+	// The Inspector can start a connection. For Read-Only Admins viewing a shared vMCP, require the
+	// same profile grant that enables Connect on the vMCP card.
+	let canAccessTester = $derived(
+		Boolean(
+			selectedVMcp?.id &&
+			(isOwner || !selectedVMcp.userID) &&
+			(profile.current.isAdmin?.() ||
+				!profile.current.groups.includes(Group.ADMIN_READONLY) ||
+				selectedVMcp.userID === profile.current.id ||
+				vmcpItemContext(selectedVMcp).canConnect)
+		)
+	);
 	let canAccessProfiles = $derived(isOwner && profile.current.hasAdminAccess?.());
 	let hasEntries = $derived(mcpServersAndEntries.current.entries.length > 0);
 	let canEdit = $derived(
@@ -215,7 +234,7 @@
 	$effect(() => {
 		const inspectorID = page.url.searchParams.get('inspector');
 		const vmcp = selectedVMcp;
-		if (!inspectorID || vmcp?.id !== inspectorID) return;
+		if (!canAccessTester || !inspectorID || vmcp?.id !== inspectorID) return;
 
 		untrack(() =>
 			vmcpActions?.openConnect(vmcp, undefined, {
@@ -247,6 +266,36 @@
 		untrack(() => {
 			toolFlow.editComponent(match, vmcp, {
 				onDismissed: () => setUrlParamAndUpdateUrl(page.url, 'modify-tools', undefined)
+			});
+		});
+	});
+
+	// A link to a component's settings, such as one from the agent page for what keeps an agent from the
+	// vMCP, opens them; closing them drops the link's parameters.
+	$effect(() => {
+		const target = vmcpComponentTarget(page.url);
+		if (!target) {
+			openedComponentTarget = undefined;
+			return;
+		}
+		const vmcp = selectedVMcp;
+		const key = `${target.componentID}|${target.settings ?? ''}`;
+		if (!vmcp?.id || openedComponentTarget === key) return;
+		const match = vmcp.components?.find(
+			(component) => vmcpComponentId(component) === target.componentID
+		);
+		const clear = () => goto(withoutVMcpComponentTarget(page.url), { reset: false, replace: true });
+		if (!match || !(canEdit || profile.current.hasAdminAccess?.())) {
+			untrack(clear);
+			return;
+		}
+
+		openedComponentTarget = key;
+		untrack(() => {
+			toolFlow.openComponent(match, vmcp, {
+				settings: target.settings,
+				readonly: !canEdit || isCatalogSyncedVMcp(vmcp),
+				onDismissed: clear
 			});
 		});
 	});
@@ -395,8 +444,9 @@
 		});
 
 		selectedVMcp = updated;
-		success.add(
-			m.vmcps_server_added_to({ server: entry.manifest.name ?? '', vmcp: updated.displayName })
+		notifications.add(
+			m.vmcps_server_added_to({ server: entry.manifest.name ?? '', vmcp: updated.displayName }),
+			'success'
 		);
 		toolFlow.offerToolSelection(component, updated);
 		return updated;
@@ -513,7 +563,7 @@
 			await continueAddComponent(pending.target, pending.entry, component);
 		} catch {
 			componentDropPending = false;
-			errors.append(m.vmcps_failed_to_add_server_to_vmcp());
+			notifications.add(m.vmcps_failed_to_add_server_to_vmcp());
 		}
 	}
 
@@ -539,7 +589,7 @@
 			await continueAddComponent(latest, entry, component);
 		} catch {
 			componentDropPending = false;
-			errors.append(m.vmcps_failed_to_add_server_to_vmcp());
+			notifications.add(m.vmcps_failed_to_add_server_to_vmcp());
 		}
 	}
 
@@ -584,7 +634,7 @@
 			if (!toolFlow.dialog) componentDropPending = false;
 		} catch {
 			componentDropPending = false;
-			errors.append(m.vmcps_failed_to_add_server_to_vmcp());
+			notifications.add(m.vmcps_failed_to_add_server_to_vmcp());
 			throw new Error(m.vmcps_failed_to_add_server_to_vmcp());
 		}
 	}
@@ -616,7 +666,7 @@
 			const [updated] = await Promise.all([UserService.getVMCP(vmcpID), vmcpInstances.refresh()]);
 			if (selectedVMcp?.id === vmcpID) selectedVMcp = updated;
 		} catch {
-			errors.append(m.vmcps_failed_to_refresh_status());
+			notifications.add(m.vmcps_failed_to_refresh_status());
 		} finally {
 			refreshingTester = false;
 		}
@@ -625,6 +675,13 @@
 	const updateSearchQuery = (value: string) => {
 		setUrlParamAndUpdateUrl(page.url, 'query', value);
 	};
+
+	// The administrator who authorized a component's preconfigured OAuth, by the name the directory has
+	// for them.
+	function adminName(id: string) {
+		const user = usersMap.get(id);
+		return user ? (user.displayName ?? user.email ?? user.username ?? user.id) : undefined;
+	}
 
 	function handleBack() {
 		if (profilesPanel?.leaveEditor()) return;
@@ -743,6 +800,9 @@
 						context={ctx}
 						drag={entryDrag}
 						onEdit={canEdit ? () => createEditVMcp?.openEdit(item) : undefined}
+						onViewDetails={!canEdit && profile.current.hasAdminAccess?.()
+							? () => createEditVMcp?.openView(item)
+							: undefined}
 						onConnect={(options) => handleConnectVMcp(item, options)}
 						onDelete={canEdit ? () => createEditVMcp?.openDelete(item) : undefined}
 						openSelectInstance={vmcpActions?.openSelectInstance}
@@ -864,7 +924,11 @@
 
 <VMcpDragOverlay drag={entryDrag} />
 
-<VMcpToolDialogs flow={toolFlow} readonly={!canEdit || isCatalogSyncedVMcp(selectedVMcp)} />
+<VMcpToolDialogs
+	flow={toolFlow}
+	readonly={!canEdit || isCatalogSyncedVMcp(selectedVMcp)}
+	userName={adminName}
+/>
 
 <VMcpActions
 	bind:this={vmcpActions}

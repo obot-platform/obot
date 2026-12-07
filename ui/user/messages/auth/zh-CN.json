@@ -78,6 +78,8 @@
 	"auth_oauth_complete_redirect_now": "立即重定向。",
 	"auth_oauth_complete_redirecting": "正在重定向...",
 	"auth_oauth_complete_title": "身份验证完成",
+	"auth_oauth_failed_close": "原因显示在您开始验证的窗口中。现在可以关闭此窗口。",
+	"auth_oauth_failed_title": "身份验证失败",
 	"auth_password_confirm_password": "确认密码",
 	"auth_password_description": "继续使用 Obot 前，请设置新密码。",
 	"auth_password_heading": "设置您的密码",

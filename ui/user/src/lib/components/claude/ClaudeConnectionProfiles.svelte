@@ -2,6 +2,7 @@
 	import Confirm from '$lib/components/Confirm.svelte';
 	import IconButton from '$lib/components/primitives/IconButton.svelte';
 	import { m } from '$lib/i18n';
+	import { createAgentLookup } from '$lib/runes/agentLookup.svelte';
 	import {
 		UserService,
 		type OrgGroup,
@@ -9,17 +10,19 @@
 		type ClaudeEnvironment,
 		type EnvironmentProfile
 	} from '$lib/services';
-	import { success } from '$lib/stores/success';
-	import { convertSubjectsToTableData, resolveSubjects } from '$lib/subjectResolver';
+	import { notifications } from '$lib/stores';
+	import { convertSubjectsToTableData, hasNamedAgent, resolveSubjects } from '$lib/subjectResolver';
 	import { Plus, Trash2, UsersRound } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 
 	let {
+		readonly = false,
 		environment,
 		onUpdated,
 		onCreate,
 		onEdit
 	}: {
+		readonly?: boolean;
 		environment: ClaudeEnvironment;
 		onUpdated: (profiles: EnvironmentProfile[]) => void;
 		onCreate: () => void;
@@ -31,6 +34,10 @@
 	let error = $state('');
 	let directoryUsers = $state<OrgUser[]>([]);
 	let resolvedGroups = $state<OrgGroup[]>([]);
+	// The agents a profile names, by ID, so that they are not shown by their IDs.
+	const agentLookup = createAgentLookup(() =>
+		hasNamedAgent(profiles.flatMap((profile) => profile.subjects))
+	);
 	let confirmDelete = $state<string>();
 	let loadedId = $state<string | undefined>(undefined);
 
@@ -68,7 +75,9 @@
 	});
 
 	function subjectLabel(profile: EnvironmentProfile) {
-		const rows = convertSubjectsToTableData(profile.subjects, directoryUsers, resolvedGroups);
+		const rows = convertSubjectsToTableData(profile.subjects, directoryUsers, resolvedGroups, {
+			agents: agentLookup.current
+		});
 		return rows.map((row) => row.displayName).join(', ');
 	}
 
@@ -115,10 +124,10 @@
 	}
 
 	async function deleteProfile(name: string) {
-		if (saving) return;
+		if (readonly || saving) return;
 		const next = profiles.filter((profile) => profile.name !== name);
 		if (!(await persist(next))) return;
-		success.add(m.hosted_agents_profile_deleted({ name }));
+		notifications.add(m.hosted_agents_profile_deleted({ name }), 'success');
 		confirmDelete = undefined;
 	}
 </script>
@@ -155,7 +164,7 @@
 							<IconButton
 								variant="danger"
 								class="pointer-events-auto"
-								disabled={saving}
+								disabled={saving || readonly}
 								tooltip={{ text: m.hosted_agents_profile_remove(), placement: 'bottom' }}
 								onclick={() => (confirmDelete = profile.name)}
 							>
@@ -175,7 +184,12 @@
 			</div>
 			<h2 class="font-semibold">{m.hosted_agents_profile_empty()}</h2>
 			<p class="text-muted-content mt-1 max-w-sm text-xs">{m.hosted_agents_profiles_help()}</p>
-			<button class="btn btn-primary btn-sm mt-5" type="button" onclick={onCreate}>
+			<button
+				class="btn btn-primary btn-sm mt-5"
+				type="button"
+				disabled={readonly}
+				onclick={onCreate}
+			>
 				<Plus class="size-4" />
 				{m.hosted_agents_profile_create()}
 			</button>

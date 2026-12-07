@@ -48,6 +48,10 @@ const sitemapIgnorePatterns = [
   "/next/**",
 ];
 
+const analyticsEnabled =
+  process.env.NODE_ENV === "production" &&
+  process.env.DOCS_DISABLE_ANALYTICS !== "1";
+
 const config: Config = {
   title: "Obot Docs",
   tagline: "",
@@ -59,6 +63,29 @@ const config: Config = {
   projectName: "obot",
   onBrokenLinks: "throw",
   onBrokenAnchors: "throw",
+
+  clientModules: ["./src/analytics.ts"],
+  headTags: analyticsEnabled
+    ? [
+        {
+          tagName: "script",
+          attributes: {},
+          innerHTML: `
+            document.addEventListener("cookieyes_banner_load", () => {
+              window.obotDocsCookieYesReady = true;
+            }, { once: true });
+          `,
+        },
+        {
+          tagName: "script",
+          attributes: {
+            id: "cookieyes",
+            type: "text/javascript",
+            src: "https://cdn-cookieyes.com/client_data/5966d874b59634af6565f0f679c37b42/script.js",
+          },
+        },
+      ]
+    : [],
 
   i18n: {
     defaultLocale: "en",
@@ -161,6 +188,13 @@ const config: Config = {
           },
         ],
         createRedirects(existingPath: string) {
+          if (existingPath.endsWith("/functionality/api-keys/")) {
+            return existingPath.replace(
+              "/functionality/api-keys/",
+              "/functionality/agent-auth-scopes/",
+            );
+          }
+          // Versioned docs still have the page under its old name.
           if (existingPath.endsWith("/functionality/agent-auth-scopes/")) {
             return existingPath.replace(
               "/functionality/agent-auth-scopes/",
@@ -202,9 +236,6 @@ const config: Config = {
           customCss: "./src/css/custom.css",
         },
         blog: false,
-        gtag: {
-          trackingID: "G-PEVETR00V7",
-        },
         sitemap: {
           // Exclude older versioned and unreleased (/next/) docs from sitemap
           // Only the latest version should be indexed
@@ -247,6 +278,11 @@ const config: Config = {
       style: "light",
       links: [
         { html: '<a href="/llms.txt">Documentation for AI agents</a>' },
+        ...(analyticsEnabled
+          ? [{
+              html: '<button type="button" class="button button--link cky-banner-element">Cookie settings</button>',
+            }]
+          : []),
         {
           label: "GitHub",
           to: "https://github.com/obot-platform/obot",

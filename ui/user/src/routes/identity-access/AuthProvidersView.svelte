@@ -19,14 +19,15 @@
 	import { HttpError, parseErrorContent } from '$lib/errors.js';
 	import { m } from '$lib/i18n';
 	import { reloadPage } from '$lib/navigation';
-	import { AdminService, UserService } from '$lib/services';
+	import { AdminService, Group, UserService } from '$lib/services';
 	import type {
 		AuthProvider,
 		ProviderParameter,
 		ResidualGroupData
 	} from '$lib/services/admin/types.js';
-	import { errors, license, profile, version } from '$lib/stores';
+	import { notifications, license, profile, version } from '$lib/stores';
 	import { adminConfigStore } from '$lib/stores/adminConfig.svelte.js';
+	import { canRegisterCommunity, hasLicense } from '$lib/stores/license.svelte';
 	import { clearUrlParams, resolve } from '$lib/url';
 	import { TriangleAlert, Info, CircleAlert, ArrowLeft, Trash2 } from '@lucide/svelte';
 	import { untrack } from 'svelte';
@@ -80,6 +81,7 @@
 	let providerConfigure = $state<ReturnType<typeof ProviderConfigure>>();
 	let configuringAuthProvider = $state<AuthProvider>();
 	let configuringAuthProviderValues = $state<Record<string, string>>();
+	let configurationRequest = 0;
 	// Whether the configuring provider has a stored configuration, active or staged.
 	let configuringAuthProviderStored = $state(false);
 	let atLeastOneConfigured = $derived(authProviders.some((provider) => provider.configured));
@@ -166,6 +168,9 @@
 	// first provider on a fresh install stays the plain form.
 	let isOwner = $derived(!!profile.current.isOwner?.());
 	let isReadonly = $derived(!!profile.current.isAdminReadonly?.());
+	let canRevealCredentials = $derived(
+		!isReadonly || profile.current.groups.includes(Group.AUDITOR)
+	);
 	// Replacing the provider everyone signs in with is an owner operation, so an administrator is
 	// not offered the switch at all rather than being stopped partway through it.
 	function switchNeedsOwner(provider: AuthProvider) {
@@ -312,7 +317,7 @@
 			if (err instanceof HttpError && err.statusCode === 404) {
 				// ignore, no current temp login to cancel
 			} else {
-				errors.append(err);
+				notifications.add(err);
 			}
 		}
 
@@ -325,7 +330,7 @@
 			).redirectUrl;
 			setupSignInDialog?.open();
 		} catch (err) {
-			errors.append(err);
+			notifications.add(err);
 		} finally {
 			setupLoading = false;
 		}
@@ -612,7 +617,7 @@
 				}
 			}
 		} catch (err) {
-			errors.append(err);
+			notifications.add(err);
 		} finally {
 			deconfigureAuthProviderDialog?.close();
 			confirmDeconfigureAuthProvider = undefined;
@@ -636,7 +641,7 @@
 		if (updatedMatch) {
 			handleClickConfigure(updatedMatch);
 		} else {
-			errors.append(m.identity_access_auth_providers_fetch_config_failed());
+			notifications.add(m.identity_access_auth_providers_fetch_config_failed());
 		}
 
 		licenseRequiredProvider = undefined;
@@ -657,15 +662,21 @@
 		clearResidualGroupData();
 		configuringAuthProvider = authProvider;
 		configuringAuthProviderStored = false;
+		const request = ++configurationRequest;
 		try {
-			configuringAuthProviderValues = await AdminService.revealAuthProvider(authProvider.id);
+			const values = canRevealCredentials
+				? await AdminService.revealAuthProvider(authProvider.id)
+				: await AdminService.getAuthProviderConfiguration(authProvider.id);
+			// A later selection can finish loading before this request returns.
+			if (request !== configurationRequest) return;
+			configuringAuthProviderValues = values;
 			configuringAuthProviderStored = true;
 		} catch (err) {
-			// A 404 means no configuration is stored. Any other error leaves the stored configuration
-			// unknown, so the form is not opened: it would show another provider's values, and, for a
-			// provider whose choice of SCIM the configuration does not hold, offer the wrong choice.
+			if (request !== configurationRequest) return;
+			// A 404 means no configuration is stored. Other failures leave the saved values unknown
+			// and prevent the form from showing stale values or an incorrect SCIM setup choice.
 			if (!(err instanceof HttpError) || err.statusCode !== 404) {
-				errors.append(err);
+				notifications.add(err);
 				configuringAuthProvider = undefined;
 				return;
 			}
@@ -772,7 +783,7 @@
 								deconfigureAuthProviderDialog?.open();
 							}}
 					readonly={isReadonly}
-					licenseKey={license.current.licenseKey}
+					hasLicense={hasLicense(license.current)}
 				/>
 			{/each}
 		</div>
@@ -1119,8 +1130,8 @@
 
 <LicenseProviderDialog
 	bind:provider={licenseRequiredProvider}
-	allowSignup={!licenseRequiredProvider?.configured}
-	licenseKey={license.current.licenseKey}
+	allowSignup={!licenseRequiredProvider?.configured && canRegisterCommunity(license.current)}
+	hasLicense={hasLicense(license.current)}
 	endpoint={AdminService.createCommunityLicense}
 	onSubmit={handleCommunitySubmit}
 	signUpMessage={m.identity_access_auth_providers_signup_message()}

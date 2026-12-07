@@ -619,6 +619,7 @@
 	"mcps_oauth_metadata_discovered": "검색됨",
 	"mcps_oauth_metadata_none_discovered": "검색된 메타데이터 없음",
 	"mcps_oauth_metadata_none_returned": "이 MCP 서버에서 반환된 OAuth 메타데이터가 없습니다.",
+	"mcps_oauth_metadata_oauth_not_supported": "이 MCP 서버는 OAuth를 사용하지 않으므로 문제를 해결할 OAuth 흐름이 없습니다.",
 	"mcps_oauth_metadata_not_reconciled": "OAuth 메타데이터가 아직 조정되지 않았습니다.",
 	"mcps_oauth_metadata_title": "OAuth 메타데이터",
 	"mcps_oauth_not_advertised": "공지되지 않음",

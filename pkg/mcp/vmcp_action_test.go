@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/principal/principaltest"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
@@ -13,7 +15,7 @@ import (
 func TestServerForActionWithConnectIDResolvesVMCPWithoutWrapper(t *testing.T) {
 	const (
 		vmcpID = "vmcp1action"
-		userID = "user-1"
+		userID = "1"
 	)
 
 	instanceID := "vmcpi1-action-instance"
@@ -44,7 +46,7 @@ func TestServerForActionWithConnectIDResolvesVMCPWithoutWrapper(t *testing.T) {
 			},
 		},
 	}
-	user := &kuser.DefaultInfo{UID: userID, Extra: map[string][]string{"obot_groups": {types.GroupAdmin}}}
+	user := principaltest.AsUser(&kuser.DefaultInfo{UID: userID, Extra: map[string][]string{"obot_groups": {types.GroupAdmin}}})
 	instance := syncedVMCPInstanceForUser(&v1.VMCPInstance{
 		Name:      instanceID,
 		Namespace: system.DefaultNamespace,
@@ -108,5 +110,36 @@ func TestServerForActionWithConnectIDResolvesVMCPWithoutWrapper(t *testing.T) {
 	require.NoError(t, storageClient.List(t.Context(), &servers))
 	for _, server := range servers.Items {
 		require.NotEqual(t, vmcpID, server.Name, "resolving a vMCP must not create a wrapper MCPServer")
+	}
+}
+
+// A server that must update its URL is missing configuration. Both lookups report it as a
+// bad request the gateway can recognize, whether by server name or through a connection.
+func TestServerForActionReportsNeedsURLAsMissingConfiguration(t *testing.T) {
+	const userID = "user-1"
+	server := &v1.MCPServer{
+		Name:      "ms1needsurl",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerSpec{
+			UserID:   userID,
+			NeedsURL: true,
+			Manifest: types.MCPServerManifest{Runtime: types.RuntimeRemote, RemoteConfig: &types.RemoteRuntimeConfig{}},
+		},
+	}
+	connection := &v1.MCPServerInstance{
+		Name:      "msi1needsurl",
+		Namespace: system.DefaultNamespace,
+		Spec:      v1.MCPServerInstanceSpec{UserID: userID, MCPServerName: server.Name},
+	}
+	sm := &SessionManager{storageClient: newVMCPTestStorage(server, connection)}
+
+	for _, id := range []string{server.Name, connection.Name} {
+		t.Run(id, func(t *testing.T) {
+			_, _, err := sm.ServerForAction(t.Context(), id, &kuser.DefaultInfo{UID: userID})
+			require.ErrorIs(t, err, ErrMissingRequiredConfig)
+			var httpErr *types.ErrHTTP
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusBadRequest, httpErr.Code)
+		})
 	}
 }

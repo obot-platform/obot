@@ -188,10 +188,14 @@
 	}
 
 	function validateMetadata() {
-		if (mcpServer.oauthMetadata) {
-			results.metadataDiscovery = mcpServer.oauthMetadata;
-		} else {
+		if (!mcpServer.oauthMetadata) {
 			errors.metadataDiscovery = m.mcps_oauth_metadata_none_returned();
+		} else if (!mcpServer.oauthMetadata.authorizationServerMetadata) {
+			// Discovery records authorization server metadata only for servers that require OAuth,
+			// so its absence means this server uses another auth method (or none).
+			errors.metadataDiscovery = m.mcps_oauth_metadata_oauth_not_supported();
+		} else {
+			results.metadataDiscovery = mcpServer.oauthMetadata;
 		}
 		expanded.metadataDiscovery = true;
 		loading.metadataDiscovery = false;

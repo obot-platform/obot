@@ -110,8 +110,7 @@ disabled_pod = resource(disabled, 'Deployment', 'obot-obot')['spec']['template']
 assert not any(volume['name'] == 'substrate-api' for volume in disabled_pod.get('volumes', []))
 
 # Legacy cleanup must work even with Substrate disabled.
-cleanup_role = resource(disabled, 'ClusterRole', 'obot-obot-agent-cleanup')
-assert cleanup_role['rules'] == [{'apiGroups': ['scheduling.k8s.io'], 'resources': ['priorityclasses'], 'verbs': ['list', 'delete']}]
+assert not any(doc['kind'] in ('ClusterRole', 'ClusterRoleBinding') for doc in disabled), 'Legacy cleanup must not need cluster-scoped RBAC'
 mcp_role = resource(disabled, 'Role', 'obot-mcp-role')
 for group, kind in [('', 'pods'), ('', 'secrets'), ('', 'services'), ('', 'resourcequotas'), ('', 'persistentvolumeclaims'), ('apps', 'deployments'), ('apps', 'replicasets'), ('batch', 'jobs')]:
     verbs = {verb for rule in mcp_role['rules'] if group in rule['apiGroups'] and kind in rule['resources'] for verb in rule['verbs']}

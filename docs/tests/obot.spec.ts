@@ -20,8 +20,8 @@ test('documented task entry points match the Docker UI', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Create Tunnel', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Allowed URL', exact: true })).toBeVisible();
 
-  await page.goto('/identity-access?view=agents');
-  await page.getByRole('button', { name: 'Create Agent Identity', exact: true }).click();
+  await page.goto('/identity-access?view=api-keys');
+  await page.getByRole('button', { name: 'Create API Key', exact: true }).click();
   await expect(page.getByLabel('Name', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
 

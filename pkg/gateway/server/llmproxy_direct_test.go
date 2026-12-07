@@ -30,6 +30,7 @@ import (
 	llmcoreclient "github.com/obot-platform/obot/pkg/llmcore/client"
 	"github.com/obot-platform/obot/pkg/llmengine"
 	"github.com/obot-platform/obot/pkg/modelaccesspolicy"
+	"github.com/obot-platform/obot/pkg/principal/principaltest"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
@@ -175,6 +176,15 @@ func (p *directFixture) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.Bif
 
 func directProxy(t *testing.T, plugin *directFixture) (*llmProviderProxy, api.Context) {
 	t.Helper()
+	model := &v1.Model{Name: "m1-test", Namespace: system.DefaultNamespace, Spec: v1.ModelSpec{Manifest: types.ModelManifest{Active: true, TargetModel: "openai/test", ModelProvider: system.LLMGatewayModelProvider, Usage: types.ModelUsageLLM}}}
+	policy := &v1.ModelAccessPolicy{Name: "profile", Namespace: system.DefaultNamespace, Spec: v1.ModelAccessPolicySpec{Manifest: types.ModelAccessPolicyManifest{Subjects: []types.Subject{{Type: types.SubjectTypeUser, ID: "7"}}, Models: []types.ModelResource{{ID: model.Name}}}}}
+	return directProxyWith(t, plugin, []*v1.Model{model}, []*v1.ModelAccessPolicy{policy})
+}
+
+// directProxyWith returns a proxy of a running gateway engine whose access helper knows models and policies, and a
+// request context for user 7.
+func directProxyWith(t *testing.T, plugin *directFixture, models []*v1.Model, policies []*v1.ModelAccessPolicy) (*llmProviderProxy, api.Context) {
+	t.Helper()
 	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 	store, err := llmcoreclient.New(storage, directCodec{})
 	require.NoError(t, err)
@@ -185,13 +195,15 @@ func directProxy(t *testing.T, plugin *directFixture) (*llmProviderProxy, api.Co
 	b := &directAccessBackend{storage: storage, informers: map[string]cache.SharedIndexInformer{}}
 	helper, err := modelaccesspolicy.NewHelper(t.Context(), b)
 	require.NoError(t, err)
-	model := &v1.Model{Name: "m1-test", Namespace: system.DefaultNamespace, Spec: v1.ModelSpec{Manifest: types.ModelManifest{Active: true, TargetModel: "openai/test", ModelProvider: system.LLMGatewayModelProvider, Usage: types.ModelUsageLLM}}}
-	require.NoError(t, storage.Create(t.Context(), model))
-	require.NoError(t, b.informers["Model"].GetIndexer().Add(model))
-	policy := &v1.ModelAccessPolicy{Name: "profile", Namespace: system.DefaultNamespace, Spec: v1.ModelAccessPolicySpec{Manifest: types.ModelAccessPolicyManifest{Subjects: []types.Subject{{Type: types.SubjectTypeUser, ID: "7"}}, Models: []types.ModelResource{{ID: model.Name}}}}}
-	require.NoError(t, b.informers["ModelAccessPolicy"].GetIndexer().Add(policy))
+	for _, model := range models {
+		require.NoError(t, storage.Create(t.Context(), model))
+		require.NoError(t, b.informers["Model"].GetIndexer().Add(model))
+	}
+	for _, policy := range policies {
+		require.NoError(t, b.informers["ModelAccessPolicy"].GetIndexer().Add(policy))
+	}
 	c := newUsageTestClient(t)
-	return &llmProviderProxy{backend: &bifrostProviderBackend{engine: engine}, mapHelper: helper, modelProvider: &v1.ModelProvider{Name: system.LLMGatewayModelProvider, Namespace: system.DefaultNamespace}}, api.Context{Storage: storage, GatewayClient: c, User: &user.DefaultInfo{UID: "7"}}
+	return &llmProviderProxy{backend: &bifrostProviderBackend{engine: engine}, mapHelper: helper, modelProvider: &v1.ModelProvider{Name: system.LLMGatewayModelProvider, Namespace: system.DefaultNamespace}}, api.Context{Storage: storage, GatewayClient: c, User: principaltest.AsUser(&user.DefaultInfo{UID: "7"})}
 }
 
 func (w *notifyingWriter) FlushError() error {
@@ -200,118 +212,6 @@ func (w *notifyingWriter) FlushError() error {
 		return io.ErrClosedPipe
 	}
 	return nil
-}
-
-type auditRouteBackend struct {
-	*bifrostProviderBackend
-	servedModel  string
-	subscription bool
-}
-
-func (b *auditRouteBackend) decorateRequest(l *llmProviderProxy, req api.Context, model *v1.Model) (gatewayRequest, error) {
-	tracked, err := b.bifrostProviderBackend.decorateRequest(l, req, model)
-	if err != nil {
-		return nil, err
-	}
-	// Supply the engine's admitted attempt, including the payment decision. The checkout
-	// predates OpenAI subscription admission, so that decision is simulated here.
-	attempts := tracked.(*gatewayAttempts)
-	attempts.admitted = b.servedModel
-	attempts.admittedSubscription = b.subscription
-	return attempts, nil
-}
-
-func (b *auditRouteBackend) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
-	provider, model, _ := strings.Cut(b.servedModel, "/")
-	w.Header().Set("X-Bifrost-Routing-Info-Provider", provider)
-	w.Header().Set("X-Bifrost-Routing-Info-Model", model)
-	if !b.subscription {
-		w.Header().Set("X-Bifrost-Routing-Info-Key", "gateway-key")
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, `{"id":"r1","status":"completed"}`)
-}
-
-func TestDirectLLMAuditSubscription(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		provider     string
-		subscription bool
-		legacyRow    bool
-	}{
-		{
-			name:         "ChatGPT",
-			provider:     "openai",
-			subscription: true,
-		},
-		{
-			name:         "Claude",
-			provider:     "anthropic",
-			subscription: true,
-		},
-		{
-			name:     "gateway credentials",
-			provider: "openai",
-		},
-		{
-			name:         "historical Claude record",
-			provider:     "anthropic",
-			subscription: true,
-			legacyRow:    true,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := newUsageTestClientWithAudit(t, true)
-			if tc.legacyRow {
-				require.NoError(t, c.InsertLLMAuditLog(t.Context(), &gatewaytypes.LLMAuditLog{
-					ID:                 "historical",
-					CreatedAt:          time.Now(),
-					ServedProvider:     tc.provider,
-					ClaudeSubscription: true,
-				}))
-			} else {
-				proxy, req := directProxy(t, &directFixture{})
-				proxy.backend = &auditRouteBackend{
-					bifrostProviderBackend: proxy.backend.(*bifrostProviderBackend),
-					servedModel:            tc.provider + "/test",
-					subscription:           tc.subscription,
-				}
-				req.GatewayClient = c
-				req.Request = httptest.NewRequest(http.MethodPost, "/api/llm-proxy/v1/responses", strings.NewReader(`{"model":"m1-test","input":"hi"}`))
-				req.SetPathValue("path", "v1/responses")
-				w := httptest.NewRecorder()
-				req.ResponseWriter = w
-				require.NoError(t, proxy.proxy(req))
-				require.Equal(t, http.StatusOK, w.Code)
-			}
-
-			var logs []gatewaytypes.LLMAuditLog
-			require.EventuallyWithT(t, func(check *assert.CollectT) {
-				var err error
-				logs, _, err = c.GetLLMAuditLogs(t.Context(), client.LLMAuditLogOptions{})
-				require.NoError(check, err)
-				require.Len(check, logs, 1)
-			}, 2*time.Second, 5*time.Millisecond)
-			data, err := json.Marshal(gatewaytypes.ConvertLLMAuditLog(logs[0]))
-			require.NoError(t, err)
-			var payload map[string]any
-			require.NoError(t, json.Unmarshal(data, &payload))
-			assert.Equal(t, tc.provider, payload["servedProvider"])
-			if tc.subscription {
-				assert.Equal(t, true, payload["subscription"], "subscription-paid requests must emit subscription: true")
-				assert.NotContains(t, payload, "providerKey")
-			} else {
-				assert.NotContains(t, payload, "subscription")
-				assert.Equal(t, "gateway-key", payload["providerKey"])
-			}
-			if tc.subscription && tc.provider == "anthropic" {
-				assert.Equal(t, true, payload["claudeSubscription"])
-			} else {
-				assert.NotContains(t, payload, "claudeSubscription", "only Claude subscriptions may set the legacy field")
-			}
-		})
-	}
 }
 
 func TestDirectPublicInferenceStreaming(t *testing.T) {
@@ -401,7 +301,7 @@ func TestDirectUnaryPreparationErrorDialect(t *testing.T) {
 				req.Header.Set("Anthropic-Version", "2023-06-01")
 			}
 			w := httptest.NewRecorder()
-			out := &llmResponseWriter{w: w, request: req, header: make(http.Header), cancel: func() {}, mapHelper: helper, user: &user.DefaultInfo{UID: "7"}}
+			out := &llmResponseWriter{w: w, request: req, header: make(http.Header), cancel: func() {}, mapHelper: helper, user: principaltest.AsUser(&user.DefaultInfo{UID: "7"})}
 			_, err = out.Write([]byte(`{"data":[]}`))
 			require.NoError(t, err)
 			out.finish()
@@ -543,7 +443,7 @@ func TestDirectHandlerPanicDoesNotFlushSuccess(t *testing.T) {
 			require.InDelta(t, 0.1, logs[0].Spend, 1e-9)
 
 			start, end := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
-			usage, err := c.TokenUsageForUser(t.Context(), "7", start, end)
+			usage, err := c.TokenUsageForUser(t.Context(), "7", start, end, false, nil)
 			require.NoError(t, err)
 			require.Len(t, usage, 1)
 			require.Equal(t, gatewaytypes.LLMAuditOutcomeError, usage[0].Outcome)
@@ -612,7 +512,7 @@ func TestDirectMountedFlushFailure(t *testing.T) {
 			limiter, err := ratelimiter.New(ratelimiter.Options{AuthenticatedRateLimit: 100, UnauthenticatedRateLimit: 100})
 			require.NoError(t, err)
 			// LLM scope authorizes the fixture; the anonymous marker skips unrelated activity writes.
-			principal := &user.DefaultInfo{UID: "7", Groups: []string{types.GroupLLM, authz.UnauthenticatedGroup}}
+			principal := principaltest.AsUser(&user.DefaultInfo{UID: "7", Groups: []string{types.GroupLLM, authz.UnauthenticatedGroup}})
 			authentication := authn.NewAuthenticator(authenticator.RequestFunc(func(*http.Request) (*authenticator.Response, bool, error) {
 				return &authenticator.Response{User: principal}, true, nil
 			}))

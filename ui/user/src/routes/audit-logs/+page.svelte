@@ -9,15 +9,23 @@
 	import { Group } from '$lib/services';
 	import { profile, version } from '$lib/stores';
 	import { goto } from '$lib/url';
-	import { Plus, Settings } from '@lucide/svelte';
+	import { History, Plus, Settings } from '@lucide/svelte';
 	import type { Component } from 'svelte';
 
 	let mcpLogs = $state<ReturnType<typeof AuditLogsPageContent>>();
 	let llmLogs = $state<ReturnType<typeof LlmAuditLogsContent>>();
-	let isAdminReadonly = $derived(profile.current.isAdminReadonly?.());
-	let canManageMcpExports = $derived(
+	let canCreateExports = $derived(
 		profile.current.groups.includes(Group.ADMIN) || profile.current.groups.includes(Group.OWNER)
 	);
+	let canExportAdminChanges = $derived(profile.current.hasAdminAccess?.() ?? false);
+
+	function openExportForm(view: string, form: 'export' | 'scheduled') {
+		if (view === 'mcp') {
+			mcpLogs?.handleExportRequest(form);
+		} else {
+			llmLogs?.openExportForm(form);
+		}
+	}
 </script>
 
 <svelte:head>
@@ -52,44 +60,38 @@
 />
 
 {#snippet navActions(view: string)}
-	{#if view === 'mcp' && canManageMcpExports}
-		<button class="btn btn-secondary rounded-4xl" onclick={() => goto('/audit-logs/mcp/exports')}>
+	<!-- The admin change history (agents, their keys, and the policies and profiles that name them)
+	has no log view here, only exports. -->
+	{#if canExportAdminChanges && view !== 'egress'}
+		<button class="btn btn-secondary rounded-4xl" onclick={() => goto('/audit-logs/admin/exports')}>
+			<History class="size-4" />
+			{m.audit_usage_audit_logs_admin_exports_title()}
+		</button>
+	{/if}
+	{#if (view === 'mcp' || view === 'llm') && (canCreateExports || profile.current.hasAdminAccess?.())}
+		<button
+			class="btn btn-secondary rounded-4xl"
+			onclick={() => goto(`/audit-logs/${view}/exports`)}
+		>
 			<Settings class="size-4" />
 			{m.audit_usage_audit_logs_manage_exports()}
 		</button>
-		<DotDotDot class="btn btn-block btn-primary w-fit text-sm" placement="bottom">
-			{#snippet icon()}
-				<span class="flex items-center justify-center gap-1">
-					<Plus class="size-4" />
-					{m.audit_usage_audit_logs_create_export()}
-				</span>
-			{/snippet}
-			<button class="menu-button" onclick={() => mcpLogs?.handleExportRequest('export')}>
-				{m.audit_usage_audit_logs_create_one_time_export()}
-			</button>
-			<button class="menu-button" onclick={() => mcpLogs?.handleExportRequest('scheduled')}>
-				{m.audit_usage_audit_logs_create_export_schedule()}
-			</button>
-		</DotDotDot>
-	{:else if view === 'llm' && !isAdminReadonly}
-		<button class="btn btn-secondary rounded-4xl" onclick={() => goto('/audit-logs/llm/exports')}>
-			<Settings class="size-4" />
-			{m.audit_usage_audit_logs_manage_exports()}
-		</button>
-		<DotDotDot class="btn btn-block btn-primary w-fit text-sm" placement="bottom">
-			{#snippet icon()}
-				<span class="flex items-center justify-center gap-1">
-					<Plus class="size-4" />
-					{m.audit_usage_audit_logs_create_export()}
-				</span>
-			{/snippet}
-			<button class="menu-button" onclick={() => llmLogs?.openExportForm('export')}>
-				{m.audit_usage_audit_logs_create_one_time_export()}
-			</button>
-			<button class="menu-button" onclick={() => llmLogs?.openExportForm('scheduled')}>
-				{m.audit_usage_audit_logs_create_export_schedule()}
-			</button>
-		</DotDotDot>
+		{#if canCreateExports}
+			<DotDotDot class="btn btn-block btn-primary w-fit text-sm" placement="bottom">
+				{#snippet icon()}
+					<span class="flex items-center justify-center gap-1">
+						<Plus class="size-4" />
+						{m.audit_usage_audit_logs_create_export()}
+					</span>
+				{/snippet}
+				<button class="menu-button" onclick={() => openExportForm(view, 'export')}>
+					{m.audit_usage_audit_logs_create_one_time_export()}
+				</button>
+				<button class="menu-button" onclick={() => openExportForm(view, 'scheduled')}>
+					{m.audit_usage_audit_logs_create_export_schedule()}
+				</button>
+			</DotDotDot>
+		{/if}
 	{/if}
 {/snippet}
 

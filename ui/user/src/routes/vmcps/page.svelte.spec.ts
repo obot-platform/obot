@@ -1,6 +1,6 @@
 import { page as appPage } from '$app/state';
 import { Group, type MCPCatalogEntry, type VMCP, type VMCPInstance } from '$lib/services';
-import { errors, mcpServersAndEntries, vmcpInstances } from '$lib/stores';
+import { notifications, mcpServersAndEntries, vmcpInstances } from '$lib/stores';
 import { createMCPCatalogEntry, createVMCP } from '../../tests/helpers/mcp';
 import { createMockProfile, preparePageData } from '../../tests/helpers/pageData';
 import { getProfileResponse } from '../../tests/mocks/data';
@@ -83,10 +83,41 @@ afterEach(() => {
 		(appPage.url as URL).searchParams.delete(key);
 	}
 	vmcpInstances.current = { items: [], loading: false };
-	errors.items = [];
+	notifications.items = [];
 });
 
 describe('vMCPs Page', () => {
+	it.each([false, true])(
+		'offers read-only admins selection only for deletable vMCPs (owns vMCP: %s)',
+		async (ownsVMcp) => {
+			localStorage.setItem('@obot/vmcps/variant', JSON.stringify('grid'));
+			const vmcp = {
+				...createIssueTrackerVMcp(),
+				userID: ownsVMcp ? getProfileResponse.id : ''
+			};
+			await renderPageWithEntries([componentEntry], false, [vmcp], [Group.ADMIN_READONLY]);
+
+			await expect
+				.element(page.getByRole('button', { name: 'Open Issue Tracker vMCP' }))
+				.toBeVisible();
+			const editMode = page.getByRole('button', { name: 'Edit Mode' });
+			if (ownsVMcp) {
+				await expect.element(editMode).toBeEnabled();
+			} else {
+				await expect.element(editMode).not.toBeInTheDocument();
+			}
+
+			await page.getByRole('button', { name: 'Table View' }).click();
+			const firstColumn = page.getByCSS('thead:not(.hidden) th').first();
+			if (ownsVMcp) {
+				await firstColumn.getByRole('button').first().click({ force: true });
+				await expect.element(page.getByRole('button', { name: /^Delete/ })).toBeEnabled();
+			} else {
+				await expect.element(firstColumn).toHaveTextContent('Name');
+			}
+		}
+	);
+
 	describe('table view', () => {
 		const slack = createMCPCatalogEntry({ id: 'entry-slack', name: 'Slack' });
 
@@ -335,7 +366,7 @@ describe('vMCPs Page', () => {
 			});
 
 			await expect
-				.poll(() => errors.items.map((e) => e.message))
+				.poll(() => notifications.items.map((e) => e.message))
 				.toEqual(['Failed to load vMCPs.']);
 		});
 
