@@ -248,7 +248,7 @@ Each script prints one line for each problem and exits with status 1, or prints 
 Limits:
 
 - The server-managed settings check reads each user's cached `remote-settings.json` in the `.claude` folder of their home folder. The user can edit or delete that file, and the scripts don't follow `CLAUDE_CONFIG_DIR`. The check finds a misconfigured organization. It doesn't stop a user who hides the cache.
-- The scripts report a cached `remote-settings.json` that is a link or is larger than 1 MB, and don't read it. The Windows script also reports a cache that is a folder, that it can't read, or that isn't a JSON object, and accepts an empty cache. It reports a `.claude` folder that is a link, and skips profile folders that are junctions, such as `All Users`. The macOS script follows a `.claude` folder that is a link, because some users link it to another folder.
+- The scripts report a cached `remote-settings.json` that is a link, is a folder, is larger than 1 MB, can't be read, or isn't a JSON object, and don't read it. They accept an empty cache. The Windows script reports a `.claude` folder that is a link, and skips profile folders that are junctions, such as `All Users`. The macOS script follows a `.claude` folder that is a link, because some users link it to another folder.
 - The scripts check the home folders in `/Users` on macOS and `C:\Users` on Windows. They skip the `Shared` folder on macOS and the `Public` folder on Windows, and don't find home folders in other locations.
 - The scripts check the cache's type and size before they read it. A user who replaces the file between those two steps can make a script read a different file.
 - The hook check looks at the hook's type and the start of its command. It doesn't check the rest of the command or the hook's other fields, such as `shell` or `async`.
@@ -428,10 +428,12 @@ for f in "$MDM_DIR/$MDM_NAME" "$MDM_DIR"/*/"$MDM_NAME"; do
   [ "$(value "$f" managedSourcesBehavior)" = "merge" ] ||
     problems+=("the MDM policy in $f does not set managedSourcesBehavior to merge")
 done
-#    The cache of server-managed settings is in the user's home folder, so the check
-#    doesn't follow a symbolic link there or read a file larger than 1 MB. It reports
-#    either instead. It skips the Shared folder and checks a home folder once, even
-#    if another name links to it.
+#    The cache of server-managed settings is in the user's home folder, and the user
+#    can change it. The check doesn't follow a symbolic link there or read a file
+#    larger than 1 MB. It reports a cache that it doesn't check, which is a link, a
+#    folder, a file larger than 1 MB, or a file that it can't read or that isn't a JSON
+#    object. An empty cache is valid. The check skips the Shared folder and checks a
+#    home folder once, even if another name links to it.
 seen=""
 for home in "$USERS_DIR"/* "$USERS_DIR"/.[!.]*; do
   [ "$(basename "$home")" = "Shared" ] && continue
@@ -440,8 +442,10 @@ for home in "$USERS_DIR"/* "$USERS_DIR"/.[!.]*; do
   seen="$seen|$real|"
   cache="$home/.claude/remote-settings.json"
   if [ -L "$cache" ]; then problems+=("$cache is a symbolic link, so it was not checked"); continue; fi
+  if [ -d "$cache" ]; then problems+=("$cache is a folder, so it was not checked"); continue; fi
   [ -f "$cache" ] || continue
   if [ "$(stat -f %z "$cache")" -gt 1048576 ]; then problems+=("$cache is larger than 1 MB, so it was not checked"); continue; fi
+  if ! is_json_object "$cache"; then problems+=("$cache can't be read or is not a JSON object, so it was not checked"); continue; fi
   check_keys "$cache" "the cached server-managed settings of $(basename "$home")"
   has_policy_keys "$cache" || continue
   [ "$(value "$cache" managedSourcesBehavior)" = "merge" ] ||
