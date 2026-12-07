@@ -24,8 +24,9 @@ catalog serves both policy and execution.
   entitlements), selects the caller's connection, and forwards the request
   through the owner tunnel. It replaces the client's credentials with a
   handoff token signed like `main`'s composite loopback tokens. The token
-  names the caller, is bound to one connection and the public URL, carries
-  only `GroupVMCPHandoff`, and expires after a minute.
+  names the caller, is bound to one connection and the public URL, and
+  expires after a minute. It carries `GroupVMCPHandoff` and retains
+  `GroupClaudeEnvironment` for Claude environment callers.
 - **The owner** authenticates the token with the existing token
   authenticators. A handoff token authenticates only on a request its own
   tunnel delivered, and the tunnel delivers nothing else. The owner rechecks
