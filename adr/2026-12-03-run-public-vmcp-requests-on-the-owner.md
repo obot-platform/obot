@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-03
-- **Supersedes:** None
+- **Supersedes:** [Route each composite MCP server through one Obot replica](2026-08-27-route-composite-mcp-to-one-replica.md) (what is routed to the owner and the owner marker's role)
 - **Superseded by:** None
 
 ## Related issues
@@ -37,14 +37,16 @@ catalog serves both policy and execution.
 - **Failures** return `503`. Ingress writes a transport audit entry only when
   the owner certainly never received the request, and never replays it.
 
-Public handoffs and scoped composite traffic share each connection's owner.
+Internal composite traffic runs only on the owner, through its own loopback.
+Unmarked internal requests are refused.
 
 ## Rationale
 
 Gatekeeping, which does not depend on the catalog, runs once at ingress.
 Everything that does depend on the catalog runs on the owner. Admitting the
 handoff through the existing authenticator keeps the API server middleware
-and authorizer unchanged and gives each route its own handler.
+and authorization flow unchanged, adding only routes and allowlist entries for
+the handoff group, and gives each route its own handler.
 
 ## Consequences
 
@@ -62,8 +64,10 @@ and authorizer unchanged and gives each route its own handler.
   requests can create duplicate connections, each served on its own owner.
 - During a rolling upgrade, a public request forwarded to an owner that
   predates the handoff is refused, because that replica authorizes the
-  caller's own credential on the composite route. Requests succeed again once
-  every replica is upgraded.
+  caller's own credential on the composite route. An old replica can also
+  relay a client-supplied handoff header to a new owner, which then runs the
+  pipeline as that forged caller on the client's own connection. Deploy
+  without old and new replicas serving traffic at the same time.
 - The two-replica regression covers catalog divergence, forged handoffs,
   failure audit, browser credentials, CORS, cookies, sessions, and quota.
 

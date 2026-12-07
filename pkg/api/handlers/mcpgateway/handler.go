@@ -371,7 +371,7 @@ func (h *Handler) proxy(req api.Context, owner bool) error {
 		h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
 	}
 
-	// Without a tunnel manager there is no other replica to forward to.
+	// Only handlers built without a tunnel manager, in tests, skip forwarding; a vMCP request can't be served without one.
 	if !owner && h.tunnelManager != nil {
 		// Resolved as authorization did, which already checked access to it.
 		vmcp, instance, err := vmcpaccess.ResolveConnectID(req.Context(), req.Storage, req.PathValue("mcp_id"), req.User.GetUID())
