@@ -341,7 +341,8 @@
 	});
 	// Remembers whether the desktop sidebar was open when the window became mobile-sized, so that
 	// widening it again restores the sidebar instead of leaving it collapsed.
-	let sidebarOpenBeforeMobile: boolean | undefined;
+	// A Layout mounted at mobile size never had a desktop state, so it restores the desktop default.
+	let sidebarOpenBeforeMobile: boolean | undefined = responsive.isMobile ? true : undefined;
 	$effect(() => {
 		if (responsive.isMobile) {
 			sidebarOpenBeforeMobile ??= untrack(() => layout.sidebarOpen);

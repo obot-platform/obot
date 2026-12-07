@@ -726,6 +726,21 @@ describe('sidebar after crossing the mobile breakpoint', () => {
 		await expect.element(page.getByRole('button', { name: 'Close Sidebar' })).toBeInTheDocument();
 	});
 
+	it('opens when the page loaded at mobile size and the window is widened', async () => {
+		responsive.isMobile = true;
+		try {
+			await renderLayout();
+			await expect.element(page.getByRole('button', { name: 'Open Menu' })).toBeInTheDocument();
+
+			responsive.isMobile = false;
+			await tick();
+
+			await expect.element(page.getByRole('button', { name: 'Close Sidebar' })).toBeInTheDocument();
+		} finally {
+			responsive.isMobile = false;
+		}
+	});
+
 	it('stays closed when the user closed it before the window became mobile-sized', async () => {
 		await renderLayout();
 		await page.getByRole('button', { name: 'Close Sidebar' }).click();
