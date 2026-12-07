@@ -76,6 +76,22 @@ func configureOpenAPIRuntime(server *ServerConfig, config *types.OpenAPIRuntimeC
 		Dynamic: false,
 	}}
 
+	extraCACerts, err := safehttp.ExtraCACertsPEM()
+	if err != nil {
+		return nil, err
+	}
+	if len(extraCACerts) > 0 {
+		const envKey = "OBOT_MCP_EXTRA_CA_CERTS"
+		server.Files = append(server.Files, File{
+			EnvKey: envKey,
+			Data:   string(extraCACerts),
+		})
+		caPath := fmt.Sprintf("/files/%s-%s", server.MCPServerName, envKey)
+		for _, name := range []string{"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO"} {
+			server.Env = append(server.Env, name+"="+caPath)
+		}
+	}
+
 	return configureHeaders(server, headers, credentials), nil
 }
 

@@ -454,6 +454,15 @@ mcpServerDefaults:
   # mcpServerDefaults.maxMemoryLimit -- Maximum memory limit allowed for MCP server pods
   maxMemoryLimit: ""
 
+# mcpCACertificate -- Additional PEM CA certificates trusted by remote MCP connections, MCP OAuth, and OpenAPI-generated MCP servers. Obot adds them to its own system trust store for remote MCP and MCP OAuth traffic, so the system CA bundle remains trusted there. OpenAPI-generated MCP servers receive the bundle through standard CA environment variables.
+mcpCACertificate:
+  # mcpCACertificate.content -- Inline PEM bundle of additional CA certificates. The chart creates a Secret containing the bundle.
+  content: ""
+  # mcpCACertificate.existingSecret -- Name of an existing Secret in the release namespace that holds the certificates. Mutually exclusive with content.
+  existingSecret: ""
+  # mcpCACertificate.secretKey -- Key within the Secret that holds the PEM bundle.
+  secretKey: "ca-bundle.crt"
+
 # nodeSelector -- Configure node selector for pod assignment
 nodeSelector: {}
 
