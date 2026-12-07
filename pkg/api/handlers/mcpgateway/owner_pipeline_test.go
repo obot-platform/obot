@@ -2,6 +2,7 @@ package mcpgateway
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -333,7 +334,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	require.Empty(t, preflight.Header.Get("Access-Control-Allow-Credentials"))
 	require.Zero(t, first.publicAuth.Load())
 	forged := browserRequest(http.MethodPost, "/mcp-connect-composite/"+instance.Name, initialize, map[string]string{
-		"X-API-Key": apiKey, "X-Obot-Composite-Owner": "forged", "X-Obot-Composite-Public-Request": "forged",
+		"X-API-Key": apiKey, "X-Obot-MCP-Composite-Owner": "forged", "X-Obot-Composite-Public-Request": "forged",
 	})
 	require.Equal(t, http.StatusForbidden, forged.StatusCode)
 	// Without the owner marker the handoff authenticates nobody, so the caller's own credential is used and denied the route.
@@ -513,6 +514,34 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
 	})
 	require.Equal(t, http.StatusOK, originOnlyCookie.StatusCode, readBody(t, originOnlyCookie.Body))
+	// A client's own handoff naming another caller is stripped at ingress; the owner runs as the real caller.
+	forgedHandoff, err := json.Marshal(map[string]any{
+		"Caller": map[string]any{"Name": "forged", "UID": "99", "Groups": []string{types.GroupAdmin, types.GroupAuthenticated}},
+		"Host":   "public.example", "Path": "/mcp-connect/" + resource.Name,
+	})
+	require.NoError(t, err)
+	beforeAudit := func() int {
+		second.collector.mu.Lock()
+		defer second.collector.mu.Unlock()
+		return len(second.collector.entries)
+	}()
+	forgedIdentity := browserRequest(http.MethodPost, "/mcp-connect/"+resource.Name, initialize, map[string]string{
+		"X-API-Key": apiKey, "X-Obot-Composite-Public-Request": base64.RawURLEncoding.EncodeToString(forgedHandoff),
+		"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+	})
+	require.Equal(t, http.StatusOK, forgedIdentity.StatusCode, readBody(t, forgedIdentity.Body))
+	require.Eventually(t, func() bool {
+		second.collector.mu.Lock()
+		defer second.collector.mu.Unlock()
+		return len(second.collector.entries) > beforeAudit
+	}, 5*time.Second, 10*time.Millisecond)
+	func() {
+		second.collector.mu.Lock()
+		defer second.collector.mu.Unlock()
+		for _, entry := range second.collector.entries[beforeAudit:] {
+			require.Equal(t, userID, entry.Subject)
+		}
+	}()
 	// Leave the peer exchange registered while making its owner HTTP listener unreachable.
 	require.NoError(t, second.Listener.Close())
 	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
