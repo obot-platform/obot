@@ -615,6 +615,10 @@ func (h *Handler) serve(req api.Context) error {
 			return fmt.Errorf("failed to prepare MCP request audit log: %w", err)
 		}
 		audit.setCaller(req.User)
+		if handoffInstance(req.Request) != "" {
+			// The owner never sees the client's key, which ingress replaced with the handoff token.
+			audit.setAPIKey(req.User)
+		}
 
 		// Initialization starts a new session, even if the client retained a stale ID.
 		if audit != nil && audit.initialize {

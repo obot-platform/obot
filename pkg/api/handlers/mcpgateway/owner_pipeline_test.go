@@ -578,6 +578,9 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 				attributed++
 				require.Equal(t, userID, entry.Subject)
 				require.Equal(t, resource.Name, entry.Metadata["mcpID"])
+				// The owner attributes the call to the caller's key, which it never sees.
+				require.Equal(t, "7", entry.Metadata[principal.APIKeyIDExtra])
+				require.Equal(t, "records-client", entry.Metadata[principal.APIKeyNameExtra])
 			}
 		}
 		require.Equal(t, 2, attributed)
