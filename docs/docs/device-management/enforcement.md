@@ -140,8 +140,6 @@ Kiro blocks a tool call only when a hook exits with status 2. The enforcement ho
 - If you remove the binary from a device with enforcement on and leave the hook file, Kiro blocks every tool call. Run `obot-sentry hook-uninstall` before you remove the binary, as the install package's `INSTRUCTIONS.md` describes, or delete each user's `obot-sentry.json` afterward.
 - The hook has a 30-second timeout. If the hook runs past it, Kiro stops the hook and runs the call.
 
-The `|| exit 2` form was tested on macOS. It has not been tested on Windows.
-
 #### The v2 agent engine {#kiro-v2-engine}
 
 When enforcement is on, Obot Sentry sets `"cli_v2.enabled": false` under `settings` in Kiro's managed settings file. The file is `/Library/Application Support/Kiro/managed-settings.json` on macOS and `C:\ProgramData\Kiro\managed-settings.json` on Windows. Users can't override it, and it applies even when `KIRO_HOME` is set.
@@ -160,7 +158,7 @@ Obot Sentry then records a failure in `hook-install.log` on every run and still 
 
 Obot Sentry leaves the setting in place when you turn off the device enforcement setting or uninstall Obot Sentry, because it can't tell whether an administrator set it. To allow v2 again, first turn off **Enforce tool calls on enrolled devices** and deliver the change as described in [Settings and updates](./enroll.md#settings-and-updates), or uninstall Obot Sentry. Then remove `cli_v2.enabled` from the file.
 
-The setting was tested with Kiro CLI 3.8.1 on macOS. The Windows path comes from Kiro's code and has not been tested. On Windows, standard users can create folders in `C:\ProgramData` by default. A user who creates `C:\ProgramData\Kiro` before Obot Sentry does may keep control of the file. Create the folder through your MDM with permissions that let only administrators write to it.
+On Windows, standard users can create folders in `C:\ProgramData` by default. A user who creates `C:\ProgramData\Kiro` before Obot Sentry does may keep control of the file. Create the folder through your MDM with permissions that let only administrators write to it.
 
 #### Kiro Powers {#kiro-powers}
 
