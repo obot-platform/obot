@@ -6,7 +6,6 @@
 	import GatewayStatusBanner from '$lib/components/llm-gateway/GatewayStatusBanner.svelte';
 	import IconButton from '$lib/components/primitives/IconButton.svelte';
 	import Table from '$lib/components/table/Table.svelte';
-	import { PAGE_TRANSITION_DURATION } from '$lib/constants';
 	import { m } from '$lib/i18n';
 	import {
 		deleteRoutingRule,
@@ -22,7 +21,6 @@
 		clearUrlParams,
 		getTableUrlParamsFilters,
 		getTableUrlParamsSort,
-		goto,
 		replaceState,
 		setFilterUrlParams,
 		setSortUrlParams
@@ -31,7 +29,6 @@
 	import RoutingForm from './routing/RoutingForm.svelte';
 	import { GitFork, Trash2 } from '@lucide/svelte';
 	import { onMount } from 'svelte';
-	import { fly } from 'svelte/transition';
 
 	interface Props {
 		// Reports whether the gateway is running, so the page can offer actions that need it.
@@ -126,23 +123,10 @@
 	function clearFilters() {
 		clearUrlParams(Array.from(page.url.searchParams.keys()).filter((key) => key !== 'view'));
 	}
-
-	const duration = PAGE_TRANSITION_DURATION;
 </script>
 
 {#if showCreate && status?.ready}
-	<div in:fly|global={{ x: 100, duration }}>
-		<RoutingForm
-			onCreate={(routingRule) => {
-				if (routingRule?.id) {
-					goto(`/models/routing/${encodeURIComponent(routingRule.id)}`, { replaceState: true });
-				}
-			}}
-			onCancel={() => {
-				goto('/models?view=routing', { replaceState: true });
-			}}
-		/>
-	</div>
+	<RoutingForm />
 {:else}
 	<div class="flex flex-col gap-4">
 		<GatewayStatusBanner {status} showNoProviders={false} />

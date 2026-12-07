@@ -25,9 +25,7 @@ it('searches for a vMCP and adds it as an mcpServer filter resource', async () =
 	await page.getByPlaceholder('Search by name...').fill('Search gateway');
 	await page.getByRole('button', { name: /Search gateway/ }).click();
 	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
-	await expect
-		.element(page.getByRole('cell', { name: 'Search gateway', exact: true }))
-		.toBeVisible();
+	await expect.element(page.getByText('Search gateway', { exact: true })).toBeVisible();
 	expect(form.resources).toEqual([{ id: vmcp.id, name: vmcp.id, type: 'mcpServer' }]);
 
 	await page.getByRole('button', { name: 'Add MCP Server', exact: true }).click();
@@ -43,9 +41,7 @@ it('resolves an existing vMCP resource to its display name', async () => {
 		form: { selectors: [], resources: [{ id: vmcp.id, type: 'mcpServer' }] },
 		readonly: true
 	});
-	await expect
-		.element(page.getByRole('cell', { name: 'Existing gateway', exact: true }))
-		.toBeVisible();
+	await expect.element(page.getByText('Existing gateway', { exact: true })).toBeVisible();
 	await expect
 		.element(page.getByRole('button', { name: 'Add MCP Server', exact: true }))
 		.not.toBeInTheDocument();

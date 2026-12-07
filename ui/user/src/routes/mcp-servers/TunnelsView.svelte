@@ -6,6 +6,7 @@
 	import MCPTunnelSecretRevealDialog from '$lib/components/admin/MCPTunnelSecretRevealDialog.svelte';
 	import IconButton from '$lib/components/primitives/IconButton.svelte';
 	import Table from '$lib/components/table/Table.svelte';
+	import { formOutcome } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
 	import { AdminService, type MCPTunnel, type TunnelConnection } from '$lib/services';
 	import { mcpTunnelConnections, profile, notifications } from '$lib/stores';
@@ -62,6 +63,7 @@
 
 	function onTunnelCreated(tunnel: MCPTunnel) {
 		createdTunnel = tunnel;
+		notifications.add(formOutcome(tunnel.manifest.displayName, tunnel.id).created, 'success');
 	}
 
 	function closeCreatedTunnelDialog() {

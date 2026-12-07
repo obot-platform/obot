@@ -247,7 +247,6 @@
 	"identity_access_col_role": "역할",
 	"identity_access_create_agent_identity": "에이전트 만들기",
 	"identity_access_create_api_key": "API 키 만들기",
-	"identity_access_current_access_all_hosted_agents": "모든 호스팅 에이전트",
 	"identity_access_current_access_all_mcp_servers": "모든 MCP 서버",
 	"identity_access_current_access_all_models": "모든 모델",
 	"identity_access_current_access_all_skills": "모든 스킬",
@@ -262,7 +261,6 @@
 	"identity_access_current_access_no_mcp_in_registry": "이 레지스트리를 통해 부여된 MCP 서버가 없습니다.",
 	"identity_access_current_access_no_policies_group": "현재 이 그룹에 적용되는 정책이 없습니다.",
 	"identity_access_current_access_no_policies_user": "현재 이 사용자에게 적용되는 정책이 없습니다.",
-	"identity_access_current_access_noun_hosted_agents": "호스팅 에이전트",
 	"identity_access_current_access_noun_mcp_servers": "MCP 서버",
 	"identity_access_current_access_noun_models": "모델",
 	"identity_access_current_access_noun_resources": "리소스",
@@ -672,5 +670,6 @@
 	"identity_access_delegation_setup_disconnect_msg": "{name}의 계정 연결을 해제하시겠습니까?",
 	"identity_access_delegation_setup_disconnect_note": "필요할 때 에이전트가 다시 연결을 요청합니다.",
 	"identity_access_delegation_setup_oauth_denied": "계정 연결이 거부되었습니다.",
-	"identity_access_delegation_setup_oauth_failed": "계정 연결에 실패했습니다. 다시 시도하세요."
+	"identity_access_delegation_setup_oauth_failed": "계정 연결에 실패했습니다. 다시 시도하세요.",
+	"identity_access_auth_providers_local_auth_email_invalid": "name@example.com과 같은 올바른 이메일 주소를 입력하세요."
 }

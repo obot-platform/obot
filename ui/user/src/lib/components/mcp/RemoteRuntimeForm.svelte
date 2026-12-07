@@ -1,4 +1,5 @@
 <script lang="ts">
+	import FieldError from '$lib/components/form/FieldError.svelte';
 	import { CATALOG_SERVER_FIELD_IDS } from '$lib/constants';
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
@@ -19,6 +20,7 @@
 	import InjectObotHeaders from './InjectObotHeaders.svelte';
 	import LocalhostCallbackForm from './LocalhostCallbackForm.svelte';
 	import SecretBindingPicker from './SecretBindingPicker.svelte';
+	import { runtimeInvalidAttrs } from './runtimeFieldErrors';
 	import { Plus, Trash2, Info, Settings, TriangleAlert } from '@lucide/svelte';
 	import { untrack, type Snippet } from 'svelte';
 	import { fade, slide } from 'svelte/transition';
@@ -355,6 +357,11 @@
 				oninput={() => {
 					onFieldChange?.('url');
 				}}
+				{...runtimeInvalidAttrs(showRequired?.url, 'multi-user-remote-url')}
+			/>
+			<FieldError
+				id="multi-user-remote-url"
+				message={showRequired?.url ? m.core_value_required({ field: 'URL' }) : undefined}
 			/>
 		</div>
 
@@ -386,6 +393,11 @@
 				aria-required="true"
 				bind:value={remoteConfig.fixedURL}
 				disabled={readonly || showAdvanced}
+				{...runtimeInvalidAttrs(showRequired?.fixedURL, 'basic-url')}
+			/>
+			<FieldError
+				id="basic-url"
+				message={showRequired?.fixedURL ? m.core_value_required({ field: 'URL' }) : undefined}
 			/>
 		</div>
 
@@ -453,29 +465,47 @@
 							onFieldChange?.('fixedURL');
 						}}
 						aria-required="true"
+						id="remote-url"
+						{...runtimeInvalidAttrs(showRequired?.fixedURL, 'remote-url')}
+					/>
+					<FieldError
+						id="remote-url"
+						message={showRequired?.fixedURL
+							? m.core_value_required({ field: m.mcps_catalog_remote_remote_exact_url() })
+							: undefined}
 					/>
 				</div>
 			{:else if selectedType === 'hostname' && typeof (config as RemoteCatalogConfigAdmin).hostname !== 'undefined'}
 				{@const remoteConfig = config as RemoteCatalogConfigAdmin}
-				<div class="flex items-center gap-2">
+				<div class="flex items-baseline gap-2">
 					<label
-						for="remote-url"
+						for="remote-hostname"
 						class={twMerge('min-w-18 text-sm font-light', showRequired?.hostname && 'error')}
 						>{m.core_col_hostname()}</label
 					>
-					<input
-						class={twMerge(
-							'text-input-filled dark:bg-base-100 flex grow',
-							showRequired?.hostname && 'error'
-						)}
-						bind:value={remoteConfig.hostname}
-						disabled={readonly}
-						placeholder={m.mcps_example({ example: 'mycustomdomain' })}
-						oninput={() => {
-							onFieldChange?.('hostname');
-						}}
-						aria-required="true"
-					/>
+					<div class="flex grow flex-col gap-1">
+						<input
+							class={twMerge(
+								'text-input-filled dark:bg-base-100 flex grow',
+								showRequired?.hostname && 'error'
+							)}
+							bind:value={remoteConfig.hostname}
+							disabled={readonly}
+							placeholder={m.mcps_example({ example: 'mycustomdomain' })}
+							oninput={() => {
+								onFieldChange?.('hostname');
+							}}
+							aria-required="true"
+							id="remote-hostname"
+							{...runtimeInvalidAttrs(showRequired?.hostname, 'remote-hostname')}
+						/>
+						<FieldError
+							id="remote-hostname"
+							message={showRequired?.hostname
+								? m.core_value_required({ field: m.core_col_hostname() })
+								: undefined}
+						/>
+					</div>
 				</div>
 			{:else if selectedType === 'urlTemplate' && typeof (config as RemoteCatalogConfigAdmin).urlTemplate !== 'undefined'}
 				{@const remoteConfig = config as RemoteCatalogConfigAdmin}
@@ -502,6 +532,14 @@
 								onFieldChange?.('urlTemplate');
 							}}
 							aria-required="true"
+							id="remote-url-template"
+							{...runtimeInvalidAttrs(showRequired?.urlTemplate, 'remote-url-template')}
+						/>
+						<FieldError
+							id="remote-url-template"
+							message={showRequired?.urlTemplate
+								? m.core_value_required({ field: m.mcps_catalog_remote_remote_url_template() })
+								: undefined}
 						/>
 					</div>
 

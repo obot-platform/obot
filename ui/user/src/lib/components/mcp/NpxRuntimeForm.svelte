@@ -1,9 +1,11 @@
 <script lang="ts">
 	import Toggle from '$lib/components/Toggle.svelte';
+	import FieldError from '$lib/components/form/FieldError.svelte';
 	import { MultiValueInput } from '$lib/components/ui/multi-value-input';
 	import { m } from '$lib/i18n';
 	import type { NPXRuntimeConfig } from '$lib/services/user/types';
 	import IconButton from '../primitives/IconButton.svelte';
+	import { runtimeInvalidAttrs } from './runtimeFieldErrors';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 	import { twMerge } from 'tailwind-merge';
@@ -118,28 +120,40 @@
 	<p class="text-muted-content text-xs">{m.mcps_catalog_npx_runtime_stdio_entries_only()}</p>
 
 	<!-- Package field (required) -->
-	<div class="flex items-center gap-4" id="npx-package-field">
+	<div class="flex items-baseline gap-4" id="npx-package-field">
 		<label
 			for="npx-package"
 			class={twMerge('text-sm font-light min-w-[76px]', showRequired?.package && 'error')}
 			>{m.mcps_runtime_package()}</label
 		>
-		<input
-			id="npx-package"
-			class={twMerge('text-input-filled dark:bg-base-100 w-full', showRequired?.package && 'error')}
-			bind:value={config.package}
-			disabled={readonly}
-			placeholder={m.mcps_example({ example: '@modelcontextprotocol/server-everything' })}
-			onblur={() => {
-				if (config.package) {
-					config.package = config.package.trim();
-				}
-			}}
-			oninput={() => {
-				onFieldChange?.('package');
-			}}
-			required
-		/>
+		<div class="flex w-full flex-col gap-1">
+			<input
+				id="npx-package"
+				class={twMerge(
+					'text-input-filled dark:bg-base-100 w-full',
+					showRequired?.package && 'error'
+				)}
+				bind:value={config.package}
+				disabled={readonly}
+				placeholder={m.mcps_example({ example: '@modelcontextprotocol/server-everything' })}
+				onblur={() => {
+					if (config.package) {
+						config.package = config.package.trim();
+					}
+				}}
+				oninput={() => {
+					onFieldChange?.('package');
+				}}
+				required
+				{...runtimeInvalidAttrs(showRequired?.package, 'npx-package')}
+			/>
+			<FieldError
+				id="npx-package"
+				message={showRequired?.package
+					? m.core_value_required({ field: m.mcps_runtime_package() })
+					: undefined}
+			/>
+		</div>
 	</div>
 
 	<!-- Arguments field (optional) -->
@@ -212,24 +226,33 @@
 	{/if}
 
 	<!-- Startup Timeout -->
-	<div class="flex items-center gap-4">
+	<div class="flex items-baseline gap-4">
 		<label
 			for="npx-startup-timeout"
 			class={twMerge('text-sm font-light', showRequired?.startupTimeoutSeconds && 'error')}
 			>{m.mcps_runtime_startup_timeout()}</label
 		>
-		<input
-			type="number"
-			id="npx-startup-timeout"
-			min="1"
-			placeholder="60"
-			bind:value={startupTimeoutSeconds}
-			class={twMerge(
-				'text-input-filled dark:bg-base-100 w-32',
-				showRequired?.startupTimeoutSeconds && 'error'
-			)}
-			disabled={readonly}
-		/>
+		<div class="flex flex-col gap-1">
+			<input
+				type="number"
+				id="npx-startup-timeout"
+				min="1"
+				placeholder="60"
+				bind:value={startupTimeoutSeconds}
+				class={twMerge(
+					'text-input-filled dark:bg-base-100 w-32',
+					showRequired?.startupTimeoutSeconds && 'error'
+				)}
+				disabled={readonly}
+				{...runtimeInvalidAttrs(showRequired?.startupTimeoutSeconds, 'npx-startup-timeout')}
+			/>
+			<FieldError
+				id="npx-startup-timeout"
+				message={showRequired?.startupTimeoutSeconds
+					? m.mcps_runtime_startup_timeout_invalid()
+					: undefined}
+			/>
+		</div>
 	</div>
 
 	{@render children?.()}

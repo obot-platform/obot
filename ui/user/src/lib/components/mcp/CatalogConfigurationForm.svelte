@@ -66,6 +66,7 @@
 						>
 						<Select
 							id={`catalog-config-usage-${i}`}
+							class="bg-base-100"
 							classes={{ root: 'flex grow' }}
 							options={headersOnly
 								? usageOptions.filter((option) => option.id === 'header')

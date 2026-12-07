@@ -2,7 +2,7 @@
 	"name": "user",
 	"version": "0.0.1",
 	"private": true,
-	"packageManager": "pnpm@12.9.1",
+	"packageManager": "pnpm@12.26.0",
 	"engines": {
 		"node": "^24.0.0 || >=26.0.0",
 		"pnpm": ">=12.0"

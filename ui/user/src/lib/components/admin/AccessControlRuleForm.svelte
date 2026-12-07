@@ -1,12 +1,11 @@
 <script lang="ts">
 	import {
-		PAGE_TRANSITION_DURATION,
 		DEFAULT_MCP_CATALOG_ID,
 		ADMIN_ALL_OPTION,
 		MCP_ACCESS_POLICY_FIELD_IDS
 	} from '$lib/constants';
+	import { FORM_PARENT_ROUTES } from '$lib/constants';
 	import { m } from '$lib/i18n';
-	import Loading from '$lib/icons/Loading.svelte';
 	import {
 		AdminService,
 		UserService,
@@ -14,6 +13,7 @@
 		type AccessControlRule,
 		type AccessControlRuleManifest,
 		type AccessControlRuleResource,
+		type AccessControlRuleSubject,
 		type OrgUser,
 		type OrgGroup,
 		type MCPCatalogEntry
@@ -29,17 +29,14 @@
 		resolveSubjectPickerById
 	} from '../../subjectResolver';
 	import Confirm from '../Confirm.svelte';
-	import IconButton from '../primitives/IconButton.svelte';
-	import Table from '../table/Table.svelte';
+	import Form from '../form/Form.svelte';
+	import SubjectNameCell from '../form/cells/SubjectNameCell.svelte';
+	import { defineForm, header, relationField, stringField } from '../form/defineForm';
 	import SearchMcpServers from './SearchMcpServers.svelte';
 	import SearchUsers from './SearchUsers.svelte';
-	import SubjectName from './SubjectName.svelte';
-	import { Plus, Trash2 } from '@lucide/svelte';
-	import { untrack, type Snippet } from 'svelte';
-	import { fly } from 'svelte/transition';
+	import { untrack } from 'svelte';
 
 	interface Props {
-		topContent?: Snippet;
 		accessControlRule?: AccessControlRule;
 		onCreate?: (accessControlRule: AccessControlRule) => void;
 		onUpdate?: (accessControlRule: AccessControlRule) => void;
@@ -58,7 +55,6 @@
 	}
 
 	let {
-		topContent,
 		accessControlRule: initialAccessControlRule,
 		onCreate,
 		onUpdate,
@@ -71,13 +67,7 @@
 		entity = 'catalog',
 		animate = true
 	}: Props = $props();
-	const duration = PAGE_TRANSITION_DURATION;
-	const noTransition = { duration: 0 };
-	const flyRightOut = $derived(animate ? { x: 100, duration } : noTransition);
-	const flyRightIn = $derived(animate ? { x: 100, delay: duration } : noTransition);
-	const flyLeftOut = $derived(animate ? { x: -100, duration } : noTransition);
-	const flyLeftIn = $derived(animate ? { x: -100 } : noTransition);
-	let accessControlRule = $state(
+	let accessControlRule = $state<AccessControlRuleManifest>(
 		untrack(
 			() =>
 				initialAccessControlRule ??
@@ -89,6 +79,7 @@
 				} as AccessControlRuleManifest)
 		)
 	);
+	let savedDisplayName = $state(untrack(() => initialAccessControlRule?.displayName ?? ''));
 
 	let saving = $state<boolean | undefined>();
 	let usersAndGroups = $state<{ users: OrgUser[]; groups: OrgGroup[] }>();
@@ -109,12 +100,6 @@
 	let usersMap = $derived(new Map(usersAndGroups?.users.map((user) => [user.id, user]) ?? []));
 	let mcpServersMap = $derived(new Map(mcpServerAndEntries.servers.map((i) => [i.id, i])));
 	let mcpEntriesMap = $derived(new Map(mcpServerAndEntries.entries.map((i) => [i.id, i])));
-	let mcpServersTableData = $derived.by(() => {
-		if (mcpServersMap && mcpEntriesMap) {
-			return convertMcpServersToTableData(accessControlRule.resources ?? []);
-		}
-		return [];
-	});
 
 	$effect(() => {
 		// Prevent loading users and groups if acr has no subjects
@@ -186,278 +171,129 @@
 		});
 	}
 
-	function validate(rule: typeof accessControlRule) {
-		if (!rule) return false;
+	const layout = defineForm<AccessControlRuleManifest>([
+		header({
+			title: () => savedDisplayName,
+			when: () => !!accessControlRule.id,
+			beside: 'registry',
+			onDelete: () => {
+				deletingRule = true;
+			},
+			deleteLabel: () => m.mcps_access_policies_delete_catalog()
+		}),
+		stringField('displayName', {
+			label: () => m.core_name(),
+			required: true,
+			domId: MCP_ACCESS_POLICY_FIELD_IDS.name,
+			class: 'paper p-4'
+		}),
+		relationField('subjects', {
+			label: () => m.mcps_access_policies_users_groups(),
+			hint: () => m.mcps_access_policies_users_groups_description(),
+			domId: MCP_ACCESS_POLICY_FIELD_IDS.usersGroupsSection,
+			addButtonId: MCP_ACCESS_POLICY_FIELD_IDS.addUserGroupBtn,
+			addLabel: () => m.core_add_user_group(),
+			emptyMessage: () => m.core_no_users_or_groups_added(),
+			removeLabel: () => m.core_delete_user_group(),
+			columns: [
+				{ key: 'displayName', title: () => m.core_name(), cell: SubjectNameCell },
+				{ key: 'type', title: () => m.core_type() }
+			],
+			busy: () => loadingUsersAndGroups,
+			resolveRows: (subjects) =>
+				convertSubjectsToTableData(
+					subjects as AccessControlRuleSubject[],
+					usersAndGroups?.users ?? [],
+					usersAndGroups?.groups ?? []
+				),
+			openPicker: () => addUserGroupDialog?.open(),
+			removeRow: (subjects, row) =>
+				(subjects as AccessControlRuleSubject[]).filter(
+					(subject) => resolveSubjectPickerById(subject) !== row.id
+				)
+		}),
+		relationField('resources', {
+			label: () => m.mcps_servers_tab(),
+			hint: () => m.mcps_access_policies_servers_description(),
+			domId: MCP_ACCESS_POLICY_FIELD_IDS.serversSection,
+			addButtonId: MCP_ACCESS_POLICY_FIELD_IDS.addServerBtn,
+			addLabel: () => m.mcps_access_policies_add_server(),
+			emptyMessage: () => m.mcps_access_policies_no_entries_servers(),
+			removeLabel: () => m.mcps_filters_remove_mcp_server(),
+			columns: [{ key: 'name', title: () => m.core_name() }],
+			resolveRows: (resources) =>
+				convertMcpServersToTableData(resources as AccessControlRuleResource[]),
+			openPicker: () => addMcpServerDialog?.open(),
+			removeRow: (resources, row) =>
+				(resources as AccessControlRuleResource[]).filter((resource) => resource.id !== row.id)
+		})
+	]);
 
-		return rule.displayName.length > 0;
+	function cancel() {
+		if (onCancel) onCancel();
+		else goto(FORM_PARENT_ROUTES.mcpAccessPolicies);
+	}
+
+	async function save() {
+		if (!id) return;
+		saving = true;
+		try {
+			let response: AccessControlRule;
+			if (accessControlRule.id) {
+				response =
+					entity === 'workspace'
+						? await UserService.updateWorkspaceAccessControlRule(
+								id,
+								accessControlRule.id,
+								accessControlRule
+							)
+						: await AdminService.updateAccessControlRule(accessControlRule.id, accessControlRule);
+				accessControlRule = response;
+				savedDisplayName = response.displayName;
+				onUpdate?.(response);
+			} else {
+				response =
+					entity === 'workspace'
+						? await UserService.createWorkspaceAccessControlRule(id, accessControlRule)
+						: await AdminService.createAccessControlRule(accessControlRule);
+				accessControlRule = response;
+				savedDisplayName = response.displayName;
+				onCreate?.(response);
+			}
+		} finally {
+			saving = false;
+		}
 	}
 </script>
 
-<div class="flex h-full w-full flex-col gap-4" out:fly={flyRightOut} in:fly={flyRightIn}>
-	<div class="flex grow flex-col gap-4" out:fly={flyLeftOut} in:fly={flyLeftIn}>
-		{#if topContent}
-			{@render topContent()}
-		{/if}
-		{#if accessControlRule.id}
-			<div class="flex w-full items-center justify-between gap-4">
-				<div class="flex items-center gap-2">
-					<h1 class="flex items-center gap-4 text-2xl font-semibold">
-						{accessControlRule.displayName}
-					</h1>
-					{#if !loadingUsersAndGroups}
-						{#if initialAccessControlRule}
-							{@const registry = getUserRegistry(initialAccessControlRule, usersMap)}
-							{#if registry}
-								<div class="dark:bg-base-300 bg-base-400 rounded-full px-3 py-1 text-xs">
-									{getMcpValueLabel(registry)}
-								</div>
-							{/if}
-						{/if}
-					{/if}
+<Form
+	data={accessControlRule}
+	{layout}
+	{readonly}
+	{saving}
+	onSave={save}
+	{animate}
+	onCancel={cancel}
+	saveLabel={!accessControlRule.id ? m.core_save() : m.core_update()}
+	saveId={MCP_ACCESS_POLICY_FIELD_IDS.saveBtn}
+	cancelDisabled={saving}
+>
+	{#snippet body(fields)}
+		<div class="flex grow flex-col gap-4">
+			{@render fields()}
+		</div>
+	{/snippet}
+	{#snippet slot(id)}
+		{#if id === 'registry' && !loadingUsersAndGroups && initialAccessControlRule}
+			{@const registry = getUserRegistry(initialAccessControlRule, usersMap)}
+			{#if registry}
+				<div class="dark:bg-base-300 bg-base-400 rounded-full px-3 py-1 text-xs">
+					{getMcpValueLabel(registry)}
 				</div>
-				{#if !readonly}
-					<IconButton
-						variant="danger2"
-						tooltip={{ text: m.mcps_access_policies_delete_catalog() }}
-						onclick={() => {
-							deletingRule = true;
-						}}
-					>
-						<Trash2 class="size-4" />
-					</IconButton>
-				{/if}
-			</div>
-		{/if}
-
-		{#if !accessControlRule.id}
-			<div
-				class="dark:bg-base-300 dark:border-base-400 bg-base-100 rounded-lg border border-transparent p-4"
-			>
-				<div class="flex flex-col gap-6">
-					<div class="flex flex-col gap-2">
-						<label
-							for={MCP_ACCESS_POLICY_FIELD_IDS.name}
-							class="flex-1 text-sm font-light capitalize"
-						>
-							{m.core_name()}
-						</label>
-						<input
-							id={MCP_ACCESS_POLICY_FIELD_IDS.name}
-							bind:value={accessControlRule.displayName}
-							class="text-input-filled mt-0.5"
-							disabled={readonly}
-						/>
-					</div>
-				</div>
-			</div>
-		{/if}
-
-		<div id={MCP_ACCESS_POLICY_FIELD_IDS.usersGroupsSection} class="flex flex-col gap-2">
-			<div class="mb-2 flex items-center justify-between">
-				<h2 class="text-lg font-semibold">{m.mcps_access_policies_users_groups()}</h2>
-				{#if !readonly}
-					<div class="relative flex items-center gap-4">
-						{#if loadingUsersAndGroups}
-							<button
-								id={MCP_ACCESS_POLICY_FIELD_IDS.addUserGroupBtn}
-								class="btn btn-primary flex items-center gap-1 text-sm"
-								disabled
-							>
-								<Plus class="size-4" />
-								{m.core_add_user_group()}
-							</button>
-						{:else}
-							<button
-								id={MCP_ACCESS_POLICY_FIELD_IDS.addUserGroupBtn}
-								class="btn btn-primary flex items-center gap-1 text-sm"
-								onclick={() => {
-									addUserGroupDialog?.open();
-								}}
-							>
-								<Plus class="size-4" />
-								{m.core_add_user_group()}
-							</button>
-						{/if}
-					</div>
-				{/if}
-			</div>
-			{#if loadingUsersAndGroups}
-				<div class="my-2 flex items-center justify-center">
-					<Loading class="size-6" />
-				</div>
-			{:else}
-				{@const tableData = convertSubjectsToTableData(
-					accessControlRule.subjects ?? [],
-					usersAndGroups?.users ?? [],
-					usersAndGroups?.groups ?? []
-				)}
-				<Table
-					data={tableData}
-					fields={['displayName', 'type']}
-					headers={[
-						{ property: 'displayName', title: m.core_name() },
-						{ property: 'type', title: m.core_type() }
-					]}
-					noDataMessage={m.core_no_users_or_groups_added()}
-				>
-					{#snippet onRenderColumn(property, d)}
-						{#if property === 'displayName'}
-							<SubjectName name={d.displayName} disabled={d.disabled} />
-						{:else}
-							{d[property as keyof typeof d]}
-						{/if}
-					{/snippet}
-					{#snippet actions(d)}
-						{#if !readonly}
-							<IconButton
-								variant="danger"
-								onclick={() => {
-									accessControlRule.subjects = accessControlRule.subjects?.filter(
-										(subject) => resolveSubjectPickerById(subject) !== d.id
-									);
-								}}
-								tooltip={{ text: m.core_delete_user_group() }}
-							>
-								<Trash2 class="size-4" />
-							</IconButton>
-						{/if}
-					{/snippet}
-				</Table>
 			{/if}
-		</div>
-
-		<div id={MCP_ACCESS_POLICY_FIELD_IDS.serversSection} class="flex flex-col gap-2">
-			<div class="mb-2 flex items-center justify-between">
-				<h2 class="text-lg font-semibold">{m.mcps_servers_tab()}</h2>
-				{#if !readonly}
-					<div class="relative flex items-center gap-4">
-						<button
-							id={MCP_ACCESS_POLICY_FIELD_IDS.addServerBtn}
-							class="btn btn-primary flex items-center gap-1 text-sm"
-							onclick={() => {
-								addMcpServerDialog?.open();
-							}}
-						>
-							<Plus class="size-4" />
-							{m.mcps_access_policies_add_server()}
-						</button>
-					</div>
-				{/if}
-			</div>
-			<Table
-				data={mcpServersTableData}
-				fields={['name']}
-				noDataMessage={m.mcps_access_policies_no_entries_servers()}
-				headers={[{ property: 'name', title: m.core_name() }]}
-			>
-				{#snippet actions(d)}
-					{#if !readonly}
-						<IconButton
-							variant="danger"
-							onclick={() => {
-								accessControlRule.resources =
-									accessControlRule.resources?.filter((resource) => resource.id !== d.id) ?? [];
-							}}
-							tooltip={{ text: m.mcps_filters_remove_mcp_server() }}
-						>
-							<Trash2 class="size-4" />
-						</IconButton>
-					{/if}
-				{/snippet}
-			</Table>
-		</div>
-	</div>
-	{#if !readonly}
-		<div
-			class="bg-base-200 text-muted-content dark:bg-base-100 sticky bottom-0 left-0 flex w-full justify-end gap-2 py-4"
-			out:fly={flyLeftOut}
-			in:fly={flyLeftIn}
-		>
-			<div class="flex w-full justify-end gap-4">
-				{#if !accessControlRule.id}
-					<button
-						class="btn btn-secondary"
-						onclick={() => {
-							if (onCancel) {
-								onCancel();
-							} else {
-								goto('/mcp-servers?view=access-policies');
-							}
-						}}
-					>
-						{m.common_cancel()}
-					</button>
-					<button
-						id={MCP_ACCESS_POLICY_FIELD_IDS.saveBtn}
-						class="btn btn-primary"
-						disabled={!validate(accessControlRule) || saving}
-						onclick={async () => {
-							if (!id) return;
-							saving = true;
-							const response =
-								entity === 'workspace'
-									? await UserService.createWorkspaceAccessControlRule(id, accessControlRule)
-									: await AdminService.createAccessControlRule(accessControlRule);
-							accessControlRule = response;
-							onCreate?.(response);
-							saving = false;
-						}}
-					>
-						{#if saving}
-							<Loading class="size-4" />
-						{:else}
-							{m.core_save()}
-						{/if}
-					</button>
-				{:else}
-					<button
-						class="btn btn-secondary"
-						disabled={saving}
-						onclick={async () => {
-							if (!accessControlRule.id || !id) return;
-							saving = true;
-							accessControlRule =
-								entity === 'workspace'
-									? await UserService.getWorkspaceAccessControlRule(id, accessControlRule.id)
-									: await AdminService.getAccessControlRule(accessControlRule.id);
-							saving = false;
-						}}
-					>
-						{m.core_reset_shared()}
-					</button>
-					<button
-						class="btn btn-primary"
-						disabled={!validate(accessControlRule) || saving}
-						onclick={async () => {
-							if (!accessControlRule.id || !id) return;
-							saving = true;
-							const response =
-								entity === 'workspace'
-									? await UserService.updateWorkspaceAccessControlRule(
-											id,
-											accessControlRule.id,
-											accessControlRule
-										)
-									: await AdminService.updateAccessControlRule(
-											accessControlRule.id,
-											accessControlRule
-										);
-							accessControlRule = response;
-							onUpdate?.(response);
-							saving = false;
-						}}
-					>
-						{#if saving}
-							<Loading class="size-4" />
-						{:else}
-							{m.core_update()}
-						{/if}
-					</button>
-				{/if}
-			</div>
-		</div>
-	{/if}
-</div>
+		{/if}
+	{/snippet}
+</Form>
 
 <SearchUsers
 	bind:this={addUserGroupDialog}
@@ -507,7 +343,7 @@
 />
 
 <Confirm
-	msg={m.core_delete_named_form({ name: accessControlRule.displayName })}
+	msg={m.core_delete_named_form({ name: savedDisplayName })}
 	show={deletingRule}
 	onsuccess={async () => {
 		if (!accessControlRule.id || !id) return;
@@ -515,7 +351,7 @@
 		await (entity === 'workspace'
 			? UserService.deleteWorkspaceAccessControlRule(id, accessControlRule.id)
 			: AdminService.deleteAccessControlRule(accessControlRule.id));
-		goto('/mcp-servers?view=access-policies');
+		goto(FORM_PARENT_ROUTES.mcpAccessPolicies);
 	}}
 	oncancel={() => (deletingRule = false)}
 />

@@ -1,9 +1,8 @@
 <script lang="ts">
 	import { beforeNavigate } from '$app/navigation';
-	import { tooltip } from '$lib/actions/tooltip.svelte';
-	import { PAGE_TRANSITION_DURATION, PII_REDACT_TYPES, PII_BLOCK_TYPES } from '$lib/constants';
 	import { MCP_FILTERS_FIELD_IDS } from '$lib/constants';
 	import { HttpError } from '$lib/errors';
+	import type { FormValidation } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
 	import {
@@ -11,8 +10,6 @@
 		type MCPFilter,
 		type MCPFilterInput,
 		type MCPFilterManifest,
-		type MCPFilterResource,
-		type MCPFilterWebhookSelector,
 		type Runtime,
 		type RuntimeFormData
 	} from '$lib/services';
@@ -24,14 +21,9 @@
 	} from '$lib/services/user/mcp';
 	import PageLoading from '../PageLoading.svelte';
 	import Select from '../Select.svelte';
-	import Toggle from '../Toggle.svelte';
-	import ContainerizedRuntimeForm from '../mcp/ContainerizedRuntimeForm.svelte';
-	import CustomConfigurationForm from '../mcp/CustomConfigurationForm.svelte';
-	import NpxRuntimeForm from '../mcp/NpxRuntimeForm.svelte';
-	import RemoteRuntimeForm from '../mcp/RemoteRuntimeForm.svelte';
-	import UvxRuntimeForm from '../mcp/UvxRuntimeForm.svelte';
-	import CredentialFilterConfiguration from './CredentialFilterConfiguration.svelte';
-	import FilterFormTypeSelection from './FilterFormTypeSelection.svelte';
+	import Form from '../form/Form.svelte';
+	import { defineForm, fieldComponent, group, slot, stringField } from '../form/defineForm';
+	import FilterRuntimeSection from './FilterRuntimeSection.svelte';
 	import SelectorsAndResourcesFormSegment from './SelectorsAndResourcesFormSegment.svelte';
 	import {
 		credentialEnvironment,
@@ -40,59 +32,58 @@
 		readCredentialPolicy,
 		validateCredentialPolicy
 	} from './credentialPolicy';
-	import { Eye, EyeOff } from '@lucide/svelte';
-	import { onMount, untrack, type Snippet } from 'svelte';
-	import { fly } from 'svelte/transition';
+	import {
+		setFilterFormContext,
+		type FilterDraft,
+		type FilterRuntimeFormData
+	} from './filterFormContext';
+	import { onMount, untrack } from 'svelte';
 	import { twMerge } from 'tailwind-merge';
 
 	interface Props {
-		topContent?: Snippet;
 		filter?: MCPFilterInput;
 		onCreate?: (filter?: MCPFilter) => void;
 		onUpdate?: (filter?: MCPFilter) => void;
+		onCancel?: () => void;
 		readonly?: boolean;
 		mcpSystemCatalogEntryId?: string;
 	}
 
 	let {
-		topContent,
 		filter: initialFilter,
 		onCreate,
 		onUpdate,
+		onCancel,
 		readonly,
 		mcpSystemCatalogEntryId
 	}: Props = $props();
 
 	let initialFilterId = $derived(initialFilter?.id);
-	const duration = PAGE_TRANSITION_DURATION;
 
-	let filter = $state<{
-		name: string;
-		resources: MCPFilterResource[];
-		url: string;
-		secret: string;
-		selectors: MCPFilterWebhookSelector[];
-		toolName?: string;
-		allowedToMutate?: boolean;
-		disabled?: boolean;
-	}>(
+	function toFilterFormState(source?: MCPFilterInput, current?: FilterDraft): FilterDraft {
+		return {
+			name: source?.name ?? current?.name ?? '',
+			resources:
+				source?.resources?.map((resource) => ({ ...resource })) ?? current?.resources ?? [],
+			url: source?.url ?? current?.url ?? '',
+			secret: source?.secret || current?.secret || '',
+			selectors:
+				source?.selectors?.map((selector) => ({
+					...selector,
+					identifiers: selector.identifiers ? [...selector.identifiers] : undefined
+				})) ??
+				current?.selectors ??
+				[],
+			toolName: source?.toolName ?? current?.toolName ?? '',
+			allowedToMutate: source?.allowedToMutate ?? current?.allowedToMutate ?? false,
+			disabled: !!source?.disabled
+		};
+	}
+
+	let filter = $state<FilterDraft>(
 		untrack(() =>
 			initialFilter
-				? {
-						name: initialFilter.name || '',
-						resources: initialFilter.resources?.map((resource) => ({ ...resource })) || [],
-						url: initialFilter.url || '',
-						secret: initialFilter.secret || '',
-						// Keep editable nested state separate even when the input is already reactive.
-						selectors:
-							initialFilter.selectors?.map((selector) => ({
-								...selector,
-								identifiers: selector.identifiers ? [...selector.identifiers] : undefined
-							})) || [],
-						toolName: initialFilter.toolName || '',
-						allowedToMutate: initialFilter.allowedToMutate || false,
-						disabled: initialFilter.disabled || false
-					}
+				? toFilterFormState(initialFilter)
 				: {
 						name: '',
 						resources: [{ id: 'default', type: 'mcpCatalog' }],
@@ -106,7 +97,6 @@
 		)
 	);
 
-	type FilterRuntimeFormData = Omit<RuntimeFormData, 'serverUserType'>;
 	let runtimeFormData = $state<FilterRuntimeFormData | undefined>(
 		untrack(() => convertToRuntimeFormData(initialFilter))
 	);
@@ -121,7 +111,6 @@
 		isCredentialFilter ? validateCredentialPolicy(credentialPolicy) : undefined
 	);
 	let runtimeTypeSelect = $derived(runtimeFormData ? runtimeFormData.runtime : 'webhook-url');
-	let showRuntimeRequired = $state<Record<string, boolean>>({});
 	const runtimeOptions = [
 		{ id: 'webhook-url', label: m.mcps_filters_webhook_url() },
 		{ id: 'remote', label: m.mcps_catalog_runtime_remote() },
@@ -131,9 +120,8 @@
 	];
 
 	let saving = $state<boolean | undefined>();
-	let showSecret = $state<boolean>(false);
 	let removingSecret = $state(false);
-	let showValidation = $state(false);
+	const isPrebuiltEntry = $derived(!!mcpSystemCatalogEntryId);
 
 	let launchFilterData = $state<MCPFilter>();
 	let launchError = $state<string>();
@@ -153,11 +141,6 @@
 			void AdminService.deleteMCPFilter(launchFilterData.id).catch(() => {});
 		}
 	});
-
-	// Validation
-	let nameError = $derived(showValidation && !filter.name.trim());
-	let urlError = $derived(showValidation && !filter.url.trim());
-	let toolNameError = $derived(showValidation && !filter.toolName?.trim());
 
 	onMount(() => {
 		if (initialFilterId) {
@@ -379,8 +362,16 @@
 		}
 	}
 
-	function handleUpdateRequired(field: string) {
-		delete showRuntimeRequired[field];
+	function handleCancel() {
+		if (onCancel) {
+			onCancel();
+			return;
+		}
+		if (initialFilterId) {
+			onUpdate?.(undefined);
+		} else {
+			onCreate?.(undefined);
+		}
 	}
 
 	function listLaunchLogs(filterId: string) {
@@ -464,6 +455,7 @@
 				systemMCPServerCatalogEntryID: mcpSystemCatalogEntryId,
 				disabled: true
 			});
+			filter = toFilterFormState(result, filter);
 			onUpdate?.(result);
 		} catch (err) {
 			disableError = err instanceof Error ? err.message : 'Unable to disable filter';
@@ -473,29 +465,8 @@
 	}
 
 	async function handleSave() {
-		if (
-			isCredentialFilter &&
-			(!credentialConfigurationLoaded || credentialLoadError || credentialError)
-		)
-			return;
-		// Show validation errors if required fields are missing
-		if (
-			!filter.name.trim() ||
-			(!runtimeFormData && !filter.url.trim()) ||
-			(runtimeFormData && !filter.toolName?.trim())
-		) {
-			showValidation = true;
-			return;
-		}
-
-		if (runtimeFormData) {
-			showRuntimeRequired = {}; // reset
-			const { required } = validateRuntimeForm(runtimeFormData as RuntimeFormData, 'filter', true);
-			if (Object.keys(required).length > 0) {
-				showRuntimeRequired = required;
-				return;
-			}
-		}
+		// The saved credential policy is still loading; saving now would overwrite it.
+		if (isCredentialFilter && !credentialConfigurationLoaded) return;
 
 		saving = true;
 
@@ -562,6 +533,7 @@
 				const launchSuccess = await validateLaunch(result, mcpServerManifest);
 
 				if (launchSuccess) {
+					filter = toFilterFormState(result, filter);
 					saving = false;
 					onUpdate?.(result);
 				}
@@ -582,293 +554,149 @@
 		}
 	}
 
-	const isPrebuiltEntry = $derived(!!mcpSystemCatalogEntryId);
+	function sectionErrors(data: FilterDraft): Record<string, string | true> {
+		const errors: Record<string, string | true> = {};
+		if (!runtimeFormData && !data.url.trim()) {
+			errors.url = m.core_value_required({ field: m.mcps_filters_webhook_url() });
+		}
+		if (runtimeFormData && !data.toolName?.trim()) {
+			errors.toolName = m.mcps_filters_tool_name_required();
+		}
+		if (runtimeFormData && !isPrebuiltEntry) {
+			const { required, invalid } = validateRuntimeForm(
+				runtimeFormData as RuntimeFormData,
+				'filter',
+				true
+			);
+			for (const key of Object.keys(required)) errors[`runtime.required.${key}`] = true;
+			for (const key of Object.keys(invalid)) errors[`runtime.invalid.${key}`] = true;
+		}
+		if (isCredentialFilter && (credentialLoadError || credentialError)) {
+			errors.credential = credentialLoadError || credentialError || true;
+		}
+		return errors;
+	}
+
+	async function saveFromToggle(validation: FormValidation<string>) {
+		if (isCredentialFilter && !filter.disabled) {
+			await disableCredentialFilter();
+			return;
+		}
+		filter.disabled = !filter.disabled;
+		if (isCredentialFilter && !credentialConfigurationLoaded) return;
+		if (!(await validation.check())) {
+			filter.disabled = !filter.disabled;
+			return;
+		}
+		await handleSave();
+	}
+
+	setFilterFormContext({
+		get runtime() {
+			return runtimeFormData;
+		},
+		get isPrebuiltEntry() {
+			return isPrebuiltEntry;
+		},
+		get isCredentialFilter() {
+			return isCredentialFilter;
+		},
+		get credentialLoadError() {
+			return credentialLoadError;
+		},
+		get credentialConfigurationLoaded() {
+			return credentialConfigurationLoaded;
+		},
+		get initialFilter() {
+			return initialFilter;
+		},
+		get removingSecret() {
+			return removingSecret;
+		},
+		get saving() {
+			return saving;
+		},
+		handleRemoveSecret
+	});
+
+	const layout = defineForm<FilterDraft>([
+		group({
+			id: MCP_FILTERS_FIELD_IDS.basicDetails,
+			children: [
+				stringField('name', {
+					label: () => m.core_name(),
+					required: true,
+					domId: 'filter-name'
+				}),
+				slot({ id: 'type', when: () => !mcpSystemCatalogEntryId })
+			]
+		}),
+		stringField('url', { component: fieldComponent(FilterRuntimeSection) }),
+		slot({ id: 'divider' }),
+		slot({ id: 'selectors' })
+	]);
 </script>
 
-<div
-	class="flex h-full w-full flex-col gap-4"
-	out:fly={{ x: 100, duration }}
-	in:fly={{ x: 100, delay: duration }}
+<Form
+	data={filter}
+	{layout}
+	{readonly}
+	validate={sectionErrors}
+	submitAction="save"
+	checkOnSubmit={() => !(isCredentialFilter && !credentialConfigurationLoaded)}
+	onSave={handleSave}
+	animate={!initialFilterId}
+	onCancel={handleCancel}
+	saveLabel={m.core_save()}
+	saveId={MCP_FILTERS_FIELD_IDS.saveBtn}
+	busy={saving}
+	saveDisabled={isCredentialFilter && !credentialConfigurationLoaded}
 >
-	<div class="flex grow flex-col gap-4" out:fly={{ x: -100, duration }} in:fly={{ x: -100 }}>
-		{#if topContent}
-			{@render topContent()}
-		{/if}
-		{#if !initialFilterId}
-			<h1 class="text-2xl font-semibold">{m.mcps_filters_create_filter()}</h1>
-		{/if}
-
-		<div
-			class="dark:bg-base-200 dark:border-base-400 bg-base-100 rounded-lg border border-transparent p-4"
-			id={MCP_FILTERS_FIELD_IDS.basicDetails}
-		>
-			<div class="flex flex-col gap-6">
-				<div class="flex flex-col gap-2">
-					<label for="filter-name" class="flex-1 text-sm font-light capitalize">
-						{m.core_name()}
-					</label>
-					<div class="flex grow flex-col gap-0.5">
-						<input
-							id="filter-name"
-							bind:value={filter.name}
-							class="text-input-filled dark:bg-base-100 mt-0.5 {nameError
-								? 'border-error focus:border-error focus:ring-error'
-								: ''}"
-							disabled={readonly}
-						/>
-						{#if nameError}
-							<p class="text-xs text-error">{m.mcps_name_required()}</p>
-						{/if}
-					</div>
-				</div>
-
-				{#if !mcpSystemCatalogEntryId}
-					<div class="flex flex-col gap-2">
-						<label for={MCP_FILTERS_FIELD_IDS.runtimeSelector} class="text-sm font-light"
-							>{m.core_type()}</label
-						>
-						<div class="w-full">
-							<Select
-								id={MCP_FILTERS_FIELD_IDS.runtimeSelector}
-								options={runtimeOptions}
-								bind:selected={runtimeTypeSelect}
-								onSelect={handleRuntimeChange}
-								disabled={readonly || isPrebuiltEntry}
-							/>
-						</div>
-					</div>
-				{/if}
-			</div>
-		</div>
-
-		{#if !runtimeFormData}
-			<div
-				class="dark:bg-base-200 dark:border-base-400 bg-base-100 flex flex-col gap-8 rounded-lg border border-transparent p-4 shadow-sm"
-				id={MCP_FILTERS_FIELD_IDS.runtimeFormDetails}
-			>
-				<div class="flex flex-col gap-2">
-					<label for="webhook-url" class="flex-1 text-sm font-light capitalize">
-						{m.mcps_filters_webhook_url()}
-					</label>
-					<input
-						id="webhook-url"
-						bind:value={filter.url}
-						class="text-input-filled dark:bg-base-100 mt-0.5 {urlError
-							? 'border-error focus:border-error focus:ring-error'
-							: ''}"
-						required
+	{#snippet slot(id)}
+		{#if id === 'type'}
+			<div class="flex flex-col gap-2">
+				<label for={MCP_FILTERS_FIELD_IDS.runtimeSelector} class="text-sm font-light"
+					>{m.core_type()}</label
+				>
+				<div class="w-full">
+					<Select
+						id={MCP_FILTERS_FIELD_IDS.runtimeSelector}
+						options={runtimeOptions}
+						bind:selected={runtimeTypeSelect}
+						onSelect={handleRuntimeChange}
 						disabled={readonly || isPrebuiltEntry}
 					/>
-					{#if urlError}
-						<p class="text-xs text-error">{m.mcps_filters_webhook_url_required()}</p>
-					{/if}
-				</div>
-
-				<div class="flex flex-col gap-2">
-					<label for="webhook-secret" class="flex-1 text-sm font-light capitalize">
-						{m.mcps_filters_secret_optional()}
-					</label>
-					<div class="relative">
-						<input
-							id="webhook-secret"
-							bind:value={filter.secret}
-							class="text-input-filled pr-10 dark:bg-base-100"
-							type={showSecret ? 'text' : 'password'}
-							placeholder={initialFilter?.hasSecret && !filter.secret ? '*****' : ''}
-							disabled={readonly || isPrebuiltEntry}
-						/>
-						{#if filter.secret || (initialFilter?.hasSecret && !filter.secret)}
-							<button
-								type="button"
-								class="absolute top-1/2 right-2 -translate-y-1/2 p-1 text-muted-content hover:text-base-content dark:text-muted-content dark:hover:text-base-content"
-								onclick={() => (showSecret = !showSecret)}
-								use:tooltip={{
-									text: showSecret ? m.mcps_filters_hide_secret() : m.mcps_filters_show_secret(),
-									placement: 'top-end'
-								}}
-							>
-								{#if filter.secret}
-									{#if showSecret}
-										<EyeOff class="size-4" />
-									{:else}
-										<Eye class="size-4" />
-									{/if}
-								{/if}
-							</button>
-						{/if}
-					</div>
-					{#if initialFilter?.hasSecret}
-						<div class="flex items-start justify-between gap-4">
-							<p class="flex-1 text-xs text-amber-600 dark:text-amber-400">
-								{m.mcps_filters_secret_configured()}
-							</p>
-							{#if !readonly}
-								<button
-									type="button"
-									class="btn btn-error btn-sm shrink-0"
-									disabled={removingSecret || saving || isPrebuiltEntry}
-									onclick={handleRemoveSecret}
-								>
-									{#if removingSecret}
-										<Loading class="size-3 inline-block" />
-										{m.mcps_filters_removing()}
-									{:else}
-										{m.mcps_filters_remove_secret()}
-									{/if}
-								</button>
-							{/if}
-						</div>
-					{:else}
-						<p class="text-muted-content text-xs">
-							{m.mcps_filters_secret_hint()}
-						</p>
-					{/if}
 				</div>
 			</div>
-		{:else if runtimeFormData}
-			<div class="flex flex-col gap-4" id={MCP_FILTERS_FIELD_IDS.runtimeFormDetails}>
-				{#if !isPrebuiltEntry}
-					{#if runtimeFormData.runtime === 'npx' && runtimeFormData.npxConfig}
-						<NpxRuntimeForm
-							bind:config={runtimeFormData.npxConfig}
-							readonly={readonly || isPrebuiltEntry}
-							showRequired={showRuntimeRequired}
-							onFieldChange={handleUpdateRequired}
-						>
-							{@render toolNameForm()}
-						</NpxRuntimeForm>
-					{:else if runtimeFormData.runtime === 'uvx' && runtimeFormData.uvxConfig}
-						<UvxRuntimeForm
-							bind:config={runtimeFormData.uvxConfig}
-							readonly={readonly || isPrebuiltEntry}
-							showRequired={showRuntimeRequired}
-							onFieldChange={handleUpdateRequired}
-						>
-							{@render toolNameForm()}
-						</UvxRuntimeForm>
-					{:else if runtimeFormData.runtime === 'containerized' && runtimeFormData.containerizedConfig}
-						<ContainerizedRuntimeForm
-							bind:config={runtimeFormData.containerizedConfig}
-							readonly={readonly || isPrebuiltEntry}
-							showRequired={showRuntimeRequired}
-							onFieldChange={handleUpdateRequired}
-						>
-							{@render toolNameForm()}
-						</ContainerizedRuntimeForm>
-					{:else if runtimeFormData.runtime === 'remote' && runtimeFormData.remoteServerConfig}
-						<RemoteRuntimeForm
-							bind:config={runtimeFormData.remoteServerConfig}
-							variant="server"
-							readonly={readonly || isPrebuiltEntry}
-							showRequired={showRuntimeRequired}
-							onFieldChange={handleUpdateRequired}
-							isNewEntry={!initialFilterId}
-							disableStaticOAuth
-							disableHostnameOption
-						>
-							{@render toolNameForm()}
-						</RemoteRuntimeForm>
-					{/if}
-				{/if}
-
-				{#if isCredentialFilter}
-					{#if readonly && initialFilterId}<p class="text-sm text-muted-content">
-							Saved credential policy is available only to administrators.
-						</p>{:else if credentialLoadError}<p role="alert" class="text-error">
-							{credentialLoadError}
-						</p>{:else if !credentialConfigurationLoaded}<p>
-							Loading saved credential policy...
-						</p>{:else}
-						<CredentialFilterConfiguration bind:config={runtimeFormData.env} {readonly} />
-					{/if}
-				{:else if runtimeFormData.runtime !== 'remote'}
-					<CustomConfigurationForm
-						bind:config={runtimeFormData.env}
-						{readonly}
-						serverUserType="multiUser"
-						{isPrebuiltEntry}
-						overrideEnvField={[PII_REDACT_TYPES, PII_BLOCK_TYPES]}
-						showRequired={showRuntimeRequired.env}
-					>
-						{#snippet overrideEnvTemplate({ config })}
-							{#if config.key === PII_BLOCK_TYPES && runtimeFormData}
-								<FilterFormTypeSelection bind:config={runtimeFormData.env} />
-							{/if}
-						{/snippet}
-					</CustomConfigurationForm>
-				{/if}
-			</div>
+		{:else if id === 'divider'}
+			<div class="bg-base-400 my-4 h-px w-full"></div>
+		{:else if id === 'selectors'}
+			<SelectorsAndResourcesFormSegment bind:form={filter} {readonly} />
 		{/if}
-
-		<div class="h-px bg-base-400 w-full my-4"></div>
-
-		<SelectorsAndResourcesFormSegment bind:form={filter} {readonly} />
-	</div>
-	{#if !readonly}
+	{/snippet}
+	{#snippet footerNotice()}
 		{#if disableError}<p role="alert" class="text-error">{disableError}</p>{/if}
-		<div
-			class="bg-base-200 dark:bg-base-100 dark:text-muted-content sticky bottom-0 left-0 flex w-full justify-end gap-2 py-4 text-gray-400 z-50"
-			out:fly={{ x: -100, duration }}
-			in:fly={{ x: -100 }}
-		>
-			<div class="flex w-full justify-between gap-2">
-				<div>
-					{#if initialFilter?.id}
-						<button
-							class={twMerge('text-sm btn btn-soft', filter.disabled ? 'btn-primary' : 'btn-error')}
-							disabled={saving ||
-								(isCredentialFilter &&
-									filter.disabled &&
-									(!credentialConfigurationLoaded || !!credentialLoadError || !!credentialError))}
-							onclick={() => {
-								if (isCredentialFilter && !filter.disabled) {
-									void disableCredentialFilter();
-									return;
-								}
-								filter.disabled = !filter.disabled;
-								handleSave();
-							}}
-						>
-							{#if saving}
-								<Loading class="size-4" />
-							{:else}
-								{filter.disabled ? m.mcps_filters_enable() : m.mcps_filters_disable()}
-							{/if}
-						</button>
-					{/if}
-				</div>
-				<div class="flex gap-2">
-					<button
-						class="btn btn-secondary"
-						onclick={() => {
-							if (initialFilterId) {
-								onUpdate?.(undefined);
-							} else {
-								onCreate?.(undefined);
-							}
-						}}
-					>
-						{m.common_cancel()}
-					</button>
-					<button
-						id={MCP_FILTERS_FIELD_IDS.saveBtn}
-						class="btn btn-primary text-sm"
-						disabled={saving ||
-							(isCredentialFilter &&
-								(!credentialConfigurationLoaded || !!credentialLoadError || !!credentialError))}
-						onclick={handleSave}
-					>
-						{#if saving}
-							<Loading class="size-4" />
-						{:else}
-							{m.core_save()}
-						{/if}
-					</button>
-				</div>
-			</div>
-		</div>
-	{/if}
-</div>
+	{/snippet}
+	{#snippet actions(validation)}
+		{#if initialFilter?.id}
+			<button
+				type="button"
+				class={twMerge('btn btn-soft text-sm', filter.disabled ? 'btn-primary' : 'btn-error')}
+				disabled={saving ||
+					(isCredentialFilter &&
+						filter.disabled &&
+						(!credentialConfigurationLoaded || !!credentialLoadError || !!credentialError))}
+				onclick={() => saveFromToggle(validation)}
+			>
+				{#if saving}
+					<Loading class="size-4" />
+				{:else}
+					{filter.disabled ? m.mcps_filters_enable() : m.mcps_filters_disable()}
+				{/if}
+			</button>
+		{/if}
+	{/snippet}
+</Form>
 
 <PageLoading
 	isProgressBar
@@ -901,62 +729,11 @@
 		{/if}
 
 		<div class="flex w-full flex-col items-center gap-2 md:flex-row">
-			<button class="btn btn-secondary w-full md:w-1/2 md:flex-1" onclick={handleCloseLaunch}
-				>{m.core_close()}</button
+			<button
+				type="button"
+				class="btn btn-secondary w-full md:w-1/2 md:flex-1"
+				onclick={handleCloseLaunch}>{m.core_close()}</button
 			>
 		</div>
 	{/snippet}
 </PageLoading>
-
-{#snippet toolNameForm()}
-	<div
-		class={twMerge(
-			'flex',
-			runtimeFormData?.runtime === 'remote' ? 'flex-col gap-2' : 'items-center gap-3'
-		)}
-	>
-		<label
-			for="tool-name"
-			class={twMerge(
-				'shrink-0 text-sm font-light capitalize',
-				runtimeFormData?.runtime === 'containerized' ? 'w-20' : ''
-			)}
-		>
-			{m.mcps_filters_tool_name()}
-		</label>
-		<div class="flex grow flex-col gap-0.5">
-			<input
-				id="tool-name"
-				bind:value={filter.toolName}
-				class="text-input-filled dark:bg-base-100 mt-0.5 {toolNameError
-					? 'border-error focus:border-error focus:ring-error'
-					: ''}"
-				required
-				disabled={readonly || isPrebuiltEntry}
-			/>
-			{#if toolNameError}
-				<p class="text-xs text-error">{m.mcps_filters_tool_name_required()}</p>
-			{/if}
-		</div>
-	</div>
-	<div class="flex flex-col gap-1">
-		<div class="flex items-center gap-4">
-			<Toggle
-				classes={{
-					label: 'text-sm gap-2 font-light text-base-content'
-				}}
-				checked={filter.allowedToMutate ?? false}
-				onChange={(checked) => {
-					filter.allowedToMutate = checked;
-				}}
-				disabled={readonly || isPrebuiltEntry}
-				label={m.mcps_filters_enable_mutable()}
-				labelInline
-			/>
-		</div>
-
-		<p class="text-muted-content text-xs font-light">
-			{m.mcps_filters_mutable_hint()}
-		</p>
-	</div>
-{/snippet}

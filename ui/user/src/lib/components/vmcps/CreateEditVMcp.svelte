@@ -368,7 +368,9 @@
 					aria-disabled={readonly}
 				/>
 				{#if showRequired.displayName}
-					<p class="text-error text-xs" role="alert">{m.vmcps_name_required()}</p>
+					<p class="text-error text-xs" role="alert">
+						{m.core_value_required({ field: m.core_name() })}
+					</p>
 				{/if}
 			</div>
 
@@ -390,7 +392,9 @@
 					disabled={readonly}
 					aria-disabled={readonly}></textarea>
 				{#if showRequired.description}
-					<p class="text-error text-xs" role="alert">{m.vmcps_description_required()}</p>
+					<p class="text-error text-xs" role="alert">
+						{m.core_value_required({ field: m.core_description() })}
+					</p>
 				{/if}
 			</div>
 

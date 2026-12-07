@@ -5,7 +5,6 @@
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import IconButton from '$lib/components/primitives/IconButton.svelte';
 	import Table from '$lib/components/table/Table.svelte';
-	import { PAGE_TRANSITION_DURATION } from '$lib/constants';
 	import { m } from '$lib/i18n';
 	import { createAgentLookup } from '$lib/runes/agentLookup.svelte';
 	import { AdminService } from '$lib/services';
@@ -33,7 +32,6 @@
 	import ProfileForm from './profiles/ProfileForm.svelte';
 	import { Info, Plus, Trash2, UsersRound } from '@lucide/svelte';
 	import { onMount } from 'svelte';
-	import { fly } from 'svelte/transition';
 
 	let profiles = $state<ModelAccessPolicy[]>([]);
 	let budgets = $state<Budget[]>([]);
@@ -50,7 +48,6 @@
 	let initSort = $derived(getTableUrlParamsSort());
 	let readonly = $derived(profile.current.isAdminReadonly?.());
 	let showCreate = $derived(page.url.searchParams.has('new') && !readonly);
-	const duration = PAGE_TRANSITION_DURATION;
 
 	// How many users and groups a row names before it says how many more there are; the cell's
 	// tooltip names them all.
@@ -148,9 +145,7 @@
 </script>
 
 {#if showCreate}
-	<div in:fly|global={{ x: 100, duration }}>
-		<ProfileForm />
-	</div>
+	<ProfileForm />
 {:else}
 	<div>
 		{#if loading}

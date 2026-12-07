@@ -15,14 +15,15 @@
 		getPoweruserWorkspace,
 		initMcpServerAndEntries
 	} from '$lib/context/poweruserWorkspace.svelte';
+	import { completeSave, formOutcome } from '$lib/form.svelte';
 	import { m } from '$lib/i18n';
 	import { AdminService, UserService, type OrgUser, type AccessControlRule } from '$lib/services';
 	import { mcpServersAndEntries, profile } from '$lib/stores';
-	import { goto, clearUrlParams } from '$lib/url';
+	import { goto } from '$lib/url';
 	import { getUserDisplayName, openUrl } from '$lib/utils';
 	import { BookOpenText, Plus, Trash2 } from '@lucide/svelte';
 	import { onMount, untrack } from 'svelte';
-	import { fade, fly } from 'svelte/transition';
+	import { fade } from 'svelte/transition';
 
 	interface Props {
 		accessControlRules: AccessControlRule[];
@@ -102,9 +103,12 @@
 			.map((d) => convertToTableData(d, 'user'))
 	);
 
-	async function navigateToCreated(rule: AccessControlRule) {
-		clearUrlParams(['new']);
-		goto(`/mcp-servers/access-policies/${rule.id}`);
+	function navigateToCreated(rule: AccessControlRule) {
+		completeSave({
+			created: true,
+			message: formOutcome(rule.displayName, rule.id).created,
+			href: `/mcp-servers/access-policies/${rule.id}`
+		});
 	}
 
 	function getAcrServerCount(powerUserWorkspaceID: string) {
@@ -291,22 +295,22 @@
 {/snippet}
 
 {#snippet createRuleScreen()}
-	<div class="h-full w-full" in:fly|global={{ x: 100, delay: duration, duration }}>
-		{#if isAdmin}
-			<AccessControlRuleForm
-				onCreate={navigateToCreated}
-				mcpEntriesContextFn={() => mcpServersAndEntries.current}
-			/>
-		{:else}
-			<AccessControlRuleForm
-				onCreate={navigateToCreated}
-				entity="workspace"
-				id={workspaceId}
-				mcpEntriesContextFn={getPoweruserWorkspace}
-				all={MCP_PUBLISHER_ALL_OPTION}
-			/>
-		{/if}
-	</div>
+	{#if isAdmin}
+		<AccessControlRuleForm
+			onCreate={navigateToCreated}
+			mcpEntriesContextFn={() => mcpServersAndEntries.current}
+			animate
+		/>
+	{:else}
+		<AccessControlRuleForm
+			onCreate={navigateToCreated}
+			entity="workspace"
+			id={workspaceId}
+			mcpEntriesContextFn={getPoweruserWorkspace}
+			all={MCP_PUBLISHER_ALL_OPTION}
+			animate
+		/>
+	{/if}
 {/snippet}
 
 <Confirm

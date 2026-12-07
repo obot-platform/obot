@@ -1,11 +1,13 @@
 <script lang="ts">
 	import Toggle from '$lib/components/Toggle.svelte';
+	import FieldError from '$lib/components/form/FieldError.svelte';
 	import { MultiValueInput } from '$lib/components/ui/multi-value-input';
 	import { m } from '$lib/i18n';
 	import type { ObotHeader } from '$lib/services/admin/types';
 	import type { ContainerizedRuntimeConfig } from '$lib/services/user/types';
 	import IconButton from '../primitives/IconButton.svelte';
 	import InjectObotHeaders from './InjectObotHeaders.svelte';
+	import { runtimeInvalidAttrs } from './runtimeFieldErrors';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { untrack, type Snippet } from 'svelte';
 	import { twMerge } from 'tailwind-merge';
@@ -144,77 +146,104 @@
 	<p class="text-muted-content text-xs">{m.mcps_runtime_http_entries_only()}</p>
 
 	<!-- Image field (required) -->
-	<div class="flex items-center gap-4">
+	<div class="flex items-baseline gap-4">
 		<label
 			for="containerized-image"
 			class={twMerge('w-20 text-sm font-light', showRequired?.image && 'error')}
 			>{m.mcps_runtime_image()}</label
 		>
-		<input
-			id="containerized-image"
-			class={twMerge('text-input-filled dark:bg-base-100 w-full', showRequired?.image && 'error')}
-			bind:value={config.image}
-			disabled={readonly}
-			placeholder={m.mcps_example({ example: 'docker.io/myorg/mcp-server:latest' })}
-			onblur={() => {
-				if (config.image) {
-					config.image = config.image.trim();
-				}
-			}}
-			oninput={() => {
-				onFieldChange?.('image');
-			}}
-			required
-		/>
+		<div class="flex w-full flex-col gap-1">
+			<input
+				id="containerized-image"
+				class={twMerge('text-input-filled dark:bg-base-100 w-full', showRequired?.image && 'error')}
+				bind:value={config.image}
+				disabled={readonly}
+				placeholder={m.mcps_example({ example: 'docker.io/myorg/mcp-server:latest' })}
+				onblur={() => {
+					if (config.image) {
+						config.image = config.image.trim();
+					}
+				}}
+				oninput={() => {
+					onFieldChange?.('image');
+				}}
+				required
+				{...runtimeInvalidAttrs(showRequired?.image, 'containerized-image')}
+			/>
+			<FieldError
+				id="containerized-image"
+				message={showRequired?.image
+					? m.core_value_required({ field: m.mcps_runtime_image() })
+					: undefined}
+			/>
+		</div>
 	</div>
 
 	<!-- Port field (required) -->
-	<div class="flex items-center gap-4">
+	<div class="flex items-baseline gap-4">
 		<label
 			for="containerized-port"
 			class={twMerge('w-20 text-sm font-light', showRequired?.port && 'error')}
 			>{m.mcps_runtime_port()}</label
 		>
-		<input
-			id="containerized-port"
-			type="number"
-			class={twMerge('text-input-filled dark:bg-base-100 w-full', showRequired?.port && 'error')}
-			value={config.port > 0 ? config.port : ''}
-			disabled={readonly}
-			placeholder={m.mcps_example({ example: '8080' })}
-			min="1"
-			max="65535"
-			required
-			oninput={(e) => {
-				handlePortInput(e);
-				onFieldChange?.('port');
-			}}
-		/>
+		<div class="flex w-full flex-col gap-1">
+			<input
+				id="containerized-port"
+				type="number"
+				class={twMerge('text-input-filled dark:bg-base-100 w-full', showRequired?.port && 'error')}
+				value={config.port > 0 ? config.port : ''}
+				disabled={readonly}
+				placeholder={m.mcps_example({ example: '8080' })}
+				min="1"
+				max="65535"
+				required
+				oninput={(e) => {
+					handlePortInput(e);
+					onFieldChange?.('port');
+				}}
+				{...runtimeInvalidAttrs(showRequired?.port, 'containerized-port')}
+			/>
+			<FieldError
+				id="containerized-port"
+				message={showRequired?.port
+					? m.core_value_required({ field: m.mcps_runtime_port() })
+					: undefined}
+			/>
+		</div>
 	</div>
 
 	<!-- Path field (required) -->
-	<div class="flex items-center gap-4">
+	<div class="flex items-baseline gap-4">
 		<label
 			for="containerized-path"
 			class={twMerge('w-20 text-sm font-light', showRequired?.path && 'error')}
 			>{m.mcps_runtime_path()}</label
 		>
-		<input
-			id="containerized-path"
-			class={twMerge('text-input-filled dark:bg-base-100 w-full', showRequired?.path && 'error')}
-			bind:value={config.path}
-			disabled={readonly}
-			placeholder={m.mcps_example({ example: '/mcp' })}
-			onblur={() => {
-				if (config.path) {
-					config.path = config.path.trim();
-				}
-			}}
-			oninput={() => {
-				onFieldChange?.('path');
-			}}
-			required
-		/>
+		<div class="flex w-full flex-col gap-1">
+			<input
+				id="containerized-path"
+				class={twMerge('text-input-filled dark:bg-base-100 w-full', showRequired?.path && 'error')}
+				bind:value={config.path}
+				disabled={readonly}
+				placeholder={m.mcps_example({ example: '/mcp' })}
+				onblur={() => {
+					if (config.path) {
+						config.path = config.path.trim();
+					}
+				}}
+				oninput={() => {
+					onFieldChange?.('path');
+				}}
+				required
+				{...runtimeInvalidAttrs(showRequired?.path, 'containerized-path')}
+			/>
+			<FieldError
+				id="containerized-path"
+				message={showRequired?.path
+					? m.core_value_required({ field: m.mcps_runtime_path() })
+					: undefined}
+			/>
+		</div>
 	</div>
 
 	<!-- Health check path field (optional) -->
@@ -324,24 +353,36 @@
 	{/if}
 
 	<!-- Startup Timeout -->
-	<div class="flex items-center gap-4">
+	<div class="flex items-baseline gap-4">
 		<label
 			for="containerized-startup-timeout"
 			class={twMerge('text-sm font-light', showRequired?.startupTimeoutSeconds && 'error')}
 			>{m.mcps_runtime_startup_timeout()}</label
 		>
-		<input
-			type="number"
-			id="containerized-startup-timeout"
-			min="1"
-			placeholder="60"
-			bind:value={startupTimeoutSeconds}
-			class={twMerge(
-				'text-input-filled dark:bg-base-100 w-32',
-				showRequired?.startupTimeoutSeconds && 'error'
-			)}
-			disabled={readonly}
-		/>
+		<div class="flex flex-col gap-1">
+			<input
+				type="number"
+				id="containerized-startup-timeout"
+				min="1"
+				placeholder="60"
+				bind:value={startupTimeoutSeconds}
+				class={twMerge(
+					'text-input-filled dark:bg-base-100 w-32',
+					showRequired?.startupTimeoutSeconds && 'error'
+				)}
+				disabled={readonly}
+				{...runtimeInvalidAttrs(
+					showRequired?.startupTimeoutSeconds,
+					'containerized-startup-timeout'
+				)}
+			/>
+			<FieldError
+				id="containerized-startup-timeout"
+				message={showRequired?.startupTimeoutSeconds
+					? m.mcps_runtime_startup_timeout_invalid()
+					: undefined}
+			/>
+		</div>
 	</div>
 
 	{@render children?.()}
