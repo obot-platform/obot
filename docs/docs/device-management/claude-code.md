@@ -233,7 +233,7 @@ Obot Sentry restores its hooks and plugin settings in `managed-settings.json` at
 These scripts report a device as out of compliance when:
 
 - `managed-settings.json` is missing, or lacks Obot Sentry's `PreToolUse` enforcement hook or plugin settings. The hook must be a command hook that runs `obot-sentry enforce`, in a group that matches every tool.
-- A managed source isn't valid JSON. Both scripts check `managed-settings.json` and each `managed-settings.d` file, and accept an empty file. The Windows script also checks the `HKLM` policy, and reports a `Settings` value that is empty or isn't a string. The macOS script reports an MDM policy that it can't convert to JSON.
+- A managed source isn't valid JSON. Both scripts check `managed-settings.json` and each `managed-settings.d` file, and accept an empty file. The Windows script also checks the `HKLM` policy, and reports a `Settings` value that is empty or isn't a string. The macOS script reports an MDM policy that it can't convert to JSON. It also reports a file that Claude Code loads but the script can't read, such as one with an unpaired Unicode escape or very deep nesting.
 - Users other than administrators can change the `ClaudeCode` folder, the `managed-settings.d` folder or a file in it, `managed-settings.json`, or `managed-mcp.json`, or one of them is a link.
 - `obot-sentry` is missing, isn't a file, or is a link, or on macOS isn't executable, or users other than administrators can change it or the folder that holds it. That folder is `/usr/local/bin` on macOS and `C:\Program Files\Obot\obot-sentry` on Windows. On an Intel Mac, the user who installed Homebrew usually owns `/usr/local/bin`, so the script reports the device.
 - `managed-settings.json`, a `managed-settings.d` file, the MDM policy, or a user's cached server-managed settings set `disableAllHooks` to `true`.
@@ -309,15 +309,17 @@ has_policy_keys() {
 # is_json_object <file>: true if Claude Code can load the file, which means it is empty
 # or a strict JSON object. plutil also accepts comments, trailing commas and plists,
 # so osascript parses the file. If osascript can't run, the check falls back to plutil.
+# Sets json_empty to 1 for an empty file.
 is_json_object() {
   local out
+  json_empty=0
   out="$(/usr/bin/osascript -l JavaScript -e 'function run(a) {
     ObjC.import("Foundation");
     var s = $.NSString.stringWithContentsOfFileEncodingError(a[0], $.NSUTF8StringEncoding, null);
     if (s.isNil()) return "bad";
     var t = s.js;
     if (t.charCodeAt(0) === 0xFEFF) t = t.slice(1);
-    if (t.trim() === "") return "ok";
+    if (t.trim() === "") return "empty";
     try {
       var o = JSON.parse(t);
       return o !== null && typeof o === "object" && !Array.isArray(o) ? "ok" : "bad";
@@ -325,10 +327,17 @@ is_json_object() {
   }' "$1" 2>/dev/null)"
   case "$out" in
     ok) return 0 ;;
+    empty) json_empty=1; return 0 ;;
     bad) return 1 ;;
-    *) [ ! -s "$1" ] || plutil -convert json -o /dev/null "$1" >/dev/null 2>&1 ;;
+    *) if [ ! -s "$1" ]; then json_empty=1; return 0; fi
+       plutil -convert json -o /dev/null "$1" >/dev/null 2>&1 ;;
   esac
 }
+# plutil_reads <file>: true if plutil can read the file that is_json_object just accepted.
+# The script reads every setting with plutil, which rejects some JSON that Claude Code
+# loads, such as an unpaired Unicode escape or very deep nesting. Without this check,
+# the script would find no settings in such a file and report nothing.
+plutil_reads() { [ "$json_empty" = 1 ] || plutil -convert json -o /dev/null "$1" >/dev/null 2>&1; }
 
 # check_writers <path>: reports the path if it exists and anyone other than root can change it.
 check_writers() {
@@ -370,6 +379,8 @@ if [ ! -f "$FILE" ]; then
   problems+=("managed-settings.json is missing")
 elif ! is_json_object "$FILE"; then
   problems+=("managed-settings.json is not a JSON object, so Claude Code will not start")
+elif ! plutil_reads "$FILE"; then
+  problems+=("managed-settings.json can't be read by this check, so it was not checked")
 else
 
   # 2. Obot Sentry's enforcement hook is installed: a command hook that runs
@@ -408,6 +419,7 @@ fi
 for f in "$DROPINS"/*.json; do
   [ -f "$f" ] || continue
   if ! is_json_object "$f"; then problems+=("$f is not a JSON object, so Claude Code will not start"); continue; fi
+  if ! plutil_reads "$f"; then problems+=("$f can't be read by this check, so it was not checked"); continue; fi
   check_keys "$f" "$f"
 done
 
@@ -445,7 +457,7 @@ for home in "$USERS_DIR"/* "$USERS_DIR"/.[!.]*; do
   if [ -d "$cache" ]; then problems+=("$cache is a folder, so it was not checked"); continue; fi
   [ -f "$cache" ] || continue
   if [ "$(stat -f %z "$cache")" -gt 1048576 ]; then problems+=("$cache is larger than 1 MB, so it was not checked"); continue; fi
-  if ! is_json_object "$cache"; then problems+=("$cache can't be read or is not a JSON object, so it was not checked"); continue; fi
+  if ! is_json_object "$cache" || ! plutil_reads "$cache"; then problems+=("$cache can't be read or is not a JSON object, so it was not checked"); continue; fi
   check_keys "$cache" "the cached server-managed settings of $(basename "$home")"
   has_policy_keys "$cache" || continue
   [ "$(value "$cache" managedSourcesBehavior)" = "merge" ] ||
