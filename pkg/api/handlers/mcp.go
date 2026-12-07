@@ -1427,7 +1427,8 @@ func (m *MCPHandler) RestartServerDeployment(req api.Context) error {
 		return err
 	}
 
-	if server.Spec.Manifest.Runtime == types.RuntimeRemote || server.Spec.Manifest.Runtime == types.RuntimeVMCP {
+	switch server.Spec.Manifest.Runtime {
+	case types.RuntimeRemote, types.RuntimeVMCP, types.RuntimeBuiltin:
 		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support restart", server.Name, server.Spec.Manifest.Runtime)
 	}
 
