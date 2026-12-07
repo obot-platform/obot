@@ -58,14 +58,21 @@ streams.
 
 Reusing vMCPs preserves the existing access and audit model. A separate public
 endpoint would duplicate those controls, and a separate deployment would add
-infrastructure and credential handling. The independent role check prevents
-a broad vMCP grant from conferring administrative access. Checking the role
-for the catalog operation leaves room for future tools with user-level permissions.
+infrastructure and credential handling. The catalog operation's independent
+role check prevents a broad vMCP grant from conferring administrative access.
 
 A stored entry lets the designer, snapshot loader, and drift detector resolve
 the same catalog record through their existing lookups.
 
 ## Consequences
+
+Obot Admin exposes tools for administering the Obot instance. When Obot
+introduces tools for users to work with their own resources, expose them through
+a separate built-in catalog entry named Obot. The two entries can share the
+in-process MCP implementation while each declares which tools it advertises.
+This gives vMCP builders a clear choice of tool sets and lets them add both
+components when they need both. Each tool checks the authenticated caller's
+permissions for its operation.
 
 The component shares Obot's process and privileges. Administrators choose
 which vMCPs contain it. Changes to the seeded metadata in a future release
