@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -24,9 +25,13 @@ import (
 	"github.com/obot-platform/obot/pkg/api/server"
 	"github.com/obot-platform/obot/pkg/api/server/ratelimiter"
 	"github.com/obot-platform/obot/pkg/auth"
+	gatewayclient "github.com/obot-platform/obot/pkg/gateway/client"
+	gatewayserver "github.com/obot-platform/obot/pkg/gateway/server"
+	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/guardrails"
 	"github.com/obot-platform/obot/pkg/jwt/persistent"
 	"github.com/obot-platform/obot/pkg/mcp"
+	"github.com/obot-platform/obot/pkg/mcp/auditlogs"
 	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/storage/scheme"
@@ -153,10 +158,63 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		WithIndex(&v1.VMCPInstance{}, "spec.manifest.vmcpID", func(obj kclient.Object) []string { return []string{obj.(*v1.VMCPInstance).Spec.Manifest.VMCPID} }).
 		WithIndex(&v1.MCPServer{}, "spec.vmcpInstanceID", func(obj kclient.Object) []string { return []string{obj.(*v1.MCPServer).Spec.VMCPInstanceID} }).
 		Build()}
-	gateway := newLocalAgentAuditLogTestGatewayClient(t)
+	gateway, db := newHeadlessTestGatewayClient(t)
 	tokens, err := persistent.NewTokenService(base, gateway)
 	require.NoError(t, err)
 	require.NoError(t, tokens.EnsureJWK(ctx))
+
+	// A shared vMCP that a profile grants an agent, whose requests take the same handoff to the owner.
+	agentRecord, err := gateway.CreateAgent(ctx, gatewaytypes.Agent{
+		DisplayName: "records agent",
+		Profiles:    []types.AgentProfile{{Name: "everyone", Subjects: []types.Subject{{Type: types.SubjectTypeSelector, ID: types.SubjectWildcardID}}}},
+	})
+	require.NoError(t, err)
+	// The same agent acting on behalf of the user, with a token minted from a stored delegation.
+	require.NoError(t, db.Create(&gatewaytypes.User{ID: 42, Username: "fixture", HashedUsername: "hashed-fixture", Email: "fixture@example.com", Role: types.RoleBasic}).Error)
+	agentKey, err := gateway.CreateAgentAPIKey(ctx, agentRecord.ID, gatewaytypes.AgentAPIKeyCreateRequest{Name: "records", MCPServerIDs: []string{"*"}})
+	require.NoError(t, err)
+	now := time.Now()
+	require.NoError(t, db.Create(&gatewaytypes.AgentDelegation{ID: "adl1records", AgentID: agentRecord.ID, UserID: 42, APIKeyID: agentKey.ID, FirstApprovedAt: now, LastApprovedAt: now}).Error)
+	delegatedToken, _, err := tokens.NewDelegatedToken(ctx, agentRecord.ID, 42, "adl1records", agentKey.ID, 0)
+	require.NoError(t, err)
+	delegatedAuth := gatewayserver.NewDelegatedTokenAuthenticator(gateway, tokens)
+	delegatedRequest := httptest.NewRequest(http.MethodPost, "/mcp-connect/vmcp1agents", nil)
+	delegatedRequest.Header.Set("Authorization", "Bearer "+delegatedToken)
+	delegatedResponse, ok, err := delegatedAuth.AuthenticateRequest(delegatedRequest)
+	require.NoError(t, err)
+	require.True(t, ok)
+	delegatedOwner, err := principal.CallerOwner(delegatedResponse.User)
+	require.NoError(t, err)
+	agentCaller := gatewayclient.AgentUserInfo(agentRecord, []string{types.GroupMCP, types.GroupAuthenticated}, map[string][]string{
+		"authorized_mcp_ids": {"*"},
+	})
+	agentOwner, err := principal.CallerOwner(agentCaller)
+	require.NoError(t, err)
+	shared := resource.DeepCopy()
+	shared.Name, shared.ResourceVersion, shared.Spec.UserID, shared.Spec.LegacySlug = "vmcp1agents", "", "", ""
+	shared.Spec.Manifest.Profiles = []types.VMCPProfile{{
+		ID:          "vp1agent",
+		Subjects:    []types.Subject{{Type: types.SubjectTypeAgent, ID: strconv.FormatUint(uint64(agentRecord.ID), 10)}},
+		Permissions: types.VMCPProfilePermissions{AllowAllComponents: true},
+	}}
+	require.NoError(t, storage.Create(ctx, shared))
+	// Each agent caller's own connection to the shared vMCP, as the controllers leave it.
+	agentInstances := map[string]string{}
+	for owner, caller := range map[string]user.Info{agentOwner: agentCaller, delegatedOwner: delegatedResponse.User} {
+		name := "vmcpi1agent" + strconv.Itoa(len(agentInstances))
+		connection := &v1.VMCPInstance{
+			Name: name, Namespace: system.DefaultNamespace,
+			Spec: v1.VMCPInstanceSpec{UserID: owner, Manifest: types.VMCPInstanceManifest{VMCPID: shared.Name}},
+		}
+		connection.Status.ConfigurationCheckHash = vmcpaccess.ConfigurationCheckHash(
+			vmcpaccess.EnabledComponents(caller, *shared, vmcpaccess.ComponentsForInstance(*shared, *connection)), "")
+		server := backing.DeepCopy()
+		server.Name, server.ResourceVersion = "ms1records"+name, ""
+		server.Spec.UserID, server.Spec.VMCPInstanceID = owner, name
+		require.NoError(t, storage.Create(ctx, connection))
+		require.NoError(t, storage.Create(ctx, server))
+		agentInstances[owner] = name
+	}
 
 	index := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{
 		"server-names":        func(any) ([]string, error) { return []string{resource.Name}, nil },
@@ -212,7 +270,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		kube := newMCPProxyTestKube()
 		sessions, err := mcp.NewSessionManager(ctx, false, false, mcp.NewGlobalTokenStore(gateway), tokens, base, listener.Addr().(*net.TCPAddr).Port,
 			mcp.Options{MCPRuntimeBackend: mcp.RuntimeBackendKubernetes, MCPNamespace: "mcp"}, mcp.NewWebhookHelper(index, base),
-			&rest.Config{Host: "http://kubernetes.invalid"}, kube, kube, storage, gateway, system.DefaultNamespace, r.tunnel, nil, nil)
+			&rest.Config{Host: "http://kubernetes.invalid"}, kube, kube, storage, gateway, system.DefaultNamespace, r.tunnel, vmcpaccess.NewPreconfiguredOAuthStore(gateway, nil, nil), nil)
 		require.NoError(t, err)
 		t.Cleanup(sessions.Close)
 		h, err := NewHandler(ctx, sessions, mcp.NewGlobalTokenStore(gateway), tokens, r.collector, base, filepath.Join(t.TempDir(), "catalog.db"), "", r.tunnel, nil, guardrails.New(&guardrailStore{}, nil))
@@ -234,7 +292,13 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 				return principal, ok, err
 			}
 			bearer := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
-			if claims, err := tokens.DecodeToken(req.Context(), bearer); err == nil && claims.MCPID != "" {
+			if persistent.ClaimsDelegatedToken(bearer) {
+				return delegatedAuth.AuthenticateRequest(req)
+			}
+			if claims, err := tokens.DecodeToken(req.Context(), bearer); err == nil && claims.MCPID != "" && strings.HasPrefix(claims.UserID, "agent:") {
+				// An agent's loopback principal records its kind, as only the token authenticator builds it.
+				return tokens.AuthenticateRequest(req)
+			} else if err == nil && claims.MCPID != "" {
 				return &authenticator.Response{User: &user.DefaultInfo{
 					Name: claims.UserName, UID: claims.UserID, Groups: claims.UserGroups,
 					Extra: map[string][]string{"authorized_mcp_ids": append(claims.AuthorizedMCPIDs, claims.MCPID)},
@@ -243,6 +307,9 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			r.publicAuth.Add(1)
 			if bearer == apiKey || req.Header.Get("X-API-Key") == apiKey {
 				return &authenticator.Response{User: caller}, true, nil
+			}
+			if bearer == "agent" {
+				return &authenticator.Response{User: agentCaller}, true, nil
 			}
 			if bearer == "other-user" {
 				return &authenticator.Response{User: &user.DefaultInfo{UID: "99", Groups: caller.Groups}}, true, nil
@@ -266,24 +333,29 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 				req := api.Context{Request: public}
 				req.User, _ = tunnel.PublicCompositeCaller(public)
 				assert.NotContains(t, req.User.GetGroups(), types.GroupVMCPHandoff)
-				assert.Contains(t, []string{resource.Name, resource.Spec.LegacySlug, instance.Spec.LegacySlug}, req.PathValue("mcp_id"))
-				assert.Equal(t, "public.example", req.Host)
-				assert.Equal(t, userID, req.User.GetUID())
-				assert.Equal(t, []string{"records-client"}, req.User.GetExtra()[principal.APIKeyNameExtra])
-				assert.NotContains(t, req.User.GetExtra(), "set-cookies")
-				switch req.Request.Header.Get("Sec-Fetch-Site") {
-				case "cross-site":
-					assert.Equal(t, origin, req.Request.Header.Get("Origin"))
-					assert.Equal(t, "cors", req.Request.Header.Get("Sec-Fetch-Mode"))
-					if req.PathValue("mcp_id") == instance.Spec.LegacySlug {
-						assert.Equal(t, "Bearer "+apiKey, req.Request.Header.Get("Authorization"))
-					} else {
-						assert.Equal(t, apiKey, req.Request.Header.Get("X-API-Key"))
-					}
-				case "same-origin":
-					cookie, err := req.Cookie(auth.ObotAccessTokenCookie)
-					if assert.NoError(t, err) {
-						assert.Equal(t, "fixture", cookie.Value)
+				if principal.ClaimsAgent(req.User) {
+					// Agents call the shared vMCP without a browser; checkAgent asserts what the owner ran.
+					assert.Equal(t, shared.Name, req.PathValue("mcp_id"))
+				} else {
+					assert.Contains(t, []string{resource.Name, resource.Spec.LegacySlug, instance.Spec.LegacySlug}, req.PathValue("mcp_id"))
+					assert.Equal(t, "public.example", req.Host)
+					assert.Equal(t, userID, req.User.GetUID())
+					assert.Equal(t, []string{"records-client"}, req.User.GetExtra()[principal.APIKeyNameExtra])
+					assert.NotContains(t, req.User.GetExtra(), "set-cookies")
+					switch req.Request.Header.Get("Sec-Fetch-Site") {
+					case "cross-site":
+						assert.Equal(t, origin, req.Request.Header.Get("Origin"))
+						assert.Equal(t, "cors", req.Request.Header.Get("Sec-Fetch-Mode"))
+						if req.PathValue("mcp_id") == instance.Spec.LegacySlug {
+							assert.Equal(t, "Bearer "+apiKey, req.Request.Header.Get("Authorization"))
+						} else {
+							assert.Equal(t, apiKey, req.Request.Header.Get("X-API-Key"))
+						}
+					case "same-origin":
+						cookie, err := req.Cookie(auth.ObotAccessTokenCookie)
+						if assert.NoError(t, err) {
+							assert.Equal(t, "fixture", cookie.Value)
+						}
 					}
 				}
 			}
@@ -425,6 +497,39 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		}})
 	}
 
+	// checkAgent connects an agent through first to its connection's owner, second, and calls a tool there.
+	checkAgent := func(bearer, owner string) {
+		t.Helper()
+		ownerKey := tunnel.CompositeSessionKey(agentInstances[owner])
+		if !second.tunnel.HasCompositeSession(ownerKey) {
+			require.NoError(t, second.tunnel.ClaimCompositeSession(ctx, ctx, ownerKey))
+		}
+		require.Eventually(t, func() bool { return first.tunnel.HasCompositeSession(ownerKey) }, 5*time.Second, 10*time.Millisecond)
+		client := &http.Client{Transport: ownerBrowserTransport(func(req *http.Request) (*http.Response, error) {
+			req = req.Clone(req.Context())
+			req.Header.Set("Authorization", "Bearer "+bearer)
+			return http.DefaultTransport.RoundTrip(req)
+		})}
+		session, err := gomcp.NewClient(&gomcp.Implementation{Name: "agent", Version: "1"}, nil).Connect(ctx,
+			&gomcp.StreamableClientTransport{Endpoint: first.URL + "/mcp-connect/" + shared.Name, DisableStandaloneSSE: true, HTTPClient: client},
+			&gomcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+		require.NoError(t, err)
+		defer session.Close()
+		var result *gomcp.CallToolResult
+		if searchEnabled {
+			result, err = call(session, search(session, "read_record"), map[string]any{})
+		} else {
+			result, err = session.CallTool(ctx, &gomcp.CallToolParams{Name: "read_record"})
+		}
+		require.NoError(t, err)
+		require.False(t, result.IsError, "%v", result.Content)
+		second.collector.mu.Lock()
+		defer second.collector.mu.Unlock()
+		require.True(t, slices.ContainsFunc(second.collector.entries, func(entry auditlogs.MCPAuditLog) bool {
+			return entry.CallIdentifier == "read_record" && entry.Subject == owner && entry.Metadata["mcpID"] == shared.Name
+		}), "the owner did not audit the agent's call")
+	}
+
 	if !searchEnabled {
 		require.NoError(t, second.tunnel.ClaimCompositeSession(ctx, ctx, key))
 		require.Eventually(t, func() bool { return first.tunnel.HasCompositeSession(key) }, 5*time.Second, 10*time.Millisecond)
@@ -446,6 +551,8 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		require.Equal(t, []string{"refreshed=session; Path=/"}, sameOriginCookie.Header.Values("Set-Cookie"))
 		require.Equal(t, beforeIngress+1, first.publicAuth.Load())
 		require.Equal(t, beforeOwner, second.publicAuth.Load())
+		checkAgent("agent", agentOwner)
+		checkAgent(delegatedToken, delegatedOwner)
 		return
 	}
 
@@ -497,6 +604,8 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		}
 		require.Equal(t, 2, attributed)
 	}()
+	checkAgent("agent", agentOwner)
+	checkAgent(delegatedToken, delegatedOwner)
 
 	require.NoError(t, session.Close())
 	// The owner ends its component sessions after the client's, through its own listener.
