@@ -30,6 +30,7 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 		lostGroup  bool
 		userError  bool
 		deleted    bool
+		ownerRoles []string
 	}{
 		{
 			name:       "prune only denied entry",
@@ -67,6 +68,24 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 			userError:  true,
 			want:       []string{"denied", "allowed"},
 		},
+		{
+			name:       "read-only admin keeps Obot Admin",
+			components: []string{"builtin"},
+			ownerRoles: []string{types.GroupAdminReadonly, types.GroupBasic},
+			want:       []string{"builtin"},
+		},
+		{
+			name:       "auditor keeps Obot Admin",
+			components: []string{"builtin"},
+			ownerRoles: []string{types.GroupAdminReadonly, types.GroupAuditor, types.GroupBasic},
+			want:       []string{"builtin"},
+		},
+		{
+			name:       "basic user loses Obot Admin",
+			components: []string{"builtin"},
+			ownerRoles: []string{types.GroupBasic},
+			deleted:    true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			vmcp := &v1.VMCP{Name: "vmcp1test", Namespace: system.DefaultNamespace, Spec: v1.VMCPSpec{UserID: "1"}}
@@ -89,14 +108,18 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 				Name: "workspace", Namespace: system.DefaultNamespace,
 				Spec: v1.PowerUserWorkspaceSpec{UserID: "1"},
 			}}
-			for _, id := range []string{"allowed", "denied", "workspace"} {
+			for _, id := range []string{"allowed", "denied", "workspace", "builtin"} {
 				entry := &v1.MCPServerCatalogEntry{
 					Name: id, Namespace: system.DefaultNamespace,
 					Spec: v1.MCPServerCatalogEntrySpec{MCPCatalogName: id},
 				}
-				if id == "workspace" {
+				switch id {
+				case "workspace":
 					entry.Spec.MCPCatalogName = ""
 					entry.Spec.PowerUserWorkspaceID = id
+				case "builtin":
+					entry.Spec.MCPCatalogName = system.DefaultCatalog
+					entry.Spec.Manifest.Runtime = types.RuntimeBuiltin
 				}
 				objects = append(objects, entry)
 			}
@@ -143,9 +166,9 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 					if tc.userError {
 						return nil, errors.New("user lookup failed")
 					}
-					owner := &kuser.DefaultInfo{UID: "1"}
+					owner := &kuser.DefaultInfo{UID: "1", Groups: tc.ownerRoles, Extra: map[string][]string{"obot_groups": tc.ownerRoles}}
 					if !tc.lostGroup {
-						owner.Extra = map[string][]string{"auth_provider_groups": {"team"}}
+						owner.Extra["auth_provider_groups"] = []string{"team"}
 					}
 					return owner, nil
 				},

@@ -29,9 +29,6 @@ var (
 
 // CheckVMCPComponentAccess restricts personal vMCP components to accessible entries.
 func CheckVMCPComponentAccess(ctx context.Context, u kuser.Info, ownerID string, entry *v1.MCPServerCatalogEntry, helper *accesscontrolrule.Helper, userInfo func(context.Context, uint) (kuser.Info, error)) error {
-	if !operations.CatalogEntryVisibleTo(u, entry.Spec.Manifest.Runtime) {
-		return types.NewErrForbidden("only admins and owners can add Obot Admin")
-	}
 	if ownerID == "" {
 		return nil
 	}

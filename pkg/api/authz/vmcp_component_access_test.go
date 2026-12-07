@@ -96,20 +96,52 @@ func TestBuiltinCatalogEntryAccess(t *testing.T) {
 			Manifest:       types.MCPServerCatalogEntryManifest{Runtime: types.RuntimeBuiltin},
 		},
 	}
-	for _, role := range []string{types.GroupBasic, types.GroupAdminReadonly, types.GroupAdmin, types.GroupOwner} {
-		t.Run(role, func(t *testing.T) {
-			caller := &user.DefaultInfo{UID: "1", Groups: []string{role}}
-			want := role == types.GroupAdmin || role == types.GroupOwner
+	for _, tc := range []struct {
+		name         string
+		groups       []string
+		canRead      bool
+		canConfigure bool
+	}{
+		{
+			name:   "basic",
+			groups: []string{types.GroupBasic},
+		},
+		{
+			name:    "read-only admin",
+			groups:  []string{types.GroupAdminReadonly, types.GroupBasic},
+			canRead: true,
+		},
+		{
+			name:    "auditor",
+			groups:  []string{types.GroupAdminReadonly, types.GroupAuditor, types.GroupBasic},
+			canRead: true,
+		},
+		{
+			name:         "admin",
+			groups:       []string{types.GroupAdmin, types.GroupAdminReadonly, types.GroupBasic},
+			canRead:      true,
+			canConfigure: true,
+		},
+		{
+			name:         "owner",
+			groups:       []string{types.GroupOwner, types.GroupAdmin, types.GroupAdminReadonly, types.GroupBasic},
+			canRead:      true,
+			canConfigure: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &user.DefaultInfo{UID: "1", Groups: tc.groups}
 			allowed, err := operations.CanReadCatalogEntry(t.Context(), caller, entry, nil)
 			require.NoError(t, err)
-			require.Equal(t, want, allowed)
+			require.Equal(t, tc.canRead, allowed)
+			require.Equal(t, tc.canConfigure, operations.CanConfigureCatalogEntry(caller, entry.Spec.Manifest.Runtime))
 
-			// An empty owner ID is the shared vMCP path, which ordinarily skips catalog restrictions.
-			err = CheckVMCPComponentAccess(t.Context(), caller, "", entry, nil, nil)
-			if want {
+			// A personal vMCP keeps the component while its owner can still read the entry.
+			err = CheckVMCPComponentAccess(t.Context(), caller, "1", entry, nil, nil)
+			if tc.canRead {
 				require.NoError(t, err)
 			} else {
-				require.ErrorContains(t, err, "only admins and owners can add Obot Admin")
+				require.ErrorContains(t, err, "access denied to catalog entry")
 			}
 		})
 	}
