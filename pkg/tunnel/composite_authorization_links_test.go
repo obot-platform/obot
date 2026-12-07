@@ -14,7 +14,6 @@ import (
 	"github.com/obot-platform/mmmcp/catalog"
 	"github.com/obot-platform/mmmcp/config"
 	"github.com/stretchr/testify/require"
-	"k8s.io/apiserver/pkg/authentication/user"
 )
 
 func TestCompositeAuthorizationLinksAcrossReplicas(t *testing.T) {
@@ -67,7 +66,7 @@ func TestCompositeAuthorizationLinksAcrossReplicas(t *testing.T) {
 				if requests.Add(1)%2 == 0 {
 					manager = second
 				}
-				if _, err := manager.ForwardPublicComposite(w, r, key, "resolved-server", &user.DefaultInfo{UID: "7"}); err != nil {
+				if _, err := manager.ForwardPublicComposite(w, r, key, "resolved-server", "handoff-token"); err != nil {
 					http.Error(w, err.Error(), http.StatusBadGateway)
 				}
 			}))

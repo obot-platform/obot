@@ -642,7 +642,7 @@ func TestDelegatedLoopbackTokenRoundTrip(t *testing.T) {
 		loopback func(*DelegatedLoopback)
 	}{
 		{
-			name:     "without the composite group",
+			name:     "without the composite or handoff group",
 			loopback: func(l *DelegatedLoopback) { l.Groups = []string{types.GroupMCP} },
 		},
 		{
@@ -665,6 +665,23 @@ func TestDelegatedLoopbackTokenRoundTrip(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+// TestDelegatedHandoffTokenRoundTrip checks that a public vMCP request of an agent acting on behalf of a user can carry
+// the handoff group to the connection's owner in place of the composite loopback's group.
+func TestDelegatedHandoffTokenRoundTrip(t *testing.T) {
+	f := newDelegationFixture(t)
+	delegation := DelegatedToken{AgentID: f.agent.ID, UserID: f.user.ID, DelegationID: testDelegationID, APIKeyID: f.keyID}
+	loopback := DelegatedLoopback{
+		Audience: testServerURL + "/mcp-connect/vmcp1test",
+		Groups:   []string{types.GroupMCP, types.GroupVMCPHandoff, types.GroupAuthenticated},
+		MCPID:    "vmcpi1test",
+	}
+	token, _, err := f.tokens.NewDelegatedLoopbackToken(t.Context(), delegation, loopback, time.Minute)
+	require.NoError(t, err)
+	decoded, err := f.tokens.DecodeDelegatedToken(t.Context(), token)
+	require.NoError(t, err)
+	assert.Equal(t, &loopback, decoded.Loopback)
 }
 
 // TestDelegatedLoopbackTokenTrustsTheAdmittedPrincipal covers the loopback token minted for each MCP request of an

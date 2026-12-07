@@ -201,8 +201,7 @@ func (m *Manager) BridgeAuthorization() (name, value string) {
 }
 
 // AuthenticateRequest authenticates requests generated for the internal
-// tunnel bridge, websocket connections made by another Obot replica, and public
-// vMCP requests another replica forwarded to this connection's owner.
+// tunnel bridge and websocket connections made by another Obot replica.
 func (m *Manager) AuthenticateRequest(req *http.Request) (*authenticator.Response, bool, error) {
 	if m.bridgeRequestAuthorized(req) {
 		return &authenticator.Response{User: &user.DefaultInfo{
@@ -210,9 +209,6 @@ func (m *Manager) AuthenticateRequest(req *http.Request) (*authenticator.Respons
 			UID:    bridgePrincipalName,
 			Groups: []string{apitypes.GroupTunnelBridge},
 		}}, true, nil
-	}
-	if caller, ok := m.authenticatePublicComposite(req); ok {
-		return &authenticator.Response{User: caller}, true, nil
 	}
 	if m.peerRequestAuthorized(req) {
 		peerID := req.Header.Get(remotedialer.ID)

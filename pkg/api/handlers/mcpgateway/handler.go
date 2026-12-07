@@ -15,6 +15,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/authz"
+	"github.com/obot-platform/obot/pkg/api/server/requestinfo"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/guardrails"
 	"github.com/obot-platform/obot/pkg/jwt/persistent"
@@ -51,6 +53,9 @@ const (
 var (
 	errMCPServerRequiresConfiguration = errors.New("mcp server requires configuration")
 )
+
+// handoffInstanceKey records, on a handoff restored by restoreHandoff, the connection it was forwarded to.
+type handoffInstanceKey struct{}
 
 type Handler struct {
 	ctx                       context.Context
@@ -286,6 +291,21 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 		}
 	}
 
+	if h.tokenService == nil {
+		return errors.New("forwarding a vMCP request needs the token service")
+	}
+	// The owner reads only the host and path the client used; the scheme is the server's.
+	publicURL := url.URL{Scheme: "https", Host: req.Host, Path: req.URL.Path, RawPath: req.URL.RawPath}
+	if server, err := url.Parse(h.serverURL); err == nil && server.Scheme != "" {
+		publicURL.Scheme = server.Scheme
+	}
+	token, err := compositeHandoffToken(req.Context(), h.tokenService, req.User, publicURL.String(), instance.Name, req.PathValue("mcp_id"), time.Now())
+	if err != nil {
+		return err
+	}
+	// The owner audits the client's address; the handoff replaces the hop that reached it.
+	req.Request.Header.Set("X-Forwarded-For", requestinfo.GetSourceIP(req.Request))
+
 	key := tunnel.CompositeSessionKey(instance.Name)
 	operation := "claim"
 	if !h.tunnelManager.HasCompositeSession(key) {
@@ -294,7 +314,7 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 	var mayHaveReachedOwner bool
 	if err == nil {
 		operation = "forward"
-		mayHaveReachedOwner, err = h.tunnelManager.ForwardPublicComposite(req.ResponseWriter, req.Request, key, instance.Name, req.User)
+		mayHaveReachedOwner, err = h.tunnelManager.ForwardPublicComposite(req.ResponseWriter, req.Request, key, instance.Name, token)
 	}
 	if err == nil {
 		return nil
@@ -334,21 +354,59 @@ func (h *Handler) Proxy(req api.Context) error {
 // another replica forwarded to this connection's owner, and scoped composite
 // traffic, which runs here only on its owner.
 func (h *Handler) ProxyComposite(req api.Context) error {
-	public, present, err := h.tunnelManager.ConsumePublicComposite(req.Request)
-	if err != nil {
-		http.Error(req.ResponseWriter, "invalid composite forwarding", http.StatusForbidden)
-		return nil
-	}
-	if present {
-		req.Request = public
-		// The caller as ingress admitted it, without the handoff group.
-		req.User, _ = tunnel.PublicCompositeCaller(public)
-	} else if _, valid := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request); !valid {
-		// Only the owner's own loopback and its tunnel deliver internal composite traffic, and both mark it.
+	// Only the owner's own loopback and its tunnel deliver composite traffic, and both mark it.
+	throughTunnel := h.tunnelManager.CompositeTunnelRequest(req.Request)
+	if _, valid := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request); !valid {
 		http.Error(req.ResponseWriter, "invalid composite owner marker", http.StatusForbidden)
 		return nil
 	}
+	// The tunnel delivers only handoffs, and a handoff arrives only through it: neither a loopback token sent through
+	// the tunnel nor a handoff token sent to the local loopback runs here.
+	handoff := slices.Contains(req.User.GetGroups(), types.GroupVMCPHandoff)
+	if handoff != throughTunnel {
+		http.Error(req.ResponseWriter, "invalid composite forwarding", http.StatusForbidden)
+		return nil
+	}
+	if handoff {
+		public, caller, err := restoreHandoff(req.Request, req.User)
+		if err != nil {
+			http.Error(req.ResponseWriter, "invalid composite forwarding", http.StatusForbidden)
+			return nil
+		}
+		req.Request, req.User = public, caller
+	}
 	return h.proxy(req, true)
+}
+
+// restoreHandoff returns the public request that caller's signed handoff token names, and caller without the handoff
+// group. The token must be bound to this connection.
+func restoreHandoff(r *http.Request, caller user.Info) (*http.Request, user.Info, error) {
+	instance, extra := r.PathValue("mcp_id"), caller.GetExtra()
+	public, err := url.Parse(cmp.Or(extra["resource"]...))
+	if err != nil {
+		return nil, nil, err
+	}
+	id, ok := strings.CutPrefix(public.Path, "/mcp-connect/")
+	if !ok || id == "" || strings.Contains(id, "/") || public.Host == "" || !slices.Equal(extra["mcp_id"], []string{instance}) {
+		return nil, nil, errors.New("the handoff token is not bound to this connection")
+	}
+	r = r.WithContext(context.WithValue(r.Context(), handoffInstanceKey{}, instance))
+	r.URL = &url.URL{Path: public.Path, RawPath: public.RawPath, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
+	r.Host = public.Host
+	r.RequestURI = r.URL.RequestURI()
+	r.SetPathValue("mcp_id", id)
+	return r, &user.DefaultInfo{
+		Name:   caller.GetName(),
+		UID:    caller.GetUID(),
+		Groups: slices.DeleteFunc(slices.Clone(caller.GetGroups()), func(group string) bool { return group == types.GroupVMCPHandoff }),
+		Extra:  extra,
+	}, nil
+}
+
+// handoffInstance returns the connection a handoff restored by restoreHandoff was forwarded to, or "".
+func handoffInstance(r *http.Request) string {
+	instance, _ := r.Context().Value(handoffInstanceKey{}).(string)
+	return instance
 }
 
 // proxy forwards a public vMCP request to the replica that owns its connection,
@@ -389,7 +447,7 @@ func (h *Handler) proxy(req api.Context, owner bool) error {
 func (h *Handler) serve(req api.Context) error {
 	isCompositeRequest := strings.HasPrefix(req.URL.Path, "/mcp-connect-composite/")
 	internalComposite := authz.IsCompositeMCPRequest(req.User, req.PathValue("mcp_id"))
-	_, ownerInstance := tunnel.PublicCompositeCaller(req.Request)
+	ownerInstance := handoffInstance(req.Request)
 
 	serverConfig, err := h.ensureServerIsDeployed(req)
 	if err != nil {
@@ -825,7 +883,7 @@ func deploymentError(err error) error {
 }
 
 func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, error) {
-	_, ownerInstance := tunnel.PublicCompositeCaller(req.Request)
+	ownerInstance := handoffInstance(req.Request)
 	mcpID := cmp.Or(ownerInstance, req.PathValue("mcp_id"))
 
 	if system.IsSystemMCPServerID(mcpID) {

@@ -23,16 +23,21 @@ catalog serves both policy and execution.
 - **Ingress** (`Proxy`) authenticates the caller, charges quota, writes
   refreshed cookies, and checks entitlements through the normal middleware.
   It selects the caller's connection, creating it if needed, and forwards the
-  request through the owner tunnel to `/mcp-connect-composite/{instance}`
-  with a handoff carrying the admitted caller and the public request's host
-  and path. The handoff keeps the public `Host`, so the owner's middleware
-  sees the request as ingress did. Other MCP connections are unchanged.
-- **The owner** (`ProxyComposite`) accepts the handoff only with the private
-  owner marker. The tunnel authenticator admits it as the forwarded caller
-  with `GroupVMCPHandoff`, which may reach only the composite route and is
-  exempt from quota. Normal middleware then rechecks access to the instance.
-  The handler restores the public request and the caller without the group,
-  then resolves configuration and runs inspection, hooks, guardrails, and
+  request through the owner tunnel to `/mcp-connect-composite/{instance}`.
+  The client's credentials are replaced by a handoff token that ingress signs
+  with the server's token key, as `main` signs composite loopback tokens. The
+  token names the admitted caller, is bound to the connection and to the
+  public URL the client reached, carries `GroupVMCPHandoff`, and expires
+  after a minute. Other MCP connections are unchanged.
+- **The owner** authenticates the handoff token with the server's existing
+  token authenticators, which verify its signature and, for an agent acting
+  on behalf of a user, its delegation. `GroupVMCPHandoff` may reach only the
+  composite route and is exempt from quota. Normal middleware then rechecks
+  access to the connection. `ProxyComposite` accepts the handoff only through
+  the owner's tunnel, with the private owner marker and a token bound to this
+  connection, and accepts nothing else through the tunnel. It restores the
+  public request from the token and removes the group from the caller, then
+  resolves configuration and runs inspection, hooks, guardrails, and
   audit. MMMCP executes through a local loopback.
 - **Failures** return `503`. Ingress writes a transport audit entry only when
   the owner certainly never received the request, and never replays it.
@@ -45,14 +50,23 @@ handoffs for the connection it owns.
 
 Gatekeeping, which does not depend on the catalog, runs once at ingress.
 Everything that does depend on the catalog runs on the owner. Admitting the
-handoff through the existing authenticator keeps the API server middleware
-and authorization flow unchanged, adding only routes and allowlist entries for
-the handoff group, and gives each route its own handler.
+handoff through the existing token authenticators keeps the API server
+middleware and authorization flow unchanged, adding only routes and allowlist
+entries for the handoff group, and gives each route its own handler.
+
+The caller's identity comes only from a signed token, as it does for internal
+composite traffic on `main`. Neither the peer tunnel, the peer token, nor a
+header another replica relays can choose who the caller is.
 
 ## Consequences
 
-- The handoff's trust model spans the tunnel authenticator, authorization
-  routes, agent group allowlists, and the rate limiter, not one entry point.
+- `GroupVMCPHandoff` spans the token authenticators, authorization routes,
+  agent group allowlists, and the rate limiter.
+- A peer that announces a connection's owner key over the peer mesh can
+  receive that connection's forwarded requests: their bodies and a handoff
+  token that is valid for a minute, for one caller and one connection. The
+  client's own credentials never cross the tunnel. This is narrower than
+  `main`, whose composite loopback tokens last ten minutes.
 - Middleware runs again on the owner. Admission, cross-origin, and
   password-change checks repeat. A future middleware step that counts or has
   side effects must exempt `GroupVMCPHandoff`.
@@ -64,14 +78,13 @@ the handoff group, and gives each route its own handler.
 - Owner loss can require MCP session reinitialization. Concurrent first
   requests can create duplicate connections, each served on its own owner.
 - During a rolling upgrade, a public request forwarded to an owner that
-  predates the handoff is refused, because that replica authorizes the
-  caller's own credential on the composite route. Internal composite traffic
-  an old replica forwards to a new owner is refused too. An old replica can also
-  relay a client-supplied handoff header to a new owner, which then runs the
-  pipeline as that forged caller on the client's own connection. Deploy
-  without old and new replicas serving traffic at the same time.
+  predates the handoff is refused: an older replica either refuses the
+  handoff token's group or finds it grants no composite route. Internal
+  composite traffic an old replica forwards to a new owner is refused too.
+  Requests succeed again once every replica is upgraded.
 - The two-replica regression covers catalog divergence, forged handoffs,
-  failure audit, browser credentials, CORS, cookies, sessions, and quota.
+  failure audit, credentials that never reach the owner, CORS, cookies,
+  sessions, quota, and agents acting for themselves and on behalf of a user.
 
 ## References
 

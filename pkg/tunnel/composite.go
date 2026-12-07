@@ -5,31 +5,28 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
-	apitypes "github.com/obot-platform/obot/apiclient/types"
 	"github.com/rancher/remotedialer"
-	"k8s.io/apiserver/pkg/authentication/user"
 )
 
 const (
 	compositeSessionKeyPrefix = "obot-mcp-composite-"
-	compositePublicHeader     = "X-Obot-Composite-Public-Request"
 	compositeUndelivered      = "X-Obot-Composite-Undelivered"
+	// compositeTunnelHeader marks an exchange the owner's registration delivered from another replica. Only that
+	// registration's round tripper sets it, after removing any a sender supplied.
+	compositeTunnelHeader = "X-Obot-MCP-Composite-Tunnel"
 )
 
 type compositeUndeliveredError struct{ error }
@@ -43,21 +40,6 @@ type compositeOwnerRoundTripper struct {
 	manager *Manager
 	next    http.RoundTripper
 	key     string
-}
-
-type compositePublicRequest struct {
-	Caller     user.DefaultInfo
-	Host       string
-	Path       string
-	RawPath    string
-	RemoteAddr string
-}
-
-type compositePublicContextKey struct{}
-
-type compositePublicCaller struct {
-	user.Info
-	instance string
 }
 
 // CompositeSessionKey derives the opaque remotedialer session key for a
@@ -226,25 +208,22 @@ func compositeConnectAuthorized(network, address string) bool {
 func (c compositeOwnerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	outbound := req.Clone(req.Context())
 	outbound.Header = req.Header.Clone()
-	public := outbound.Header.Get(compositePublicHeader)
 	stripCompositeControlHeaders(outbound.Header)
-	// The owner accepts only handoffs, each bound to the connection the registration owns.
+	// The owner accepts only handoffs, each bound to the connection the registration owns. The owner authenticates
+	// the signed caller token a handoff carries; nothing here vouches for who the caller is.
 	id, ok := strings.CutPrefix(outbound.URL.Path, "/mcp-connect-composite/")
-	metadata, _, err := decodePublicComposite(public)
-	if public == "" || !ok || id == "" || strings.Contains(id, "/") || CompositeSessionKey(id) != c.key || err != nil {
+	if !ok || id == "" || strings.Contains(id, "/") || CompositeSessionKey(id) != c.key || outbound.Header.Get("Authorization") == "" {
 		return nil, compositeUndeliveredError{errors.New("invalid public composite exchange")}
 	}
-	outbound.Header.Set(compositePublicHeader, public)
 	outbound.Header.Set(compositeOwnerHeader, c.manager.bridgeAuthorization)
+	outbound.Header.Set(compositeTunnelHeader, "1")
 	ownerBase, err := url.Parse(c.manager.bridgeBaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse composite owner loopback URL: %w", err)
 	}
 	outbound.URL.Scheme = ownerBase.Scheme
 	outbound.URL.Host = ownerBase.Host
-	// The owner's middleware checks a handoff against the public host, as ingress did,
-	// such as the cross-origin check comparing it with Origin.
-	outbound.Host = metadata.Host
+	outbound.Host = ownerBase.Host
 	var wroteHeaders atomic.Bool
 	ctx := httptrace.WithClientTrace(outbound.Context(), &httptrace.ClientTrace{
 		WroteHeaders: func() { wroteHeaders.Store(true) },
@@ -284,92 +263,26 @@ func (m *Manager) ServeCompositeRegistration(w http.ResponseWriter, r *http.Requ
 	m.remoteDialer.ServeHTTP(w, request)
 }
 
-// ForwardPublicComposite sends the already admitted caller to the owner of key.
-// Any disappearance or transport failure is returned to the caller, which must
-// surface it as 503 rather than executing against a different local MMMCP.
-func (m *Manager) ForwardPublicComposite(w http.ResponseWriter, r *http.Request, key, instance string, caller user.Info) (mayHaveReachedOwner bool, err error) {
-	// Refresh cookies belong to the ingress response and are unnecessary in the caller identity.
-	extra := maps.Clone(caller.GetExtra())
-	delete(extra, "set-cookies")
-	metadata, err := json.Marshal(compositePublicRequest{
-		Caller: user.DefaultInfo{Name: caller.GetName(), UID: caller.GetUID(), Groups: caller.GetGroups(), Extra: extra},
-		Host:   r.Host, Path: r.URL.Path, RawPath: r.URL.RawPath, RemoteAddr: r.RemoteAddr,
-	})
-	if err != nil {
-		return false, err
-	}
+// ForwardPublicComposite sends a public request to the owner of key, carrying the
+// caller as token, a signed handoff token the owner authenticates. The client's own
+// credentials are not forwarded. Any disappearance or transport failure is returned
+// to the caller, which must surface it as 503 rather than executing against a
+// different local MMMCP.
+func (m *Manager) ForwardPublicComposite(w http.ResponseWriter, r *http.Request, key, instance, token string) (mayHaveReachedOwner bool, err error) {
 	var connected atomic.Bool
 	ctx := httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 	})
-	err = m.forwardComposite(w, r.WithContext(ctx), key, instance, base64.RawURLEncoding.EncodeToString(metadata))
+	err = m.forwardComposite(w, r.WithContext(ctx), key, instance, token)
 	_, undelivered := errors.AsType[compositeUndeliveredError](err)
 	return connected.Load() && !undelivered, err
 }
 
-// ConsumePublicComposite verifies the loopback capability before restoring the public request.
-func (m *Manager) ConsumePublicComposite(r *http.Request) (*http.Request, bool, error) {
-	values, present := r.Header[compositePublicHeader]
-	if !present {
-		return nil, false, nil
-	}
-	_, trusted := m.ConsumeCompositeOwnerRequest(r)
-	if !trusted || len(values) != 1 {
-		return nil, true, errors.New("invalid public composite forwarding")
-	}
-	metadata, id, err := decodePublicComposite(values[0])
-	if err != nil {
-		return nil, true, err
-	}
-	r = r.WithContext(context.WithValue(r.Context(), compositePublicContextKey{}, compositePublicCaller{
-		Info: &metadata.Caller, instance: r.PathValue("mcp_id"),
-	}))
-	r.URL = &url.URL{Path: metadata.Path, RawPath: metadata.RawPath, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
-	r.Host = metadata.Host
-	r.RemoteAddr = metadata.RemoteAddr
-	r.RequestURI = r.URL.RequestURI()
-	r.SetPathValue("mcp_id", id)
-	return r, true, nil
-}
-
-// authenticatePublicComposite returns the caller ingress admitted for a public
-// handoff carrying this replica's owner marker. It leaves the marker for
-// ConsumePublicComposite.
-func (m *Manager) authenticatePublicComposite(r *http.Request) (user.Info, bool) {
-	values, marker := r.Header[compositePublicHeader], r.Header.Get(compositeOwnerHeader)
-	if m == nil || marker == "" || len(values) != 1 || !strings.HasPrefix(r.URL.Path, "/mcp-connect-composite/") ||
-		subtle.ConstantTimeCompare([]byte(marker), []byte(m.bridgeAuthorization)) != 1 {
-		return nil, false
-	}
-	metadata, _, err := decodePublicComposite(values[0])
-	if err != nil {
-		return nil, false
-	}
-	caller := metadata.Caller
-	caller.Groups = append(slices.Clone(caller.Groups), apitypes.GroupVMCPHandoff)
-	return &caller, true
-}
-
-// decodePublicComposite decodes handoff metadata and the client's connection ID.
-func decodePublicComposite(value string) (compositePublicRequest, string, error) {
-	var metadata compositePublicRequest
-	raw, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil {
-		return metadata, "", errors.New("invalid public composite metadata")
-	}
-	if err := json.Unmarshal(raw, &metadata); err != nil || metadata.Caller.UID == "" || metadata.Host == "" {
-		return metadata, "", errors.New("invalid public composite metadata")
-	}
-	id, ok := strings.CutPrefix(metadata.Path, "/mcp-connect/")
-	if !ok || id == "" || strings.Contains(id, "/") {
-		return metadata, "", errors.New("invalid public composite metadata")
-	}
-	return metadata, id, nil
-}
-
-func PublicCompositeCaller(r *http.Request) (caller user.Info, instance string) {
-	value, _ := r.Context().Value(compositePublicContextKey{}).(compositePublicCaller)
-	return value.Info, value.instance
+// CompositeTunnelRequest reports whether req reached this replica through its composite owner registration, from
+// another replica. Read it before ConsumeCompositeOwnerRequest, which removes the header, and trust it only with a
+// valid owner marker.
+func (m *Manager) CompositeTunnelRequest(req *http.Request) bool {
+	return m != nil && req.Header.Get(compositeTunnelHeader) != ""
 }
 
 // LocalCompositeTarget is the private execution hop after the public request reaches its owner.
@@ -377,7 +290,7 @@ func (m *Manager) LocalCompositeTarget(instance string) (target, header, capabil
 	return m.bridgeBaseURL + "/mcp-connect-composite/" + instance, compositeOwnerHeader, m.bridgeAuthorization
 }
 
-func (m *Manager) forwardComposite(w http.ResponseWriter, r *http.Request, key, mcpServerName, public string) error {
+func (m *Manager) forwardComposite(w http.ResponseWriter, r *http.Request, key, mcpServerName, token string) error {
 	if !m.HasCompositeSession(key) {
 		return errors.New("composite owner is unavailable")
 	}
@@ -391,7 +304,11 @@ func (m *Manager) forwardComposite(w http.ResponseWriter, r *http.Request, key, 
 	header := r.Header.Clone()
 	stripCompositeControlHeaders(header)
 	removeHopHeaders(header)
-	header.Set(compositePublicHeader, public)
+	// The handoff token replaces every credential of the client, which another replica has no use for.
+	for _, name := range []string{"Authorization", "Cookie", "Proxy-Authorization", "X-API-Key", "X-Obot-Api-Key"} {
+		header.Del(name)
+	}
+	header.Set("Authorization", "Bearer "+token)
 	_ = http.NewResponseController(w).EnableFullDuplex()
 	response, err := m.roundTripAddress(r.Context(), key, compositeNetwork, compositeAddress, "", r.Method, targetURL.String(), header, r.ContentLength, r.Body)
 	if err != nil {
@@ -452,7 +369,7 @@ func stripCompositeControlHeaders(header http.Header) {
 	}
 	header.Del(bridgeAuthorizationHeader)
 	header.Del(compositeOwnerHeader)
-	header.Del(compositePublicHeader)
+	header.Del(compositeTunnelHeader)
 	header.Del(compositeUndelivered)
 	header.Del(forwardTargetHeader)
 	header.Del(forwardErrorHeader)

@@ -1,13 +1,14 @@
 package mcpgateway
 
 import (
+	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -295,14 +296,9 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			if persistent.ClaimsDelegatedToken(bearer) {
 				return delegatedAuth.AuthenticateRequest(req)
 			}
-			if claims, err := tokens.DecodeToken(req.Context(), bearer); err == nil && claims.MCPID != "" && strings.HasPrefix(claims.UserID, "agent:") {
-				// An agent's loopback principal records its kind, as only the token authenticator builds it.
+			// Loopback and handoff tokens authenticate as the server's token authenticator admits them.
+			if claims, err := tokens.DecodeToken(req.Context(), bearer); err == nil && claims.MCPID != "" {
 				return tokens.AuthenticateRequest(req)
-			} else if err == nil && claims.MCPID != "" {
-				return &authenticator.Response{User: &user.DefaultInfo{
-					Name: claims.UserName, UID: claims.UserID, Groups: claims.UserGroups,
-					Extra: map[string][]string{"authorized_mcp_ids": append(claims.AuthorizedMCPIDs, claims.MCPID)},
-				}}, true, nil
 			}
 			r.publicAuth.Add(1)
 			if bearer == apiKey || req.Header.Get("X-API-Key") == apiKey {
@@ -325,38 +321,19 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			authz.NewAuthorizer(gateway, storage, storage, false, nil, nil, nil), nil, nil, limiter, base, "", nil, ownerTestEntitlements{})
 		router.HandleFunc("/mcp-connect/{mcp_id}", h.Proxy)
 		router.HandleFunc("/mcp-connect-composite/{mcp_id}", func(req api.Context) error {
-			// Inspect the handoff as ProxyComposite restores it, on a copy it consumes.
-			copied := req.Clone(req.Context())
-			copied.Header = req.Request.Header.Clone()
-			if public, present, err := r.tunnel.ConsumePublicComposite(copied); present && assert.NoError(t, err) {
-				assert.Contains(t, req.User.GetGroups(), types.GroupVMCPHandoff)
-				req := api.Context{Request: public}
-				req.User, _ = tunnel.PublicCompositeCaller(public)
-				assert.NotContains(t, req.User.GetGroups(), types.GroupVMCPHandoff)
-				if principal.ClaimsAgent(req.User) {
-					// Agents call the shared vMCP without a browser; checkAgent asserts what the owner ran.
-					assert.Equal(t, shared.Name, req.PathValue("mcp_id"))
-				} else {
-					assert.Contains(t, []string{resource.Name, resource.Spec.LegacySlug, instance.Spec.LegacySlug}, req.PathValue("mcp_id"))
-					assert.Equal(t, "public.example", req.Host)
+			if slices.Contains(req.User.GetGroups(), types.GroupVMCPHandoff) {
+				// The owner receives the caller only as the signed handoff token, never the client's credentials.
+				assert.Empty(t, req.Request.Header.Get("Cookie"))
+				assert.Empty(t, req.Request.Header.Get("X-API-Key"))
+				public, err := url.Parse(cmp.Or(req.User.GetExtra()["resource"]...))
+				if assert.NoError(t, err) && !principal.ClaimsAgent(req.User) {
+					assert.Contains(t, []string{resource.Name, resource.Spec.LegacySlug, instance.Spec.LegacySlug}, strings.TrimPrefix(public.Path, "/mcp-connect/"))
+					assert.Equal(t, "public.example", public.Host)
 					assert.Equal(t, userID, req.User.GetUID())
 					assert.Equal(t, []string{"records-client"}, req.User.GetExtra()[principal.APIKeyNameExtra])
-					assert.NotContains(t, req.User.GetExtra(), "set-cookies")
-					switch req.Request.Header.Get("Sec-Fetch-Site") {
-					case "cross-site":
-						assert.Equal(t, origin, req.Request.Header.Get("Origin"))
-						assert.Equal(t, "cors", req.Request.Header.Get("Sec-Fetch-Mode"))
-						if req.PathValue("mcp_id") == instance.Spec.LegacySlug {
-							assert.Equal(t, "Bearer "+apiKey, req.Request.Header.Get("Authorization"))
-						} else {
-							assert.Equal(t, apiKey, req.Request.Header.Get("X-API-Key"))
-						}
-					case "same-origin":
-						cookie, err := req.Cookie(auth.ObotAccessTokenCookie)
-						if assert.NoError(t, err) {
-							assert.Equal(t, "fixture", cookie.Value)
-						}
-					}
+				} else if err == nil {
+					// Agents call the shared vMCP without a browser; checkAgent asserts what the owner ran.
+					assert.Equal(t, "/mcp-connect/"+shared.Name, public.Path)
 				}
 			}
 			return h.ProxyComposite(req)
@@ -623,19 +600,15 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
 	})
 	require.Equal(t, http.StatusOK, originOnlyCookie.StatusCode, readBody(t, originOnlyCookie.Body))
-	// A client's own handoff naming another caller is stripped at ingress; the owner runs as the real caller.
-	forgedHandoff, err := json.Marshal(map[string]any{
-		"Caller": map[string]any{"Name": "forged", "UID": "99", "Groups": []string{types.GroupAdmin, types.GroupAuthenticated}},
-		"Host":   "public.example", "Path": "/mcp-connect/" + resource.Name,
-	})
-	require.NoError(t, err)
+	// A client's own bearer token and a legacy handoff header naming another caller never reach the owner, which runs
+	// as the caller ingress admitted.
 	beforeAudit := func() int {
 		second.collector.mu.Lock()
 		defer second.collector.mu.Unlock()
 		return len(second.collector.entries)
 	}()
 	forgedIdentity := browserRequest(http.MethodPost, "/mcp-connect/"+resource.Name, initialize, map[string]string{
-		"X-API-Key": apiKey, "X-Obot-Composite-Public-Request": base64.RawURLEncoding.EncodeToString(forgedHandoff),
+		"X-API-Key": apiKey, "Authorization": "Bearer forged-handoff", "X-Obot-Composite-Public-Request": "forged",
 		"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
 	})
 	require.Equal(t, http.StatusOK, forgedIdentity.StatusCode, readBody(t, forgedIdentity.Body))
@@ -651,6 +624,16 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			require.Equal(t, userID, entry.Subject)
 		}
 	}()
+	// A valid composite loopback token sent through the tunnel, as a peer that captured one could, is not a handoff.
+	loopback, err := compositeLoopbackToken(ctx, tokens, caller, base+"/mcp-connect-composite/"+instance.Name, instance.Name, nil, resource.Name, time.Now())
+	require.NoError(t, err)
+	relayed := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp-connect/"+resource.Name, strings.NewReader(initialize))
+	relayed.Header.Set("Content-Type", "application/json")
+	relayed.Header.Set("Accept", "application/json, text/event-stream")
+	relayedResponse := httptest.NewRecorder()
+	_, err = first.tunnel.ForwardPublicComposite(relayedResponse, relayed, key, instance.Name, loopback)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, relayedResponse.Code, relayedResponse.Body.String())
 	// Leave the peer exchange registered while making its owner HTTP listener unreachable.
 	require.NoError(t, second.Listener.Close())
 	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
