@@ -78,7 +78,7 @@ When this file exists:
   - Tools that a Claude Code mod adds. To block them, [stop user-installed mods from loading](https://code.claude.com/docs/en/plugins/mods/admin#stop-user-installed-mods-from-loading).
   - Claude in Chrome, if you allow it as described below.
 - Claude Code turns off claude.ai connectors. To keep them, set `"allowAllClaudeAiMcps": true` in a `managed-settings.d` file.
-- Claude Code turns off Claude in Chrome, and a session started with `--chrome` exits with an error. To keep it, set `"allowClaudeInChromeWithManagedMcp": true` in a `managed-settings.d` file.
+- The Claude Code CLI turns off Claude in Chrome, and a session started with `--chrome` exits with an error. To keep it, set `"allowClaudeInChromeWithManagedMcp": true` in a `managed-settings.d` file. A desktop app session keeps Claude in Chrome without that setting. See [Claude desktop app](#claude-desktop-app).
 - `--strict-mcp-config` fails with `You cannot use --strict-mcp-config when an enterprise MCP config is present`.
 - `--mcp-config` fails. With enforcement on, the user sees the `disableSideloadFlags` message, because Claude Code checks that setting first.
 - Claude Code doesn't check servers in the file against `allowedMcpServers`. It does remove a server that matches `deniedMcpServers`.
@@ -197,7 +197,7 @@ On a Claude for Teams or Claude for Enterprise plan, an organization Owner can d
 
 ## Claude desktop app {#claude-desktop-app}
 
-Obot Sentry's hooks run in the local Claude Code sessions of the Claude desktop app, and Obot records their decisions. Managed settings don't remove every server in these sessions:
+Obot Sentry's hooks run in the local Claude Code sessions of the Claude desktop app, and Obot records their decisions. Managed settings don't remove every server in these sessions. We tested this table on macOS and Windows:
 
 | Server type | `managed-mcp.json` | Locked `allowedMcpServers` | Obot Sentry |
 |-------------|--------------------|----------------------------|-------------|
@@ -205,6 +205,12 @@ Obot Sentry's hooks run in the local Claude Code sessions of the Claude desktop 
 | The desktop app's own servers, such as `ccd_session` and `Claude Browser` | Stay | Stay | Decided by **All built-in agent MCP servers** |
 | claude.ai connectors | Stay | Stay | Always blocked. A connector rule can't match them. |
 | `claude-artifacts` and `easel` | Removed | Removed | Always blocked. See [#8657](https://github.com/obot-platform/obot/issues/8657). |
+
+In a desktop app session:
+
+- A claude.ai connector appears under an identifier, such as `1a59c906-04da-521d-bda7-7f71b9f9e01c`, and not under its display name. This is why a connector rule can't match it.
+- Claude in Chrome is one of the desktop app's own servers. It stays loaded when `managed-mcp.json` exists, even without `allowClaudeInChromeWithManagedMcp`. We saw this on Windows.
+- The session calls tools on the desktop app's own servers on every turn, such as `update_plan` and `wrap_up`. If you turn off **All built-in agent MCP servers**, Obot Sentry blocks these calls too, and the session's task list and end-of-turn summary stop updating. We saw this on Windows.
 
 In the Claude Code CLI, managed settings remove claude.ai connectors. A connector allow rule needs the connector's full name, such as `claude.ai Claude Docs`, and works only in the CLI. The rule matches the connector's display name, which any user who can add custom connectors chooses. If you allow connectors, also list their URLs in `allowedMcpServers` with `allowManagedMcpServersOnly`, so Claude Code loads only connectors at those URLs.
 
@@ -216,7 +222,7 @@ An Agent SDK app runs Claude Code under the same managed settings.
 - An app can still add servers with `setMcpServers()` after the session starts, and `disableSideloadFlags` doesn't stop it. Obot Sentry can't read the configuration of these servers, so it blocks their calls.
 - An app can register an in-process server under the name of a desktop app server, such as `terminal`. Obot Sentry can't tell the two apart, so **All built-in agent MCP servers** allows its calls.
 
-On devices where users can run their own Agent SDK apps, turn off **All built-in agent MCP servers** unless users need the desktop app's servers or Claude in Chrome.
+On devices where users can run their own Agent SDK apps, turn off **All built-in agent MCP servers** unless users need the desktop app's servers or Claude in Chrome. Desktop app sessions keep working with the rule off, but they lose the features described in [Claude desktop app](#claude-desktop-app).
 
 ## Deliver and monitor with your MDM {#deliver-and-monitor-with-your-mdm}
 
