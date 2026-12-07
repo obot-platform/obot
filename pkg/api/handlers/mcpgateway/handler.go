@@ -28,7 +28,6 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/authz"
-	"github.com/obot-platform/obot/pkg/api/server/requestinfo"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/guardrails"
 	"github.com/obot-platform/obot/pkg/jwt/persistent"
@@ -294,17 +293,16 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 	if h.tokenService == nil {
 		return errors.New("forwarding a vMCP request needs the token service")
 	}
-	// The owner reads only the host and path the client used; the scheme is the server's.
-	publicURL := url.URL{Scheme: "https", Host: req.Host, Path: req.URL.Path, RawPath: req.URL.RawPath}
-	if server, err := url.Parse(h.serverURL); err == nil && server.Scheme != "" {
-		publicURL.Scheme = server.Scheme
-	}
+	// The owner reads only the host and path the client used.
+	publicURL := url.URL{Host: req.Host, Path: req.URL.Path, RawPath: req.URL.RawPath}
 	token, err := compositeHandoffToken(req.Context(), h.tokenService, req.User, publicURL.String(), instance.Name, req.PathValue("mcp_id"), time.Now())
 	if err != nil {
 		return err
 	}
-	// The owner audits the client's address; the handoff replaces the hop that reached it.
-	req.Request.Header.Set("X-Forwarded-For", requestinfo.GetSourceIP(req.Request))
+	// The owner audits the client's address as this replica would; with no proxy in front, that is RemoteAddr.
+	if req.Request.Header.Get("X-Forwarded-For") == "" {
+		req.Request.Header.Set("X-Forwarded-For", req.RemoteAddr)
+	}
 
 	key := tunnel.CompositeSessionKey(instance.Name)
 	operation := "claim"

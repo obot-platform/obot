@@ -625,6 +625,34 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			require.Equal(t, userID, entry.Subject)
 		}
 	}()
+	// The owner audits the client's address as one replica would: the leftmost X-Forwarded-For entry behind a proxy,
+	// and otherwise the address that reached ingress.
+	for forwardedFor, want := range map[string]string{"203.0.113.7, 10.0.0.1": "203.0.113.7", "": "127.0.0.1:"} {
+		before := func() int {
+			second.collector.mu.Lock()
+			defer second.collector.mu.Unlock()
+			return len(second.collector.entries)
+		}()
+		headers := map[string]string{"X-API-Key": apiKey, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+		if forwardedFor != "" {
+			headers["X-Forwarded-For"] = forwardedFor
+		}
+		addressed := browserRequest(http.MethodPost, "/mcp-connect/"+resource.Name, initialize, headers)
+		require.Equal(t, http.StatusOK, addressed.StatusCode, readBody(t, addressed.Body))
+		require.Eventually(t, func() bool {
+			second.collector.mu.Lock()
+			defer second.collector.mu.Unlock()
+			return len(second.collector.entries) > before
+		}, 5*time.Second, 10*time.Millisecond)
+		func() {
+			second.collector.mu.Lock()
+			defer second.collector.mu.Unlock()
+			for _, entry := range second.collector.entries[before:] {
+				require.True(t, strings.HasPrefix(entry.ClientIP, want), "X-Forwarded-For %q: audited client IP %q", forwardedFor, entry.ClientIP)
+			}
+		}()
+	}
+
 	// A handoff token captured in transit authenticates nowhere but the owner's tunnel: not on a public route, and not
 	// sent straight to the owner's composite route.
 	for name, captured := range map[string]struct {
