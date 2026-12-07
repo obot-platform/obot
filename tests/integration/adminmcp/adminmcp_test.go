@@ -191,17 +191,32 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	result, err = adminClient.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name})
 	require.NoError(t, err)
 	require.False(t, result.IsError)
+	builtinManifest := types.VMCPManifest{
+		DisplayName: "Personal Obot Admin vMCP",
+		Components: []types.VMCPComponent{{
+			Name:                    builtin.Manifest.Name,
+			MCPServerCatalogEntryID: builtin.ID,
+		}},
+	}
+	var personal types.VMCP
+	member.Post(t, "/api/vmcps?scope=personal", builtinManifest, &personal)
+	personalPath := "/api/vmcps/" + personal.ID
 
 	status, body = owner.Request(t, http.MethodPatch, rolePath, types.User{Role: types.RoleBasic | types.RoleAdminReadonly})
 	require.Equal(t, http.StatusOK, status, body)
-	// The open session now uses Read-Only Admin visibility.
+	// The open session now uses Read-Only Admin visibility, which includes Obot Admin.
 	requireCatalogListing(t, adminClient, tool.Name, entry.ID, builtin.ID)
 	for _, allEntries := range []string{defaultEntries, "/api/all-mcps/entries"} {
 		member.Get(t, allEntries+"?all=true", &entries)
-		require.NotContains(t, entryIDs(entries), builtin.ID)
+		require.Contains(t, entryIDs(entries), builtin.ID)
 	}
-	status, body = member.Request(t, http.MethodGet, entryPath, nil)
-	require.Equal(t, http.StatusNotFound, status, body)
+	member.Get(t, entryPath, &detail)
+	require.Equal(t, builtin.ID, detail.ID)
+	// A Read-Only Admin keeps and can edit a personal vMCP with Obot Admin, but cannot add it to another.
+	personal.DisplayName = "Renamed personal Obot Admin vMCP"
+	member.Put(t, personalPath, personal.VMCPManifest, &personal)
+	status, body = member.Request(t, http.MethodPost, "/api/vmcps?scope=personal", builtinManifest)
+	require.Equal(t, http.StatusForbidden, status, body)
 	for _, preview := range []string{entryPath + "/generate-tool-previews?dryRun=true", previewPath} {
 		status, body = member.Request(t, http.MethodPost, preview, nil)
 		require.Equal(t, http.StatusForbidden, status, body)
@@ -210,14 +225,22 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	status, body = owner.Request(t, http.MethodPatch, rolePath, types.User{Role: types.RoleBasic | types.RoleAuditor})
 	require.Equal(t, http.StatusOK, status, body)
 	requireCatalogListing(t, adminClient, tool.Name, entry.ID, builtin.ID)
+	member.Get(t, personalPath, &personal)
+	require.Len(t, personal.Components, 1)
 
 	status, body = owner.Request(t, http.MethodPatch, rolePath, types.User{Role: types.RoleBasic})
 	require.Equal(t, http.StatusOK, status, body)
 	// The same OAuth session loses catalog access when administrative read access is removed.
 	requireCatalogListingDenied(t, adminClient, tool.Name)
+	// Losing administrative read access prunes Obot Admin, deleting a vMCP with no other components.
+	require.Eventually(t, func() bool {
+		// The owner checks, since authorization hides a missing vMCP from a Basic user behind 403.
+		status, _ := owner.Request(t, http.MethodGet, personalPath, nil)
+		return status == http.StatusNotFound
+	}, 10*time.Second, 200*time.Millisecond)
 }
 
-func requireCatalogListing(t *testing.T, session *mcp.ClientSession, toolName, entryID, hiddenID string) {
+func requireCatalogListing(t *testing.T, session *mcp.ClientSession, toolName string, ids ...string) {
 	t.Helper()
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: toolName})
 	require.NoError(t, err)
@@ -225,8 +248,9 @@ func requireCatalogListing(t *testing.T, session *mcp.ClientSession, toolName, e
 	require.Len(t, result.Content, 1)
 	message, ok := result.Content[0].(*mcp.TextContent)
 	require.True(t, ok)
-	require.Contains(t, message.Text, entryID)
-	require.NotContains(t, message.Text, hiddenID)
+	for _, id := range ids {
+		require.Contains(t, message.Text, id)
+	}
 }
 
 func requireCatalogListingDenied(t *testing.T, session *mcp.ClientSession, name string) {

@@ -549,6 +549,10 @@ func (h *VMCPHandler) loadComponentSnapshots(req api.Context, manifest *types.VM
 			return fmt.Errorf("get component catalog entry %q: %w", component.MCPServerCatalogEntryID, err)
 		}
 		if err == nil {
+			// Components already in the vMCP stay if the owner can still read them, as in the access pruner.
+			if previous == nil && !operations.CanConfigureCatalogEntry(req.User, entry.Spec.Manifest.Runtime) {
+				return types.NewErrForbidden("only admins and owners can add Obot Admin")
+			}
 			if err := authz.CheckVMCPComponentAccess(req.Context(), req.User, ownerID, &entry, h.acrHelper, req.GatewayClient.UserInfoByID); err != nil {
 				return err
 			}

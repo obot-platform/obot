@@ -17,6 +17,11 @@ import (
 
 // CatalogEntryVisibleTo applies the entry restriction that also holds in the admin catalog view.
 func CatalogEntryVisibleTo(caller kuser.Info, runtime types.Runtime) bool {
+	return runtime != types.RuntimeBuiltin || principal.CanViewAdmin(principal.EffectiveRoleGroups(caller))
+}
+
+// CanConfigureCatalogEntry checks whether the caller may add the entry to a vMCP or generate its tool previews.
+func CanConfigureCatalogEntry(caller kuser.Info, runtime types.Runtime) bool {
 	if runtime != types.RuntimeBuiltin {
 		return true
 	}
@@ -27,7 +32,7 @@ func CatalogEntryVisibleTo(caller kuser.Info, runtime types.Runtime) bool {
 // CanReadCatalogEntry checks entry access using its stored catalog or workspace scope.
 func CanReadCatalogEntry(ctx context.Context, caller kuser.Info, entry *v1.MCPServerCatalogEntry, rules *accesscontrolrule.Helper) (bool, error) {
 	if entry.Spec.Manifest.Runtime == types.RuntimeBuiltin {
-		// Obot owns the built-in entry, so its visibility comes from the setup role.
+		// Obot owns the built-in entry, so administrative read access governs it instead of access rules.
 		return CatalogEntryVisibleTo(caller, entry.Spec.Manifest.Runtime), nil
 	}
 	if entry.Spec.MCPCatalogName != "" {

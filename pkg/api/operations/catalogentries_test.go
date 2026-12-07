@@ -59,12 +59,12 @@ func TestListDefaultCatalogEntries(t *testing.T) {
 		{
 			name: "read-only admin",
 			role: types.RoleBasic | types.RoleAdminReadonly,
-			want: []string{"default-entry"},
+			want: []string{"default-entry", adminmcp.EntryID},
 		},
 		{
 			name: "auditor",
 			role: types.RoleBasic | types.RoleAuditor,
-			want: []string{"default-entry"},
+			want: []string{"default-entry", adminmcp.EntryID},
 		},
 		{
 			name: "member with stale admin groups",
