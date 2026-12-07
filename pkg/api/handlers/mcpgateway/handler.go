@@ -395,10 +395,18 @@ func restoreHandoff(r *http.Request, caller user.Info) (*http.Request, user.Info
 	r.Host = public.Host
 	r.RequestURI = r.URL.RequestURI()
 	r.SetPathValue("mcp_id", id)
+	// The token carries only the handoff group. Delivered through this owner's tunnel, its caller is the MCP caller
+	// ingress admitted.
+	groups := slices.DeleteFunc(slices.Clone(caller.GetGroups()), func(group string) bool { return group == types.GroupVMCPHandoff })
+	for _, group := range []string{types.GroupMCP, types.GroupAuthenticated} {
+		if !slices.Contains(groups, group) {
+			groups = append(groups, group)
+		}
+	}
 	return r, &user.DefaultInfo{
 		Name:   caller.GetName(),
 		UID:    caller.GetUID(),
-		Groups: slices.DeleteFunc(slices.Clone(caller.GetGroups()), func(group string) bool { return group == types.GroupVMCPHandoff }),
+		Groups: groups,
 		Extra:  extra,
 	}, nil
 }

@@ -288,7 +288,8 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			}
 			return mcp.SessionMessageHook{Accept: true, Message: input.Message}, true, nil
 		}}
-		authenticator := authn.NewAuthenticator(authenticator.RequestFunc(func(req *http.Request) (*authenticator.Response, bool, error) {
+		// As the server wires it, a handoff token authenticates only on the owner's tunnel.
+		authenticator := authn.NewAuthenticator(r.tunnel.RequireOwnerTunnelForHandoffs(authenticator.RequestFunc(func(req *http.Request) (*authenticator.Response, bool, error) {
 			if principal, ok, err := r.tunnel.AuthenticateRequest(req); ok || err != nil {
 				return principal, ok, err
 			}
@@ -314,7 +315,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 				return &authenticator.Response{User: caller}, true, nil
 			}
 			return authn.Anonymous{}.AuthenticateRequest(req)
-		}))
+		})))
 		limiter, err := ratelimiter.New(ratelimiter.Options{UnauthenticatedRateLimit: 100, AuthenticatedRateLimit: r.rateLimit})
 		require.NoError(t, err)
 		router := server.NewServer(storage, gateway, nil, system.DefaultNamespace, authenticator,
@@ -624,6 +625,31 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			require.Equal(t, userID, entry.Subject)
 		}
 	}()
+	// A handoff token captured in transit authenticates nowhere but the owner's tunnel: not on a public route, and not
+	// sent straight to the owner's composite route.
+	for name, captured := range map[string]struct {
+		caller   user.Info
+		vmcp     string
+		instance string
+	}{
+		"user":                      {caller: caller, vmcp: resource.Name, instance: instance.Name},
+		"agent":                     {caller: agentCaller, vmcp: shared.Name, instance: agentInstances[agentOwner]},
+		"agent on behalf of a user": {caller: delegatedResponse.User, vmcp: shared.Name, instance: agentInstances[delegatedOwner]},
+	} {
+		handoff, err := compositeHandoffToken(ctx, tokens, captured.caller, "https://public.example/mcp-connect/"+captured.vmcp, captured.instance, captured.vmcp, time.Now())
+		require.NoError(t, err, name)
+		for _, target := range []string{first.URL + "/mcp-connect/" + captured.vmcp, second.URL + "/mcp-connect-composite/" + captured.instance} {
+			replay, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(initialize))
+			require.NoError(t, err)
+			replay.Header.Set("Authorization", "Bearer "+handoff)
+			replay.Header.Set("Content-Type", "application/json")
+			replay.Header.Set("Accept", "application/json, text/event-stream")
+			response, err := http.DefaultClient.Do(replay)
+			require.NoError(t, err)
+			_ = response.Body.Close()
+			require.Equal(t, http.StatusUnauthorized, response.StatusCode, "%s handoff token at %s", name, target)
+		}
+	}
 	// A valid composite loopback token sent through the tunnel, as a peer that captured one could, is not a handoff.
 	loopback, err := compositeLoopbackToken(ctx, tokens, caller, base+"/mcp-connect-composite/"+instance.Name, instance.Name, nil, resource.Name, time.Now())
 	require.NoError(t, err)

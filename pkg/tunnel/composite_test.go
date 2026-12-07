@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	apitypes "github.com/obot-platform/obot/apiclient/types"
 	"github.com/rancher/remotedialer"
+	"k8s.io/apiserver/pkg/authentication/authenticator"
+	"k8s.io/apiserver/pkg/authentication/user"
 )
 
 type compositeTestTransport func(*http.Request) (*http.Response, error)
@@ -245,6 +248,44 @@ func TestCompositeOwnerAcceptsOnlyItsOwnHandoffs(t *testing.T) {
 	if delivered == nil || delivered.Header.Get(compositeOwnerHeader) != "capability" || delivered.Host != "127.0.0.1:8080" ||
 		delivered.URL.Host != "127.0.0.1:8080" || delivered.Header.Get("Authorization") != "Bearer handoff" || delivered.Header.Get(compositeTunnelHeader) != "1" {
 		t.Fatalf("own handoff was not delivered as a marked request carrying its token: %+v", delivered)
+	}
+}
+
+func TestHandoffsAuthenticateOnlyThroughTheOwnerTunnel(t *testing.T) {
+	manager := &Manager{bridgeAuthorization: "capability"}
+	principalWith := func(groups ...string) authenticator.Request {
+		return authenticator.RequestFunc(func(*http.Request) (*authenticator.Response, bool, error) {
+			return &authenticator.Response{User: &user.DefaultInfo{UID: "42", Groups: groups}}, true, nil
+		})
+	}
+	request := func(path, marker string, tunnel bool) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		if marker != "" {
+			req.Header.Set(compositeOwnerHeader, marker)
+		}
+		if tunnel {
+			req.Header.Set(compositeTunnelHeader, "1")
+		}
+		return req
+	}
+
+	handoff := manager.RequireOwnerTunnelForHandoffs(principalWith(apitypes.GroupVMCPHandoff))
+	if _, ok, err := handoff.AuthenticateRequest(request("/mcp-connect-composite/vmcpi1own", "capability", true)); err != nil || !ok {
+		t.Fatalf("a handoff the owner's tunnel delivered was refused: ok %v error %v", ok, err)
+	}
+	for name, req := range map[string]*http.Request{
+		"a public route":        request("/mcp-connect/vmcp1records", "capability", true),
+		"another route":         request("/api/me", "", false),
+		"no tunnel header":      request("/mcp-connect-composite/vmcpi1own", "capability", false),
+		"no owner marker":       request("/mcp-connect-composite/vmcpi1own", "", true),
+		"a forged owner marker": request("/mcp-connect-composite/vmcpi1own", "forged", true),
+	} {
+		if _, ok, err := handoff.AuthenticateRequest(req); err == nil || ok {
+			t.Errorf("%s: a handoff token authenticated outside the owner's tunnel", name)
+		}
+	}
+	if _, ok, err := manager.RequireOwnerTunnelForHandoffs(principalWith(apitypes.GroupMCP)).AuthenticateRequest(request("/mcp-connect/vmcp1records", "", false)); err != nil || !ok {
+		t.Fatalf("another principal was refused: ok %v error %v", ok, err)
 	}
 }
 

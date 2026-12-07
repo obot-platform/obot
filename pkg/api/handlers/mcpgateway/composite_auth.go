@@ -288,13 +288,13 @@ func compositeAuthorizationURLs(lookup func(api.Context) ([]mmmcp.AuthorizationU
 }
 
 // compositeHandoffToken signs caller into the token a public vMCP request carries to the owner of instance. The token
-// is bound to that connection and to publicURL, the connect URL the client reached through connectID, and grants only
-// GroupVMCPHandoff's route, never the composite loopback's.
+// is bound to that connection and to publicURL, the connect URL the client reached through connectID. It carries only
+// GroupVMCPHandoff, which reaches only the owner's composite route, and names only that connection, whatever else the
+// caller's credential reaches, so a token captured in transit grants nothing on any other route or connection.
 func compositeHandoffToken(ctx context.Context, tokens compositeTokenService, caller user.Info, publicURL, instance, connectID string, now time.Time) (string, error) {
-	groups := []string{types.GroupMCP, types.GroupVMCPHandoff, types.GroupAuthenticated}
-	authorizedMCPIDs := caller.GetExtra()["authorized_mcp_ids"]
+	groups := []string{types.GroupVMCPHandoff}
 	if _, ok := principal.OnBehalfOf(caller); ok {
-		delegation, loopback, err := delegatedLoopback(caller, publicURL, instance, authorizedMCPIDs, connectID)
+		delegation, loopback, err := delegatedLoopback(caller, publicURL, instance, nil, connectID)
 		if err != nil {
 			return "", err
 		}
@@ -302,7 +302,7 @@ func compositeHandoffToken(ctx context.Context, tokens compositeTokenService, ca
 		token, _, err := tokens.NewDelegatedLoopbackToken(ctx, delegation, loopback, compositeHandoffTokenTTL)
 		return token, err
 	}
-	tokenContext := compositeLoopbackTokenContext(caller, publicURL, instance, authorizedMCPIDs, connectID, now)
+	tokenContext := compositeLoopbackTokenContext(caller, publicURL, instance, nil, connectID, now)
 	tokenContext.UserGroups = append(groups, slices.DeleteFunc(tokenContext.UserGroups, func(group string) bool {
 		return slices.Contains([]string{types.GroupMCP, types.GroupCompositeMCP, types.GroupAuthenticated}, group)
 	})...)

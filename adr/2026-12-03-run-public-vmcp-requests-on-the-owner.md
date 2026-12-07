@@ -27,12 +27,16 @@ catalog serves both policy and execution.
   The client's credentials are replaced by a handoff token that ingress signs
   with the server's token key, as `main` signs composite loopback tokens. The
   token names the admitted caller, is bound to the connection and to the
-  public URL the client reached, carries `GroupVMCPHandoff`, and expires
-  after a minute. Other MCP connections are unchanged.
+  public URL the client reached, and expires after a minute. It carries only
+  `GroupVMCPHandoff` and names only that connection, whatever else the
+  caller's credential reaches. Other MCP connections are unchanged.
 - **The owner** authenticates the handoff token with the server's existing
   token authenticators, which verify its signature and, for an agent acting
-  on behalf of a user, its delegation. `GroupVMCPHandoff` may reach only the
-  composite route and is exempt from quota. Normal middleware then rechecks
+  on behalf of a user, its delegation. A principal with `GroupVMCPHandoff`
+  authenticates only on an exchange the owner's tunnel delivered to the
+  composite route; anywhere else the token is refused before authorization.
+  `GroupVMCPHandoff` may reach only the composite route and is exempt from
+  quota. Normal middleware then rechecks
   access to the connection. `ProxyComposite` accepts the handoff only through
   the owner's tunnel, with the private owner marker and a token bound to this
   connection, and accepts nothing else through the tunnel. It restores the
@@ -64,9 +68,18 @@ header another replica relays can choose who the caller is.
   agent group allowlists, and the rate limiter.
 - A peer that announces a connection's owner key over the peer mesh can
   receive that connection's forwarded requests: their bodies and a handoff
-  token that is valid for a minute, for one caller and one connection. The
-  client's own credentials never cross the tunnel. This is narrower than
-  `main`, whose composite loopback tokens last ten minutes.
+  token. The token is usable only through an owner's tunnel, for a minute,
+  for one caller and one connection, and the client's own credentials never
+  cross the tunnel. This is narrower than `main`, whose composite loopback
+  tokens last ten minutes and also work on public routes.
+- The token binds the caller and connection, not the operation. Within its
+  minute, a peer holding one could send a different method, query, session,
+  or body, or repeat it, through the owner's tunnel. The owner's policy
+  pipeline still inspects, guards, and audits whatever it runs, unlike
+  `main`, where MMMCP runs a forwarded loopback request without it.
+- Peers connect over plaintext WebSockets unless the cluster network
+  encrypts them, and any authenticated peer can announce an owner key. Both
+  predate this decision.
 - Middleware runs again on the owner. Admission, cross-origin, and
   password-change checks repeat. A future middleware step that counts or has
   side effects must exempt `GroupVMCPHandoff`.

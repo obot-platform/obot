@@ -589,7 +589,7 @@ func TestRestoreHandoffRequiresATokenBoundToThisConnection(t *testing.T) {
 		request.SetPathValue("mcp_id", "vmcpi1own")
 		return request, &user.DefaultInfo{
 			UID:    "42",
-			Groups: []string{types.GroupMCP, types.GroupVMCPHandoff, types.GroupAuthenticated},
+			Groups: []string{types.GroupVMCPHandoff},
 			Extra:  map[string][]string{"mcp_id": {mcpID}, "resource": {resource}},
 		}
 	}
@@ -619,7 +619,7 @@ func TestRestoreHandoffRequiresATokenBoundToThisConnection(t *testing.T) {
 		public.PathValue("mcp_id") != "vmcp1records" || handoffInstance(public) != "vmcpi1own" {
 		t.Fatalf("restored request = host %q, URL %q, mcp_id %q, instance %q", public.Host, public.URL, public.PathValue("mcp_id"), handoffInstance(public))
 	}
-	if slices.Contains(restored.GetGroups(), types.GroupVMCPHandoff) || restored.GetUID() != "42" {
+	if !slices.Equal(restored.GetGroups(), []string{types.GroupMCP, types.GroupAuthenticated}) || restored.GetUID() != "42" {
 		t.Fatalf("restored caller = %+v", restored)
 	}
 }

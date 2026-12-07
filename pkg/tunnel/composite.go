@@ -13,12 +13,15 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
+	apitypes "github.com/obot-platform/obot/apiclient/types"
 	"github.com/rancher/remotedialer"
+	"k8s.io/apiserver/pkg/authentication/authenticator"
 )
 
 const (
@@ -27,6 +30,11 @@ const (
 	// compositeTunnelHeader marks an exchange the owner's registration delivered from another replica. Only that
 	// registration's round tripper sets it, after removing any a sender supplied.
 	compositeTunnelHeader = "X-Obot-MCP-Composite-Tunnel"
+)
+
+var (
+	// errHandoffOutsideTunnel refuses a vMCP handoff token presented anywhere but the owner's tunnel.
+	errHandoffOutsideTunnel = errors.New("a vMCP handoff token is accepted only from the owner's tunnel")
 )
 
 type compositeUndeliveredError struct{ error }
@@ -283,6 +291,28 @@ func (m *Manager) ForwardPublicComposite(w http.ResponseWriter, r *http.Request,
 // valid owner marker.
 func (m *Manager) CompositeTunnelRequest(req *http.Request) bool {
 	return m != nil && req.Header.Get(compositeTunnelHeader) != ""
+}
+
+// RequireOwnerTunnelForHandoffs wraps next so that a principal with GroupVMCPHandoff authenticates only on a request
+// that this replica's owner registration delivered to the composite route. A captured handoff token, of a user, an
+// agent, or an agent acting on behalf of a user, is refused everywhere else, before authorization or the rate limit
+// sees it.
+func (m *Manager) RequireOwnerTunnelForHandoffs(next authenticator.Request) authenticator.Request {
+	return authenticator.RequestFunc(func(req *http.Request) (*authenticator.Response, bool, error) {
+		response, ok, err := next.AuthenticateRequest(req)
+		if ok && response != nil && slices.Contains(response.User.GetGroups(), apitypes.GroupVMCPHandoff) && !m.ownerTunnelRequest(req) {
+			return nil, false, errHandoffOutsideTunnel
+		}
+		return response, ok, err
+	})
+}
+
+// ownerTunnelRequest reports whether req is an exchange this replica's owner registration delivered to the composite
+// route: the round tripper marks those with the owner marker and the tunnel header, after removing any a sender
+// supplied.
+func (m *Manager) ownerTunnelRequest(req *http.Request) bool {
+	return m != nil && strings.HasPrefix(req.URL.Path, "/mcp-connect-composite/") && req.Header.Get(compositeTunnelHeader) != "" &&
+		subtle.ConstantTimeCompare([]byte(req.Header.Get(compositeOwnerHeader)), []byte(m.bridgeAuthorization)) == 1
 }
 
 // LocalCompositeTarget is the private execution hop after the public request reaches its owner.
