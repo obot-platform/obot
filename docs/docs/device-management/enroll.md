@@ -72,7 +72,7 @@ A check is due when the hook check interval has passed since the last check. A c
 - Obot Sentry was upgraded.
 - The last check failed.
 
-A check restores missing or modified Obot Sentry hooks, and the Claude Code [plugin settings](./enforcement.md#claude-code-plugin-settings) when enforcement is on. It covers the machine-wide client configuration files and the client configuration files of every user profile on the device, including users who aren't signed in. On macOS, it skips an account that doesn't own its home folder. It leaves hooks that users or other tools added in place.
+A check restores missing or modified Obot Sentry hooks, and, when enforcement is on, the Claude Code [plugin settings](./enforcement.md#claude-code-plugin-settings) and the Kiro [v2 engine setting](./enforcement.md#kiro-v2-engine). It covers the machine-wide client configuration files and the client configuration files of every user profile on the device, including users who aren't signed in. On macOS, it skips an account that doesn't own its home folder. It leaves hooks that users or other tools added in place, except in Kiro's `obot-sentry.json`, which it [replaces whole](./enforcement.md#kiro-hook-file).
 
 Obot Sentry refuses to change a user's client configuration file that is larger than 4 MiB, isn't a regular file, or has extra hard links. On macOS, it also refuses a file the user doesn't own. Obot Sentry then can't install that user's hooks, and it records a failure in `hook-install.log` on every run until someone fixes the file.
 
