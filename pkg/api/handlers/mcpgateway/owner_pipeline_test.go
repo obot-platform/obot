@@ -323,6 +323,8 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		router.HandleFunc("/mcp-connect/{mcp_id}", h.Proxy)
 		router.HandleFunc("/mcp-connect-composite/{mcp_id}", func(req api.Context) error {
 			if slices.Contains(req.User.GetGroups(), types.GroupVMCPHandoff) {
+				// The owner's policy sees the client's headers: no X-Forwarded-For the client didn't send.
+				assert.False(t, strings.HasPrefix(req.Request.Header.Get("X-Forwarded-For"), "127.0.0.1"), req.Request.Header.Get("X-Forwarded-For"))
 				// The owner receives the caller only as the signed handoff token, never the client's credentials.
 				assert.Empty(t, req.Request.Header.Get("Cookie"))
 				assert.Empty(t, req.Request.Header.Get("X-API-Key"))

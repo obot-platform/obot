@@ -587,6 +587,7 @@ func TestRestoreHandoffRequiresATokenBoundToThisConnection(t *testing.T) {
 	handoff := func(mcpID, resource string) (*http.Request, user.Info) {
 		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/mcp-connect-composite/vmcpi1own?x=1", nil)
 		request.SetPathValue("mcp_id", "vmcpi1own")
+		request.Header.Set(handoffClientAddrHeader, "203.0.113.9:4321")
 		return request, &user.DefaultInfo{
 			UID:    "42",
 			Groups: []string{types.GroupVMCPHandoff},
@@ -616,7 +617,8 @@ func TestRestoreHandoffRequiresATokenBoundToThisConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if public.Host != "public.example" || public.URL.Path != "/mcp-connect/vmcp1records" || public.URL.RawQuery != "x=1" ||
-		public.PathValue("mcp_id") != "vmcp1records" || handoffInstance(public) != "vmcpi1own" {
+		public.PathValue("mcp_id") != "vmcp1records" || handoffInstance(public) != "vmcpi1own" ||
+		public.RemoteAddr != "203.0.113.9:4321" || public.Header.Get(handoffClientAddrHeader) != "" {
 		t.Fatalf("restored request = host %q, URL %q, mcp_id %q, instance %q", public.Host, public.URL, public.PathValue("mcp_id"), handoffInstance(public))
 	}
 	if !slices.Equal(restored.GetGroups(), []string{types.GroupMCP, types.GroupAuthenticated}) || restored.GetUID() != "42" {
