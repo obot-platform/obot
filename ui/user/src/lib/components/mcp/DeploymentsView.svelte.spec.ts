@@ -1,6 +1,7 @@
 import { goto } from '$app/navigation';
-import { notifications, mcpServersAndEntries } from '$lib/stores';
+import { notifications, mcpServersAndEntries, profile } from '$lib/stores';
 import { createMCPCatalogServer } from '../../../tests/helpers/mcp';
+import { createMockProfile } from '../../../tests/helpers/pageData';
 import { worker } from '../../../tests/mocks/worker';
 import DeploymentsView from './DeploymentsView.svelte';
 import { http, HttpResponse } from 'msw';
@@ -123,3 +124,33 @@ it.each(['View vMCP', 'View vMCP Deployment'])('shows one error when %s fails', 
 	expect(goto).not.toHaveBeenCalled();
 	notifications.items = [];
 });
+
+it.each([
+	{ runtime: 'npx', offered: true },
+	{ runtime: 'builtin', offered: false }
+] as const)(
+	'offers Restart Server for a $runtime deployment: $offered',
+	async ({ runtime, offered }) => {
+		const previousProfile = profile.current;
+		profile.current = createMockProfile();
+		render(DeploymentsView, {
+			servers: [
+				createMCPCatalogServer({ id: runtime, name: 'Deployment', userID: 'user-1', runtime })
+			],
+			skipLoadMcpsOnMount: true,
+			onReload: () => {}
+		});
+
+		await page.getByRole('button', { name: 'Row actions' }).click();
+		await expect
+			.element(page.getByRole('link', { name: 'View Server', exact: true }))
+			.toBeVisible();
+		const restart = page.getByRole('button', { name: 'Restart Server', exact: true });
+		if (offered) {
+			await expect.element(restart).toBeVisible();
+		} else {
+			await expect.element(restart).not.toBeInTheDocument();
+		}
+		profile.current = previousProfile;
+	}
+);

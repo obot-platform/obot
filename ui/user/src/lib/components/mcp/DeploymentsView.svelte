@@ -496,10 +496,6 @@
 		return `/mcp-servers/s/${d.id}`;
 	}
 
-	function isRestartableServer(d: MCPCatalogServer) {
-		return d.manifest.runtime !== 'remote';
-	}
-
 	function hasEditableDeploymentConfiguration(d: MCPCatalogServer) {
 		const entry = d.catalogEntryID ? entriesMap[d.catalogEntryID] : undefined;
 		return hasEditableConfiguration(entry ?? d);
@@ -755,7 +751,7 @@
 									</button>
 								{/if}
 
-								{#if isRestartableServer(d) && (d.isMyServer || (hasAdminAccess && !readonly))}
+								{#if supportsMCPBackendDetails(d) && (d.isMyServer || (hasAdminAccess && !readonly))}
 									<button
 										class="menu-button"
 										disabled={restarting}
