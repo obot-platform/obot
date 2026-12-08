@@ -38,6 +38,10 @@ var (
 	// may pass, such as the provider being unreachable or failing. The grant is left valid.
 	ErrOAuthGrantUnavailable = errors.New("the vMCP's preconfigured OAuth grant could not be refreshed")
 
+	// errNoRefreshToken reports that a user's token expired and has no refresh token, so that, as with a refresh the
+	// provider refuses, only authorizing the account again replaces it.
+	errNoRefreshToken = errors.New("the access token expired and there is no refresh token")
+
 	errPreconfiguredOAuthWrite = errors.New("a vMCP's preconfigured OAuth grant is written only through an administrator's authorization")
 )
 
@@ -168,6 +172,12 @@ func (t *tokenStore) TokenSource(ctx context.Context) (oauth2.TokenSource, error
 		}
 		return oauth2.ReuseTokenSource(token, &pairTokenRefresher{store: t, httpClient: httpClient}), nil
 	}
+	if !token.Valid() && token.RefreshToken == "" {
+		// The token expired and cannot be refreshed, so only signing in again replaces it. Requests go without a token,
+		// as they do when the user has none, so that the server's 401 starts that sign-in. A token source would instead
+		// fail every request before it is sent, and the user would never be asked to sign in.
+		return nil, nil
+	}
 	return newStorageBackedTokenSource(t, config, token, httpClient), nil
 }
 
@@ -187,6 +197,10 @@ func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
 			// Another request refreshed it while this one waited.
 			result = token
 			return nil
+		}
+		if token.RefreshToken == "" {
+			// Only connecting the account again replaces it, as when the provider refuses a refresh (RefusedRefresh).
+			return errNoRefreshToken
 		}
 		conf := grantOAuthConfig(current)
 		refreshed, err := conf.TokenSource(withOAuthHTTPClient(ctx, r.httpClient), token).Token()
@@ -335,8 +349,12 @@ func (r *sharedGrantRefresher) invalidate(locked *gateway.MCPOAuthRefresh, grant
 }
 
 // RefusedRefresh reports whether err is the provider refusing to refresh a token with invalid_grant: the account was
-// revoked, or the refresh token expired. Only authorizing the account again fixes it.
+// revoked, or the refresh token expired. It is also true when the token expired with no refresh token. Only authorizing
+// the account again fixes it.
 func RefusedRefresh(err error) bool {
+	if errors.Is(err, errNoRefreshToken) {
+		return true
+	}
 	retrieveErr, ok := errors.AsType[*oauth2.RetrieveError](err)
 	return ok && retrieveErr.ErrorCode == "invalid_grant"
 }
