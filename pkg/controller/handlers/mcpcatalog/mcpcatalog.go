@@ -155,6 +155,10 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	mcpCatalog.Status.SyncErrors = make(map[string]string)
 
 	for _, sourceURL := range mcpCatalog.Spec.SourceURLs {
+		if mcp.SourceIDForURL(sourceURL) == mcp.ObotCatalogSourceID {
+			addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, fmt.Sprintf("catalog source ID %q is reserved", mcp.ObotCatalogSourceID))
+			continue
+		}
 		credentialID := mcpCatalog.Spec.SourceURLGitCredentialIDs[sourceURL]
 		token, err := gitcredential.ResolveOrReveal(req.Ctx, req.Client, h.gatewayClient, mcpCatalog.Namespace, credentialID, sourceURL, mcpCatalog.Name, CatalogCredentialToolName)
 		if errors.Is(err, gitcredential.ErrLegacyCredential) {
@@ -178,6 +182,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		toAdd = append(toAdd, objs...)
 	}
 
+	incompleteSources := maps.Clone(mcpCatalog.Status.SyncErrors)
 	toAdd, conflictErrors, err := filterConflictingCatalogEntries(req.Ctx, req.Client, mcpCatalog.Namespace, toAdd)
 	if err != nil {
 		return fmt.Errorf("failed to check catalog entry conflicts: %w", err)
@@ -192,7 +197,9 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	for sourceURL, errMsg := range staticConfigurationErrors {
 		addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, errMsg)
 	}
-	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs)
+	entryReadsComplete := len(mcpCatalog.Status.SyncErrors) == 0
+	onRefusal := make(map[string]*v1.VMCP)
+	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, incompleteSources, onRefusal, entryReadsComplete)
 	if err != nil {
 		return err
 	}
@@ -214,7 +221,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	// delete a freshly detached entry
 	app := apply.New(req.Client).WithOwnerSubContext(fmt.Sprintf("catalog-%s", mcpCatalog.Name)).WithNoPrune()
 	applyObjects := func() error {
-		refused, err := applyWithinLimits(req.Ctx, app, mcpCatalog, toAdd)
+		refused, err := applyWithinLimits(req.Ctx, app, mcpCatalog, toAdd, onRefusal)
 		if err != nil {
 			return err
 		}
@@ -241,16 +248,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		return nil
 	}
 
-	// Missing entries cannot be reconciled safely from a partial desired set.
-	if len(mcpCatalog.Status.SyncErrors) > 0 {
-		slog.Info("Applying MCP catalog entries without reconciling missing entries due to source errors", "catalog", mcpCatalog.Name, "entries", len(toAdd), "sourceErrors", len(mcpCatalog.Status.SyncErrors))
-		return applyObjects()
-	}
-
-	if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, toAdd); err != nil {
-		return err
-	}
-	if err := reconcileRemovedVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, retainedVMCPs); err != nil {
+	if err := reconcileRemovedVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, retainedVMCPs, incompleteSources); err != nil {
 		return err
 	}
 
@@ -289,7 +287,7 @@ func (h *Handler) SyncNow(ctx context.Context, client kclient.WithWatch, key kcl
 // applyWithinLimits applies the catalog's objects. Storage refuses a vMCP that takes compute past the entitlements'
 // limits. It returns why vMCPs were left out, by source. A vMCP left out keeps its current version, since the apply
 // doesn't prune.
-func applyWithinLimits(ctx context.Context, app apply.Apply, catalog *v1.MCPCatalog, objs []kclient.Object) (map[string]string, error) {
+func applyWithinLimits(ctx context.Context, app apply.Apply, catalog *v1.MCPCatalog, objs []kclient.Object, onRefusal map[string]*v1.VMCP) (map[string]string, error) {
 	err := app.Apply(ctx, catalog, objs...)
 	if _, ok := mcp.ComputeLimitRefusal(err); !ok {
 		return nil, err
@@ -316,6 +314,14 @@ func applyWithinLimits(ctx context.Context, app apply.Apply, catalog *v1.MCPCata
 		err := app.Apply(ctx, catalog, vmcp)
 		if refusal, ok := mcp.ComputeLimitRefusal(err); ok {
 			addSyncError(refused, vmcp.Spec.SourceURL, fmt.Sprintf("vMCP %s: %s", vmcp.Name, refusal))
+			if reduced := onRefusal[vmcp.Name]; reduced != nil {
+				err := app.Apply(ctx, catalog, reduced)
+				if reason, ok := mcp.ComputeLimitRefusal(err); ok {
+					addSyncError(refused, vmcp.Spec.SourceURL, fmt.Sprintf("vMCP %s reductions: %s", vmcp.Name, reason))
+				} else if err != nil {
+					return nil, err
+				}
+			}
 		} else if err != nil {
 			return nil, err
 		}
@@ -378,7 +384,8 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 	return result, errsBySourceURL, nil
 }
 
-func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object) error {
+func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object) (map[string]struct{}, error) {
+	deleted := make(map[string]struct{})
 	desiredNames := make(map[string]struct{}, len(desired))
 	for _, obj := range desired {
 		if entry, ok := obj.(*v1.MCPServerCatalogEntry); ok {
@@ -392,7 +399,7 @@ func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.
 
 	var entries v1.MCPServerCatalogEntryList
 	if err := c.List(ctx, &entries, kclient.InNamespace(catalog.Namespace), kclient.MatchingFields{"spec.mcpCatalogName": catalog.Name}); err != nil {
-		return fmt.Errorf("failed to list catalog entries: %w", err)
+		return nil, fmt.Errorf("failed to list catalog entries: %w", err)
 	}
 
 	missingNames := make(map[string]struct{})
@@ -407,8 +414,9 @@ func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.
 
 		if _, configured := configuredSources[mcp.SourceIDForURL(entry.Spec.SourceURL)]; !configured {
 			if err := c.Delete(ctx, entry); err != nil && !apierrors.IsNotFound(err) {
-				return fmt.Errorf("failed to delete catalog entry %q from removed source: %w", entry.Name, err)
+				return nil, fmt.Errorf("failed to delete catalog entry %q from removed source: %w", entry.Name, err)
 			}
+			deleted[entry.Name] = struct{}{}
 			slog.Info("Deleted MCP catalog entry from removed source", "catalog", catalog.Name, "entry", entry.Name, "source", entry.Spec.SourceURL)
 			continue
 		}
@@ -417,12 +425,12 @@ func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.
 	}
 
 	if len(missingNames) == 0 {
-		return nil
+		return deleted, nil
 	}
 
 	var servers v1.MCPServerList
 	if err := c.List(ctx, &servers, kclient.InNamespace(catalog.Namespace)); err != nil {
-		return fmt.Errorf("failed to list servers for removed catalog entries: %w", err)
+		return nil, fmt.Errorf("failed to list servers for removed catalog entries: %w", err)
 	}
 	referencedNames := make([]string, 0, len(missingNames))
 	for _, server := range servers.Items {
@@ -436,19 +444,20 @@ func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.
 	for entryName := range missingNames {
 		entry := &v1.MCPServerCatalogEntry{Name: entryName, Namespace: catalog.Namespace}
 		if err := c.Delete(ctx, entry); err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("failed to delete unused catalog entry %q: %w", entryName, err)
+			return nil, fmt.Errorf("failed to delete unused catalog entry %q: %w", entryName, err)
 		}
+		deleted[entryName] = struct{}{}
 		slog.Info("Deleted unused removed MCP catalog entry", "catalog", catalog.Name, "entry", entryName)
 	}
 
 	for _, entryName := range referencedNames {
 		if err := detachCatalogEntry(ctx, c, catalog, entryName); err != nil {
-			return fmt.Errorf("failed to detach catalog entry %q: %w", entryName, err)
+			return nil, fmt.Errorf("failed to detach catalog entry %q: %w", entryName, err)
 		}
 		slog.Info("Detached removed MCP catalog entry with active servers", "catalog", catalog.Name, "entry", entryName)
 	}
 
-	return nil
+	return deleted, nil
 }
 
 func detachCatalogEntry(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, entryName string) error {
@@ -655,12 +664,13 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 	objs := make([]kclient.Object, 0, len(items))
 	errs := []error{err}
 	uniqueEntryKeys := make(map[string]struct{})
-	uniqueVMCPKeys := make(map[string]struct{})
+	vmcpIndexes := make(map[string]int)
 	versionSkippedRefs := make(map[string]struct{})
 	for _, item := range items {
 		var header struct {
-			Type     string `json:"type"`
-			EntryKey string `json:"entryKey"`
+			Type        string `json:"type"`
+			EntryKey    string `json:"entryKey"`
+			DisplayName string `json:"displayName"`
 		}
 		if err := yaml.Unmarshal(item, &header); err != nil {
 			errs = append(errs, fmt.Errorf("invalid catalog item: %w", err))
@@ -668,30 +678,31 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 		}
 
 		if header.Type == "vmcp" {
+			if err := catalogvalidation.ValidateEntryKey(header.EntryKey); err != nil {
+				errs = append(errs, fmt.Errorf("invalid vMCP catalog item: %w", err))
+				continue
+			}
+			key := catalogvalidation.VMCPEntryKey(header.EntryKey, header.DisplayName)
+			if previous, exists := vmcpIndexes[key]; exists {
+				// Neither definition is authoritative when the source repeats an identity.
+				objs[previous] = nil
+				errs = append(errs, fmt.Errorf("duplicate vMCP source entry key %q", key))
+				continue
+			}
+			vmcpIndexes[key] = len(objs)
+			objs = append(objs, nil)
 			manifest, err := catalogvalidation.DecodeVMCPManifest(item)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("invalid vMCP catalog item: %w", err))
 				continue
 			}
-
 			if manifest.DisplayName == "" {
 				errs = append(errs, fmt.Errorf("vMCP displayName is required"))
 				continue
 			}
-			if err := catalogvalidation.ValidateEntryKey(header.EntryKey); err != nil {
-				errs = append(errs, err)
-				continue
-			}
-
-			key := catalogvalidation.VMCPEntryKey(header.EntryKey, manifest.DisplayName)
-			if _, exists := uniqueVMCPKeys[key]; exists {
-				errs = append(errs, fmt.Errorf("duplicate vMCP source entry key %q", key))
-				continue
-			}
-			uniqueVMCPKeys[key] = struct{}{}
 
 			manifest.Default(false)
-			objs = append(objs, &v1.VMCP{
+			objs[vmcpIndexes[key]] = &v1.VMCP{
 				Name:       catalogvalidation.VMCPName(catalogName, sourceURL, key, manifest.DisplayName),
 				Namespace:  system.DefaultNamespace,
 				Finalizers: []string{v1.VMCPFinalizer},
@@ -699,7 +710,7 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 					SourceURL: sourceURL,
 					Manifest:  manifest,
 				},
-			})
+			}
 
 			continue
 		}
@@ -804,7 +815,7 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 		objs = append(objs, &catalogEntry)
 	}
 
-	return objs, versionSkippedRefs, errors.Join(errs...)
+	return slices.DeleteFunc(objs, func(obj kclient.Object) bool { return obj == nil }), versionSkippedRefs, errors.Join(errs...)
 }
 
 // inObotVersionRange reports whether a catalog item applies to the running Obot version. Only the

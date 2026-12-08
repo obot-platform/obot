@@ -179,7 +179,7 @@ components:
 
 With `toolSearch: true`, clients discover tools through `search_tools` and invoke them through `call_tool`. See [Tool search](../mcp-gateway/server-types.md#tool-search) for client behavior and access controls.
 
-Each component's `mcpServerCatalogEntryKey` names an entry's `entryKey` in the same source. To refer to an entry in another source of the same catalog, use `sourceID::entryKey`, where `sourceID` is the source URL without `http://` or `https://` and trailing slashes. Catalog entries used as vMCP components therefore need an `entryKey`. A vMCP can be in its own file or in a YAML/JSON list alongside entries.
+Each component's `mcpServerCatalogEntryKey` names an entry's `entryKey` in the same source. To refer to an entry in another source of the same catalog, use `sourceID::entryKey`, where `sourceID` is the source URL without `http://` or `https://` and trailing slashes. Git-sourced entries referenced by key need an `entryKey`. A vMCP can be in its own file or in a YAML/JSON list alongside entries.
 
 For example, to reference `entryKey: search` from the catalog source `https://github.com/example/shared-catalog/`:
 
@@ -189,6 +189,22 @@ components:
     id: search-component
     mcpServerCatalogEntryKey: github.com/example/shared-catalog::search
 ```
+
+To reference an existing catalog entry by its Obot ID, use the reserved source
+ID `obot`. Copy the entry ID from the catalog entry details URL
+(`/mcp-servers/c/<id>`) or use the entry's `id` from the API.
+
+```yaml
+components:
+  - id: internal-search
+    mcpServerCatalogEntryKey: obot::default-internal-search-k7q9m
+```
+
+On successful sync, the vMCP adopts the latest valid entry configuration, even
+if its Git definition has not changed. If an update fails, Obot keeps the last
+working snapshot and still applies valid access reductions and confirmed
+removals from Git. If a referenced catalog entry is deleted, the vMCP stops
+serving and retains its configuration for repair.
 
 Every component must have a nonblank `id`. If a profile uses `allowedComponents`, use that ID as the map key. Keep component IDs stable across updates so saved configuration stays associated with the same component. When adopting an [orphaned vMCP](#migrating-git-synced-composites-to-vmcps), use its existing component IDs.
 

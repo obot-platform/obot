@@ -1358,3 +1358,47 @@ func requireVMCPStillWaiting(t *testing.T, result <-chan vmcpServerConfigResult,
 	case <-time.After(250 * time.Millisecond):
 	}
 }
+
+func TestGitOpsVMCPRejectsConnectionAfterCatalogEntryDeletion(t *testing.T) {
+	first := &v1.MCPServerCatalogEntry{
+		Name:      "first",
+		Namespace: system.DefaultNamespace,
+	}
+	second := &v1.MCPServerCatalogEntry{
+		Name:      "second",
+		Namespace: system.DefaultNamespace,
+	}
+	vmcp := &v1.VMCP{
+		Name:      "vmcp1missing",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.VMCPSpec{
+			SourceURL: "https://example.com/catalog",
+			Manifest: types.VMCPManifest{
+				Components: []types.VMCPComponent{
+					{
+						ID:                      "first",
+						MCPServerCatalogEntryID: first.Name,
+					},
+					{
+						ID:                      "second",
+						MCPServerCatalogEntryID: second.Name,
+					},
+				},
+			},
+		},
+	}
+	storage := newVMCPTestStorage(vmcp, first, second)
+	manager := &SessionManager{storageClient: storage}
+	require.NoError(t, checkVMCPComponentSources(t.Context(), storage, vmcp))
+
+	require.NoError(t, storage.Delete(t.Context(), second))
+	caller := principaltest.AsUser(&kuser.DefaultInfo{UID: "user"})
+	_, err := manager.ServerConfigForVMCP(t.Context(), vmcp.Name, caller)
+	require.ErrorContains(t, err, `catalog entry "second" is missing`)
+	_, err = CreateVMCPConnection(t.Context(), storage, vmcp, caller.GetUID())
+	require.ErrorContains(t, err, `catalog entry "second" is missing`)
+
+	var instances v1.VMCPInstanceList
+	require.NoError(t, storage.List(t.Context(), &instances))
+	require.Empty(t, instances.Items)
+}

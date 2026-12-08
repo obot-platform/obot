@@ -147,6 +147,12 @@ func TestSyncReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true, "")
+	vmcp.Spec.SourceURL = "https://example.com/catalog"
+	if err := client.Update(t.Context(), vmcp); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "catalog entry \"deleted-entry\" is missing")
+	vmcp.Spec.SourceURL = ""
 	vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.Runtime = types.RuntimeNPX
 	if err := client.Update(t.Context(), vmcp); err != nil {
 		t.Fatal(err)

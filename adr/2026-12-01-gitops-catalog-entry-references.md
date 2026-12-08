@@ -1,6 +1,6 @@
 # 2026-12-01: Compose GitOps vMCPs from Obot-managed catalog entries
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
 - **Supersedes:** None
 - **Superseded by:** None
@@ -21,7 +21,7 @@ vMCP definition is unchanged.
 The [original draft](https://github.com/obot-platform/obot/pull/8585) informed
 this proposal.
 
-## Proposed decision
+## Decision
 
 Allow GitOps vMCPs to compose Obot-managed and Git-sourced entries.
 
@@ -50,8 +50,8 @@ components:
     mcpServerCatalogEntryKey: obot::default-internal-search-k7q9m
 ```
 
-Consider a copy-ID button on the catalog entry details page so administrators
-can obtain the reference without extracting it from the URL.
+The catalog entry ID is the path segment after `/mcp-servers/c/` in its details
+URL and is also available from the API.
 
 Failed automatic updates retain the last working snapshot and report the
 failure; new vMCPs remain undeployed. Valid access reductions and confirmed Git

@@ -67,6 +67,9 @@ func (h *Handler) SyncStatus(req router.Request, _ router.Response) error {
 			status.ConfigurationCheckHash = checkHash
 		}
 		status.Ready, status.Error = true, status.ConfigurationError
+		if vmcp.Spec.SourceURL != "" && status.SourceMissing {
+			status.Error = fmt.Sprintf("catalog entry %q is missing", component.MCPServerCatalogEntryID)
+		}
 		if ref := vmcpconfig.ComponentOAuthCredentialReference(component); status.Error == "" && ref != "" {
 			checkHash, err := vmcpconfig.OAuthCredentialCheckHash(req, vmcp.Namespace, ref, component.MCPServerCatalogEntryID)
 			if err != nil {
