@@ -1,9 +1,7 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -26,17 +24,9 @@ import (
 )
 
 func TestOpenAPIDestinationValidationDeploymentCache(t *testing.T) {
-	var lookups atomic.Int64
-	previousResolver := net.DefaultResolver
-	net.DefaultResolver = &net.Resolver{
-		PreferGo: true,
-		Dial: func(context.Context, string, string) (net.Conn, error) {
-			lookups.Add(1)
-			return nil, errors.New("DNS unavailable")
-		},
-	}
-	t.Cleanup(func() { net.DefaultResolver = previousResolver })
-
+	// The API destinations are link-local addresses, which the default policy blocks without a DNS lookup: a deployment
+	// that validates its destination fails, and one reused from its cache succeeds only because it doesn't. Replacing
+	// net.DefaultResolver instead would race with every dial in the process, which reads it.
 	for _, backendName := range []string{"docker", "kubernetes"} {
 		t.Run(backendName, func(t *testing.T) {
 			for _, test := range []struct {
@@ -48,22 +38,22 @@ func TestOpenAPIDestinationValidationDeploymentCache(t *testing.T) {
 				dynamicChanged bool
 			}{
 				{
-					name:   "cache hit survives DNS outage",
+					name:   "cache hit skips destination validation",
 					cached: true,
 					live:   true,
 				},
 				{
-					name:           "another user reuses deployment during DNS outage",
+					name:           "another user reuses deployment without destination validation",
 					cached:         true,
 					live:           true,
 					requestChanged: true,
 				},
 				{
-					name: "running deployment survives empty cache and DNS outage",
+					name: "running deployment with empty cache skips destination validation",
 					live: true,
 				},
 				{
-					name:           "dynamic file updates still synchronize during DNS outage",
+					name:           "dynamic file updates synchronize without destination validation",
 					cached:         true,
 					live:           true,
 					dynamicChanged: true,
@@ -87,7 +77,7 @@ func TestOpenAPIDestinationValidationDeploymentCache(t *testing.T) {
 						t.Skip("Docker-specific deployment reuse and file synchronization")
 					}
 					config := openAPITestConfig(t, openAPITestServer(), map[string]string{"Authorization": "secret"})
-					config.Env[0] = "OPENAPI_BASE_URL=https://destination.invalid/"
+					config.Env[0] = "OPENAPI_BASE_URL=https://169.254.169.254/"
 					config.StartupTimeout = time.Second
 					if test.dynamicChanged {
 						config.Files = append(config.Files, File{
@@ -205,7 +195,7 @@ func TestOpenAPIDestinationValidationDeploymentCache(t *testing.T) {
 						runtimeBackend = k
 					}
 					if test.changed {
-						config.Env[0] = "OPENAPI_BASE_URL=https://changed.invalid/"
+						config.Env[0] = "OPENAPI_BASE_URL=https://169.254.169.253/"
 					}
 					if test.requestChanged {
 						config.UserID = "another-user"
@@ -217,15 +207,12 @@ func TestOpenAPIDestinationValidationDeploymentCache(t *testing.T) {
 						config.Files[1].Data = "updated"
 					}
 					manager := SessionManager{backend: runtimeBackend}
-					before := lookups.Load()
 					connection, err := manager.LaunchServer(t.Context(), config)
 					if test.dynamicChanged {
 						require.ErrorContains(t, err, "file sync unavailable")
 						require.True(t, syncAttempted.Load(), "file updates must not be hidden by the deployment cache")
-						require.Equal(t, before, lookups.Load(), "dynamic file updates do not recreate the container")
 					} else if test.live && !test.changed {
-						require.NoError(t, err)
-						require.Equal(t, before, lookups.Load(), "reusing a deployment must not resolve the API destination")
+						require.NoError(t, err, "reusing a deployment must not validate the API destination")
 						require.Equal(t, types.RuntimeRemote, connection.Runtime)
 						require.Equal(t, config.UserID, connection.UserID)
 						require.Equal(t, config.AuditLogMetadata, connection.AuditLogMetadata)
@@ -233,8 +220,7 @@ func TestOpenAPIDestinationValidationDeploymentCache(t *testing.T) {
 						require.Equal(t, config.Webhooks, connection.Webhooks)
 						require.Equal(t, config.hostedConnectionHeaders(), connection.Headers)
 					} else {
-						require.ErrorContains(t, err, "DNS unavailable")
-						require.Greater(t, lookups.Load(), before, "deployments must validate the API destination")
+						require.ErrorContains(t, err, "blocked link-local IP", "deployments must validate the API destination")
 					}
 				})
 			}

@@ -1068,8 +1068,10 @@ func TestUpdatedMCPPodName_SucceededPodFailsImmediately(t *testing.T) {
 			}
 
 			watcher := watch.NewFake()
+			// Copy before the client builder, which writes to the objects it is given, runs alongside the goroutine.
+			added := deployment.DeepCopy()
 			go func() {
-				watcher.Add(deployment.DeepCopy())
+				watcher.Add(added)
 				watcher.Stop()
 			}()
 
