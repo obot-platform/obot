@@ -65,10 +65,13 @@
 		profile,
 		responsive,
 		version,
-		appNotification as appNotificationStore
+		appNotification as appNotificationStore,
+		userDeviceSettings
 	} from '$lib/stores';
 	import { adminConfigStore } from '$lib/stores/adminConfig.svelte';
 	import { canRegisterCommunity } from '$lib/stores/license.svelte';
+	import recoveryNotice from '$lib/stores/recoveryNotice.svelte';
+	import { formatLogTimestamp } from '$lib/time';
 	import { resolve } from '$lib/url';
 	import { validateVersionUserLimit } from '$lib/utils';
 	import AppNotificationBanner from './AppNotificationBanner.svelte';
@@ -99,7 +102,8 @@
 		Logs,
 		Settings2,
 		ChevronRight,
-		LifeBuoy
+		LifeBuoy,
+		ShieldAlert
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { fade, slide, type TransitionConfig } from 'svelte/transition';
@@ -380,6 +384,18 @@
 		}
 	});
 
+	// Only Owners, Admins and Auditors may read the recovery notice, and only while support recovery is
+	// on. Owners carry the admin group too.
+	$effect(() => {
+		if (
+			version.current.recoveryEnabled &&
+			profile.current.loaded &&
+			(profile.current.isAdmin?.() || profile.current.groups.includes(Group.AUDITOR))
+		) {
+			recoveryNotice.initialize();
+		}
+	});
+
 	async function finishRecovery() {
 		try {
 			await UserService.endRecoverySession();
@@ -533,6 +549,17 @@
 		}
 	}
 
+	// Holds the exchange time of the last recovery notice dismissed, so a later exchange is announced
+	// again.
+	const RECOVERY_NOTICE_KEY = '@obot/dismiss-recovery-notice';
+	let recoveryNoticeDismissedFor = localState<string>(RECOVERY_NOTICE_KEY, '');
+	let shownRecoveryNotice = $derived(
+		recoveryNoticeDismissedFor.isReady &&
+			recoveryNotice.current?.exchangedAt !== recoveryNoticeDismissedFor.current
+			? recoveryNotice.current
+			: undefined
+	);
+
 	let showAppNotificationBanner = $derived.by(() => {
 		const appNotification = appNotificationStore.current;
 		if (!appNotification?.banner?.enabled) return false;
@@ -639,21 +666,10 @@
 				{:else if banner}
 					{@render banner()}
 				{:else if (hasLicenseEntitlementViolations || isNearUserLimit) && !profile.current.isAdminReadonly?.()}
-					<LicenseViolationBanner warnUserLimit={isNearUserLimit}>
-						{#snippet fallback()}
-							{#if showAppNotificationBanner}
-								<AppNotificationBanner
-									data={appNotificationStore.current?.banner}
-									onDismiss={handleDismissBanner}
-								/>
-							{/if}
-						{/snippet}
-					</LicenseViolationBanner>
-				{:else if showAppNotificationBanner}
-					<AppNotificationBanner
-						data={appNotificationStore.current?.banner}
-						onDismiss={handleDismissBanner}
-					/>
+					<!-- The fallback shows when the license banner has nothing to show, such as once it's dismissed. -->
+					<LicenseViolationBanner warnUserLimit={isNearUserLimit} fallback={noticeBanner} />
+				{:else if shownRecoveryNotice || showAppNotificationBanner}
+					{@render noticeBanner()}
 				{:else if expiringSCIMToken}
 					<SCIMTokenExpiryBanner
 						providerName={expiringSCIMToken.providerName}
@@ -773,6 +789,33 @@
 </div>
 
 <SetupSplashDialog />
+
+{#snippet noticeBanner()}
+	{#if shownRecoveryNotice}
+		{@const { exchangedAt, subject, actor, reason } = shownRecoveryNotice}
+		{@const date = formatLogTimestamp(exchangedAt, userDeviceSettings.timeFormat)}
+		<WarningBanner
+			icon={ShieldAlert}
+			text={reason
+				? m.platform_recovery_notice_banner({ date, subject, actor, reason })
+				: m.platform_recovery_notice_banner_no_reason({ date, subject, actor })}
+		>
+			<button
+				class="btn btn-circle btn-ghost btn-xs w-fit h-fit p-0.5"
+				onclick={() => (recoveryNoticeDismissedFor.current = exchangedAt)}
+				type="button"
+				aria-label={m.platform_recovery_notice_dismiss()}
+			>
+				<X class="size-3" />
+			</button>
+		</WarningBanner>
+	{:else if showAppNotificationBanner}
+		<AppNotificationBanner
+			data={appNotificationStore.current?.banner}
+			onDismiss={handleDismissBanner}
+		/>
+	{/if}
+{/snippet}
 
 {#snippet layoutHeaderContent()}
 	{#if showBackButton}

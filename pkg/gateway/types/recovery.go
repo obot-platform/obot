@@ -1,6 +1,10 @@
 package types
 
-import "time"
+import (
+	"time"
+
+	types2 "github.com/obot-platform/obot/apiclient/types"
+)
 
 // RecoveryGrant records the claims of an exchanged support recovery grant. The signed grant itself is never stored.
 type RecoveryGrant struct {
@@ -30,3 +34,13 @@ type RecoverySession struct {
 	ExpiresAt       time.Time `json:"expiresAt" gorm:"not null"`
 }
 
+// ConvertRecoveryNotice returns the API form of an exchanged grant, which must already be decrypted.
+// A grant is recorded when it's exchanged, so CreatedAt is the exchange time.
+func ConvertRecoveryNotice(grant *RecoveryGrant) *types2.RecoveryNotice {
+	return &types2.RecoveryNotice{
+		ExchangedAt: types2.NewTime(grant.CreatedAt),
+		Subject:     grant.Subject,
+		Actor:       grant.Actor,
+		Reason:      grant.Reason,
+	}
+}

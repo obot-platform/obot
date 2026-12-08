@@ -43,6 +43,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 		MCPNetworkPolicyEnabled:   services.MCPNetworkPolicyEnabled,
 		MCPDefaultDenyAllEgress:   services.MCPDefaultDenyAllEgress,
 		AuthEnabled:               services.AuthEnabled,
+		RecoveryEnabled:           services.RecoveryService != nil,
 		ClaudeEnvironmentsEnabled: services.Substrate != nil,
 		HideK8sDetails:            services.HideK8sDetails,
 		UpgradeStatusReader:       services.VersionChecker,
@@ -129,7 +130,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	tunnelHandler := handlers.NewTunnelHandler(services.TunnelManager)
 	mcpTunnelHandler := handlers.NewMCPTunnelHandler(services.TunnelManager)
 	k8sSettingsHandler := handlers.NewK8sSettingsHandler(services.MCPSessionManager)
-	recoveryHandler := handlers.NewRecoveryHandler(services.RecoveryService, services.ServerURL)
+	recoveryHandler := handlers.NewRecoveryHandler(services.RecoveryService, services.GatewayClient, services.ServerURL)
 
 	enforcement, err := handlers.NewEnforcementHandler(services.ServerURL)
 	if err != nil {

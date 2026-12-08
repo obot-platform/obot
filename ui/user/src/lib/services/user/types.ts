@@ -1246,6 +1246,8 @@ export interface Version {
 	deviceLimit?: number;
 	licenseEntitlementViolations?: LicenseEntitlementViolation[];
 	billingEnabled?: boolean;
+	/** Support recovery keys are configured, so recovery links work and the recovery routes exist. */
+	recoveryEnabled?: boolean;
 	upgradeAvailable?: boolean;
 	engine?: 'docker' | 'kubernetes' | 'local';
 	mcpNetworkPolicyEnabled?: boolean;

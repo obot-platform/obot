@@ -139,7 +139,8 @@ import type {
 	MDMEnrollmentKey,
 	MDMEnrollmentKeyCreateResponse,
 	LocalAuthUser,
-	ProductTelemetryConsent
+	ProductTelemetryConsent,
+	RecoveryNotice
 } from './types';
 
 type ItemsResponse<T> = { items: T[] | null };
@@ -595,6 +596,20 @@ export async function setLocalAuthUserPassword(
 
 export async function deleteLocalAuthUser(id: string, opts?: { fetch?: Fetcher }): Promise<void> {
 	await doDelete(`/local-auth/users/${id}`, opts);
+}
+
+// Support recovery
+
+// Returns the most recent support recovery exchange of the last 14 days, or undefined when the server
+// answers an empty notice. Errors are left to the caller rather than shown as a notification.
+export async function getRecoveryNotice(opts?: {
+	fetch?: Fetcher;
+}): Promise<RecoveryNotice | undefined> {
+	const notice = (await doGet('/recovery/notice', {
+		...opts,
+		dontLogErrors: true
+	})) as Partial<RecoveryNotice>;
+	return notice.exchangedAt ? (notice as RecoveryNotice) : undefined;
 }
 
 // Bootstrap

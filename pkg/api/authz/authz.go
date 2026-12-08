@@ -92,6 +92,7 @@ var (
 		"GET /api/scim-connections/",
 		"/api/local-auth/users",
 		"/api/local-auth/users/",
+		"GET /api/recovery/notice",
 		"/api/model-providers",
 		"/api/model-providers/",
 		"/api/llm-gateway/",
@@ -374,6 +375,7 @@ var (
 		types.GroupAdminReadonly: adminReadonlyRules,
 		types.GroupOwner:         append(slices.Clone(adminAndOwnerRules), ownerRules...),
 		types.GroupAuditor: {
+			"GET /api/recovery/notice",
 			"GET /api/llm-gateway/",
 			"GET /api/model-proxy",
 			"GET /api/model-proxy/usage",

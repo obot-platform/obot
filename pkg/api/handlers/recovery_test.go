@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/base64"
@@ -16,12 +17,19 @@ import (
 	"github.com/obot-platform/obot/pkg/auth"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaydb "github.com/obot-platform/obot/pkg/gateway/db"
+	gtypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/recovery"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	storageservices "github.com/obot-platform/obot/pkg/storage/services"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
 )
+
+// fakeNoticeReader answers LatestRecoveryGrant with grant and err.
+type fakeNoticeReader struct {
+	grant *gtypes.RecoveryGrant
+	err   error
+}
 
 // TestRecoveryHandlerSetsAndClearsTheSessionCookie checks that an exchange sets the session cookie and a sign-out ends
 // the session and clears the cookie.
@@ -49,7 +57,7 @@ func TestRecoveryHandlerSetsAndClearsTheSessionCookie(t *testing.T) {
 	require.NoError(t, err)
 	service, err := recovery.NewService(c, serverURL, []string{base64.StdEncoding.EncodeToString(der)})
 	require.NoError(t, err)
-	handler := NewRecoveryHandler(service, serverURL)
+	handler := NewRecoveryHandler(service, c, serverURL)
 
 	issuedAt := time.Now().Add(-time.Minute)
 	grant, err := jwt.NewWithClaims(jwt.SigningMethodMLDSA44, jwt.MapClaims{
@@ -96,3 +104,51 @@ func TestRecoveryHandlerSetsAndClearsTheSessionCookie(t *testing.T) {
 	require.False(t, ok)
 }
 
+func (f fakeNoticeReader) LatestRecoveryGrant(context.Context) (*gtypes.RecoveryGrant, error) {
+	return f.grant, f.err
+}
+
+// TestRecoveryHandlerNotice checks that the notice shows an exchange only within the notice window, and is empty
+// otherwise.
+func TestRecoveryHandlerNotice(t *testing.T) {
+	exchangedAt := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	for _, tt := range []struct {
+		name    string
+		notices fakeNoticeReader
+		want    string
+	}{
+		{
+			name:    "none exchanged",
+			notices: fakeNoticeReader{err: gateway.ErrRecoveryGrantNotFound},
+			want:    `{}`,
+		},
+		{
+			name: "exchanged before the window",
+			notices: fakeNoticeReader{grant: &gtypes.RecoveryGrant{
+				Subject:   "admin@example.com",
+				CreatedAt: time.Now().Add(-recoveryNoticeWindow - time.Hour),
+			}},
+			want: `{}`,
+		},
+		{
+			name: "exchanged in the window",
+			notices: fakeNoticeReader{grant: &gtypes.RecoveryGrant{
+				Subject:   "admin@example.com",
+				Actor:     "support@obot.ai",
+				Reason:    "TICKET-1",
+				CreatedAt: exchangedAt,
+			}},
+			want: `{"exchangedAt":"` + exchangedAt.Format(time.RFC3339) + `","subject":"admin@example.com","actor":"support@obot.ai","reason":"TICKET-1"}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			require.NoError(t, NewRecoveryHandler(nil, tt.notices, "https://obot.example.com").Notice(api.Context{
+				Request:        httptest.NewRequest(http.MethodGet, "/api/recovery/notice", nil),
+				ResponseWriter: rec,
+			}))
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.JSONEq(t, tt.want, rec.Body.String())
+		})
+	}
+}

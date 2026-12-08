@@ -166,6 +166,40 @@ func TestRecoveryUsers(t *testing.T) {
 	require.Equal(t, map[uint]struct{}{1: {}}, recovery)
 }
 
+// TestLatestRecoveryGrant checks that the notice's read returns the grant issued last, with its PII decrypted.
+func TestLatestRecoveryGrant(t *testing.T) {
+	c := newTestClient(t)
+	ctx := t.Context()
+	encryptResources(t, c, userGroupResource)
+
+	start := time.Now()
+	_, err := c.LatestRecoveryGrant(ctx)
+	require.ErrorIs(t, err, ErrRecoveryGrantNotFound)
+
+	for i, jti := range []string{"older", "newer"} {
+		// Issue each grant after the last, or the redeem refuses it as superseded.
+		issuedAt := start.Add(time.Duration(i) * time.Minute)
+		require.NoError(t, c.RedeemRecoveryGrant(ctx, types.RecoveryGrant{
+			JTI:       jti,
+			Audience:  "https://obot.example.com",
+			Subject:   jti + "@example.com",
+			Actor:     "operator@example.com",
+			Reason:    "TICKET-" + jti,
+			IssuedAt:  issuedAt,
+			ExpiresAt: issuedAt.Add(time.Hour),
+			SourceIP:  "203.0.113.7",
+		}, jti+"-token", time.Now().Add(time.Hour)))
+	}
+
+	grant, err := c.LatestRecoveryGrant(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "newer", grant.JTI)
+	require.Equal(t, "newer@example.com", grant.Subject)
+	require.Equal(t, "operator@example.com", grant.Actor)
+	require.Equal(t, "TICKET-newer", grant.Reason)
+	require.False(t, grant.Encrypted)
+}
+
 // TestDeleteExpiredRecoveryData checks that cleanup keeps the grants issued last and those that haven't expired, and
 // deletes the session once it expires or loses its grant.
 func TestDeleteExpiredRecoveryData(t *testing.T) {

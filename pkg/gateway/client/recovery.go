@@ -28,6 +28,8 @@ var (
 	ErrRecoveryGrantSuperseded = errors.New("a newer recovery grant was already exchanged")
 	// ErrRecoverySessionNotFound reports a recovery session that does not exist, or no longer does.
 	ErrRecoverySessionNotFound = errors.New("recovery session not found")
+	// ErrRecoveryGrantNotFound reports that no recovery grant was exchanged in the time asked about.
+	ErrRecoveryGrantNotFound = errors.New("recovery grant not found")
 )
 
 // RedeemRecoveryGrant records grant, which the caller verified, as exchanged, and replaces the recovery session with
@@ -130,6 +132,22 @@ func (c *Client) RecoveryUsers(ctx context.Context) (map[uint]struct{}, error) {
 		recovery[id] = struct{}{}
 	}
 	return recovery, nil
+}
+
+// LatestRecoveryGrant returns the latest exchanged recovery grant, decrypted: the one issued last. Otherwise it returns
+// ErrRecoveryGrantNotFound.
+// It orders by issued_at only, since the PII columns may be ciphertext.
+func (c *Client) LatestRecoveryGrant(ctx context.Context) (*types.RecoveryGrant, error) {
+	grant := new(types.RecoveryGrant)
+	if err := c.db.WithContext(ctx).Order("issued_at DESC, id DESC").Take(grant).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrRecoveryGrantNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("failed to read recovery grants: %w", err)
+	}
+	if err := c.decryptRecoveryGrant(ctx, grant); err != nil {
+		return nil, fmt.Errorf("failed to decrypt recovery grant %s: %w", grant.JTI, err)
+	}
+	return grant, nil
 }
 
 // runRecoveryCleanup deletes support recovery data that's no longer needed now, and again every hour.
