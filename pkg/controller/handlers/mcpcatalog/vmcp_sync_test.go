@@ -954,3 +954,37 @@ components:
 	// The retained vMCP still snapshots the entry, so the failed sync must not delete it.
 	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: catalog.Namespace, Name: id}, &v1.MCPServerCatalogEntry{}))
 }
+
+func TestCatalogSyncVMCPObotReferenceExcludesWorkspaceEntries(t *testing.T) {
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	entry := &v1.MCPServerCatalogEntry{
+		Name:      "pu-search-abcde",
+		Namespace: catalog.Namespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			PowerUserWorkspaceID: "workspace",
+			Editable:             true,
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Name:      "Search",
+				Runtime:   types.RuntimeNPX,
+				NPXConfig: &types.NPXRuntimeConfig{Package: "search"},
+			},
+		},
+	}
+	client := newCatalogFakeClient(catalog, entry)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bundle.yaml"), []byte(`type: vmcp
+entryKey: bundle
+displayName: Bundle
+components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::pu-search-abcde
+`), 0o600))
+	require.NoError(t, newParseTestHandler(t).SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
+
+	var vmcps v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &vmcps))
+	require.Empty(t, vmcps.Items)
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
+	require.Contains(t, catalog.Status.SyncErrors[dir], "was not found")
+}
