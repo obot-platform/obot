@@ -4,6 +4,11 @@ export type LoadStatus = 'off' | 'loading' | 'ready' | 'error' | 'hidden';
 
 const HIDDEN_STATUS_CODES = [401, 402, 403, 404];
 
+export function isNotAvailable(err: unknown): boolean {
+	const code = getHttpStatusCode(err);
+	return !!code && HIDDEN_STATUS_CODES.includes(code);
+}
+
 export class HubLoad<T> {
 	status = $state<LoadStatus>('loading');
 	data = $state.raw<T>();
@@ -25,8 +30,7 @@ export class HubLoad<T> {
 			this.data = await this.#fn();
 			this.status = 'ready';
 		} catch (err) {
-			const code = getHttpStatusCode(err);
-			this.status = code && HIDDEN_STATUS_CODES.includes(code) ? 'hidden' : 'error';
+			this.status = isNotAvailable(err) ? 'hidden' : 'error';
 		}
 	}
 }

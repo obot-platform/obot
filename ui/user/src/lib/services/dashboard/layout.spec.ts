@@ -190,6 +190,27 @@ describe('dashboard layout', () => {
 		expect(parseDashboardConfig(JSON.stringify({ rows: 'nope' }))).toBeNull();
 	});
 
+	it('drops rows it does not understand and keeps the rest of the layout', () => {
+		const parsed = parseDashboardConfig(
+			JSON.stringify({
+				rows: [
+					{ kind: 'header', id: 'h1', text: 'Usage' },
+					{ kind: 'from-a-newer-build', id: 'x' },
+					'garbage',
+					{ kind: 'widgets', items: 'not-a-list' },
+					{ kind: 'box', id: 'b1', rows: 'not-a-list' },
+					[{ id: 'popular-tools' }]
+				]
+			})
+		);
+
+		expect(parsed?.rows).toMatchObject([
+			{ kind: 'header', id: 'h1', text: 'Usage' },
+			{ kind: 'box', id: 'b1', rows: [] },
+			{ kind: 'widgets', items: [{ id: 'popular-tools' }] }
+		]);
+	});
+
 	it('fills a missing hide-on-empty flag from the catalog default', () => {
 		const parsed = parseDashboardConfig(
 			JSON.stringify({

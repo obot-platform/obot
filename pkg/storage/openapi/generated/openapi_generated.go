@@ -370,6 +370,7 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		"github.com/obot-platform/obot/apiclient/types.SkillRepositoryList":                       schema_obot_platform_obot_apiclient_types_SkillRepositoryList(ref),
 		"github.com/obot-platform/obot/apiclient/types.SkillRepositoryManifest":                   schema_obot_platform_obot_apiclient_types_SkillRepositoryManifest(ref),
 		"github.com/obot-platform/obot/apiclient/types.SkillResource":                             schema_obot_platform_obot_apiclient_types_SkillResource(ref),
+		"github.com/obot-platform/obot/apiclient/types.SkillStats":                                schema_obot_platform_obot_apiclient_types_SkillStats(ref),
 		"github.com/obot-platform/obot/apiclient/types.StorageConfig":                             schema_obot_platform_obot_apiclient_types_StorageConfig(ref),
 		"github.com/obot-platform/obot/apiclient/types.StorageCredentialsResponse":                schema_obot_platform_obot_apiclient_types_StorageCredentialsResponse(ref),
 		"github.com/obot-platform/obot/apiclient/types.StorageCredentialsTestRequest":             schema_obot_platform_obot_apiclient_types_StorageCredentialsTestRequest(ref),
@@ -18552,6 +18553,44 @@ func schema_obot_platform_obot_apiclient_types_SkillResource(ref common.Referenc
 					},
 				},
 				Required: []string{"type", "id"},
+			},
+		},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_SkillStats(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "SkillStats counts the skills a caller can see. Unlike SkillList, it is not cut to a page.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"skills": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Skills is how many skills the caller can see.",
+							Default:     0,
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"sources": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Sources is how many distinct repositories those skills come from.",
+							Default:     0,
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"invalid": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Invalid is how many of those skills failed validation. Only ?all=true lists invalid skills.",
+							Default:     0,
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+				},
+				Required: []string{"skills", "sources", "invalid"},
 			},
 		},
 	}

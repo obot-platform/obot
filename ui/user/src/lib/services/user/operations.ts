@@ -72,7 +72,8 @@ import {
 	type VMCPConfigurationPresence,
 	type VMCPPreconfiguredOAuth,
 	type VMCPPreconfiguredOAuthAuthorization,
-	type Skill
+	type Skill,
+	type SkillStats
 } from './types';
 
 type ItemsResponse<T> = { items: T[] | null };
@@ -1588,6 +1589,14 @@ export async function listSkills(opts?: {
 }): Promise<Skill[]> {
 	const response = (await doGet('/skills', opts)) as ItemsResponse<Skill>;
 	return response.items ?? [];
+}
+
+export async function getSkillStats(opts?: {
+	all?: boolean;
+	fetch?: Fetcher;
+	dontLogErrors?: boolean;
+}): Promise<SkillStats> {
+	return (await doGet(`/skill-stats${opts?.all ? '?all=true' : ''}`, opts)) as SkillStats;
 }
 
 export async function getSkill(id: string, opts?: { fetch?: Fetcher }): Promise<Skill> {

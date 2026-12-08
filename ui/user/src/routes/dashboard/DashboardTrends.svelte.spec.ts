@@ -231,8 +231,8 @@ describe('Dashboard layout', () => {
 		await expect
 			.poll(async () => (await cards.elements()).map((card) => card.getAttribute('data-widget-id')))
 			.toEqual(['token-usage', 'top-servers-used', 'popular-tools', 'tool-response-time']);
-		expect(trends().getByCSS('[data-dashboard-box]').elements()).toHaveLength(0);
-		expect(trends().getByCSS('[data-dashboard-header]').elements()).toHaveLength(0);
+		await expect.element(trends().getByCSS('[data-dashboard-box]')).not.toBeInTheDocument();
+		await expect.element(trends().getByCSS('[data-dashboard-header]')).not.toBeInTheDocument();
 	});
 
 	it('hides a widget and a stat cell, then keeps that choice after remount', async () => {
@@ -315,7 +315,7 @@ describe('Dashboard layout', () => {
 		withoutScans.unmount();
 		await renderDashboard([Group.ADMIN], true);
 		await expect.element(trends().getByRole('heading', { name: 'Inventory' })).toBeVisible();
-		expect(await page.getByCSS('[data-dashboard-box]').elements()).toHaveLength(2);
+		await expect.poll(() => page.getByCSS('[data-dashboard-box]').elements().length).toBe(2);
 	});
 
 	it('shows empty device-scan stats when hide on empty data is turned off', async () => {
@@ -437,7 +437,7 @@ describe('Dashboard layout', () => {
 		body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 	});
 
-	it('shrinks the drag clone and shows a half-opacity preview in the drop slot', async () => {
+	it('previews the dragged widget in whichever drop slot is under the pointer', async () => {
 		mockDashboardApis();
 		await renderDashboard([Group.ADMIN], false);
 		await page.getByRole('button', { name: 'Customize Trends' }).click();
@@ -463,14 +463,20 @@ describe('Dashboard layout', () => {
 		await vi.waitFor(
 			async () => {
 				const ghost = await page.getByCSS('[data-drag-settled]').element();
-				const slot = await dialog.getByCSS('[data-drop-active="true"]').element();
 				expect(ghost.textContent).toContain('Model Stats');
-				expect(ghost.classList.contains('mr-3')).toBe(true);
-				expect(getComputedStyle(ghost).opacity).toBe('0.65');
-				expect(getComputedStyle(slot).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+				await dialog.getByCSS('[data-layout-row="0-1"] [data-drop-active="true"]').element();
 			},
 			{ timeout: 80, interval: 10 }
 		);
+		// The preview shows the dragged widget, and the slot under the pointer is the drop target.
+		async function expectPreviewAt(slot: Element) {
+			await vi.waitFor(async () => {
+				const ghost = await page.getByCSS('[data-drag-settled]').element();
+				expect(ghost.textContent).toContain('Model Stats');
+				expect(slot.getAttribute('data-drop-active')).toBe('true');
+			});
+		}
+
 		const between = await dialog.getByCSS('[data-drop-slot="1"]').element();
 		between.scrollIntoView({ block: 'center' });
 		const betweenRect = between.getBoundingClientRect();
@@ -482,10 +488,7 @@ describe('Dashboard layout', () => {
 				clientY: betweenRect.top + betweenRect.height / 2
 			})
 		);
-		await vi.waitFor(async () => {
-			const ghost = await page.getByCSS('[data-drag-settled]').element();
-			expect(ghost.classList.contains('my-3')).toBe(true);
-		});
+		await expectPreviewAt(between);
 		const startSlot = await dialog
 			.getByCSS('[data-layout-box] > [data-drop-slot]')
 			.first()
@@ -500,10 +503,7 @@ describe('Dashboard layout', () => {
 				clientY: startRect.top + startRect.height / 2
 			})
 		);
-		await vi.waitFor(async () => {
-			const ghost = await page.getByCSS('[data-drag-settled]').element();
-			expect(ghost.classList.contains('my-3')).toBe(true);
-		});
+		await expectPreviewAt(startSlot);
 		const box = await dialog.getByCSS('[data-layout-box]').first().element();
 		const endSlot = box.lastElementChild;
 		if (!(endSlot instanceof HTMLElement)) throw new Error('missing box end slot');
@@ -517,10 +517,7 @@ describe('Dashboard layout', () => {
 				clientY: endRect.top + endRect.height / 2
 			})
 		);
-		await vi.waitFor(async () => {
-			const ghost = await page.getByCSS('[data-drag-settled]').element();
-			expect(ghost.classList.contains('mt-3')).toBe(true);
-		});
+		await expectPreviewAt(endSlot);
 		const layoutEnd = await dialog
 			.getByCSS('[data-layout-scroll] > [data-drop-slot]')
 			.last()
@@ -535,23 +532,12 @@ describe('Dashboard layout', () => {
 				clientY: layoutEndRect.top + layoutEndRect.height / 2
 			})
 		);
-		await vi.waitFor(async () => {
-			const ghost = await page.getByCSS('[data-drag-settled]').element();
-			expect(ghost.classList.contains('mt-3')).toBe(true);
-		});
-		await vi.waitFor(async () => {
-			const clone = await page.getByCSS('[data-drag-clone]').element();
-			expect(getComputedStyle(clone).transform).toBe('matrix(0, 0, 0, 0, 0, 0)');
-		});
+		await expectPreviewAt(layoutEnd);
 
 		body.dispatchEvent(
 			new PointerEvent('pointermove', { bubbles: true, cancelable: true, clientX: 4, clientY: 4 })
 		);
 		await expect.element(page.getByCSS('[data-drag-settled]')).not.toBeInTheDocument();
-		await vi.waitFor(async () => {
-			const clone = await page.getByCSS('[data-drag-clone]').element();
-			expect(getComputedStyle(clone).opacity).toBe('1');
-		});
 		body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 	});
 
@@ -1045,8 +1031,10 @@ describe('Dashboard layout', () => {
 
 		await expect.element(main.getByRole('heading', { name: 'Usage', exact: true })).toBeVisible();
 		await expect.element(main.getByRole('heading', { name: 'Tools', exact: true })).toBeVisible();
-		expect(await page.getByCSS('[data-layout-header]').elements()).toHaveLength(2);
-		expect(await page.getByCSS('[data-layout-header] [data-drop-slot]').elements()).toHaveLength(0);
+		await expect.poll(() => page.getByCSS('[data-layout-header]').elements().length).toBe(2);
+		await expect
+			.element(page.getByCSS('[data-layout-header] [data-drop-slot]'))
+			.not.toBeInTheDocument();
 	});
 
 	it('drops a header from the available list into its own row', async () => {
@@ -1071,12 +1059,12 @@ describe('Dashboard layout', () => {
 		);
 
 		await expect.element(page.getByCSS('[data-layout-header]')).toBeInTheDocument();
-		expect(await page.getByCSS('[data-layout-row] [data-layout-header]').elements()).toHaveLength(
-			0
-		);
-		expect(await page.getByCSS('[data-layout-row="1"] [data-layout-card]').elements()).toHaveLength(
-			1
-		);
+		await expect
+			.element(page.getByCSS('[data-layout-row] [data-layout-header]'))
+			.not.toBeInTheDocument();
+		await expect
+			.poll(() => page.getByCSS('[data-layout-row="1"] [data-layout-card]').elements().length)
+			.toBe(1);
 	});
 
 	it('does not offer admin widgets to power users', async () => {

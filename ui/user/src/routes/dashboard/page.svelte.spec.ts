@@ -1,10 +1,6 @@
 import { Group } from '$lib/services';
 import { createMockProfile, preparePageData } from '../../tests/helpers/pageData';
-import {
-	getTokenUsageStatsResponse,
-	getVersionResponse,
-	listUsersResponse
-} from '../../tests/mocks/data';
+import { getTokenUsageStatsResponse, getVersionResponse } from '../../tests/mocks/data';
 import { worker } from '../../tests/mocks/worker';
 import DashboardPage from './+page.svelte';
 import { http, HttpResponse } from 'msw';
@@ -97,14 +93,7 @@ function mockHubApis(overrides: Parameters<typeof worker.use> = []) {
 				uniqueUsers: 9
 			})
 		),
-		http.get('*/api/skills', () =>
-			HttpResponse.json({
-				items: [
-					{ id: 's1', type: 'skill' },
-					{ id: 's2', type: 'skill', valid: false, validationError: 'missing SKILL.md' }
-				]
-			})
-		),
+		http.get('*/api/skill-stats', () => HttpResponse.json({ skills: 2, sources: 1, invalid: 1 })),
 		http.get('*/api/devices/scan-stats', () =>
 			HttpResponse.json({
 				timeStart: now,
@@ -259,7 +248,7 @@ describe('Dashboard hub', () => {
 	it('keeps a failing card with its links and hides one the viewer may not use', async () => {
 		mockHubApis([
 			http.get('*/api/devices/scan-stats', () => new HttpResponse('boom', { status: 500 })),
-			http.get('*/api/skills', () => new HttpResponse('forbidden', { status: 403 }))
+			http.get('*/api/skill-stats', () => new HttpResponse('forbidden', { status: 403 }))
 		]);
 		await renderDashboard([Group.ADMIN]);
 

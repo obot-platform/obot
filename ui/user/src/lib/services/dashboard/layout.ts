@@ -1106,7 +1106,7 @@ function normalizeRows(
 			if (items.length > 0) rows.push({ kind: 'widgets', items });
 			continue;
 		}
-		if (!row || typeof row !== 'object') return null;
+		if (!row || typeof row !== 'object') continue;
 		const record = row as {
 			kind?: unknown;
 			id?: unknown;
@@ -1120,8 +1120,7 @@ function normalizeRows(
 			const id = typeof record.id === 'string' && record.id ? record.id : createBoxId();
 			if (seenBoxes.has(id)) continue;
 			seenBoxes.add(id);
-			const nested = normalizeRows(record.rows, seenWidgets, seenHeaders, seenBoxes);
-			if (!nested) return null;
+			const nested = normalizeRows(record.rows, seenWidgets, seenHeaders, seenBoxes) ?? [];
 			rows.push({ kind: 'box', id, rows: nested });
 			continue;
 		}
@@ -1140,9 +1139,7 @@ function normalizeRows(
 		if (record.kind === 'widgets' && Array.isArray(record.items)) {
 			const items = normalizePlacements(record.items, seenWidgets);
 			if (items.length > 0) rows.push({ kind: 'widgets', items });
-			continue;
 		}
-		return null;
 	}
 	return rows;
 }

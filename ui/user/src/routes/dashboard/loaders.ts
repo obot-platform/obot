@@ -1,6 +1,7 @@
 // Data for the Dashboard hub's headline band and area cards.
 import { AdminService, UserService } from '$lib/services';
 import { withoutInternalServers } from '$lib/services/dashboard/utils';
+import { isNotAvailable } from './hub.svelte';
 
 const DAY_MS = 86_400_000;
 const quiet = { dontLogErrors: true };
@@ -14,9 +15,9 @@ function valueOf<T>(r: PromiseSettledResult<T>): T | undefined {
 }
 
 function requireOne(results: PromiseSettledResult<unknown>[]) {
-	if (results.every((r) => r.status === 'rejected')) {
-		throw (results[0] as PromiseRejectedResult).reason;
-	}
+	if (!results.every((r) => r.status === 'rejected')) return;
+	const reasons = results.map((r) => (r as PromiseRejectedResult).reason);
+	throw reasons.find((reason) => !isNotAvailable(reason)) ?? reasons[0];
 }
 
 // LLM gateway
@@ -142,15 +143,8 @@ export interface SkillsSummary {
 }
 
 export async function loadSkills(all: boolean): Promise<SkillsSummary> {
-	const skills = all
-		? await AdminService.listAllSkills(quiet)
-		: await UserService.listSkills(quiet);
-	const live = skills.filter((s) => !s.deleted);
-	return {
-		skills: live.length,
-		sources: new Set(live.map((s) => s.repoURL || s.repoID).filter(Boolean)).size,
-		invalid: live.filter((s) => s.valid === false || !!s.validationError).length
-	};
+	const stats = await UserService.getSkillStats({ all, ...quiet });
+	return { skills: stats.skills, sources: stats.sources, invalid: stats.invalid };
 }
 
 // Claude environments
@@ -247,7 +241,7 @@ export interface UsersSummary {
 
 export async function loadUsers(): Promise<UsersSummary> {
 	const users = await UserService.listUsers(quiet);
-	const { start } = lastDays(7);
+	const { start } = lastDays(6);
 	const since = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
 	return {
 		users: users.length,

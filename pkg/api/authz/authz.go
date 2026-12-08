@@ -607,6 +607,7 @@ var (
 		types.GroupSkills: {
 			// Skill discovery and download are filtered in the handler.
 			"GET /api/skills",
+			"GET /api/skill-stats",
 		},
 
 		types.GroupLLM: {

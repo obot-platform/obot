@@ -40,6 +40,10 @@ export const handlers = [
 	http.delete('/api/license', () => HttpResponse.json(data.getLicenseResponse)),
 	http.get('/api/mcp-capacity', () => HttpResponse.json(data.getMCPCapacityResponse)),
 	http.get('/api/token-usage-stats', () => HttpResponse.json(data.getTokenUsageStatsResponse)),
+	http.get('/api/devices/scans', () =>
+		HttpResponse.json({ items: [], total: 0, limit: 1, offset: 0 })
+	),
+	http.get('/api/total-token-usage', () => HttpResponse.json({ totalTokens: 0, totalSpend: 0 })),
 	http.post('/api/setup/cancel-temp-login', () => new HttpResponse(null, { status: 204 })),
 	http.post('/api/setup/initiate-temp-login', () =>
 		HttpResponse.json(data.initiateTempLoginResponse)
