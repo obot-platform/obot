@@ -1378,6 +1378,9 @@ func New(ctx context.Context, config Config) (*Services, error) {
 	if config.DevMode {
 		svcs.APIServer.ServeDevUI()
 	}
+	if recoveryService != nil {
+		svcs.APIServer.EnableRecovery()
+	}
 
 	return svcs, nil
 }

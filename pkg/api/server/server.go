@@ -34,6 +34,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
+	"k8s.io/apiserver/pkg/authentication/user"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -75,6 +76,8 @@ type Server struct {
 	crossOrigin *crossOriginGuard
 	// devUI is set when the UI is served by the Vite dev server (dev mode).
 	devUI bool
+	// recoveryEnabled is set when support recovery is on. See EnableRecovery.
+	recoveryEnabled bool
 
 	mux         *http.ServeMux
 	otelHandler http.Handler
@@ -302,6 +305,12 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 		}
 
 		user, err := s.authenticator.Authenticate(req)
+		if err != nil && s.redeemsRecoveryLink(req) {
+			// A locked-out admin's browser often still holds a session that the broken provider can't read. Redeem the
+			// link anonymously instead of refusing it: the grant is the only credential the exchange needs.
+			slog.Debug("Redeeming a support recovery link anonymously after a failed sign-in", "path", req.URL.Path, "error", err)
+			user, err = anonymousUser(req), nil
+		}
 		if err != nil {
 			if isSCIM {
 				writeSCIMAuthenticationError(rw, err)
@@ -458,7 +467,8 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 
 		// Enforced after audit logging is installed and refreshed provider cookies are replayed, so
 		// rejected probes stay auditable and a cookie refresh is not lost to a blocked operation.
-		if cmp.Or(user.GetExtra()["password_change_required"]...) == "true" && !passwordChangeRequestAllowed(req, s.devUI) {
+		// A recovery link works whatever session the browser already has.
+		if cmp.Or(user.GetExtra()["password_change_required"]...) == "true" && !passwordChangeRequestAllowed(req, s.devUI) && !s.redeemsRecoveryLink(req) {
 			if req.Pattern != "/" {
 				httpError(rw, "password change required", http.StatusForbidden)
 			} else {
@@ -564,8 +574,38 @@ func (s *Server) ServeDevUI() {
 	s.devUI = true
 }
 
+// EnableRecovery tells the server that support recovery is on, so that a browser can always redeem a recovery link,
+// whatever session it already has (redeemsRecoveryLink).
+func (s *Server) EnableRecovery() {
+	s.recoveryEnabled = true
+}
+
+// redeemsRecoveryLink reports whether support recovery is on and req is one a browser makes to redeem a recovery link:
+// loading /recover and its assets, or posting the grant to the exchange.
+func (s *Server) redeemsRecoveryLink(req *http.Request) bool {
+	if !s.recoveryEnabled {
+		return false
+	}
+	if req.Method == http.MethodPost {
+		return req.URL.Path == "/api/recovery/exchange"
+	}
+	return req.Method == http.MethodGet &&
+		(req.URL.Path == "/recover" || strings.HasPrefix(req.URL.Path, "/recover/") || isStaticAssetPath(req.URL.Path) || s.devUI && isViteDevPath(req.URL.Path))
+}
+
+// anonymousUser returns the principal of a request that no authenticator signed in.
+func anonymousUser(req *http.Request) user.Info {
+	resp, _, _ := authn.Anonymous{}.AuthenticateRequest(req)
+	return resp.User
+}
+
+// isViteDevPath reports whether path is one the Vite dev server serves the UI's modules from.
+func isViteDevPath(path string) bool {
+	return slices.ContainsFunc(viteDevPathPrefixes, func(prefix string) bool { return strings.HasPrefix(path, prefix) })
+}
+
 func passwordChangeRequestAllowed(req *http.Request, devUI bool) bool {
-	if devUI && req.Method == http.MethodGet && slices.ContainsFunc(viteDevPathPrefixes, func(prefix string) bool { return strings.HasPrefix(req.URL.Path, prefix) }) {
+	if devUI && req.Method == http.MethodGet && isViteDevPath(req.URL.Path) {
 		return true
 	}
 	if isStaticAssetPath(req.URL.Path) || req.URL.Path == "/change-password" || strings.HasPrefix(req.URL.Path, "/change-password/") || req.URL.Path == "/activate" || strings.HasPrefix(req.URL.Path, "/activate/") || req.URL.Path == "/oauth2/sign_out" {
