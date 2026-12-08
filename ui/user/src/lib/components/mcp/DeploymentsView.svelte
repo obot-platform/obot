@@ -117,7 +117,7 @@
 		if (entity !== 'catalog' || !doesSupportK8sUpdates || !profile.current.hasAdminAccess?.())
 			return false;
 
-		return entry ? 'isCatalogEntry' in entry && entry.manifest.runtime !== 'remote' : true;
+		return entry ? 'isCatalogEntry' in entry && supportsMCPBackendDetails(entry) : true;
 	});
 
 	const hasAdminAccess = $derived(profile.current.hasAdminAccess?.() ?? false);
