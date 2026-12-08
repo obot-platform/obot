@@ -15,26 +15,8 @@ import (
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// CatalogEntryVisibleTo applies the entry restriction that also holds in the admin catalog view.
-func CatalogEntryVisibleTo(caller kuser.Info, runtime types.Runtime) bool {
-	return runtime != types.RuntimeBuiltin || principal.CanViewAdmin(principal.EffectiveRoleGroups(caller))
-}
-
-// CanConfigureCatalogEntry checks whether the caller may add the entry to a vMCP or generate its tool previews.
-func CanConfigureCatalogEntry(caller kuser.Info, runtime types.Runtime) bool {
-	if runtime != types.RuntimeBuiltin {
-		return true
-	}
-	groups := principal.EffectiveRoleGroups(caller)
-	return slices.Contains(groups, types.GroupAdmin) || slices.Contains(groups, types.GroupOwner)
-}
-
 // CanReadCatalogEntry checks entry access using its stored catalog or workspace scope.
 func CanReadCatalogEntry(ctx context.Context, caller kuser.Info, entry *v1.MCPServerCatalogEntry, rules *accesscontrolrule.Helper) (bool, error) {
-	if entry.Spec.Manifest.Runtime == types.RuntimeBuiltin {
-		// Obot owns the built-in entry, so administrative read access governs it instead of access rules.
-		return CatalogEntryVisibleTo(caller, entry.Spec.Manifest.Runtime), nil
-	}
 	if entry.Spec.MCPCatalogName != "" {
 		return rules.UserHasAccessToMCPServerCatalogEntryInCatalog(caller, entry.Name, entry.Spec.MCPCatalogName)
 	}
@@ -94,9 +76,7 @@ func listCatalogEntries(ctx context.Context, storage kclient.Reader, caller kuse
 	entries := make([]v1.MCPServerCatalogEntry, 0, len(found.Items))
 	for _, entry := range found.Items {
 		if bypassAccessRules {
-			if CatalogEntryVisibleTo(caller, entry.Spec.Manifest.Runtime) {
-				entries = append(entries, entry)
-			}
+			entries = append(entries, entry)
 			continue
 		}
 

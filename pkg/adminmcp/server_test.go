@@ -35,3 +35,33 @@ func TestEnsureCatalogEntry(t *testing.T) {
 	require.Equal(t, entry.Spec, persisted.Spec)
 	require.Equal(t, entry.ResourceVersion, persisted.ResourceVersion)
 }
+
+func TestEnsureCatalogEntryAccessRule(t *testing.T) {
+	client := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
+	ctx := t.Context()
+	key := kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: AccessRuleID}
+
+	require.NoError(t, EnsureCatalogEntry(ctx, client))
+	var rule v1.AccessControlRule
+	require.NoError(t, client.Get(ctx, key, &rule))
+	require.Equal(t, system.DefaultCatalog, rule.Spec.MCPCatalogID)
+	require.True(t, rule.Spec.Generated)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeObotGroup, ID: types.GroupAdminReadonly}}, rule.Spec.Manifest.Subjects)
+	require.Equal(t, []types.Resource{{Type: types.ResourceTypeMCPServerCatalogEntry, ID: EntryID}}, rule.Spec.Manifest.Resources)
+
+	// Admins own the rule after it is created, so startup keeps their edits.
+	rule.Spec.Manifest.Subjects = append(rule.Spec.Manifest.Subjects, types.Subject{Type: types.SubjectTypeUser, ID: "7"})
+	require.NoError(t, client.Update(ctx, &rule))
+	require.NoError(t, EnsureCatalogEntry(ctx, client))
+	var persisted v1.AccessControlRule
+	require.NoError(t, client.Get(ctx, key, &persisted))
+	require.Equal(t, rule.Spec, persisted.Spec)
+
+	// A deleted rule is recreated on the next startup.
+	persisted.Finalizers = nil
+	require.NoError(t, client.Update(ctx, &persisted))
+	require.NoError(t, client.Delete(ctx, &persisted))
+	require.NoError(t, EnsureCatalogEntry(ctx, client))
+	require.NoError(t, client.Get(ctx, key, &rule))
+	require.Len(t, rule.Spec.Manifest.Subjects, 1)
+}

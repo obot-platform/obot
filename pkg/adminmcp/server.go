@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	EntryID     = "builtin-obot-admin"
-	displayName = "Obot Admin"
+	EntryID = "builtin-obot-admin"
+	// AccessRuleID names the default rule that grants the entry to administrative readers.
+	AccessRuleID = system.AccessControlRulePrefix + "-builtin-obot-admin"
+	displayName  = "Obot Admin"
 )
 
 var (
@@ -48,7 +50,8 @@ type requestAccess struct {
 	storage kclient.Reader
 }
 
-// EnsureCatalogEntry seeds the Obot-owned definition without rewriting existing metadata.
+// EnsureCatalogEntry seeds the Obot-owned definition and its default access rule without rewriting either.
+// Admins may edit the rule like any other; a deleted rule is recreated on the next startup.
 func EnsureCatalogEntry(ctx context.Context, client kclient.Client) error {
 	err := client.Create(ctx, &v1.MCPServerCatalogEntry{
 		Name:      EntryID,
@@ -61,6 +64,23 @@ func EnsureCatalogEntry(ctx context.Context, client kclient.Client) error {
 				Icon:             "/user/images/obot-icon-blue.svg",
 				Runtime:          types.RuntimeBuiltin,
 				ToolPreview:      ToolPreview(),
+			},
+		},
+	})
+	if err := kclient.IgnoreAlreadyExists(err); err != nil {
+		return err
+	}
+	err = client.Create(ctx, &v1.AccessControlRule{
+		Name:       AccessRuleID,
+		Namespace:  system.DefaultNamespace,
+		Finalizers: []string{v1.AccessControlRuleFinalizer},
+		Spec: v1.AccessControlRuleSpec{
+			MCPCatalogID: system.DefaultCatalog,
+			Generated:    true,
+			Manifest: types.AccessControlRuleManifest{
+				DisplayName: displayName,
+				Subjects:    []types.Subject{{Type: types.SubjectTypeObotGroup, ID: types.GroupAdminReadonly}},
+				Resources:   []types.Resource{{Type: types.ResourceTypeMCPServerCatalogEntry, ID: EntryID}},
 			},
 		},
 	})

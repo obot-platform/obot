@@ -151,8 +151,7 @@ func (m *MCPHandler) GetEntryFromAllSources(req api.Context) error {
 	}
 
 	// Check if entry is from default catalog or workspace
-	if (entry.Spec.MCPCatalogName != system.DefaultCatalog && entry.Spec.PowerUserWorkspaceID == "") ||
-		!operations.CatalogEntryVisibleTo(req.User, entry.Spec.Manifest.Runtime) {
+	if entry.Spec.MCPCatalogName != system.DefaultCatalog && entry.Spec.PowerUserWorkspaceID == "" {
 		return types.NewErrNotFound("MCP catalog entry not found")
 	}
 
@@ -174,9 +173,7 @@ func (m *MCPHandler) ListEntriesFromAllSources(req api.Context) error {
 	if req.UserCanViewAdmin() && req.URL.Query().Get("all") == "true" {
 		entries := make([]types.MCPServerCatalogEntry, 0, len(list.Items))
 		for _, entry := range list.Items {
-			if operations.CatalogEntryVisibleTo(req.User, entry.Spec.Manifest.Runtime) {
-				entries = append(entries, convertEntry(entry))
-			}
+			entries = append(entries, convertEntry(entry))
 		}
 		return req.Write(types.MCPServerCatalogEntryList{Items: entries})
 	}

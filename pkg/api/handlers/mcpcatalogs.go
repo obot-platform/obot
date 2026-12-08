@@ -249,10 +249,6 @@ func (h *MCPCatalogHandler) GetEntry(req api.Context) error {
 		return err
 	}
 
-	if !operations.CatalogEntryVisibleTo(req.User, entry.Spec.Manifest.Runtime) {
-		return types.NewErrNotFound("MCP catalog entry not found")
-	}
-
 	// For workspace entries, include powerUserId in the response
 	if workspaceID != "" {
 		var workspace v1.PowerUserWorkspace
@@ -862,9 +858,6 @@ func (h *MCPCatalogHandler) GenerateToolPreviews(req api.Context) error {
 	}
 
 	if entry.Spec.Manifest.Runtime == types.RuntimeBuiltin {
-		if !operations.CanConfigureCatalogEntry(req.User, entry.Spec.Manifest.Runtime) {
-			return types.NewErrNotFound("MCP catalog entry not found")
-		}
 		return req.Write(ConvertMCPServerCatalogEntry(entry))
 	}
 
@@ -1105,9 +1098,6 @@ func (h *MCPCatalogHandler) vmcpComponentToolPreviewConfig(req api.Context) (v1.
 	}
 
 	if component.CatalogEntry.Manifest.Runtime == types.RuntimeBuiltin {
-		if !operations.CanConfigureCatalogEntry(req.User, component.CatalogEntry.Manifest.Runtime) {
-			return vmcp, *component, v1.MCPServer{}, mcp.ServerConfig{}, types.NewErrForbidden("only admins and owners can use Obot Admin")
-		}
 		return vmcp, *component, v1.MCPServer{}, mcp.ServerConfig{Runtime: types.RuntimeBuiltin}, nil
 	}
 
