@@ -668,6 +668,13 @@ components:
   - name: Future
     id: future
     mcpServerCatalogEntryKey: %s
+profiles:
+  - name: readers
+    subjects:
+      - type: selector
+        id: "*"
+    vmcpPermissions:
+      allowAllComponents: true
 `, sourceRef(mcp.SourceIDForURL(entriesDir), "future"))
 	require.NoError(t, os.WriteFile(filepath.Join(vmcpsDir, "vmcp.yaml"), []byte(vmcp), 0o600))
 
@@ -701,14 +708,20 @@ components:
 	// On an older version, the out-of-range entry is removed without a sync error, so unrelated
 	// removals from the catalog are still reconciled. The existing vMCP that depends on it is kept
 	// as it is, with its servers and configuration.
+	// A profile change in the same sync is not applied to the skipped vMCP either.
 	version.Tag = "v0.20.0"
 	writeEntries(future)
+	deployed := vmcps.Items[0].Spec.Manifest
+	require.NoError(t, os.WriteFile(filepath.Join(vmcpsDir, "vmcp.yaml"), []byte(strings.Replace(vmcp, `type: selector
+        id: "*"`, `type: user
+        id: "42"`, 1)), 0o600))
 	require.Empty(t, sync().Status.SyncErrors)
 	require.NoError(t, client.List(t.Context(), &entries))
 	require.Empty(t, entries.Items)
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Len(t, vmcps.Items, 1)
 	require.Nil(t, vmcps.Items[0].DeletionTimestamp)
+	require.Equal(t, deployed, vmcps.Items[0].Spec.Manifest)
 	retained := vmcps.Items[0]
 
 	// Back in range, the kept vMCP is synced again.
