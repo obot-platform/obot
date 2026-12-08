@@ -16222,7 +16222,7 @@ func schema_obot_platform_obot_apiclient_types_RecoveryNotice(ref common.Referen
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "RecoveryNotice is the most recent support recovery exchange of the notice window, shown to Owners and Admins.",
+				Description: "RecoveryNotice is the most recent support recovery exchange of the notice window, shown to Owners, Admins and Auditors. It's empty when there's none.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"exchangedAt": {
