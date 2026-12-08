@@ -55,12 +55,13 @@ func reduceCatalogVMCP(existing *v1.VMCP, requested *types.VMCPManifest, removeC
 				narrowed[i].Permissions.AllowedComponents[id] = grant
 			}
 		}
-		candidate := *manifest
-		candidate.Profiles = narrowed
-		if candidate.ValidateProfiles() != nil {
-			narrowed = nil
-		}
-		manifest.Profiles = narrowed
+		// Drop only the profiles that no longer validate; names and IDs come from the
+		// previous, already unique profiles.
+		manifest.Profiles = slices.DeleteFunc(narrowed, func(profile types.VMCPProfile) bool {
+			candidate := *manifest
+			candidate.Profiles = []types.VMCPProfile{profile}
+			return candidate.ValidateProfiles() != nil
+		})
 	}
 	if equality.Semantic.DeepEqual(existing.Spec, reduced.Spec) {
 		return nil

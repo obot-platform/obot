@@ -209,7 +209,8 @@ components:
 ```
 
 On successful sync, the vMCP adopts the latest valid entry configuration, even
-if its Git definition has not changed. If an update fails, Obot keeps the last
+if its Git definition has not changed. Catalogs sync hourly or when refreshed, so
+an entry edit reaches the vMCP at the next sync. If an update fails, Obot keeps the last
 working snapshot and still applies valid access reductions and confirmed
 removals from Git. If a referenced catalog entry is deleted, the vMCP stops
 serving and retains its configuration for repair.

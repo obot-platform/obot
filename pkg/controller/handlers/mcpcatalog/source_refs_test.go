@@ -37,6 +37,19 @@ npxConfig:
 	assert.Len(t, objs, 1)
 }
 
+func TestReadMCPCatalogReportsMissingVMCPDisplayName(t *testing.T) {
+	dir := t.TempDir()
+	vmcp := []byte("type: vmcp\ncomponents:\n  - id: search\n    mcpServerCatalogEntryKey: search\n")
+	assert.NoError(t, os.WriteFile(filepath.Join(dir, "first.yaml"), vmcp, 0o600))
+	assert.NoError(t, os.WriteFile(filepath.Join(dir, "second.yaml"), vmcp, 0o600))
+
+	objs, _, err := (&Handler{}).readMCPCatalog(t.Context(), "default", dir, "")
+
+	assert.ErrorContains(t, err, "vMCP displayName is required")
+	assert.NotContains(t, err.Error(), "duplicate")
+	assert.Empty(t, objs)
+}
+
 func TestReadMCPCatalogRejectsNonDNSFriendlyEntryKey(t *testing.T) {
 	dir := t.TempDir()
 	assert.NoError(t, os.WriteFile(filepath.Join(dir, "entry.yaml"), []byte(`entryKey: Bad_Key
