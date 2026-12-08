@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,6 +141,14 @@ func TestCompositeLoopbackCarriesTheDelegation(t *testing.T) {
 	require.Equal(t, delegated.Loopback, again.Loopback)
 	require.Equal(t, delegated.DelegationID, again.DelegationID)
 	require.Equal(t, delegated.UserID, again.UserID)
+
+	// Both share component connections, which no other caller's loopback does.
+	callerKey, ok := compositeCallerKey(ctx, tokens, "Bearer "+token)
+	require.True(t, ok)
+	require.True(t, strings.HasPrefix(callerKey, "delegated:"), "key = %q", callerKey)
+	remintedKey, ok := compositeCallerKey(ctx, tokens, "Bearer "+reminted.AccessToken)
+	require.True(t, ok)
+	require.Equal(t, callerKey, remintedKey)
 
 	// An agent acting on behalf of a user without its delegation or minting key gets no loopback token.
 	withoutKey := onBehalfOfUserInfo(t, agent.ID, user.ID)

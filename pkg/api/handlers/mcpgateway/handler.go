@@ -805,6 +805,13 @@ func (h *Handler) serve(req api.Context) error {
 	ctx = context.WithValue(ctx, upstreamCaptureConfigKey{}, serverConfig)
 	ctx = mmmcp.ContextWithConfig(ctx, cfg)
 	ctx = mmmcp.ContextWithConfigID(ctx, compositeConfigID(serverConfig, req.User))
+	// Stateless requests with the same loopback claims share component connections instead of opening one per
+	// operation; requests without a loopback token open their own.
+	if h.tokenService != nil {
+		if key, ok := compositeCallerKey(req.Context(), h.tokenService, req.Request.Header.Get("Authorization")); ok {
+			ctx = mmmcp.ContextWithCallerKey(ctx, key)
+		}
+	}
 	h.composite.HTTPHandler().ServeHTTP(req.ResponseWriter, req.WithContext(ctx))
 
 	return nil
