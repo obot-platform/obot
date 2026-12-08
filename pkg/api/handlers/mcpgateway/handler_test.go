@@ -24,6 +24,7 @@ import (
 	"github.com/obot-platform/obot/pkg/api"
 	obotmcp "github.com/obot-platform/obot/pkg/mcp"
 	"github.com/obot-platform/obot/pkg/safehttp"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	"golang.org/x/oauth2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -587,7 +588,7 @@ func TestRestoreHandoffRequiresATokenBoundToThisConnection(t *testing.T) {
 	handoff := func(mcpID, resource string) (*http.Request, user.Info) {
 		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/mcp-connect-composite/vmcpi1own?x=1", nil)
 		request.SetPathValue("mcp_id", "vmcpi1own")
-		request.Header.Set(handoffClientAddrHeader, "203.0.113.9:4321")
+		request.Header.Set(tunnel.HandoffClientAddrHeader, "203.0.113.9:4321")
 		return request, &user.DefaultInfo{
 			UID:    "42",
 			Groups: []string{types.GroupVMCPHandoff},
@@ -618,7 +619,7 @@ func TestRestoreHandoffRequiresATokenBoundToThisConnection(t *testing.T) {
 	}
 	if public.Host != "public.example" || public.URL.Path != "/mcp-connect/vmcp1records" || public.URL.RawQuery != "x=1" ||
 		public.PathValue("mcp_id") != "vmcp1records" || handoffInstance(public) != "vmcpi1own" ||
-		public.RemoteAddr != "203.0.113.9:4321" || public.Header.Get(handoffClientAddrHeader) != "" {
+		public.RemoteAddr != "203.0.113.9:4321" || public.Header.Get(tunnel.HandoffClientAddrHeader) != "" {
 		t.Fatalf("restored request = host %q, URL %q, mcp_id %q, instance %q", public.Host, public.URL, public.PathValue("mcp_id"), handoffInstance(public))
 	}
 	if !slices.Equal(restored.GetGroups(), []string{types.GroupMCP, types.GroupAuthenticated}) || restored.GetUID() != "42" {

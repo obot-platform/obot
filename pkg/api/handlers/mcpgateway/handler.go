@@ -46,9 +46,6 @@ import (
 )
 
 const (
-	// handoffClientAddrHeader carries the address that reached ingress to the owner of a vMCP connection, which
-	// restores it as the request's RemoteAddr.
-	handoffClientAddrHeader    = "X-Obot-MCP-Handoff-Client-Addr"
 	maxJSONRPCErrorRequestBody = 1 << 20
 )
 
@@ -302,11 +299,6 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 	if err != nil {
 		return err
 	}
-	// The owner audits the client's address as this replica would, which is RemoteAddr when no proxy set
-	// X-Forwarded-For. It travels in its own header, set here whatever the client sent, so the owner's policy sees
-	// the client's headers unchanged.
-	req.Request.Header.Set(handoffClientAddrHeader, req.RemoteAddr)
-
 	key := tunnel.CompositeSessionKey(instance.Name)
 	operation := "claim"
 	if !h.tunnelManager.HasCompositeSession(key) {
@@ -395,8 +387,8 @@ func restoreHandoff(r *http.Request, caller user.Info) (*http.Request, user.Info
 	r.URL = &url.URL{Path: public.Path, RawPath: public.RawPath, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
 	r.Host = public.Host
 	r.RequestURI = r.URL.RequestURI()
-	r.RemoteAddr = cmp.Or(r.Header.Get(handoffClientAddrHeader), r.RemoteAddr)
-	r.Header.Del(handoffClientAddrHeader)
+	r.RemoteAddr = cmp.Or(r.Header.Get(tunnel.HandoffClientAddrHeader), r.RemoteAddr)
+	r.Header.Del(tunnel.HandoffClientAddrHeader)
 	r.SetPathValue("mcp_id", id)
 	// The token carries only the handoff group. Delivered through this owner's tunnel, its caller is the MCP caller
 	// ingress admitted.

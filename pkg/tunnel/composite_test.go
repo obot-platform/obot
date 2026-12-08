@@ -306,6 +306,11 @@ func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown
 			http.Error(w, "the handoff token did not replace the client's credentials", http.StatusUnauthorized)
 			return
 		}
+		// httptest.NewRequest's RemoteAddr, which neither the client's value nor its Connection header changes.
+		if r.Header.Get(HandoffClientAddrHeader) != "192.0.2.1:1234" {
+			http.Error(w, "the client address did not reach the owner: "+r.Header.Get(HandoffClientAddrHeader), http.StatusBadRequest)
+			return
+		}
 		for _, name := range []string{
 			compositeOwnerHeader, bridgeAuthorizationHeader, forwardTargetHeader,
 			forwardErrorHeader, tunnelNameHeader, remotedialer.ID, remotedialer.Token,
@@ -392,6 +397,8 @@ func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown
 		request.Header.Set("Authorization", "Bearer client-credential")
 		request.Header.Set("Cookie", "obot_access_token=client")
 		request.Header.Set(forwardTargetHeader, "external-spoof")
+		request.Header.Set(HandoffClientAddrHeader, "203.0.113.66:1")
+		request.Header.Set("Connection", HandoffClientAddrHeader)
 		if session {
 			request.Header.Set("Mcp-Session-Id", "stateful-session")
 		}

@@ -30,6 +30,9 @@ const (
 	// compositeTunnelHeader marks an exchange the owner's registration delivered from another replica. Only that
 	// registration's round tripper sets it, after removing any a sender supplied.
 	compositeTunnelHeader = "X-Obot-MCP-Composite-Tunnel"
+	// HandoffClientAddrHeader carries the address that reached ingress to the owner of a vMCP connection, which
+	// restores it as the request's RemoteAddr.
+	HandoffClientAddrHeader = "X-Obot-MCP-Handoff-Client-Addr"
 )
 
 var (
@@ -339,6 +342,8 @@ func (m *Manager) forwardComposite(w http.ResponseWriter, r *http.Request, key, 
 		header.Del(name)
 	}
 	header.Set("Authorization", "Bearer "+token)
+	// Set after removeHopHeaders, so a client's Connection header can't remove it.
+	header.Set(HandoffClientAddrHeader, r.RemoteAddr)
 	_ = http.NewResponseController(w).EnableFullDuplex()
 	response, err := m.roundTripAddress(r.Context(), key, compositeNetwork, compositeAddress, "", r.Method, targetURL.String(), header, r.ContentLength, r.Body)
 	if err != nil {
