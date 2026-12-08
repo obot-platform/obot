@@ -127,9 +127,11 @@ func TestHTTPClientForServer(t *testing.T) {
 			},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
+				// Internal, as the backend marks hosted endpoints, so the backend's allow list reaches the local port.
 				client, err := (&SessionManager{backend: localBackend}).HTTPClientForServer(ServerConfig{
 					MCPServerName: "test-server",
 					URL:           tt.url,
+					Internal:      true,
 				}, HTTPClientOptions{})
 				require.NoError(t, err)
 				ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
@@ -177,7 +179,7 @@ func TestHTTPClientForServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		httpClient, err := (&SessionManager{backend: &kubernetesBackend{serviceFQDN: serverURL.Host}}).HTTPClientForServer(
-			ServerConfig{Headers: []string{"X-MCP-Test=injected"}},
+			ServerConfig{Headers: []string{"X-MCP-Test=injected"}, Internal: true},
 			HTTPClientOptions{Timeout: timeout},
 		)
 		if err != nil {
@@ -209,7 +211,7 @@ func TestHTTPClientForServer(t *testing.T) {
 			backend: &kubernetesBackend{
 				serviceFQDN: serverURL.Host,
 			},
-		}).HTTPClientForServer(ServerConfig{}, HTTPClientOptions{Timeout: timeout})
+		}).HTTPClientForServer(ServerConfig{Internal: true}, HTTPClientOptions{Timeout: timeout})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -47,9 +47,20 @@ type (
 		IP     net.IP
 	}
 
+	// SharedTransport is a connection pool and dialer for one address policy. Requests through its round
+	// trippers share connections. Never share one across policies: a connection dialed under one policy would be
+	// reused by requests under another.
+	SharedTransport struct {
+		base   *http.Transport
+		dialer *safeDialer
+		// proxyFor returns the proxy a request goes through, if any.
+		proxyFor func(*url.URL) (*url.URL, error)
+	}
+
 	safeDialer struct {
-		dialer           *net.Dialer
-		resolver         *net.Resolver
+		dialer *net.Dialer
+		// lookupIPAddr resolves hosts. It is net.DefaultResolver.LookupIPAddr outside tests.
+		lookupIPAddr     func(ctx context.Context, host string) ([]net.IPAddr, error)
 		dialRetryTimeout time.Duration
 
 		blockLoopback  bool
@@ -76,7 +87,17 @@ func NewClient(options Options) *http.Client {
 }
 
 func NewSafeTransport(options Options) http.RoundTripper {
+	return NewSharedTransport(options).RoundTripper(options.Headers, options.TokenSource)
+}
+
+// NewSharedTransport returns a connection pool that enforces the address policy in options: its Block*,
+// AllowList and DialRetryTimeout fields. The environment's proxy configuration is read once, here.
+func NewSharedTransport(options Options) *SharedTransport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// Go keeps 2 idle connections per host by default. A pool shared by concurrent requests to one MCP server over
+	// HTTP/1.1 would close every connection beyond the second after its request, and dial and handshake again on the
+	// next burst. Allow as many per host as the pool holds in all (MaxIdleConns, 100 in the clone).
+	transport.MaxIdleConnsPerHost = transport.MaxIdleConns
 	dialer := newSafeDialer(options)
 	transport.DialContext = dialer.DialContext
 	// Requests through the environment's proxy are checked by their destination (see
@@ -89,13 +110,28 @@ func NewSafeTransport(options Options) http.RoundTripper {
 	}
 	dialer.proxies = proxyAddresses(proxyConfig)
 
-	return checkingTransport{
-		base:        transport,
-		dialer:      dialer,
-		proxyFor:    proxyFor,
-		headers:     options.Headers.Clone(),
-		tokenSource: options.TokenSource,
+	return &SharedTransport{
+		base:     transport,
+		dialer:   dialer,
+		proxyFor: proxyFor,
 	}
+}
+
+// RoundTripper returns a round tripper that sends requests through the shared pool with headers and, for
+// requests to the initial request's origin, a bearer token from tokenSource.
+func (s *SharedTransport) RoundTripper(headers http.Header, tokenSource oauth2.TokenSource) http.RoundTripper {
+	return checkingTransport{
+		base:        s.base,
+		dialer:      s.dialer,
+		proxyFor:    s.proxyFor,
+		headers:     headers.Clone(),
+		tokenSource: tokenSource,
+	}
+}
+
+// CloseIdleConnections closes the pool's idle connections.
+func (s *SharedTransport) CloseIdleConnections() {
+	s.base.CloseIdleConnections()
 }
 
 // ValidateURL applies the same address policy used when making HTTP requests.
@@ -120,7 +156,7 @@ func (e *BlockedAddressError) Error() string {
 func newSafeDialer(options Options) *safeDialer {
 	return &safeDialer{
 		dialer:           &net.Dialer{},
-		resolver:         net.DefaultResolver,
+		lookupIPAddr:     net.DefaultResolver.LookupIPAddr,
 		blockLoopback:    options.BlockLoopback,
 		blockPrivateIP:   options.BlockPrivateIP,
 		blockLinkLocal:   options.BlockLinkLocal,
@@ -130,7 +166,7 @@ func newSafeDialer(options Options) *safeDialer {
 }
 
 func (t checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if host := req.URL.Hostname(); host != "" {
+	if host := req.URL.Hostname(); host != "" && !t.dialerChecks(req.URL) {
 		if _, err := t.dialer.checkHost(req.Context(), host, portForURL(req.URL)); err != nil {
 			// Behind a proxy, the local resolver may not know hosts the proxy can reach. A
 			// host that resolves locally is still checked.
@@ -162,6 +198,13 @@ func (t checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 
 	return t.base.RoundTrip(req)
+}
+
+// dialerChecks reports whether the dialer checks u's destination itself: the request goes straight to it, and
+// it isn't a proxy address, which the dialer doesn't check. A new connection is checked when it is dialed, and a
+// reused one goes to an address that was checked under the same policy, so the request needs no lookup of its own.
+func (t checkingTransport) dialerChecks(u *url.URL) bool {
+	return !t.viaProxy(u) && !t.dialer.proxies[strings.ToLower(net.JoinHostPort(u.Hostname(), portForURL(u)))]
 }
 
 func (t checkingTransport) viaProxy(u *url.URL) bool {
@@ -280,7 +323,7 @@ func (d *safeDialer) lookup(ctx context.Context, host string) ([]net.IP, error) 
 		return []net.IP{ip}, nil
 	}
 
-	addrs, err := d.resolver.LookupIPAddr(ctx, host)
+	addrs, err := d.lookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, err
 	}

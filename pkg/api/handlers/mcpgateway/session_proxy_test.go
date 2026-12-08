@@ -30,6 +30,24 @@ import (
 
 type sessionCreateErrorStorage struct{ storage.Client }
 
+// serverRequestBody is a request body that, like an HTTP server's, can't be read once closed.
+type serverRequestBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *serverRequestBody) Read(p []byte) (int, error) {
+	if b.closed {
+		return 0, http.ErrBodyReadAfterClose
+	}
+	return b.Reader.Read(p)
+}
+
+func (b *serverRequestBody) Close() error {
+	b.closed = true
+	return nil
+}
+
 func newMCPProxyTestKube() kclient.WithWatch {
 	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{corev1.SchemeGroupVersion, appsv1.SchemeGroupVersion})
 	for _, kind := range []string{"Secret", "Service", "PersistentVolumeClaim"} {
@@ -43,11 +61,17 @@ func newMCPProxyTestKube() kclient.WithWatch {
 // Exercise the real proxy handler with a remote internal system server; no runtime is started.
 func newSessionProxyTestHandler(t *testing.T, client storage.Client, upstreamURL string) *Handler {
 	t.Helper()
+	return newSessionProxyTestHandlerWithOptions(t, client, upstreamURL, mcp.Options{})
+}
+
+func newSessionProxyTestHandlerWithOptions(t *testing.T, client storage.Client, upstreamURL string, opts mcp.Options) *Handler {
+	t.Helper()
+	opts.MCPRuntimeBackend, opts.MCPNamespace = mcp.RuntimeBackendKubernetes, "mcp"
 	gateway := newLocalAgentAuditLogTestGatewayClient(t)
 	kube := newMCPProxyTestKube()
 	tokens := mcp.NewGlobalTokenStore(gateway)
 	manager, err := mcp.NewSessionManager(t.Context(), false, false, tokens, nil, "https://obot.example", 8080,
-		mcp.Options{MCPRuntimeBackend: mcp.RuntimeBackendKubernetes, MCPNamespace: "mcp"}, nil,
+		opts, nil,
 		&rest.Config{Host: "http://kubernetes.invalid"}, kube, kube, client, gateway, system.DefaultNamespace, nil, nil, nil)
 	require.NoError(t, err)
 
@@ -75,7 +99,8 @@ func proxySessionTestRequest(t *testing.T, handler *Handler, client storage.Clie
 	if method == "initialize" {
 		params = `{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}`
 	}
-	req := httptest.NewRequest(http.MethodPost, "https://obot.example/mcp-connect/sms1sessiontest", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":`+params+`}`))
+	// Like an HTTP server's request body, it can't be read once closed.
+	req := httptest.NewRequest(http.MethodPost, "https://obot.example/mcp-connect/sms1sessiontest", &serverRequestBody{Reader: strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":` + params + `}`)})
 	req.SetPathValue("mcp_id", "sms1sessiontest")
 	if sessionID != "" {
 		req.Header.Set(mcpSessionHeader, sessionID)

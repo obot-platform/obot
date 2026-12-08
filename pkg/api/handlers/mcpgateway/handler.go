@@ -34,6 +34,7 @@ import (
 	"github.com/obot-platform/obot/pkg/mcp"
 	"github.com/obot-platform/obot/pkg/mcp/attribution"
 	"github.com/obot-platform/obot/pkg/principal"
+	"github.com/obot-platform/obot/pkg/safehttp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/obot-platform/obot/pkg/tunnel"
@@ -727,6 +728,11 @@ func (h *Handler) serve(req api.Context) error {
 					r.Out.Header.Set(localHeader, capability)
 					r.Out.Header.Set("Authorization", "Bearer "+token)
 				}
+				// The transport closes the body when a dial is refused, before reading any of it; keep it readable
+				// so that ErrorHandler can answer the call. The server closes the request body itself.
+				if r.Out.Body != nil {
+					r.Out.Body = io.NopCloser(r.Out.Body)
+				}
 				for name := range obotHeaders {
 					r.Out.Header.Set(name, obotHeaders.Get(name))
 				}
@@ -764,8 +770,18 @@ func (h *Handler) serve(req api.Context) error {
 
 				return audit.wrapResponse(resp)
 			},
-			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				audit.recordTransportError(err, http.StatusBadGateway)
+				// A destination the address policy blocks fails here, when it is dialed. Answer with the error the
+				// check before connecting gave, without the address the URL resolved to; only the audit record above
+				// has it. Answer a JSON-RPC call in JSON-RPC, when its body can still be read.
+				if blocked, ok := errors.AsType[*safehttp.BlockedAddressError](err); ok {
+					err = mcp.BlockedURLError(serverConfig.URL, blocked.Reason)
+					if response := mcpJSONRPCErrorResponse(r, deploymentError(err)); response != nil {
+						response.write(w, nil)
+						return
+					}
+				}
 				mcpServerName := serverConfig.MCPServerDisplayName
 				if mcpServerName == "" {
 					mcpServerName = serverConfig.MCPServerName
@@ -926,7 +942,7 @@ func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, err
 		return mcp.ServerConfig{}, errMCPServerRequiresConfiguration
 	}
 
-	mcpServerConfig, err = h.mcpSessionManager.LaunchServer(req.Context(), mcpServerConfig)
+	mcpServerConfig, err = h.mcpSessionManager.LaunchServerForProxy(req.Context(), mcpServerConfig)
 	if err != nil {
 		return mcp.ServerConfig{}, fmt.Errorf("failed to launch mcp server: %w", err)
 	}
@@ -1080,7 +1096,7 @@ func (h *Handler) ensureSystemServerIsDeployed(req api.Context, mcpID string) (m
 		return mcp.ServerConfig{}, fmt.Errorf("failed to convert system server to config: %w", err)
 	}
 
-	serverConfig, err = h.mcpSessionManager.LaunchServer(req.Context(), serverConfig)
+	serverConfig, err = h.mcpSessionManager.LaunchServerForProxy(req.Context(), serverConfig)
 	if err != nil {
 		return mcp.ServerConfig{}, fmt.Errorf("failed to launch system MCP server: %w", err)
 	}

@@ -951,6 +951,7 @@ func (d *dockerBackend) buildServerConfig(server ServerConfig, c *container.Summ
 
 	return ServerConfig{
 		URL:                     url,
+		Internal:                true,
 		ContainerPort:           containerPort,
 		MCPServerNamespace:      server.MCPServerNamespace,
 		MCPServerName:           server.MCPServerName,

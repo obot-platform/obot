@@ -114,6 +114,10 @@ type SessionManager struct {
 	secretBindingAllowedLabel string
 	tunnelManager             *tunnel.Manager
 
+	// egressOnce builds egressTransports on first use, once the address policy is final.
+	egressOnce       sync.Once
+	egressTransports *egressTransports
+
 	webhookHelper *WebhookHelper
 
 	// preconfiguredOAuth holds the preconfigured OAuth grants of vMCPs, which agents' connections to vMCP components use,
@@ -322,6 +326,7 @@ func (sm *SessionManager) Close() {
 	sm.contextLock.Unlock()
 
 	defer func() {
+		sm.egress().closeIdleConnections()
 		sm.cancel()
 		sm.contextLock.Lock()
 		sm.sessionCtx = nil
@@ -385,7 +390,15 @@ func (sm *SessionManager) CloseClientInstance(server ServerConfig, clientScope s
 
 // LaunchServer will ensure that the server is deployed
 func (sm *SessionManager) LaunchServer(ctx context.Context, serverConfig ServerConfig) (ServerConfig, error) {
-	return sm.ensureDeployment(ctx, serverConfig)
+	return sm.ensureDeployment(ctx, serverConfig, true)
+}
+
+// LaunchServerForProxy is LaunchServer for a request the caller proxies to the returned configuration at once,
+// through a client from HTTPClientForServer. That client enforces the remote MCP URL policy on the addresses it
+// dials, so this skips LaunchServer's own resolution of a remote server's URL, which would add DNS lookups to
+// every request.
+func (sm *SessionManager) LaunchServerForProxy(ctx context.Context, serverConfig ServerConfig) (ServerConfig, error) {
+	return sm.ensureDeployment(ctx, serverConfig, false)
 }
 
 // ShutdownServer will close the connections to the MCP server and remove all of the resources.
@@ -440,13 +453,13 @@ func (sm *SessionManager) RestartServerDeployment(ctx context.Context, server Se
 	return sm.backend.restartServer(ctx, server)
 }
 
-func (sm *SessionManager) ensureDeployment(ctx context.Context, server ServerConfig) (ServerConfig, error) {
+func (sm *SessionManager) ensureDeployment(ctx context.Context, server ServerConfig, validateRemoteURL bool) (ServerConfig, error) {
 	if server.Runtime == types.RuntimeRemote {
 		if server.URL == "" {
 			return ServerConfig{}, fmt.Errorf("MCP server %s needs to update its URL", server.MCPServerDisplayName)
 		}
 
-		if server.TunnelName == "" {
+		if validateRemoteURL && server.TunnelName == "" {
 			if err := ValidateRemoteMCPURL(ctx, server.URL, sm.RemoteMCPURLValidationConfig()); err != nil {
 				return ServerConfig{}, err
 			}
@@ -482,7 +495,7 @@ func ValidateRemoteMCPURL(ctx context.Context, rawURL string, config RemoteMCPUR
 
 	hostname := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	if !config.AllowLocalhostMCP && (hostname == "localhost" || strings.HasSuffix(hostname, ".localhost")) {
-		return fmt.Errorf("MCP server URL must not be a localhost URL: %s", rawURL)
+		return BlockedURLError(rawURL, "loopback")
 	}
 
 	// LookupHost handles literal IP addresses and hostnames consistently.
@@ -500,17 +513,32 @@ func ValidateRemoteMCPURL(ctx context.Context, rawURL string, config RemoteMCPUR
 		}
 
 		if !config.AllowLocalhostMCP && safehttp.IsLoopback(ip) {
-			return fmt.Errorf("MCP server URL must not be a localhost URL: %s", rawURL)
+			return BlockedURLError(rawURL, "loopback")
 		}
 		if !config.AllowPrivateIPMCP && safehttp.IsPrivate(ip) {
-			return fmt.Errorf("MCP server URL must not resolve to a private IP address: %s", rawURL)
+			return BlockedURLError(rawURL, "private")
 		}
 		if !config.AllowLinkLocalMCP && safehttp.IsLinkLocal(ip) {
-			return fmt.Errorf("MCP server URL must not resolve to a link-local address: %s", rawURL)
+			return BlockedURLError(rawURL, "link-local")
 		}
 	}
 
 	return nil
+}
+
+// BlockedURLError says why the address policy refuses rawURL, given the reason of a safehttp.BlockedAddressError. It
+// never names the address the URL resolved to: callers can set remote URLs, and must not learn from a refusal what
+// internal hostnames resolve to.
+func BlockedURLError(rawURL, reason string) error {
+	switch reason {
+	case "loopback", "unspecified":
+		return fmt.Errorf("MCP server URL must not be a localhost URL: %s", rawURL)
+	case "private":
+		return fmt.Errorf("MCP server URL must not resolve to a private IP address: %s", rawURL)
+	default:
+		// Link-local and cloud metadata addresses.
+		return fmt.Errorf("MCP server URL must not resolve to a link-local address: %s", rawURL)
+	}
 }
 
 func serverID(server ServerConfig) string {

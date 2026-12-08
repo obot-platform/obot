@@ -18,6 +18,41 @@ type HTTPClientOptions struct {
 	DirectConnect bool
 }
 
+// egressTransports are the connection pools of HTTPClientForServer, one per address policy, shared by every
+// request so that connections are reused.
+type egressTransports struct {
+	// internal enforces the backend's policy, for addresses Obot produced.
+	internal *safehttp.SharedTransport
+	// internalRetry is internal, retrying connection failures while a hosted server's endpoint comes up.
+	internalRetry *safehttp.SharedTransport
+	// remote enforces the remote MCP URL policy, with no backend exceptions.
+	remote *safehttp.SharedTransport
+}
+
+func (sm *SessionManager) egress() *egressTransports {
+	sm.egressOnce.Do(func() {
+		backendPolicy, allowedHosts := sm.RemoteConfigForBackend()
+		internal := backendPolicy.SafeHTTPOptions()
+		internal.AllowList = allowedHosts
+		internalRetry := internal
+		// Endpoint routing can lag deployment readiness. Retry only connection establishment.
+		internalRetry.DialRetryTimeout = 10 * time.Second
+
+		sm.egressTransports = &egressTransports{
+			internal:      safehttp.NewSharedTransport(internal),
+			internalRetry: safehttp.NewSharedTransport(internalRetry),
+			remote:        safehttp.NewSharedTransport(sm.RemoteMCPURLValidationConfig().SafeHTTPOptions()),
+		}
+	})
+	return sm.egressTransports
+}
+
+func (t *egressTransports) closeIdleConnections() {
+	t.internal.CloseIdleConnections()
+	t.internalRetry.CloseIdleConnections()
+	t.remote.CloseIdleConnections()
+}
+
 // HTTPClientForServer returns an HTTP client that follows the server's
 // configured network path, including its tunnel when present.
 func (sm *SessionManager) HTTPClientForServer(server ServerConfig, opts HTTPClientOptions) (*http.Client, error) {
@@ -35,25 +70,21 @@ func (sm *SessionManager) HTTPClientForServer(server ServerConfig, opts HTTPClie
 		return client, err
 	}
 
-	remoteValidationConfig, allowedHosts := sm.RemoteConfigForBackend()
-
-	clientOptions := safehttp.Options{
-		BlockLoopback:  !remoteValidationConfig.AllowLocalhostMCP,
-		BlockPrivateIP: !remoteValidationConfig.AllowPrivateIPMCP,
-		BlockLinkLocal: !remoteValidationConfig.AllowLinkLocalMCP,
-		AllowList:      allowedHosts,
-		Timeout:        opts.Timeout,
-		Headers:        headers,
-		TokenSource:    opts.TokenSource,
-	}
-	if k, ok := sm.backend.(*kubernetesBackend); ok && server.MCPServerName != "" {
-		serviceURL := fmt.Sprintf("http://%s.%s.svc.%s", server.MCPServerName, k.mcpNamespace, k.mcpClusterDomain)
-		if server.URL == serviceURL || strings.HasPrefix(server.URL, serviceURL+"/") {
-			// Endpoint routing can lag deployment readiness. Retry only connection establishment.
-			clientOptions.DialRetryTimeout = 10 * time.Second
+	transports := sm.egress()
+	transport := transports.remote
+	if server.Internal {
+		transport = transports.internal
+		if k, ok := sm.backend.(*kubernetesBackend); ok && server.MCPServerName != "" {
+			serviceURL := fmt.Sprintf("http://%s.%s.svc.%s", server.MCPServerName, k.mcpNamespace, k.mcpClusterDomain)
+			if server.URL == serviceURL || strings.HasPrefix(server.URL, serviceURL+"/") {
+				transport = transports.internalRetry
+			}
 		}
 	}
-	return safehttp.NewClient(clientOptions), nil
+	return &http.Client{
+		Timeout:   opts.Timeout,
+		Transport: transport.RoundTripper(headers, opts.TokenSource),
+	}, nil
 }
 
 // OAuthClientForServer returns the client for the server's OAuth requests: metadata
