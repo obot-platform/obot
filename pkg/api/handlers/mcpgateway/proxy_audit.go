@@ -13,13 +13,16 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	obotmcp "github.com/obot-platform/obot/pkg/mcp"
 	"github.com/obot-platform/obot/pkg/mcp/auditlogs"
+	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	kuser "k8s.io/apiserver/pkg/authentication/user"
 )
 
 const (
@@ -117,6 +120,20 @@ func newProxyAudit(req *http.Request, metadata map[string]string, collector prox
 	}
 
 	return audit, nil
+}
+
+// setAPIKey attributes the entry to the API key that authenticated caller, as its verified principal records it, for
+// a request whose credential the gateway did not see. convertMCPAuditLog stores it as the entry's key.
+func (a *proxyAudit) setAPIKey(caller kuser.Info) {
+	key, ok := principal.APIKeyAttributionFromUser(caller)
+	if a == nil || !ok {
+		return
+	}
+	if a.entry.Metadata == nil {
+		a.entry.Metadata = map[string]string{}
+	}
+	a.entry.Metadata[principal.APIKeyIDExtra] = strconv.FormatUint(uint64(key.ID), 10)
+	a.entry.Metadata[principal.APIKeyNameExtra] = key.Name
 }
 
 func (a *proxyAudit) setClientSession(session *v1.MCPClientSession) {

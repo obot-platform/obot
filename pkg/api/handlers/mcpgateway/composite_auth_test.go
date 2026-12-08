@@ -22,8 +22,10 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/jwt/persistent"
 	obotmcp "github.com/obot-platform/obot/pkg/mcp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"k8s.io/apiserver/pkg/authentication/user"
 )
 
 // fakeCompositeTokens encodes token claims as JSON and, like the persistent
@@ -383,5 +385,26 @@ func TestCompositeComponentSessionSurvivesLoopbackTokenExpiry(t *testing.T) {
 	}
 	if _, err := session.CallTool(t.Context(), &gomcp.CallToolParams{Name: "echo"}); err != nil {
 		t.Fatalf("tool call after loopback token expiry: %v", err)
+	}
+}
+
+func TestCompositeHandoffTokenNamesOnlyItsConnection(t *testing.T) {
+	now := time.Now()
+	for name, caller := range map[string]user.Info{
+		// A key scoped to every vMCP, whose handoff must still name one connection.
+		"scoped key": &user.DefaultInfo{UID: "7", Groups: []string{types.GroupMCP, types.GroupAuthenticated}, Extra: map[string][]string{
+			"authorized_mcp_ids": {"*"},
+		}},
+		"user": &user.DefaultInfo{UID: "42", Groups: []string{types.GroupMCP, types.GroupAuthenticated, types.GroupAdmin}},
+	} {
+		token, err := compositeHandoffToken(t.Context(), fakeCompositeTokens{}, caller, "https://public.example/mcp-connect/vmcp1records", "vmcpi1own", "vmcp1records", now)
+		require.NoError(t, err, name)
+		claims, err := fakeCompositeTokens{}.DecodeToken(t.Context(), token)
+		require.NoError(t, err, name)
+		assert.Equal(t, persistent.StringSlice{types.GroupVMCPHandoff}, claims.UserGroups, name)
+		assert.Empty(t, claims.AuthorizedMCPIDs, name)
+		assert.Equal(t, "vmcpi1own", claims.MCPID, name)
+		assert.Equal(t, "https://public.example/mcp-connect/vmcp1records", claims.Audience, name)
+		assert.WithinDuration(t, now.Add(compositeHandoffTokenTTL), claims.ExpiresAt.Time, time.Second, name)
 	}
 }

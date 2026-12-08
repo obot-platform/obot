@@ -137,11 +137,13 @@ func TestCompositeTokenBoundsAPIKeyNamesBeforeLoopback(t *testing.T) {
 func TestCompositeAttributionSurvivesSignedTokenRoundTrip(t *testing.T) {
 	service, client := newLifecycleTestTokenService(t)
 	owner := createLifecycleTestUser(t, client, "attributed-user", types.RoleBasic)
-	for _, composite := range []bool{true, false} {
-		t.Run(fmt.Sprint(composite), func(t *testing.T) {
+	// A composite loopback token and a vMCP handoff token carry the key's attribution; an ordinary token does not.
+	for name, internal := range map[string]string{"composite": types.GroupCompositeMCP, "handoff": types.GroupVMCPHandoff, "ordinary": ""} {
+		t.Run(name, func(t *testing.T) {
+			composite := internal != ""
 			groups := StringSlice{types.GroupMCP, types.GroupAuthenticated}
 			if composite {
-				groups = append(groups, types.GroupCompositeMCP)
+				groups = append(groups, internal)
 			}
 			claims := TokenContext{
 				Audience:      testServerURL + "/mcp-connect-component",

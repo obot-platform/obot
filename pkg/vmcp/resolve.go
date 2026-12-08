@@ -20,8 +20,11 @@ func ResolveConnectID(ctx context.Context, client kclient.Client, id, userID str
 	if err != nil {
 		return nil, nil, err
 	}
-	if instance != nil && instance.Spec.UserID != userID {
+	if instance != nil && (instance.Spec.UserID != userID || !instance.DeletionTimestamp.IsZero()) {
 		return nil, nil, apierrors.NewNotFound(schema.GroupResource{Group: "obot.obot.ai", Resource: "vmcpinstance"}, id)
+	}
+	if vmcp != nil && !vmcp.DeletionTimestamp.IsZero() {
+		return nil, nil, apierrors.NewNotFound(schema.GroupResource{Group: "obot.obot.ai", Resource: "vmcp"}, id)
 	}
 	return vmcp, instance, nil
 }
@@ -96,7 +99,7 @@ func ResolveID(ctx context.Context, client kclient.Client, id string) (*v1.VMCP,
 	return &vmcp, instance, nil
 }
 
-// FindInstance chooses the oldest connection for a canonical vMCP URL. Migrated
+// FindInstance chooses the oldest live connection for a canonical vMCP URL. Migrated
 // users may have several connections; their legacy URLs still select each one.
 func FindInstance(ctx context.Context, client kclient.Client, namespace, vmcpID, userID string) (*v1.VMCPInstance, error) {
 	var instances v1.VMCPInstanceList
@@ -119,12 +122,17 @@ func FindInstances(ctx context.Context, client kclient.Client, namespace, userID
 	}
 	result := make(map[string]*v1.VMCPInstance, len(byVMCP))
 	for vmcpID, items := range byVMCP {
-		result[vmcpID] = oldestInstance(items)
+		if instance := oldestInstance(items); instance != nil {
+			result[vmcpID] = instance
+		}
 	}
 	return result, nil
 }
 
 func oldestInstance(items []v1.VMCPInstance) *v1.VMCPInstance {
+	items = slices.DeleteFunc(items, func(instance v1.VMCPInstance) bool {
+		return !instance.DeletionTimestamp.IsZero()
+	})
 	if len(items) == 0 {
 		return nil
 	}

@@ -30,17 +30,21 @@ import (
 
 type sessionCreateErrorStorage struct{ storage.Client }
 
-// Exercise the real proxy handler with a remote internal system server; no runtime is started.
-func newSessionProxyTestHandler(t *testing.T, client storage.Client, upstreamURL string) *Handler {
-	t.Helper()
-	gateway := newLocalAgentAuditLogTestGatewayClient(t)
+func newMCPProxyTestKube() kclient.WithWatch {
 	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{corev1.SchemeGroupVersion, appsv1.SchemeGroupVersion})
 	for _, kind := range []string{"Secret", "Service", "PersistentVolumeClaim"} {
 		mapper.Add(corev1.SchemeGroupVersion.WithKind(kind), meta.RESTScopeNamespace)
 	}
 	mapper.Add(corev1.SchemeGroupVersion.WithKind("Namespace"), meta.RESTScopeRoot)
 	mapper.Add(appsv1.SchemeGroupVersion.WithKind("Deployment"), meta.RESTScopeNamespace)
-	kube := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithRESTMapper(mapper).Build()
+	return fake.NewClientBuilder().WithScheme(scheme.Scheme).WithRESTMapper(mapper).Build()
+}
+
+// Exercise the real proxy handler with a remote internal system server; no runtime is started.
+func newSessionProxyTestHandler(t *testing.T, client storage.Client, upstreamURL string) *Handler {
+	t.Helper()
+	gateway := newLocalAgentAuditLogTestGatewayClient(t)
+	kube := newMCPProxyTestKube()
 	tokens := mcp.NewGlobalTokenStore(gateway)
 	manager, err := mcp.NewSessionManager(t.Context(), false, false, tokens, nil, "https://obot.example", 8080,
 		mcp.Options{MCPRuntimeBackend: mcp.RuntimeBackendKubernetes, MCPNamespace: "mcp"}, nil,

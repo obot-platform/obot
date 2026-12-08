@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,8 +12,15 @@ import (
 	"testing"
 	"time"
 
+	apitypes "github.com/obot-platform/obot/apiclient/types"
 	"github.com/rancher/remotedialer"
+	"k8s.io/apiserver/pkg/authentication/authenticator"
+	"k8s.io/apiserver/pkg/authentication/user"
 )
+
+type compositeTestTransport func(*http.Request) (*http.Response, error)
+
+func (f compositeTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestCompositeSessionKey(t *testing.T) {
 	first := CompositeSessionKey("mcp-server-one")
@@ -200,6 +208,87 @@ func TestCompositeOwnerMarkerAndControlHeaders(t *testing.T) {
 	}
 }
 
+func TestCompositeOwnerAcceptsOnlyItsOwnHandoffs(t *testing.T) {
+	var delivered *http.Request
+	owner := compositeOwnerRoundTripper{
+		manager: &Manager{bridgeAuthorization: "capability", bridgeBaseURL: "http://127.0.0.1:8080"},
+		next: compositeTestTransport(func(r *http.Request) (*http.Response, error) {
+			delivered = r
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}),
+		key: CompositeSessionKey("vmcpi1own"),
+	}
+	exchange := func(instance, token string) (*http.Response, error) {
+		request := httptest.NewRequest(http.MethodPost, "http://owner/mcp-connect-composite/"+instance, nil)
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		return owner.RoundTrip(request)
+	}
+
+	for _, refused := range []struct {
+		instance string
+		token    string
+	}{
+		{instance: "vmcpi1other", token: "handoff"},
+		{instance: "vmcpi1own", token: ""},
+	} {
+		delivered = nil
+		_, err := exchange(refused.instance, refused.token)
+		if _, undelivered := errors.AsType[compositeUndeliveredError](err); !undelivered || delivered != nil {
+			t.Fatalf("instance %q with token %v: error %v, delivered %v", refused.instance, refused.token != "", err, delivered != nil)
+		}
+	}
+
+	response, err := exchange("vmcpi1own", "handoff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if delivered == nil || delivered.Header.Get(compositeOwnerHeader) != "capability" || delivered.Host != "127.0.0.1:8080" ||
+		delivered.URL.Host != "127.0.0.1:8080" || delivered.Header.Get("Authorization") != "Bearer handoff" || delivered.Header.Get(compositeTunnelHeader) != "1" {
+		t.Fatalf("own handoff was not delivered as a marked request carrying its token: %+v", delivered)
+	}
+}
+
+func TestHandoffsAuthenticateOnlyThroughTheOwnerTunnel(t *testing.T) {
+	manager := &Manager{bridgeAuthorization: "capability"}
+	principalWith := func(groups ...string) authenticator.Request {
+		return authenticator.RequestFunc(func(*http.Request) (*authenticator.Response, bool, error) {
+			return &authenticator.Response{User: &user.DefaultInfo{UID: "42", Groups: groups}}, true, nil
+		})
+	}
+	request := func(path, marker string, tunnel bool) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		if marker != "" {
+			req.Header.Set(compositeOwnerHeader, marker)
+		}
+		if tunnel {
+			req.Header.Set(compositeTunnelHeader, "1")
+		}
+		return req
+	}
+
+	handoff := manager.RequireOwnerTunnelForHandoffs(principalWith(apitypes.GroupVMCPHandoff))
+	if _, ok, err := handoff.AuthenticateRequest(request("/mcp-connect-composite/vmcpi1own", "capability", true)); err != nil || !ok {
+		t.Fatalf("a handoff the owner's tunnel delivered was refused: ok %v error %v", ok, err)
+	}
+	for name, req := range map[string]*http.Request{
+		"a public route":        request("/mcp-connect/vmcp1records", "capability", true),
+		"another route":         request("/api/me", "", false),
+		"no tunnel header":      request("/mcp-connect-composite/vmcpi1own", "capability", false),
+		"no owner marker":       request("/mcp-connect-composite/vmcpi1own", "", true),
+		"a forged owner marker": request("/mcp-connect-composite/vmcpi1own", "forged", true),
+	} {
+		if _, ok, err := handoff.AuthenticateRequest(req); err == nil || ok {
+			t.Errorf("%s: a handoff token authenticated outside the owner's tunnel", name)
+		}
+	}
+	if _, ok, err := manager.RequireOwnerTunnelForHandoffs(principalWith(apitypes.GroupMCP)).AuthenticateRequest(request("/mcp-connect/vmcp1records", "", false)); err != nil || !ok {
+		t.Fatalf("another principal was refused: ok %v error %v", ok, err)
+	}
+}
+
 func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown(t *testing.T) {
 	type state struct {
 		sync.Mutex
@@ -213,8 +302,13 @@ func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown
 		w.Header().Set(compositeOwnerHeader, "downstream-control")
 		w.Header().Set(forwardTargetHeader, "downstream-control")
 		w.Header().Set(remotedialer.ID, "downstream-control")
-		if r.Header.Get("Authorization") != "Bearer original-user" {
-			http.Error(w, "authorization identity was not preserved", http.StatusUnauthorized)
+		if r.Header.Get("Authorization") != "Bearer original-user" || r.Header.Get("Cookie") != "" {
+			http.Error(w, "the handoff token did not replace the client's credentials", http.StatusUnauthorized)
+			return
+		}
+		// httptest.NewRequest's RemoteAddr, which neither the client's value nor its Connection header changes.
+		if r.Header.Get(HandoffClientAddrHeader) != "192.0.2.1:1234" {
+			http.Error(w, "the client address did not reach the owner: "+r.Header.Get(HandoffClientAddrHeader), http.StatusBadRequest)
 			return
 		}
 		for _, name := range []string{
@@ -300,13 +394,16 @@ func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown
 	forward := func(manager *Manager, method, path, body string, session bool) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequest(method, path, strings.NewReader(body))
-		request.Header.Set("Authorization", "Bearer original-user")
+		request.Header.Set("Authorization", "Bearer client-credential")
+		request.Header.Set("Cookie", "obot_access_token=client")
 		request.Header.Set(forwardTargetHeader, "external-spoof")
+		request.Header.Set(HandoffClientAddrHeader, "203.0.113.66:1")
+		request.Header.Set("Connection", HandoffClientAddrHeader)
 		if session {
 			request.Header.Set("Mcp-Session-Id", "stateful-session")
 		}
 		recorder := httptest.NewRecorder()
-		if err := manager.ForwardComposite(recorder, request, key, "resolved-server"); err != nil {
+		if _, err := manager.ForwardPublicComposite(recorder, request, key, "resolved-server", "original-user"); err != nil {
 			t.Fatal(err)
 		}
 		for _, name := range []string{compositeOwnerHeader, forwardTargetHeader, remotedialer.ID} {
@@ -317,26 +414,27 @@ func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown
 		return recorder
 	}
 
-	initialized := forward(first, http.MethodPost, "http://replica-a/mcp-connect-composite/alias-a", "initialize", false)
+	initialized := forward(first, http.MethodPost, "http://replica-a/mcp-connect/alias-a", "initialize", false)
 	if initialized.Code != http.StatusCreated || initialized.Header().Get("Mcp-Session-Id") != "stateful-session" {
 		t.Fatalf("initialize response = %d %#v", initialized.Code, initialized.Header())
 	}
-	posted := forward(second, http.MethodPost, "http://replica-b/mcp-connect-composite/alias-b", "stateful", true)
+	posted := forward(second, http.MethodPost, "http://replica-b/mcp-connect/alias-b", "stateful", true)
 	if posted.Code != http.StatusOK || posted.Body.String() != "post-on-owner" {
 		t.Fatalf("stateful POST response = %d %q", posted.Code, posted.Body.String())
 	}
-	streamed := forward(second, http.MethodGet, "http://replica-b/mcp-connect-composite/another-alias", "", true)
+	streamed := forward(second, http.MethodGet, "http://replica-b/mcp-connect/another-alias", "", true)
 	if streamed.Code != http.StatusOK || streamed.Body.String() != "event: message\ndata: on-owner\n\n" {
 		t.Fatalf("SSE response = %d %q", streamed.Code, streamed.Body.String())
 	}
 
 	cancelCtx, cancelRequest := context.WithCancel(context.Background())
-	request := httptest.NewRequest(http.MethodGet, "http://replica-b/mcp-connect-composite/alias?block=true", nil).WithContext(cancelCtx)
+	request := httptest.NewRequest(http.MethodGet, "http://replica-b/mcp-connect/alias?block=true", nil).WithContext(cancelCtx)
 	request.Header.Set("Authorization", "Bearer original-user")
 	request.Header.Set("Mcp-Session-Id", "stateful-session")
 	forwardDone := make(chan error, 1)
 	go func() {
-		forwardDone <- second.ForwardComposite(httptest.NewRecorder(), request, key, "resolved-server")
+		_, err := second.ForwardPublicComposite(httptest.NewRecorder(), request, key, "resolved-server", "original-user")
+		forwardDone <- err
 	}()
 	select {
 	case <-enteredBlock:
@@ -355,7 +453,7 @@ func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown
 		t.Fatal("owner did not observe composite request cancellation")
 	}
 
-	deleted := forward(second, http.MethodDelete, "http://replica-b/mcp-connect-composite/alias-b", "", true)
+	deleted := forward(second, http.MethodDelete, "http://replica-b/mcp-connect/alias-b", "", true)
 	if deleted.Code != http.StatusNoContent {
 		t.Fatalf("DELETE response = %d %q", deleted.Code, deleted.Body.String())
 	}
@@ -364,8 +462,8 @@ func TestCompositeForwardsAcrossReplicaWithStateStreamingCancellationAndTeardown
 	waitForTestCondition(t, 5*time.Second, func() bool {
 		return !first.HasCompositeSession(key) && !second.HasCompositeSession(key)
 	}, "composite owner remained advertised after owner teardown")
-	unavailable := httptest.NewRequest(http.MethodPost, "http://replica-b/mcp-connect-composite/alias-b", strings.NewReader("stateful"))
-	if err := second.ForwardComposite(httptest.NewRecorder(), unavailable, key, "resolved-server"); err == nil {
+	unavailable := httptest.NewRequest(http.MethodPost, "http://replica-b/mcp-connect/alias-b", strings.NewReader("stateful"))
+	if _, err := second.ForwardPublicComposite(httptest.NewRecorder(), unavailable, key, "resolved-server", "original-user"); err == nil {
 		t.Fatal("request unexpectedly succeeded after owner failure; client must reinitialize")
 	}
 }
