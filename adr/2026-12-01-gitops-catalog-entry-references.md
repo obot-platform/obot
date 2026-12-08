@@ -31,18 +31,15 @@ Follow latest: adopt configuration updates on successful synchronization and
 validation even without a Git change. This extends current GitOps update
 behavior.
 
-Reference `v1.MCPServerCatalogEntry.ObjectMeta.Name`, exposed by the API as
-`types.MCPServerCatalogEntry.Metadata.ID` and used by
-`types.VMCPComponent.MCPServerCatalogEntryID`. This is a generated resource
-name, derived from the catalog and entry name for UI/API-created entries, rather
-than the manifest's `EntryKey` or display name. Each environment supplies its
-own references. Preserve existing key-based references without adding portable
-aliases. Non-portable IDs are an acceptable tradeoff because the intended
-agentic and automated workflows can discover each environment's references.
+Use `mcpServerCatalogEntryKey` with the existing `sourceID::entryKey` syntax.
+Reserve `obot` as the source ID for references to Obot-managed entries. The
+value after `obot::` is the generated `v1.MCPServerCatalogEntry.ObjectMeta.Name`,
+exposed by the API as `types.MCPServerCatalogEntry.Metadata.ID`. Other source
+IDs continue to resolve by the Git entry's `entryKey`. The intended agentic and
+automated workflows can discover the generated IDs in each environment.
 
-For example, the proposed GitOps definition below references an existing
-Obot-managed catalog entry by its API `id`. The top-level `entryKey` identifies
-the vMCP definition, not the referenced entry.
+The example uses `entryKey: research` to identify the vMCP definition and
+`obot::default-internal-search-k7q9m` to identify its component's catalog entry.
 
 ```yaml
 type: vmcp
@@ -50,7 +47,7 @@ entryKey: research
 displayName: Research
 components:
   - id: internal-search
-    mcpServerCatalogEntryID: default-internal-search-k7q9m
+    mcpServerCatalogEntryKey: obot::default-internal-search-k7q9m
 ```
 
 Consider a copy-ID button on the catalog entry details page so administrators
