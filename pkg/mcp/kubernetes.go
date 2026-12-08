@@ -48,6 +48,10 @@ const (
 	PSABaseline PSAEnforceLevel = "baseline"
 	// PSARestricted heavily restricts pod configurations following security best practices
 	PSARestricted PSAEnforceLevel = "restricted"
+
+	// remoteDeploymentHash marks a deployment cache entry for a server last seen as remote or vMCP. It can never
+	// equal a hosted server's hash (serverID + digest), so a hosted deploy always replaces it.
+	remoteDeploymentHash = "remote"
 )
 
 var (
@@ -83,6 +87,11 @@ type kubernetesBackend struct {
 type kubernetesDeploymentCacheEntry struct {
 	hash    string
 	podName string
+	// prunedScopes records the scopes whose leftover objects were pruned while the server was remote
+	// (hash == remoteDeploymentHash). markRemotePruned adds to it after the entry is stored, so the entry is shared
+	// safely through getDeploymentCache's pointer only because the set is a sync.Map. A pointer, so that entries
+	// can be copied.
+	prunedScopes *sync.Map
 }
 
 type podHealthCheckState struct {
@@ -168,8 +177,25 @@ func (k *kubernetesBackend) ensureServerDeployment(ctx context.Context, server S
 	}
 
 	if server.Runtime == types.RuntimeRemote || server.Runtime == types.RuntimeVMCP {
-		// Remove any existing deployment for remote and vMCP servers
-		return server, k.deployServerObjects(ctx, server, nil)
+		if cached := k.getDeploymentCache(server.MCPServerName); cached != nil && cached.hash == remoteDeploymentHash {
+			if _, ok := cached.prunedScopes.Load(server.Scope); ok {
+				// The record is this replica's alone: another replica may have deployed the server as hosted since.
+				// The informer cache answers without a LIST. Skip only when no Deployment is there; otherwise the
+				// prune below removes it, since it has the same scope.
+				var deployment appsv1.Deployment
+				if err := k.cachedClient.Get(ctx, kclient.ObjectKey{Name: server.MCPServerName, Namespace: k.mcpNamespace}, &deployment); apierrors.IsNotFound(err) {
+					return server, nil
+				}
+			}
+		}
+		// Remove any existing deployment for remote and vMCP servers: leftovers of the shim pods that remote
+		// servers used to run behind, or of this server while it was hosted. Pruning lists every prune type
+		// twice, so do it once per server and scope until the server is shut down or deployed as hosted.
+		if err := k.deployServerObjects(ctx, server, nil); err != nil {
+			return server, err
+		}
+		k.markRemotePruned(server.MCPServerName, server.Scope)
+		return server, nil
 	}
 	// k8sObjects also resolves this image for direct deployServer calls.
 	// Resolve it here so the deployment cache hashes the same image.
@@ -1011,6 +1037,21 @@ func (k *kubernetesBackend) setDeploymentCache(mcpServerName string, entry kuber
 	defer k.deploymentCacheMu.Unlock()
 
 	k.deploymentCache[mcpServerName] = &entry
+}
+
+// markRemotePruned records that the leftover objects of a remote or vMCP server were pruned for scope. A hosted
+// entry is replaced, since the server is no longer hosted.
+func (k *kubernetesBackend) markRemotePruned(mcpServerName, scope string) {
+	k.deploymentCacheMu.Lock()
+	defer k.deploymentCacheMu.Unlock()
+
+	cached := k.deploymentCache[mcpServerName]
+	if cached == nil || cached.hash != remoteDeploymentHash {
+		cached = &kubernetesDeploymentCacheEntry{hash: remoteDeploymentHash, prunedScopes: new(sync.Map)}
+		k.deploymentCache[mcpServerName] = cached
+	}
+	// Under deploymentCacheMu, so the scope can't be added to an entry a hosted deploy has just replaced.
+	cached.prunedScopes.Store(scope, struct{}{})
 }
 
 func (k *kubernetesBackend) deleteDeploymentCache(mcpServerName string) {
