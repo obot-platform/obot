@@ -4,6 +4,7 @@
 	import McpDeprecatedNotice from '$lib/components/mcp/McpDeprecatedNotice.svelte';
 	import McpDetachedNotice from '$lib/components/mcp/McpDetachedNotice.svelte';
 	import McpServerActions from '$lib/components/mcp/McpServerActions.svelte';
+	import McpServerTools from '$lib/components/mcp/McpServerTools.svelte';
 	import SelectServerType from '$lib/components/mcp/SelectServerType.svelte';
 	import { DEFAULT_MCP_CATALOG_ID } from '$lib/constants';
 	import { m } from '$lib/i18n';
@@ -241,6 +242,7 @@
 				{/if}
 			{:else if catalogEntry?.manifest.runtime === 'builtin'}
 				<p>{catalogEntry.manifest.shortDescription}</p>
+				<McpServerTools entry={catalogEntry} previewOnly />
 			{:else if catalogEntry}
 				<McpServerEntryForm
 					hideTitleBarAction
