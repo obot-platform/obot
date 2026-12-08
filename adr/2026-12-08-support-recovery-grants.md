@@ -67,6 +67,8 @@ Support sends `<server URL>/recover#<grant>`. As with initial-owner activation, 
 
 Authorization lets every caller reach that route, anonymous or signed in, as it does the bootstrap and Local activation sign-ins. The locked-out admin can't sign in, so the grant is the only credential. A recovery session may call it too, so a newer link works in the middle of a session.
 
+The admin's browser often still holds a session that the broken provider can't read, or one that must change its password. Neither blocks the link. When sign-in fails, Obot treats `/recover`, its assets and the exchange as anonymous rather than refusing them, and a session that must change its password may still reach them.
+
 The exchange decodes the JWS, verifies its signature and applies the claim rules above. It then generates a session token of 32 random bytes and, in one database transaction:
 
 1. **Records the grant.** It inserts the grant's claims, the caller's IP and the exchange time into `recovery_grants`. A unique index on `jti` fails the insert if the grant was already exchanged.
@@ -114,7 +116,7 @@ The admission check, which wraps the whole chain, still applies. It refuses a di
 
 ### The recovery user
 
-Each recovered email gets one recovery user. It's a Basic user whose identity comes from the `obot-recovery` provider, with the username `obot-recovery:<email>`. It's separate from the person's own account, later recoveries of the same email reuse it, and it doesn't count toward the user limit. The audit log attributes the session's requests to it, and user listings report its provider as `obot-recovery` so the UI can label it.
+Each recovered email gets one recovery user. It's a Basic user whose identity comes from the `obot-recovery` provider, with the username `obot-recovery:<email>`. Obot skips a registry auth provider with that name, so no real provider's users can pass as recovery users. It's separate from the person's own account, later recoveries of the same email reuse it, and it doesn't count toward the user limit. The audit log attributes the session's requests to it, and user listings report its provider as `obot-recovery` so the UI can label it.
 
 ### Authorization
 
