@@ -172,7 +172,7 @@ func (t *tokenStore) TokenSource(ctx context.Context) (oauth2.TokenSource, error
 		}
 		return oauth2.ReuseTokenSource(token, &pairTokenRefresher{store: t, httpClient: httpClient}), nil
 	}
-	if !token.Valid() && token.RefreshToken == "" {
+	if ExpiredWithoutRefreshToken(token) {
 		// The token expired and cannot be refreshed, so only signing in again replaces it. Requests go without a token,
 		// as they do when the user has none, so that the server's 401 starts that sign-in. A token source would instead
 		// fail every request before it is sent, and the user would never be asked to sign in.
@@ -374,6 +374,12 @@ func refreshFailure(err error) string {
 // and is not marked invalid.
 func (t *tokenStore) usableGrant(grant *gatewaytypes.MCPOAuthToken) bool {
 	return grant.URL == t.mcpURL && grant.InvalidatedAt == nil
+}
+
+// ExpiredWithoutRefreshToken reports whether token can no longer be used and cannot be refreshed, so that only
+// authorizing the account again replaces it. A user's token like this is not sent (tokenStore.TokenSource).
+func ExpiredWithoutRefreshToken(token *oauth2.Token) bool {
+	return !token.Valid() && token.RefreshToken == ""
 }
 
 // grantToken is the OAuth token a stored token holds.

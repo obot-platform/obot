@@ -387,13 +387,23 @@ func (f *MCPOAuthHandlerFactory) downstreamOAuthClientName(req api.Context, oaut
 }
 
 func (f *MCPOAuthHandlerFactory) staticOAuthPending(ctx context.Context, mcpServer v1.MCPServer, oauthHandler *mcpOAuthHandler) (bool, error) {
-	if !mcp.RequiresStaticOAuth(mcpServer) {
+	remoteConfig := mcpServer.Spec.Manifest.RemoteConfig
+	if mcpServer.Spec.Manifest.Runtime != types.RuntimeRemote || remoteConfig == nil || !remoteConfig.StaticOAuthRequired {
 		return false, nil
 	}
 
 	conf, token, err := f.tokenStore.ForUserAndMCP(oauthHandler.userID, oauthHandler.mcpID, oauthHandler.mcpURL).GetTokenConfig(ctx)
 	if err != nil {
 		return false, fmt.Errorf("failed to check stored OAuth token for MCP server %s: %w", mcpServer.Name, err)
+	}
+	if conf != nil && token != nil && token.AccessToken != "" && mcp.ExpiredWithoutRefreshToken(token) {
+		// The user signed in, but the token expired with no refresh token. It is no longer sent, and only signing in
+		// again replaces it, whatever Status.UserHasAuthenticated says: that is set when a token is stored, not when it
+		// expires. A server that accepts requests without a token would otherwise never ask for it.
+		return true, nil
+	}
+	if !mcp.RequiresStaticOAuth(mcpServer) {
+		return false, nil
 	}
 	return conf == nil || token == nil || token.AccessToken == "", nil
 }
