@@ -25,7 +25,9 @@ this proposal.
 
 Allow GitOps vMCPs to compose Obot-managed and Git-sourced entries.
 
-Any MCP server catalog entry in Obot is eligible to be referenced.
+Any MCP server catalog entry in an Obot catalog is eligible to be referenced.
+Entries in Power User workspaces are not, because a catalog source's
+committers would otherwise be able to expose a Power User's personal servers.
 
 Follow latest: adopt configuration updates on successful synchronization and
 validation even without a Git change. This extends current GitOps update

@@ -194,6 +194,14 @@ To reference an existing catalog entry by its Obot ID, use the reserved source
 ID `obot`. Copy the entry ID from the catalog entry details URL
 (`/mcp-servers/c/<id>`) or use the entry's `id` from the API.
 
+:::warning
+An `obot::` reference can name any entry in an Obot catalog, including other
+catalogs, and no access check applies. Anyone who can push to a catalog source
+can therefore expose those entries, with their OAuth configuration, to the
+users in the vMCP's profiles. Only add sources whose committers you trust with
+that access. Entries in Power User workspaces cannot be referenced.
+:::
+
 ```yaml
 components:
   - id: internal-search

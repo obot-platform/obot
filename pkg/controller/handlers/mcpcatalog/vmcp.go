@@ -100,7 +100,8 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		deletingEntries := make(map[string]struct{})
 		for i := range stored.Items {
 			entry := &stored.Items[i]
-			if _, removed := removedEntries[entry.Name]; removed {
+			// Power User workspace entries are personal, so Git sources cannot reference them.
+			if _, removed := removedEntries[entry.Name]; removed || entry.Spec.PowerUserWorkspaceID != "" {
 				continue
 			}
 			if entry.DeletionTimestamp.IsZero() {
