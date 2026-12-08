@@ -72,7 +72,8 @@ import {
 	type VMCPConfigurationPresence,
 	type VMCPPreconfiguredOAuth,
 	type VMCPPreconfiguredOAuthAuthorization,
-	type Skill
+	type Skill,
+	type SkillStats
 } from './types';
 
 type ItemsResponse<T> = { items: T[] | null };
@@ -303,6 +304,7 @@ export async function listTunnelConnections(opts?: {
 export async function listMCPs(opts?: {
 	fetch?: Fetcher;
 	minimal?: boolean;
+	dontLogErrors?: boolean;
 }): Promise<MCPCatalogEntry[]> {
 	const response = (await doGet(
 		`/all-mcps/entries${opts?.minimal ? '?minimal=true' : ''}`,
@@ -434,7 +436,10 @@ export async function listAppPreferences(opts?: { fetch?: Fetcher }) {
 
 // Audit logs
 
-export async function listAuditLogs(filters?: AuditLogURLFilters, opts?: { fetch?: Fetcher }) {
+export async function listAuditLogs(
+	filters?: AuditLogURLFilters,
+	opts?: { fetch?: Fetcher; signal?: AbortSignal; dontLogErrors?: boolean }
+) {
 	const queryString = buildQueryString(filters ?? {});
 	const response = (await doGet(
 		`/mcp-audit-logs${queryString ? `?${queryString}` : ''}`,
@@ -465,7 +470,7 @@ export async function listAuditLogFilterOptions(
 
 export async function listMcpAuditLogUsageStats(
 	filters?: Partial<McpAuditLogUsageFilters>,
-	opts?: { fetch?: Fetcher }
+	opts?: { fetch?: Fetcher; signal?: AbortSignal; dontLogErrors?: boolean }
 ) {
 	const queryString = buildQueryString(filters ?? {});
 	const response = (await doGet(
@@ -550,7 +555,7 @@ export async function getDeviceScan(
 
 export async function listDeviceScans(
 	filters?: DeviceScanListFilters,
-	opts?: { fetch?: Fetcher }
+	opts?: { fetch?: Fetcher; dontLogErrors?: boolean }
 ): Promise<DeviceScanResponse> {
 	const queryString = buildQueryString(filters ?? {});
 	return (await doGet(
@@ -887,6 +892,7 @@ export async function resolveGroups(
 export async function listUsers(opts?: {
 	fetch?: Fetcher;
 	signal?: AbortSignal;
+	dontLogErrors?: boolean;
 }): Promise<OrgUser[]> {
 	const response = (await doGet('/users', opts)) as ItemsResponse<OrgUser>;
 	return response.items ?? [];
@@ -1585,6 +1591,14 @@ export async function listSkills(opts?: {
 	return response.items ?? [];
 }
 
+export async function getSkillStats(opts?: {
+	all?: boolean;
+	fetch?: Fetcher;
+	dontLogErrors?: boolean;
+}): Promise<SkillStats> {
+	return (await doGet(`/skill-stats${opts?.all ? '?all=true' : ''}`, opts)) as SkillStats;
+}
+
 export async function getSkill(id: string, opts?: { fetch?: Fetcher }): Promise<Skill> {
 	return (await doGet(`/skills/${encodeURIComponent(id)}`, opts)) as Skill;
 }
@@ -1601,7 +1615,10 @@ export async function downloadSkill(
 
 // Claude
 
-export async function getClaudeConfig(opts?: { fetch?: Fetcher }): Promise<ClaudeConfig> {
+export async function getClaudeConfig(opts?: {
+	fetch?: Fetcher;
+	dontLogErrors?: boolean;
+}): Promise<ClaudeConfig> {
 	return (await doGet('/claude-environments', opts)) as ClaudeConfig;
 }
 

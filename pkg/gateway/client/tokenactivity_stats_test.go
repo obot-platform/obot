@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"strings"
@@ -275,6 +276,37 @@ func TestTokenUsageStatsModelProvider(t *testing.T) {
 	}
 	if providers["anthropic/claude-haiku-4-5"] != "anthropic" || providers["openai/gpt-4o"] != "azure" {
 		t.Errorf("model providers = %v, want claude-haiku-4-5 from anthropic and gpt-4o from azure", providers)
+	}
+}
+
+// TestTokenUsageStatsModelCount checks that ModelCount counts every model, not only those in the
+// top-model lists, which hold at most tokenUsageStatsTopModels.
+func TestTokenUsageStatsModelCount(t *testing.T) {
+	c := newTestClient(t)
+	ctx := t.Context()
+	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	const models = tokenUsageStatsTopModels + 2
+	for i := range models {
+		if err := c.InsertTokenUsage(ctx, &types.RunTokenActivity{
+			CreatedAt: start.Add(time.Minute),
+			UserID:    "u1",
+			Model:     fmt.Sprintf("openai/model-%d", i),
+			Provider:  "openai",
+			Outcome:   types.LLMAuditOutcomeSuccess,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stats, err := c.TokenUsageStats(ctx, TokenUsageStatsOptions{Start: start, End: start.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.ModelCount != models {
+		t.Errorf("ModelCount = %d, want %d", stats.ModelCount, models)
+	}
+	if len(stats.TopModelsByRequests) != tokenUsageStatsTopModels {
+		t.Errorf("len(TopModelsByRequests) = %d, want %d", len(stats.TopModelsByRequests), tokenUsageStatsTopModels)
 	}
 }
 

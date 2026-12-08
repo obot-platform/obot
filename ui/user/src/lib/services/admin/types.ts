@@ -1542,6 +1542,7 @@ export interface TokenUsageStats {
 	providers: TokenUsageStatsProvider[] | null;
 	topModelsByRequests: TokenUsageStatsModel[] | null;
 	topModelsBySpend: TokenUsageStatsModel[] | null;
+	modelCount?: number;
 }
 
 export interface TokenUsageStatsFilters {

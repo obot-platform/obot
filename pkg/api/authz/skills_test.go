@@ -69,6 +69,27 @@ func TestSkillRouteAuthorization(t *testing.T) {
 			allowed: true,
 		},
 		{
+			name:   "skills-scoped user can access skill stats",
+			method: http.MethodGet,
+			path:   "/api/skill-stats",
+			user: principaltest.AsUser(&user.DefaultInfo{
+				Name:   "key-user",
+				UID:    "1",
+				Groups: []string{types.GroupSkills, types.GroupAuthenticated},
+			}),
+			allowed: true,
+		},
+		{
+			name:   "basic-only user cannot access skill stats",
+			method: http.MethodGet,
+			path:   "/api/skill-stats",
+			user: &user.DefaultInfo{
+				Name:   "user",
+				Groups: []string{types.GroupBasic, types.GroupAuthenticated},
+			},
+			allowed: false,
+		},
+		{
 			name:   "skills-scoped user can access skill detail",
 			method: http.MethodGet,
 			path:   "/api/skills/some-skill-id",

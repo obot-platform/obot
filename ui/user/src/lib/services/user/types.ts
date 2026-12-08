@@ -1263,6 +1263,12 @@ export type Workspace = {
 export type LaunchType = 'hosted' | 'remote' | 'openapi';
 export type LaunchServerType = LaunchType | 'multi';
 
+export interface SkillStats {
+	skills: number;
+	sources: number;
+	invalid: number;
+}
+
 export interface Skill {
 	id: string;
 	created?: string;
