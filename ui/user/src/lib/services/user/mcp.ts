@@ -266,7 +266,7 @@ const MCP_VALUE_LABELS: Record<string, () => string> = {
 	Connected: m.core_mcp_value_connected,
 	'Requires OAuth Config': m.core_mcp_value_requires_oauth_config,
 	'Configuration Required': m.core_mcp_value_configuration_required,
-	'Built-in': m.mcps_filters_kind_builtin,
+	'Built-in': m.core_mcp_value_builtin,
 	Hosted: m.core_mcp_value_hosted,
 	Remote: m.core_mcp_value_remote,
 	Deployment: m.core_mcp_value_deployment,
