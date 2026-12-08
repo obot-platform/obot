@@ -894,7 +894,11 @@ func (m *Manager) roundTripAddress(ctx context.Context, key, network, address, t
 		if decodeErr != nil {
 			return nil, errors.New("tunnel client returned an invalid forwarding error")
 		}
-		return nil, errors.New(string(message))
+		err := errors.New(string(message))
+		if network == compositeNetwork && response.Header.Get(compositeUndelivered) == "1" {
+			return nil, compositeUndeliveredError{err}
+		}
+		return nil, err
 	}
 	return response, nil
 }

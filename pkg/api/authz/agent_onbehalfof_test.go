@@ -3,6 +3,7 @@ package authz
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
@@ -294,5 +295,27 @@ func TestOnBehalfOfWithoutTheDelegationRecordReachesNothing(t *testing.T) {
 		} {
 			require.False(t, authorizer.Authorize(agentTestRequest(route), caller), "%v: %s %s", record, route.method, route.path)
 		}
+	}
+}
+
+// TestAgentHandoffsReachTheirVMCPOnTheOwner checks that a public vMCP request of an agent, acting for itself or on
+// behalf of a user, reaches the composite route on the connection's owner once the tunnel authenticator adds
+// GroupVMCPHandoff, and that the agent's own groups never reach that route.
+func TestAgentHandoffsReachTheirVMCPOnTheOwner(t *testing.T) {
+	authorizer := newOnBehalfOfTestAuthorizer(t)
+	for name, caller := range map[string]user.Info{
+		"agent":                     agentKeyPrincipal(allAgentScopes),
+		"agent on behalf of a user": onBehalfOfPrincipal(t, allAgentScopes),
+	} {
+		route := agentTestRoute{method: http.MethodPost, path: "/mcp-connect-composite/" + onBehalfOfTestVMCP}
+		require.False(t, authorizer.Authorize(agentTestRequest(route), caller), "%s reached the composite route without a handoff", name)
+
+		handoff := &user.DefaultInfo{
+			Name:   caller.GetName(),
+			UID:    caller.GetUID(),
+			Groups: append(slices.Clone(caller.GetGroups()), types.GroupVMCPHandoff),
+			Extra:  caller.GetExtra(),
+		}
+		require.True(t, authorizer.Authorize(agentTestRequest(route), handoff), "%s handoff was denied on the owner", name)
 	}
 }

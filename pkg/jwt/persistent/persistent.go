@@ -58,7 +58,7 @@ var (
 	// agentTokenGroups are the only groups a token issued for an agent may carry. Tokens are only issued to agents
 	// for Obot's internal MCP connections, such as a composite vMCP's loopback to its components, and an agent has
 	// no role, so no token grants an agent any other route.
-	agentTokenGroups = []string{apitypes.GroupMCP, apitypes.GroupCompositeMCP, apitypes.GroupAuthenticated}
+	agentTokenGroups = []string{apitypes.GroupMCP, apitypes.GroupCompositeMCP, apitypes.GroupVMCPHandoff, apitypes.GroupAuthenticated}
 )
 
 type TokenService struct {
@@ -378,8 +378,8 @@ func (t *TokenService) AuthenticateRequest(req *http.Request) (*authenticator.Re
 		extra["authorized_mcp_ids"] = append(extra["authorized_mcp_ids"], tokenContext.MCPID)
 	}
 
-	// Only signed internal composite tokens propagate the originating API key.
-	if slices.Contains(tokenContext.UserGroups, apitypes.GroupCompositeMCP) && tokenContext.MCPID != "" {
+	// Only signed internal composite and vMCP handoff tokens propagate the originating API key.
+	if (slices.Contains(tokenContext.UserGroups, apitypes.GroupCompositeMCP) || slices.Contains(tokenContext.UserGroups, apitypes.GroupVMCPHandoff)) && tokenContext.MCPID != "" {
 		extra[principal.APIKeyIDExtra] = []string{tokenContext.APIKeyID}
 		extra[principal.APIKeyNameExtra] = []string{tokenContext.APIKeyName}
 		extra[principal.APIKeyRawNameExtra] = []string{tokenContext.APIKeyRawName}
@@ -946,16 +946,17 @@ func admittedDelegation(ctx context.Context, delegation DelegatedToken) bool {
 	return ok && key.ID == delegation.APIKeyID
 }
 
-// checkDelegatedLoopback returns an error unless loopback is what a composite vMCP's loopback token carries: an
-// audience, a connection, the composite group and no group that tokens are not issued to agents with.
+// checkDelegatedLoopback returns an error unless loopback is what a composite vMCP's loopback or vMCP handoff token
+// carries: an audience, a connection, the composite or handoff group and no group that tokens are not issued to agents
+// with.
 func checkDelegatedLoopback(loopback DelegatedLoopback) error {
 	switch {
 	case loopback.Audience == "":
 		return errors.New("a loopback token needs an audience")
 	case loopback.MCPID == "":
 		return errors.New("a loopback token needs the connection it serves")
-	case !slices.Contains(loopback.Groups, apitypes.GroupCompositeMCP):
-		return fmt.Errorf("a loopback token needs the group %q", apitypes.GroupCompositeMCP)
+	case !slices.Contains(loopback.Groups, apitypes.GroupCompositeMCP) && !slices.Contains(loopback.Groups, apitypes.GroupVMCPHandoff):
+		return fmt.Errorf("a loopback token needs the group %q or %q", apitypes.GroupCompositeMCP, apitypes.GroupVMCPHandoff)
 	}
 	if group, refused := refusedAgentTokenGroup(loopback.Groups); refused {
 		return fmt.Errorf("a loopback token cannot grant group %q", group)

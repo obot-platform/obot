@@ -7,6 +7,7 @@ import {
 	defaultModelAliases,
 	license as licenseStore,
 	profile,
+	responsive,
 	userDeviceSettings,
 	version
 } from '$lib/stores';
@@ -706,3 +707,47 @@ it.each([
 		else await expectNoLink('/claude-environments');
 	}
 );
+
+describe('sidebar after crossing the mobile breakpoint', () => {
+	async function resizeAcrossBreakpoint() {
+		responsive.isMobile = true;
+		await tick();
+		await expect.element(page.getByCSS('a.sidebar-link')).not.toBeInTheDocument();
+		responsive.isMobile = false;
+		await tick();
+	}
+
+	it('reopens when it was open before the window became mobile-sized', async () => {
+		await renderLayout();
+		await expect.element(page.getByRole('button', { name: 'Close Sidebar' })).toBeInTheDocument();
+
+		await resizeAcrossBreakpoint();
+
+		await expect.element(page.getByRole('button', { name: 'Close Sidebar' })).toBeInTheDocument();
+	});
+
+	it('opens when the page loaded at mobile size and the window is widened', async () => {
+		responsive.isMobile = true;
+		try {
+			await renderLayout();
+			await expect.element(page.getByRole('button', { name: 'Open Menu' })).toBeInTheDocument();
+
+			responsive.isMobile = false;
+			await tick();
+
+			await expect.element(page.getByRole('button', { name: 'Close Sidebar' })).toBeInTheDocument();
+		} finally {
+			responsive.isMobile = false;
+		}
+	});
+
+	it('stays closed when the user closed it before the window became mobile-sized', async () => {
+		await renderLayout();
+		await page.getByRole('button', { name: 'Close Sidebar' }).click();
+
+		await resizeAcrossBreakpoint();
+
+		await expect.element(page.getByRole('button', { name: 'Open Sidebar' })).toBeInTheDocument();
+		await expect.element(page.getByCSS('a.sidebar-link')).not.toBeInTheDocument();
+	});
+});

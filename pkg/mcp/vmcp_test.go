@@ -48,9 +48,24 @@ type vmcpWatchNotifyingStorage struct {
 	watches chan kclient.ObjectList
 }
 
+// vmcpWatchTimeoutStorage records the timeout of each watch and ends it at once, as a controller that never answers
+// would end it.
+type vmcpWatchTimeoutStorage struct {
+	storage.Client
+	timeouts []int64
+}
+
 type vmcpServerConfigResult struct {
 	config ServerConfig
 	err    error
+}
+
+func (s *vmcpWatchTimeoutStorage) Watch(_ context.Context, _ kclient.ObjectList, opts ...kclient.ListOption) (watch.Interface, error) {
+	options := (&kclient.ListOptions{}).ApplyOptions(opts)
+	if options.Raw != nil && options.Raw.TimeoutSeconds != nil {
+		s.timeouts = append(s.timeouts, *options.Raw.TimeoutSeconds)
+	}
+	return watch.NewEmptyWatch(), nil
 }
 
 func TestRestrictComponentTools(t *testing.T) {
@@ -1263,6 +1278,32 @@ func TestServerConfigForVMCPWaitsForNewInstanceWithoutConfiguration(t *testing.T
 	case <-time.After(10 * time.Second):
 		t.Fatal("ServerConfigForVMCP did not return after the controller processed the instance")
 	}
+}
+
+func TestNewVMCPConnectionsWaitBrieflyForTheirFirstCheck(t *testing.T) {
+	const userID = "1"
+	vmcp := &v1.VMCP{Name: "vmcp1stuck", Namespace: system.DefaultNamespace, Spec: v1.VMCPSpec{
+		UserID:   userID,
+		Manifest: types.VMCPManifest{Components: []types.VMCPComponent{{ID: "gmail", Name: "Gmail", ForceSingleUser: true}}},
+	}}
+
+	// Creating a connection, as ingress does before forwarding a public request, waits as briefly as main does, so a
+	// stuck controller fails the first connect.
+	created := &vmcpWatchTimeoutStorage{Client: newVMCPTestStorage(vmcp)}
+	_, err := CreateVMCPConnection(t.Context(), created, vmcp, userID)
+	require.Error(t, err)
+	require.Equal(t, []int64{15}, created.timeouts)
+
+	// A connection that already exists keeps the longer wait for its configuration to sync.
+	instance := &v1.VMCPInstance{
+		Name:      "vmcpi1stuck",
+		Namespace: system.DefaultNamespace,
+		Spec:      v1.VMCPInstanceSpec{UserID: userID, Manifest: types.VMCPInstanceManifest{VMCPID: vmcp.Name}},
+	}
+	existing := &vmcpWatchTimeoutStorage{Client: newVMCPTestStorage(vmcp, instance)}
+	_, err = (&SessionManager{storageClient: existing}).ServerConfigForVMCP(t.Context(), vmcp.Name, principaltest.AsUser(&kuser.DefaultInfo{UID: userID}))
+	require.Error(t, err)
+	require.Equal(t, []int64{120}, existing.timeouts)
 }
 
 func TestServerConfigForVMCPWaitsForSharedConnectionConfiguration(t *testing.T) {

@@ -1169,6 +1169,9 @@ func New(ctx context.Context, config Config) (*Services, error) {
 	// just-in-time user creation applies there. Off SCIM routes, it declines.
 	authenticators = union.NewFailOnError(scim.NewAuthenticator(gatewayClient), authenticators)
 
+	// A vMCP handoff token authenticates only on the owner's tunnel, whichever authenticator accepted it.
+	authenticators = tunnelManager.RequireOwnerTunnelForHandoffs(authenticators)
+
 	// Deny disabled and deleted users whichever credential they present, and while the environment is restricted,
 	// users who aren't admins or owners. This wraps the complete chain so that it runs once per request, after
 	// authentication and before authorization.

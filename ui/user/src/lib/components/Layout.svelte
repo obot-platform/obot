@@ -339,9 +339,17 @@
 		if (version.current.billingEnabled) return 'default' as const;
 		return 'community' as const;
 	});
+	// Remembers whether the desktop sidebar was open when the window became mobile-sized, so that
+	// widening it again restores the sidebar instead of leaving it collapsed.
+	// A Layout mounted at mobile size never had a desktop state, so it restores the desktop default.
+	let sidebarOpenBeforeMobile: boolean | undefined = responsive.isMobile ? true : undefined;
 	$effect(() => {
 		if (responsive.isMobile) {
+			sidebarOpenBeforeMobile ??= untrack(() => layout.sidebarOpen);
 			layout.sidebarOpen = false;
+		} else if (sidebarOpenBeforeMobile !== undefined) {
+			layout.sidebarOpen = sidebarOpenBeforeMobile || untrack(() => layout.sidebarOpen);
+			sidebarOpenBeforeMobile = undefined;
 		}
 	});
 
@@ -730,7 +738,7 @@
 	</div>
 
 	{#if !layout.sidebarOpen && !hideSidebar && !leftSidebar && !responsive.isMobile}
-		<div class="fixed bottom-2 left-2 z-30" in:fade={{ delay: 300 }}>
+		<div class="fixed bottom-2 left-2 z-30" in:fade={{ duration: 150 }}>
 			<IconButton
 				onclick={() => (layout.sidebarOpen = true)}
 				tooltip={{ text: m.nav_open_sidebar() }}
