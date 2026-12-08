@@ -316,6 +316,23 @@ components:
 	}
 	client := newCatalogFakeClient(catalog, migrated)
 	handler := newParseTestHandler(t)
+	// The invalid replacement would remove the old component if a fallback adopted it.
+	vmcpPath := filepath.Join(dir, "vmcp.yaml")
+	invalid := strings.NewReplacer("original-component", "replacement", "mcpServerCatalogEntryKey: search", "mcpServerCatalogEntryKey: missing").Replace(vmcp)
+	require.NoError(t, os.WriteFile(vmcpPath, []byte(invalid), 0o600))
+	require.NoError(t, handler.SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
+	var orphan v1.VMCP
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(migrated), &orphan))
+	require.Equal(t, new(false), orphan.Spec.Adopted)
+	require.False(t, catalogOwnsVMCP(&orphan, catalog.Name))
+	require.NoError(t, os.Remove(vmcpPath))
+	require.NoError(t, handler.SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(migrated), &orphan))
+	require.True(t, orphan.DeletionTimestamp.IsZero())
+	require.NoError(t, os.WriteFile(vmcpPath, []byte(vmcp), 0o600))
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
+	catalog.Annotations[v1.MCPCatalogSyncAnnotation] = "true"
+	require.NoError(t, client.Update(t.Context(), catalog))
 	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
 	require.Empty(t, catalog.Status.SyncErrors)
 
@@ -437,7 +454,7 @@ func TestCatalogSyncDoesNotOverwriteUnmanagedVMCP(t *testing.T) {
 		},
 	}
 
-	objects, _, syncErrors, err := (&Handler{}).prepareCatalogVMCPs(t.Context(), newCatalogFakeClient(existing), catalog, []kclient.Object{desired}, nil)
+	objects, _, syncErrors, err := (&Handler{}).prepareCatalogVMCPs(t.Context(), newCatalogFakeClient(existing), catalog, []kclient.Object{desired}, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Empty(t, objects)
 	require.Contains(t, syncErrors["source"], "conflicts")
@@ -746,4 +763,192 @@ func TestCatalogSyncDoesNotCreateVMCPsWithVersionSkippedComponents(t *testing.T)
 	var vmcps v1.VMCPList
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Empty(t, vmcps.Items)
+}
+
+func TestCatalogSyncVMCPObotEntryLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	entry := &v1.MCPServerCatalogEntry{
+		Name:      "default-search-abcde",
+		Namespace: catalog.Namespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: catalog.Name,
+			Editable:       true,
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Name:    "Search",
+				Runtime: types.RuntimeNPX,
+				NPXConfig: &types.NPXRuntimeConfig{
+					Package: "search-v1",
+				},
+			},
+		},
+	}
+	client := newCatalogFakeClient(catalog, entry)
+	handler := newParseTestHandler(t)
+	const vmcp = `type: vmcp
+entryKey: bundle
+displayName: Bundle
+components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+  - id: extra
+    name: Extra
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+profiles:
+  - name: readers
+    subjects:
+      - type: selector
+        id: "*"
+    vmcpPermissions:
+      allowAllComponents: true
+`
+	write := func(name, contents string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600))
+	}
+	sync := func() map[string]string {
+		t.Helper()
+		key := kclient.ObjectKeyFromObject(catalog)
+		require.NoError(t, handler.SyncNow(t.Context(), client, key))
+		var current v1.MCPCatalog
+		require.NoError(t, client.Get(t.Context(), key, &current))
+		return current.Status.SyncErrors
+	}
+	get := func(key string) v1.VMCP {
+		t.Helper()
+		name := catalogvalidation.VMCPName(catalog.Name, dir, key, "")
+		var stored v1.VMCP
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: catalog.Namespace, Name: name}, &stored))
+		return stored
+	}
+	write("bundle.yaml", vmcp)
+	write("remove.yaml", strings.NewReplacer("entryKey: bundle", "entryKey: remove", "displayName: Bundle", "displayName: Remove").Replace(vmcp))
+	require.Empty(t, sync())
+	first := get("bundle")
+	require.Equal(t, "obot::"+entry.Name, first.Spec.ComponentCatalogReferences["search"])
+	require.Equal(t, entry.Name, first.Spec.Manifest.Components[0].MCPServerCatalogEntryID)
+
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(entry), entry))
+	entry.Spec.Manifest.NPXConfig.Package = "search-v2"
+	require.NoError(t, client.Update(t.Context(), entry))
+	require.Empty(t, sync())
+	second := get("bundle")
+	require.Equal(t, "search-v2", second.Spec.Manifest.Components[0].CatalogEntry.Manifest.NPXConfig.Package)
+	require.NotEqual(t, first.Spec.Manifest.Components[0].SourceDigest, second.Spec.Manifest.Components[0].SourceDigest)
+
+	// A failed entry update must not roll back or widen the deployed access.
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(entry), entry))
+	entry.Spec.Manifest.Config = []types.MCPConfig{
+		{
+			Key:      "TOKEN",
+			Usage:    types.Env,
+			Required: true,
+		},
+	}
+	require.NoError(t, client.Update(t.Context(), entry))
+	write("bundle.yaml", `type: vmcp
+entryKey: bundle
+displayName: Bundle
+components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+profiles:
+  - name: readers
+    subjects:
+      - type: user
+        id: "42"
+    vmcpPermissions:
+      allowedComponents:
+        search:
+          allowedTools: [find]
+  - name: new-grant
+    subjects:
+      - type: user
+        id: "99"
+    vmcpPermissions:
+      allowAllComponents: true
+`)
+	require.NoError(t, os.Remove(filepath.Join(dir, "remove.yaml")))
+
+	// Competing definitions cannot establish which profile changes were intended.
+	write("duplicate.yaml", vmcp)
+	require.Contains(t, sync()[dir], "duplicate vMCP source entry key")
+	duplicate := get("bundle")
+	require.Equal(t, second.Spec.Manifest, duplicate.Spec.Manifest)
+	require.NoError(t, os.Remove(filepath.Join(dir, "duplicate.yaml")))
+
+	write("incomplete.yaml", "invalid: [")
+	require.NotEmpty(t, sync()[dir])
+	incomplete := get("bundle")
+	require.Len(t, incomplete.Spec.Manifest.Components, 2)
+	require.Len(t, incomplete.Spec.Manifest.Profiles, 1)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, incomplete.Spec.Manifest.Profiles[0].Subjects)
+	require.Equal(t, []string{"find"}, incomplete.Spec.Manifest.Profiles[0].Permissions.AllowedComponents["search"].AllowedTools)
+	removed := get("remove")
+	require.True(t, removed.DeletionTimestamp.IsZero())
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "incomplete.yaml")))
+	require.Contains(t, sync()[dir], "required configuration")
+	reduced := get("bundle")
+	require.Equal(t, second.Spec.Manifest.Components[:1], reduced.Spec.Manifest.Components)
+	require.Len(t, reduced.Spec.Manifest.Profiles, 1)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, reduced.Spec.Manifest.Profiles[0].Subjects)
+	require.Equal(t, []string{"find"}, reduced.Spec.Manifest.Profiles[0].Permissions.AllowedComponents["search"].AllowedTools)
+	removed = get("remove")
+	require.False(t, removed.DeletionTimestamp.IsZero())
+
+	require.NoError(t, client.Delete(t.Context(), entry))
+	require.Contains(t, sync()[dir], "was not found")
+	retained := get("bundle")
+	require.Equal(t, reduced.Spec.Manifest, retained.Spec.Manifest)
+	require.True(t, retained.DeletionTimestamp.IsZero())
+}
+
+func TestCatalogSyncVMCPObotReferenceUsesEntriesFromCurrentSync(t *testing.T) {
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	handler := newParseTestHandler(t)
+	client := newCatalogFakeClient(catalog)
+	entryPath := filepath.Join(dir, "entry.yaml")
+	require.NoError(t, os.WriteFile(entryPath, []byte(`entryKey: search
+name: Search
+shortDescription: Search
+description: Search
+icon: icon
+runtime: npx
+npxConfig:
+  package: search
+`), 0o600))
+	objects, _, err := handler.readMCPCatalog(t.Context(), catalog.Name, dir, "")
+	require.NoError(t, err)
+	require.Len(t, objects, 1)
+	id := objects[0].GetName()
+	writeVMCP := func(key string) {
+		t.Helper()
+		manifest := fmt.Sprintf(`type: vmcp
+entryKey: %[1]s
+displayName: %[1]s
+components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::%[2]s
+`, key, id)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, key+".yaml"), []byte(manifest), 0o600))
+	}
+	writeVMCP("first")
+	require.NoError(t, handler.SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
+	var vmcps v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &vmcps))
+	require.Len(t, vmcps.Items, 1)
+	require.Equal(t, id, vmcps.Items[0].Spec.Manifest.Components[0].MCPServerCatalogEntryID)
+
+	require.NoError(t, os.Remove(entryPath))
+	writeVMCP("second")
+	require.NoError(t, handler.SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
+	require.NoError(t, client.List(t.Context(), &vmcps))
+	require.Len(t, vmcps.Items, 1)
+	require.Equal(t, "first", vmcps.Items[0].Spec.Manifest.DisplayName)
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
+	require.Contains(t, catalog.Status.SyncErrors[dir], "was not found")
 }

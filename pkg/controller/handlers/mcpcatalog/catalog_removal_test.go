@@ -46,7 +46,8 @@ func TestRemovedEntryWithServerBecomesDetached(t *testing.T) {
 	secondServer.Name = "ms2context7"
 	c := newCatalogFakeClient(entry, server, secondServer)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	_, err := reconcileRemovedEntries(t.Context(), c, catalog, nil)
+	require.NoError(t, err)
 
 	var updated v1.MCPServerCatalogEntry
 	require.NoError(t, c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &updated))
@@ -75,10 +76,11 @@ func TestUnreferencedRemovedEntryIsDeleted(t *testing.T) {
 	entry := managedCatalogEntry(t, catalog, "default-context7-12345678")
 	c := newCatalogFakeClient(entry)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	_, err := reconcileRemovedEntries(t.Context(), c, catalog, nil)
+	require.NoError(t, err)
 
 	var deleted v1.MCPServerCatalogEntry
-	err := c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &deleted)
+	err = c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &deleted)
 	require.True(t, apierrors.IsNotFound(err))
 }
 
@@ -98,7 +100,8 @@ func TestEntriesFromRemovedSourceAreDeleted(t *testing.T) {
 	catalog.Spec.SourceURLs = nil
 	c := newCatalogFakeClient(managed, other, server)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	_, err := reconcileRemovedEntries(t.Context(), c, catalog, nil)
+	require.NoError(t, err)
 
 	for _, entry := range []*v1.MCPServerCatalogEntry{managed, other} {
 		var deleted v1.MCPServerCatalogEntry
@@ -115,7 +118,8 @@ func TestEditableEntryIsPreserved(t *testing.T) {
 	catalog.Spec.SourceURLs = nil
 	c := newCatalogFakeClient(entry)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	_, err := reconcileRemovedEntries(t.Context(), c, catalog, nil)
+	require.NoError(t, err)
 
 	var preserved v1.MCPServerCatalogEntry
 	require.NoError(t, c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &preserved))
@@ -129,10 +133,11 @@ func TestEntryFromRemovedSourceWithoutApplyLabelsIsDeleted(t *testing.T) {
 	catalog.Spec.SourceURLs = nil
 	c := newCatalogFakeClient(entry)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	_, err := reconcileRemovedEntries(t.Context(), c, catalog, nil)
+	require.NoError(t, err)
 
 	var deleted v1.MCPServerCatalogEntry
-	err := c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &deleted)
+	err = c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &deleted)
 	require.True(t, apierrors.IsNotFound(err))
 }
 
@@ -144,7 +149,8 @@ func TestEntrySuppliedByRemainingSourceIsNotDeleted(t *testing.T) {
 	desired.Spec.SourceURL = catalog.Spec.SourceURLs[0]
 	c := newCatalogFakeClient(entry)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, []kclient.Object{desired}))
+	_, err := reconcileRemovedEntries(t.Context(), c, catalog, []kclient.Object{desired})
+	require.NoError(t, err)
 
 	var existing v1.MCPServerCatalogEntry
 	require.NoError(t, c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &existing))
@@ -265,7 +271,8 @@ func TestReconcileRemovedEntriesListsServersOnce(t *testing.T) {
 	}
 	c := &serverListCountingClient{Client: newCatalogFakeClient(referenced, unused, server)}
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	_, err := reconcileRemovedEntries(t.Context(), c, catalog, nil)
+	require.NoError(t, err)
 	assert.Equal(t, 1, c.serverListCalls)
 
 	var converted v1.MCPServerCatalogEntry
@@ -274,7 +281,7 @@ func TestReconcileRemovedEntriesListsServersOnce(t *testing.T) {
 	assert.True(t, converted.Spec.Detached)
 
 	var deleted v1.MCPServerCatalogEntry
-	err := c.Get(t.Context(), kclient.ObjectKeyFromObject(unused), &deleted)
+	err = c.Get(t.Context(), kclient.ObjectKeyFromObject(unused), &deleted)
 	require.True(t, apierrors.IsNotFound(err))
 }
 

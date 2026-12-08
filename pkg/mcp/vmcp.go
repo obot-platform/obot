@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/obot-platform/obot/pkg/system"
 	vmcpaccess "github.com/obot-platform/obot/pkg/vmcp"
 	"github.com/obot-platform/obot/pkg/wait"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	kuser "k8s.io/apiserver/pkg/authentication/user"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -61,6 +63,9 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 	if len(vmcp.Spec.Manifest.Components) == 0 {
 		return ServerConfig{}, types.NewErrBadRequest("cannot connect to a VMCP without components")
 	}
+	if err := checkVMCPComponentSources(ctx, sm.storageClient, vmcp); err != nil {
+		return ServerConfig{}, err
+	}
 	vmcpID := vmcp.Name
 	if instance == nil {
 		instance, err = vmcpaccess.FindInstance(ctx, sm.storageClient, vmcp.Namespace, vmcp.Name, userID)
@@ -73,7 +78,7 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 	}
 
 	if instance == nil {
-		if instance, err = CreateVMCPConnection(ctx, sm.storageClient, vmcp, userID); err != nil {
+		if instance, err = createVMCPConnection(ctx, sm.storageClient, vmcp, userID); err != nil {
 			return ServerConfig{}, err
 		}
 	}
@@ -384,6 +389,13 @@ func contributingProfileIDs(user kuser.Info, vmcp v1.VMCP) []string {
 // CreateVMCPConnection creates userID's connection to vmcp and waits briefly for the controller's first configuration
 // check, so that a slow or stuck controller fails a first connect rather than holding it open.
 func CreateVMCPConnection(ctx context.Context, client kclient.WithWatch, vmcp *v1.VMCP, userID string) (*v1.VMCPInstance, error) {
+	if err := checkVMCPComponentSources(ctx, client, vmcp); err != nil {
+		return nil, err
+	}
+	return createVMCPConnection(ctx, client, vmcp, userID)
+}
+
+func createVMCPConnection(ctx context.Context, client kclient.WithWatch, vmcp *v1.VMCP, userID string) (*v1.VMCPInstance, error) {
 	instance, err := wait.For(ctx, client, newVMCPConnection(vmcp, userID), func(i *v1.VMCPInstance) (bool, error) {
 		return i.Status.ConfigurationCheckHash != "", nil
 	}, wait.Option{Timeout: 15 * time.Second, Create: true})
@@ -391,6 +403,31 @@ func CreateVMCPConnection(ctx context.Context, client kclient.WithWatch, vmcp *v
 		return nil, fmt.Errorf("failed to create vMCP connection: %w", err)
 	}
 	return instance, nil
+}
+
+// Check the stored dependencies on the request path because status reconciliation
+// can lag a deletion. Personal and UI-managed vMCPs retain their snapshot behavior.
+func checkVMCPComponentSources(ctx context.Context, client kclient.Reader, vmcp *v1.VMCP) error {
+	if vmcp.Spec.SourceURL == "" {
+		return nil
+	}
+	checked := make(map[string]struct{}, len(vmcp.Spec.Manifest.Components))
+	for _, component := range vmcp.Spec.Manifest.Components {
+		id := component.MCPServerCatalogEntryID
+		if _, ok := checked[id]; ok {
+			continue
+		}
+		checked[id] = struct{}{}
+		var entry v1.MCPServerCatalogEntry
+		err := client.Get(ctx, kclient.ObjectKey{Namespace: vmcp.Namespace, Name: id}, &entry)
+		if apierrors.IsNotFound(err) || (err == nil && !entry.DeletionTimestamp.IsZero()) {
+			return types.NewErrHTTP(http.StatusServiceUnavailable, fmt.Sprintf("vMCP catalog entry %q is missing", id))
+		}
+		if err != nil {
+			return fmt.Errorf("check vMCP catalog entry %q: %w", id, err)
+		}
+	}
+	return nil
 }
 
 func newVMCPConnection(vmcp *v1.VMCP, userID string) *v1.VMCPInstance {

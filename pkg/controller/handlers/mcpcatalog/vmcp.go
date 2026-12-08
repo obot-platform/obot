@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
@@ -36,7 +37,7 @@ type catalogAgentIDs struct {
 // versionSkippedRefs are unavailable on this Obot version, like the entry, and are left out
 // without reporting a sync error. An existing vMCP left out this way is returned in retained, so
 // that it is kept as it is rather than removed, with its servers and configuration.
-func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
+func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}, incompleteSources map[string]string, onRefusal map[string]*v1.VMCP, entryReadsComplete bool) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
 	entries := make([]kclient.Object, 0, len(objs))
 	vmcps := make([]*v1.VMCP, 0)
 	entriesByRef := make(map[string]*v1.MCPServerCatalogEntry)
@@ -51,38 +52,80 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			vmcps = append(vmcps, vmcp)
 		}
 	}
+	existingByName := make(map[string]*v1.VMCP)
+	if len(vmcps) > 0 {
+		var existingList v1.VMCPList
+		if err := c.List(ctx, &existingList, kclient.InNamespace(catalog.Namespace)); err != nil {
+			return nil, nil, nil, fmt.Errorf("failed to list vMCPs: %w", err)
+		}
+		for index := range existingList.Items {
+			existing := &existingList.Items[index]
+			// Older vMCPs predate retained source references. Recover them before
+			// renamed catalog entries are removed by this sync.
+			if existing.Spec.ComponentCatalogReferences == nil {
+				existing.Spec.ComponentCatalogReferences = make(map[string]string)
+			}
+			for _, component := range existing.Spec.Manifest.Components {
+				if existing.Spec.ComponentCatalogReferences[component.ID] != "" || component.MCPServerCatalogEntryID == "" {
+					continue
+				}
+				var entry v1.MCPServerCatalogEntry
+				if err := c.Get(ctx, kclient.ObjectKey{Namespace: existing.Namespace, Name: component.MCPServerCatalogEntryID}, &entry); apierrors.IsNotFound(err) {
+					continue
+				} else if err != nil {
+					return nil, nil, nil, fmt.Errorf("failed to recover vMCP component catalog reference: %w", err)
+				}
+				if entry.Spec.SourceURL != "" && entry.Spec.Manifest.EntryKey != "" {
+					existing.Spec.ComponentCatalogReferences[component.ID] = sourceRef(mcp.SourceIDForURL(entry.Spec.SourceURL), entry.Spec.Manifest.EntryKey)
+				}
+			}
+
+			existingByName[existing.Name] = existing
+		}
+	}
+	// Recover legacy references before pruning, then resolve ID references
+	// against the surviving entries and the entries this sync will publish.
+	var deletedEntries map[string]struct{}
+	if entryReadsComplete {
+		var err error
+		if deletedEntries, err = reconcileRemovedEntries(ctx, c, catalog, entries); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	if len(vmcps) == 0 {
 		return objs, nil, nil, nil
 	}
 
-	var existingList v1.VMCPList
-	if err := c.List(ctx, &existingList, kclient.InNamespace(catalog.Namespace)); err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to list vMCPs: %w", err)
-	}
-	existingByName := make(map[string]*v1.VMCP, len(existingList.Items))
-	for index := range existingList.Items {
-		existing := &existingList.Items[index]
-		// Older vMCPs predate retained source references. Recover them before
-		// renamed catalog entries are removed by this sync.
-		if existing.Spec.ComponentCatalogReferences == nil {
-			existing.Spec.ComponentCatalogReferences = make(map[string]string)
+	// The reserved source resolves stored resource IDs across Obot's catalogs.
+	if slices.ContainsFunc(vmcps, func(vmcp *v1.VMCP) bool {
+		return slices.ContainsFunc(vmcp.Spec.Manifest.Components, func(component types.VMCPComponent) bool {
+			return strings.HasPrefix(component.MCPServerCatalogEntryID, sourceRef(mcp.ObotCatalogSourceID, ""))
+		})
+	}) {
+		var stored v1.MCPServerCatalogEntryList
+		if err := c.List(ctx, &stored, kclient.InNamespace(catalog.Namespace)); err != nil {
+			return nil, nil, nil, fmt.Errorf("failed to list Obot catalog entries: %w", err)
 		}
-		for _, component := range existing.Spec.Manifest.Components {
-			if existing.Spec.ComponentCatalogReferences[component.ID] != "" || component.MCPServerCatalogEntryID == "" {
+		deletingEntries := make(map[string]struct{})
+		for i := range stored.Items {
+			entry := &stored.Items[i]
+			// A cached list may still contain an entry removed by this sync.
+			if _, deleted := deletedEntries[entry.Name]; deleted {
 				continue
 			}
-			var entry v1.MCPServerCatalogEntry
-			if err := c.Get(ctx, kclient.ObjectKey{Namespace: existing.Namespace, Name: component.MCPServerCatalogEntryID}, &entry); apierrors.IsNotFound(err) {
-				continue
-			} else if err != nil {
-				return nil, nil, nil, fmt.Errorf("failed to recover vMCP component catalog reference: %w", err)
-			}
-			if entry.Spec.SourceURL != "" && entry.Spec.Manifest.EntryKey != "" {
-				existing.Spec.ComponentCatalogReferences[component.ID] = sourceRef(mcp.SourceIDForURL(entry.Spec.SourceURL), entry.Spec.Manifest.EntryKey)
+			if entry.DeletionTimestamp.IsZero() {
+				entriesByRef[sourceRef(mcp.ObotCatalogSourceID, entry.Name)] = entry
+			} else {
+				deletingEntries[entry.Name] = struct{}{}
 			}
 		}
-
-		existingByName[existing.Name] = existing
+		for _, obj := range entries {
+			entry := obj.(*v1.MCPServerCatalogEntry)
+			ref := sourceRef(mcp.ObotCatalogSourceID, entry.Name)
+			if _, deleting := deletingEntries[entry.Name]; !deleting {
+				entriesByRef[ref] = entry
+			}
+		}
 	}
 
 	retained = make(map[string]struct{})
@@ -112,66 +155,94 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			continue
 		}
 
-		if err := resolveCatalogVMCPComponents(vmcp, existing, sourceURL, entriesByRef, versionSkippedRefs); errors.Is(err, errComponentVersionSkipped) {
-			slog.Info("Skipping vMCP that references a catalog entry outside supported Obot version range", "vmcp", vmcp.Spec.Manifest.DisplayName, "error", err)
+		seenNames[vmcp.Name] = struct{}{}
+		vmcpconfig.AssignDerivedProfileIDs(vmcp.Name, &vmcp.Spec.Manifest)
+		_, incomplete := incompleteSources[sourceURL]
+		if existing != nil && catalogOwnsVMCP(existing, catalog.Name) &&
+			(existing.Spec.Adopted == nil || *existing.Spec.Adopted) {
+			if reduced := reduceCatalogVMCP(existing, &vmcp.Spec.Manifest, !incomplete); reduced != nil {
+				onRefusal[vmcp.Name] = reduced
+			}
+		}
+		var err error
+		if incomplete && slices.ContainsFunc(existingComponents(existing), func(old types.VMCPComponent) bool {
+			return !slices.ContainsFunc(vmcp.Spec.Manifest.Components, func(next types.VMCPComponent) bool { return next.ID == old.ID })
+		}) {
+			err = errors.New("component removal requires a complete source read")
+		} else {
+			err = resolveCatalogVMCPComponents(vmcp, existing, sourceURL, entriesByRef, versionSkippedRefs)
+		}
+		if err == nil {
+			err = h.validateAndStoreCatalogVMCP(ctx, vmcp, existing, agentIDs)
+		}
+		if err != nil {
+			if !errors.Is(err, errComponentVersionSkipped) {
+				addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
+			}
 			if existing != nil {
 				retained[existing.Name] = struct{}{}
-			}
-			continue
-		} else if err != nil {
-			addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
-			continue
-		}
-		// A profile whose YAML sets no ID gets one derived from the vMCP and profile names, so syncing unchanged YAML
-		// keeps every profile's ID, which audit records name it by. Renaming such a profile makes it a new profile.
-		vmcpconfig.AssignDerivedProfileIDs(vmcp.Name, &vmcp.Spec.Manifest)
-		if err := vmcp.Spec.Manifest.Validate(); err != nil {
-			addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
-			continue
-		}
-		if unassigned := h.unassignedAgentIDs(ctx, agentIDs, vmcp.Spec.Manifest); len(unassigned) > 0 {
-			slog.Warn("Catalog vMCP names agent IDs that no agent has yet; each grants the agent that gets its ID once one is created",
-				"vmcp", vmcp.Spec.Manifest.DisplayName, "source", sourceURL, "agentIDs", unassigned)
-		}
-		if err := mcp.ValidateSecretBindingsVMCP(vmcp.Spec.Manifest, h.mcpBackend); err != nil {
-			addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
-			continue
-		}
-
-		var previousConfiguration map[string]string
-		if existing != nil {
-			credential, err := h.gatewayClient.RevealCredential(ctx,
-				[]string{vmcpconfig.StaticConfigurationCredentialContext(vmcp.Name)},
-				vmcpconfig.StaticConfigurationCredentialName(existing),
-			)
-			if err != nil {
-				if _, notFound := errors.AsType[gclient.CredentialNotFoundError](err); !notFound {
-					addSyncError(syncErrors, sourceURL, fmt.Sprintf("failed to read vMCP %q configuration: %v", vmcp.Name, err))
-					continue
+				if reduced := onRefusal[vmcp.Name]; reduced != nil {
+					entries = append(entries, reduced)
+					delete(onRefusal, vmcp.Name)
 				}
 			}
-			previousConfiguration = credential.Secrets
-		}
-
-		staticConfiguration := vmcpconfig.ExtractStaticConfiguration(&vmcp.Spec.Manifest, previousConfiguration)
-		if err := validateCatalogVMCPStaticConfiguration(vmcp.Spec.Manifest, staticConfiguration); err != nil {
-			addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
-			continue
-		}
-		vmcpconfig.VersionStaticConfiguration(vmcp, staticConfiguration)
-		if err := h.gatewayClient.UpsertCredential(ctx, gatewaytypes.Credential{
-			Context: vmcpconfig.StaticConfigurationCredentialContext(vmcp.Name),
-			Name:    vmcpconfig.StaticConfigurationCredentialName(vmcp),
-			Secrets: staticConfiguration,
-		}); err != nil {
-			addSyncError(syncErrors, sourceURL, fmt.Sprintf("failed to store vMCP %q configuration: %v", vmcp.Name, err))
 			continue
 		}
 
-		seenNames[vmcp.Name] = struct{}{}
 		entries = append(entries, vmcp)
 	}
 	return entries, retained, syncErrors, nil
+}
+
+func (h *Handler) validateAndStoreCatalogVMCP(ctx context.Context, vmcp, existing *v1.VMCP, agentIDs *catalogAgentIDs) error {
+	if err := vmcp.Spec.Manifest.Validate(); err != nil {
+		return err
+	}
+	if unassigned := h.unassignedAgentIDs(ctx, agentIDs, vmcp.Spec.Manifest); len(unassigned) > 0 {
+		slog.Warn("Catalog vMCP names agent IDs that no agent has yet; each grants the agent that gets its ID once one is created",
+			"vmcp", vmcp.Spec.Manifest.DisplayName, "source", vmcp.Spec.SourceURL, "agentIDs", unassigned)
+	}
+	if err := mcp.ValidateSecretBindingsVMCP(vmcp.Spec.Manifest, h.mcpBackend); err != nil {
+		return err
+	}
+
+	var previousConfiguration map[string]string
+	if existing != nil {
+		credential, err := h.gatewayClient.RevealCredential(ctx,
+			[]string{vmcpconfig.StaticConfigurationCredentialContext(vmcp.Name)},
+			vmcpconfig.StaticConfigurationCredentialName(existing),
+		)
+		if err != nil {
+			if _, notFound := errors.AsType[gclient.CredentialNotFoundError](err); !notFound {
+				return fmt.Errorf("failed to read vMCP %q configuration: %v", vmcp.Name, err)
+			}
+		}
+		previousConfiguration = credential.Secrets
+		// A removal can publish while keeping the previous credential revision.
+		// A subsequent edit must not revive fixed values for a removed component.
+		for key := range previousConfiguration {
+			id, _, ok := vmcpconfig.ParseConfigurationKey(key)
+			if ok && !slices.ContainsFunc(existing.Spec.Manifest.Components, func(component types.VMCPComponent) bool {
+				return component.ID == id
+			}) {
+				delete(previousConfiguration, key)
+			}
+		}
+	}
+
+	staticConfiguration := vmcpconfig.ExtractStaticConfiguration(&vmcp.Spec.Manifest, previousConfiguration)
+	if err := validateCatalogVMCPStaticConfiguration(vmcp.Spec.Manifest, staticConfiguration); err != nil {
+		return err
+	}
+	vmcpconfig.VersionStaticConfiguration(vmcp, staticConfiguration)
+	if err := h.gatewayClient.UpsertCredential(ctx, gatewaytypes.Credential{
+		Context: vmcpconfig.StaticConfigurationCredentialContext(vmcp.Name),
+		Name:    vmcpconfig.StaticConfigurationCredentialName(vmcp),
+		Secrets: staticConfiguration,
+	}); err != nil {
+		return fmt.Errorf("failed to store vMCP %q configuration: %v", vmcp.Name, err)
+	}
+	return nil
 }
 
 // validateCatalogVMCPStaticConfiguration rejects required fixed configuration
@@ -286,7 +357,7 @@ func catalogOwnsVMCP(vmcp *v1.VMCP, catalogName string) bool {
 }
 
 // reconcileRemovedVMCPs deletes the catalog's vMCPs that are neither desired nor retained.
-func reconcileRemovedVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object, retained map[string]struct{}) error {
+func reconcileRemovedVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object, retained map[string]struct{}, incompleteSources map[string]string) error {
 	desiredNames := make(map[string]struct{})
 	for _, obj := range desired {
 		if vmcp, ok := obj.(*v1.VMCP); ok {
@@ -300,7 +371,7 @@ func reconcileRemovedVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MC
 	}
 	for index := range existing.Items {
 		vmcp := &existing.Items[index]
-		if !catalogOwnsVMCP(vmcp, catalog.Name) {
+		if _, incomplete := incompleteSources[vmcp.Spec.SourceURL]; incomplete || !catalogOwnsVMCP(vmcp, catalog.Name) {
 			continue
 		}
 		if _, wanted := desiredNames[vmcp.Name]; wanted {

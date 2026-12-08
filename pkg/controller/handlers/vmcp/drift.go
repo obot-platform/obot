@@ -37,7 +37,7 @@ func DetectDrift(req router.Request, _ router.Response) error {
 		status.NeedsUpdate = false
 		status.ConnectionSnapshot = nil
 		var entry v1.MCPServerCatalogEntry
-		if err := req.Get(&entry, vmcp.Namespace, component.MCPServerCatalogEntryID); apierrors.IsNotFound(err) {
+		if err := req.Get(&entry, vmcp.Namespace, component.MCPServerCatalogEntryID); apierrors.IsNotFound(err) || (err == nil && !entry.DeletionTimestamp.IsZero()) {
 			status.SourceMissing = true
 		} else if err != nil {
 			return fmt.Errorf("get VMCP component source %q: %w", component.MCPServerCatalogEntryID, err)

@@ -438,6 +438,11 @@ func (m VMCPManifest) Validate() error {
 		}
 	}
 
+	return m.ValidateProfiles()
+}
+
+// ValidateProfiles checks the access policy independently of component configuration.
+func (m VMCPManifest) ValidateProfiles() error {
 	profileNames := make(map[string]struct{}, len(m.Profiles))
 	profileIDs := make(map[string]struct{}, len(m.Profiles))
 	for _, profile := range m.Profiles {
