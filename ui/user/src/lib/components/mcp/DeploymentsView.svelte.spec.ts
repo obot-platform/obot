@@ -198,8 +198,14 @@ it.each([
 		const previousVersion = version.current;
 		profile.current = createMockProfile();
 		version.current = { ...getVersionResponse, engine: 'kubernetes' };
-		const capacity = vi.fn(() => HttpResponse.json({}));
-		worker.use(http.get('/api/mcp-catalogs/default/entries/:entryID/mcp-capacity', capacity));
+		const capacity = vi.fn();
+		// Count only this entry: a component left from another case may still request its own.
+		worker.use(
+			http.get('/api/mcp-catalogs/default/entries/:entryID/mcp-capacity', ({ params }) => {
+				if (params.entryID === runtime) capacity();
+				return HttpResponse.json({});
+			})
+		);
 
 		render(DeploymentsView, {
 			id: 'default',
