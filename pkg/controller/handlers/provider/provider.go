@@ -174,6 +174,12 @@ func appendProviders(registryPath string, authProviderManifests []providerFromFi
 	objs := make([]kclient.Object, 0, len(authProviderManifests))
 
 	for _, a := range authProviderManifests {
+		if a.Name == system.RecoveryAuthProvider {
+			// Support recovery identities are recorded under this name, so a registry provider with it would pass its
+			// users off as recovery users.
+			slog.Warn("Skipping auth provider with a reserved name", "name", a.Name)
+			continue
+		}
 		if a.Manifest.Command == "" {
 			slog.Warn("Skipping auth provider with missing required fields", "name", a.Name, "command", a.Manifest.Command)
 			continue
