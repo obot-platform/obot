@@ -197,9 +197,21 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	for sourceURL, errMsg := range staticConfigurationErrors {
 		addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, errMsg)
 	}
-	entryReadsComplete := len(mcpCatalog.Status.SyncErrors) == 0
+	// Entries removed from complete reads cannot be referenced, even though they are only
+	// deleted once the whole sync succeeds.
+	var removedEntries map[string]struct{}
+	if len(mcpCatalog.Status.SyncErrors) == 0 {
+		removed, err := removedCatalogEntries(req.Ctx, req.Client, mcpCatalog, toAdd)
+		if err != nil {
+			return err
+		}
+		removedEntries = make(map[string]struct{}, len(removed))
+		for _, entry := range removed {
+			removedEntries[entry.Name] = struct{}{}
+		}
+	}
 	onRefusal := make(map[string]*v1.VMCP)
-	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, incompleteSources, onRefusal, entryReadsComplete)
+	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, incompleteSources, onRefusal, removedEntries)
 	if err != nil {
 		return err
 	}
@@ -248,6 +260,13 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		return nil
 	}
 
+	// Missing entries cannot be reconciled safely from a partial desired set, and a vMCP
+	// retained after an error may still snapshot them.
+	if len(mcpCatalog.Status.SyncErrors) == 0 {
+		if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, toAdd); err != nil {
+			return err
+		}
+	}
 	if err := reconcileRemovedVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, retainedVMCPs, incompleteSources); err != nil {
 		return err
 	}
@@ -384,39 +403,44 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 	return result, errsBySourceURL, nil
 }
 
-func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object) (map[string]struct{}, error) {
-	deleted := make(map[string]struct{})
+// removedCatalogEntries returns the catalog's source-managed entries that are not desired.
+func removedCatalogEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object) ([]v1.MCPServerCatalogEntry, error) {
 	desiredNames := make(map[string]struct{}, len(desired))
 	for _, obj := range desired {
 		if entry, ok := obj.(*v1.MCPServerCatalogEntry); ok {
 			desiredNames[entry.Name] = struct{}{}
 		}
 	}
+	var entries v1.MCPServerCatalogEntryList
+	if err := c.List(ctx, &entries, kclient.InNamespace(catalog.Namespace), kclient.MatchingFields{"spec.mcpCatalogName": catalog.Name}); err != nil {
+		return nil, fmt.Errorf("failed to list catalog entries: %w", err)
+	}
+	var removed []v1.MCPServerCatalogEntry
+	for _, entry := range entries.Items {
+		if _, ok := desiredNames[entry.Name]; !ok && entry.Spec.SourceURL != "" {
+			removed = append(removed, entry)
+		}
+	}
+	return removed, nil
+}
+
+func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object) error {
+	removed, err := removedCatalogEntries(ctx, c, catalog, desired)
+	if err != nil {
+		return err
+	}
 	configuredSources := make(map[string]struct{}, len(catalog.Spec.SourceURLs))
 	for _, sourceURL := range catalog.Spec.SourceURLs {
 		configuredSources[mcp.SourceIDForURL(sourceURL)] = struct{}{}
 	}
 
-	var entries v1.MCPServerCatalogEntryList
-	if err := c.List(ctx, &entries, kclient.InNamespace(catalog.Namespace), kclient.MatchingFields{"spec.mcpCatalogName": catalog.Name}); err != nil {
-		return nil, fmt.Errorf("failed to list catalog entries: %w", err)
-	}
-
 	missingNames := make(map[string]struct{})
-	for i := range entries.Items {
-		entry := &entries.Items[i]
-		if _, ok := desiredNames[entry.Name]; ok {
-			continue
-		}
-		if entry.Spec.SourceURL == "" {
-			continue
-		}
-
+	for i := range removed {
+		entry := &removed[i]
 		if _, configured := configuredSources[mcp.SourceIDForURL(entry.Spec.SourceURL)]; !configured {
 			if err := c.Delete(ctx, entry); err != nil && !apierrors.IsNotFound(err) {
-				return nil, fmt.Errorf("failed to delete catalog entry %q from removed source: %w", entry.Name, err)
+				return fmt.Errorf("failed to delete catalog entry %q from removed source: %w", entry.Name, err)
 			}
-			deleted[entry.Name] = struct{}{}
 			slog.Info("Deleted MCP catalog entry from removed source", "catalog", catalog.Name, "entry", entry.Name, "source", entry.Spec.SourceURL)
 			continue
 		}
@@ -425,12 +449,12 @@ func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.
 	}
 
 	if len(missingNames) == 0 {
-		return deleted, nil
+		return nil
 	}
 
 	var servers v1.MCPServerList
 	if err := c.List(ctx, &servers, kclient.InNamespace(catalog.Namespace)); err != nil {
-		return nil, fmt.Errorf("failed to list servers for removed catalog entries: %w", err)
+		return fmt.Errorf("failed to list servers for removed catalog entries: %w", err)
 	}
 	referencedNames := make([]string, 0, len(missingNames))
 	for _, server := range servers.Items {
@@ -444,20 +468,19 @@ func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.
 	for entryName := range missingNames {
 		entry := &v1.MCPServerCatalogEntry{Name: entryName, Namespace: catalog.Namespace}
 		if err := c.Delete(ctx, entry); err != nil && !apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("failed to delete unused catalog entry %q: %w", entryName, err)
+			return fmt.Errorf("failed to delete unused catalog entry %q: %w", entryName, err)
 		}
-		deleted[entryName] = struct{}{}
 		slog.Info("Deleted unused removed MCP catalog entry", "catalog", catalog.Name, "entry", entryName)
 	}
 
 	for _, entryName := range referencedNames {
 		if err := detachCatalogEntry(ctx, c, catalog, entryName); err != nil {
-			return nil, fmt.Errorf("failed to detach catalog entry %q: %w", entryName, err)
+			return fmt.Errorf("failed to detach catalog entry %q: %w", entryName, err)
 		}
 		slog.Info("Detached removed MCP catalog entry with active servers", "catalog", catalog.Name, "entry", entryName)
 	}
 
-	return deleted, nil
+	return nil
 }
 
 func detachCatalogEntry(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, entryName string) error {

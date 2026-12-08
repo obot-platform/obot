@@ -37,7 +37,7 @@ type catalogAgentIDs struct {
 // versionSkippedRefs are unavailable on this Obot version, like the entry, and are left out
 // without reporting a sync error. An existing vMCP left out this way is returned in retained, so
 // that it is kept as it is rather than removed, with its servers and configuration.
-func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}, incompleteSources map[string]string, onRefusal map[string]*v1.VMCP, entryReadsComplete bool) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
+func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}, incompleteSources map[string]string, onRefusal map[string]*v1.VMCP, removedEntries map[string]struct{}) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
 	entries := make([]kclient.Object, 0, len(objs))
 	vmcps := make([]*v1.VMCP, 0)
 	entriesByRef := make(map[string]*v1.MCPServerCatalogEntry)
@@ -83,15 +83,6 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			existingByName[existing.Name] = existing
 		}
 	}
-	// Recover legacy references before pruning, then resolve ID references
-	// against the surviving entries and the entries this sync will publish.
-	var deletedEntries map[string]struct{}
-	if entryReadsComplete {
-		var err error
-		if deletedEntries, err = reconcileRemovedEntries(ctx, c, catalog, entries); err != nil {
-			return nil, nil, nil, err
-		}
-	}
 	if len(vmcps) == 0 {
 		return objs, nil, nil, nil
 	}
@@ -109,8 +100,7 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		deletingEntries := make(map[string]struct{})
 		for i := range stored.Items {
 			entry := &stored.Items[i]
-			// A cached list may still contain an entry removed by this sync.
-			if _, deleted := deletedEntries[entry.Name]; deleted {
+			if _, removed := removedEntries[entry.Name]; removed {
 				continue
 			}
 			if entry.DeletionTimestamp.IsZero() {
