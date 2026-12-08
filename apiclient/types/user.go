@@ -48,8 +48,9 @@ const (
 	GroupTunnel        = "obot-tunnel"
 	GroupTunnelBridge  = "obot-tunnel-bridge"
 	GroupTunnelPeer    = "obot-tunnel-peer"
-	// GroupVMCPHandoff marks a public vMCP request another replica forwarded to its connection's owner. Only the
-	// tunnel authenticator assigns it, and only for the composite route.
+	// GroupVMCPHandoff marks a public vMCP request another replica forwarded to its connection's owner. It comes only
+	// from a signed handoff token, through the token service or the delegated-token authenticator, and
+	// RequireOwnerTunnelForHandoffs (pkg/tunnel) accepts it only on requests the owner's tunnel delivered.
 	GroupVMCPHandoff = "obot-vmcp-handoff"
 	// GroupClaudeEnvironment identifies server-issued Claude runner credentials.
 	GroupClaudeEnvironment = "claude-environment"

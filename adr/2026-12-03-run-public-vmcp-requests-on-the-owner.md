@@ -26,12 +26,17 @@ catalog serves both policy and execution.
   handoff token signed like `main`'s composite loopback tokens. The token
   names the caller, is bound to one connection and the public URL, and
   expires after a minute. It carries `GroupVMCPHandoff` and retains
-  `GroupClaudeEnvironment` for Claude environment callers.
+  `GroupClaudeEnvironment` for Claude environment callers. Ingress sends the
+  client's address in `X-Obot-MCP-Handoff-Client-Addr`, and the owner
+  restores it as `RemoteAddr`, so the owner audits the address one replica
+  would.
 - **The owner** authenticates the token with the existing token
   authenticators. A handoff token authenticates only on a request its own
   tunnel delivered, and the tunnel delivers nothing else. The owner rechecks
   access, restores the public request, and runs inspection, hooks,
   guardrails, audit, and MMMCP.
+- **Scoped composite traffic** (loopback) stays on the replica that received
+  it. Only public handoffs cross replicas.
 - **Failures** return `503` and are never replayed. Ingress audits a failure
   only when the owner certainly never received the request.
 
@@ -40,8 +45,10 @@ catalog serves both policy and execution.
 Gatekeeping runs once at ingress; everything that depends on the catalog runs
 on the owner. The caller's identity comes only from a signed token, so the
 peer tunnel, the peer token, and relayed headers cannot choose it. Reusing the
-token authenticators keeps the API server middleware and authorization flow
-unchanged.
+token authenticators keeps the API server's request flow: the owner
+authenticates, authorizes, and rate-limits a handoff through the same
+middleware. Only the middleware handles the handoff group: a gate around the
+authenticators limits it to the owner tunnel, and the rate limiter exempts it.
 
 ## Consequences
 
