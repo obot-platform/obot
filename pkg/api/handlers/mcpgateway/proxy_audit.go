@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -139,6 +140,20 @@ func (a *proxyAudit) setCaller(caller kuser.Info) {
 		}
 		a.entry.Metadata[obotmcp.AuditLogOnBehalfOf] = onBehalfOf
 	}
+}
+
+// setAPIKey attributes the entry to the API key that authenticated caller, as its verified principal records it, for
+// a request whose credential the gateway did not see. convertMCPAuditLog stores it as the entry's key.
+func (a *proxyAudit) setAPIKey(caller kuser.Info) {
+	key, ok := principal.APIKeyAttributionFromUser(caller)
+	if a == nil || !ok {
+		return
+	}
+	if a.entry.Metadata == nil {
+		a.entry.Metadata = map[string]string{}
+	}
+	a.entry.Metadata[principal.APIKeyIDExtra] = strconv.FormatUint(uint64(key.ID), 10)
+	a.entry.Metadata[principal.APIKeyNameExtra] = key.Name
 }
 
 // setComponent attributes the entry to the vMCP component at componentURL, when the gateway resolved the call to one.

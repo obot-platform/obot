@@ -31,6 +31,9 @@ const (
 	// compositeLoopbackTokenTTL bounds each token minted for a composite's
 	// loopback and component connections.
 	compositeLoopbackTokenTTL = 10 * time.Minute
+	// compositeHandoffTokenTTL bounds the replay of a handoff token captured in
+	// transit. The owner checks it once, when the request starts.
+	compositeHandoffTokenTTL = time.Minute
 )
 
 // Only the owner replica's authenticated request supplies the OAuth lookup identity.
@@ -282,4 +285,28 @@ func compositeAuthorizationURLs(lookup func(api.Context) ([]mmmcp.AuthorizationU
 		req.Request = req.WithContext(ctx)
 		return lookup(req)
 	}
+}
+
+// compositeHandoffToken signs caller into the token a public vMCP request carries to the owner of instance. The token
+// is bound to that connection and to publicURL, the connect URL the client reached through connectID. It carries only
+// GroupVMCPHandoff, which reaches only the owner's composite route, and names only that connection, whatever else the
+// caller's credential reaches, so a token captured in transit grants nothing on any other route or connection.
+func compositeHandoffToken(ctx context.Context, tokens compositeTokenService, caller user.Info, publicURL, instance, connectID string, now time.Time) (string, error) {
+	groups := []string{types.GroupVMCPHandoff}
+	if _, ok := principal.OnBehalfOf(caller); ok {
+		delegation, loopback, err := delegatedLoopback(caller, publicURL, instance, nil, connectID)
+		if err != nil {
+			return "", err
+		}
+		loopback.Groups = groups
+		token, _, err := tokens.NewDelegatedLoopbackToken(ctx, delegation, loopback, compositeHandoffTokenTTL)
+		return token, err
+	}
+	tokenContext := compositeLoopbackTokenContext(caller, publicURL, instance, nil, connectID, now)
+	tokenContext.UserGroups = append(groups, slices.DeleteFunc(tokenContext.UserGroups, func(group string) bool {
+		return slices.Contains([]string{types.GroupMCP, types.GroupCompositeMCP, types.GroupAuthenticated}, group)
+	})...)
+	tokenContext.ExpiresAt = persistent.NewTime(now.Add(compositeHandoffTokenTTL))
+	_, token, err := tokens.NewToken(ctx, tokenContext)
+	return token, err
 }

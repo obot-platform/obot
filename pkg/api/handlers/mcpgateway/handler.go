@@ -15,6 +15,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,9 @@ const (
 var (
 	errMCPServerRequiresConfiguration = errors.New("mcp server requires configuration")
 )
+
+// handoffInstanceKey records, on a handoff restored by restoreHandoff, the connection it was forwarded to.
+type handoffInstanceKey struct{}
 
 type Handler struct {
 	ctx                       context.Context
@@ -190,10 +194,6 @@ func compositeLoopbackURLs(serverURL, mcpServerName string, transform func(strin
 	return audienceURL, transform(audienceURL)
 }
 
-func compositeSessionKey(serverConfig mcp.ServerConfig) string {
-	return tunnel.CompositeSessionKey(serverConfig.MCPServerName)
-}
-
 func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, globalTokenStore mcp.GlobalTokenStore, tokenService *persistent.TokenService, auditLogCollector proxyAuditCollector, serverURL, dsn, secretBindingAllowedLabel string, tunnelManager *tunnel.Manager, authorizationURLs func(api.Context) ([]mmmcp.AuthorizationURL, error), guardrailEngine *guardrails.Engine) (*Handler, error) {
 	ctx, cancel := context.WithCancel(ctx)
 
@@ -259,7 +259,164 @@ func (h *Handler) Close() error {
 	return nil
 }
 
+// forwardPublicVMCP selects the owner for an already authorized public vMCP
+// request. The owner resolves component configuration and runs the MCP pipeline.
+func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1.VMCPInstance) error {
+	// Connections are stored under the caller's encoded principal, as the owner looks them up.
+	userID, err := principal.CallerOwner(req.User)
+	if err != nil {
+		return err
+	}
+	// A canonical vMCP URL may authorize access to the vMCP without selecting
+	// an instance. Affinity uses the caller's instance name, so look it up
+	// and create a connection only when the caller has none.
+	if instance == nil {
+		instance, err = vmcpaccess.FindInstance(req.Context(), req.Storage, vmcp.Namespace, vmcp.Name, userID)
+		if err == nil && instance == nil {
+			if len(vmcp.Spec.Manifest.Components) == 0 {
+				err = types.NewErrBadRequest("cannot connect to a VMCP without components")
+			} else if err = mcp.CheckVMCPStaticOAuth(vmcp, nil, req.User); err == nil {
+				instance, err = mcp.CreateVMCPConnection(req.Context(), req.Storage, vmcp, userID)
+			}
+		}
+		if err != nil {
+			// Answer as the owner's deployment would, so a plan refusal reaches the client as a JSON-RPC error.
+			err = deploymentError(err)
+			if response := mcpJSONRPCErrorResponse(req.Request, err); response != nil {
+				response.write(req.ResponseWriter, nil)
+				return nil
+			}
+			return err
+		}
+	}
+
+	if h.tokenService == nil {
+		return errors.New("forwarding a vMCP request needs the token service")
+	}
+	// The owner reads only the host and path the client used.
+	publicURL := url.URL{Host: req.Host, Path: req.URL.Path, RawPath: req.URL.RawPath}
+	token, err := compositeHandoffToken(req.Context(), h.tokenService, req.User, publicURL.String(), instance.Name, req.PathValue("mcp_id"), time.Now())
+	if err != nil {
+		return err
+	}
+	key := tunnel.CompositeSessionKey(instance.Name)
+	operation := "claim"
+	if !h.tunnelManager.HasCompositeSession(key) {
+		err = h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key)
+	}
+	var mayHaveReachedOwner bool
+	if err == nil {
+		operation = "forward"
+		mayHaveReachedOwner, err = h.tunnelManager.ForwardPublicComposite(req.ResponseWriter, req.Request, key, instance.Name, token)
+	}
+	if err == nil {
+		return nil
+	}
+
+	slog.WarnContext(req.Context(), "vMCP owner forwarding failed",
+		"operation", operation, "vmcp_id", vmcp.Name, "instance_id", instance.Name,
+		"method", req.Method, "may_have_reached_owner", mayHaveReachedOwner)
+
+	// Write an ingress audit entry only when delivery failed before the owner
+	// could audit the request. If delivery is uncertain, the warning above
+	// records the failure without risking a duplicate audit entry.
+	if !mayHaveReachedOwner {
+		if h.auditLogCollector != nil {
+			entry := buildMCPProxyAuditEntry(req.Request, map[string]string{
+				"mcpID": vmcp.Name, "mcpServerDisplayName": vmcp.Spec.Manifest.DisplayName, "userID": userID,
+			})
+			entry.CallType = "transport/error"
+			entry.ResponseStatus = http.StatusServiceUnavailable
+			entry.Error = "composite owner is unavailable"
+			entry.SetProcessingTime()
+			h.auditLogCollector.CollectMCPProxyAuditEntry(entry, true, "", "")
+		}
+	}
+	http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
+	return nil
+}
+
+// Proxy serves the public MCP route. A vMCP request is forwarded to the
+// replica that owns its connection, so that one catalog supplies its tools for
+// both policy and execution.
 func (h *Handler) Proxy(req api.Context) error {
+	return h.proxy(req, false)
+}
+
+// ProxyComposite serves the internal composite route: public vMCP requests
+// another replica forwarded to this connection's owner, and scoped composite
+// traffic, which runs here only on its owner.
+func (h *Handler) ProxyComposite(req api.Context) error {
+	// Only the owner's own loopback and its tunnel deliver composite traffic, and both mark it.
+	throughTunnel := h.tunnelManager.CompositeTunnelRequest(req.Request)
+	if _, valid := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request); !valid {
+		http.Error(req.ResponseWriter, "invalid composite owner marker", http.StatusForbidden)
+		return nil
+	}
+	// The tunnel delivers only handoffs, and a handoff arrives only through it: neither a loopback token sent through
+	// the tunnel nor a handoff token sent to the local loopback runs here.
+	handoff := slices.Contains(req.User.GetGroups(), types.GroupVMCPHandoff)
+	if handoff != throughTunnel {
+		http.Error(req.ResponseWriter, "invalid composite forwarding", http.StatusForbidden)
+		return nil
+	}
+	if handoff {
+		public, caller, err := restoreHandoff(req.Request, req.User)
+		if err != nil {
+			http.Error(req.ResponseWriter, "invalid composite forwarding", http.StatusForbidden)
+			return nil
+		}
+		req.Request, req.User = public, caller
+	}
+	return h.proxy(req, true)
+}
+
+// restoreHandoff returns the public request that caller's signed handoff token names, and caller without the handoff
+// group. The token must be bound to this connection.
+func restoreHandoff(r *http.Request, caller user.Info) (*http.Request, user.Info, error) {
+	instance, extra := r.PathValue("mcp_id"), caller.GetExtra()
+	public, err := url.Parse(cmp.Or(extra["resource"]...))
+	if err != nil {
+		return nil, nil, err
+	}
+	id, ok := strings.CutPrefix(public.Path, "/mcp-connect/")
+	if !ok || id == "" || strings.Contains(id, "/") || public.Host == "" || !slices.Equal(extra["mcp_id"], []string{instance}) {
+		return nil, nil, errors.New("the handoff token is not bound to this connection")
+	}
+	r = r.WithContext(context.WithValue(r.Context(), handoffInstanceKey{}, instance))
+	r.URL = &url.URL{Path: public.Path, RawPath: public.RawPath, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
+	r.Host = public.Host
+	r.RequestURI = r.URL.RequestURI()
+	r.RemoteAddr = cmp.Or(r.Header.Get(tunnel.HandoffClientAddrHeader), r.RemoteAddr)
+	r.Header.Del(tunnel.HandoffClientAddrHeader)
+	r.SetPathValue("mcp_id", id)
+	// The token carries only the handoff group. Delivered through this owner's tunnel, its caller is the MCP caller
+	// ingress admitted.
+	groups := slices.DeleteFunc(slices.Clone(caller.GetGroups()), func(group string) bool { return group == types.GroupVMCPHandoff })
+	for _, group := range []string{types.GroupMCP, types.GroupAuthenticated} {
+		if !slices.Contains(groups, group) {
+			groups = append(groups, group)
+		}
+	}
+	return r, &user.DefaultInfo{
+		Name:   caller.GetName(),
+		UID:    caller.GetUID(),
+		Groups: groups,
+		Extra:  extra,
+	}, nil
+}
+
+// handoffInstance returns the connection a handoff restored by restoreHandoff was forwarded to, or "".
+func handoffInstance(r *http.Request) string {
+	instance, _ := r.Context().Value(handoffInstanceKey{}).(string)
+	return instance
+}
+
+// proxy forwards a public vMCP request to the replica that owns its connection,
+// unless this replica is that owner, and serves every other request here.
+func (h *Handler) proxy(req api.Context, owner bool) error {
+	isCompositeRequest := strings.HasPrefix(req.URL.Path, "/mcp-connect-composite/")
+	internalComposite := authz.IsCompositeMCPRequest(req.User, req.PathValue("mcp_id"))
 	if !req.UserIsAuthenticated() {
 		mcpAuthRequiredResponse(req, false).write(req.ResponseWriter, nil)
 
@@ -268,10 +425,32 @@ func (h *Handler) Proxy(req api.Context) error {
 
 	// Authorization has already checked component membership. Only signed,
 	// scoped composite callers may supply attribution generated at the outer gateway.
-	internalComposite := authz.IsCompositeMCPRequest(req.User, req.PathValue("mcp_id"))
 	if !internalComposite {
 		attribution.Strip(req.Request.Header)
 	}
+	if !isCompositeRequest {
+		h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
+	}
+
+	// Only handlers built without a tunnel manager, in tests, skip forwarding; a vMCP request can't be served without one.
+	if !owner && h.tunnelManager != nil {
+		// Resolved as authorization did, which already checked access to it.
+		vmcp, instance, err := vmcpaccess.ResolveConnectID(req.Context(), req.Storage, req.PathValue("mcp_id"), req.User.GetUID())
+		if err != nil {
+			return err
+		}
+		if vmcp != nil {
+			return h.forwardPublicVMCP(req, vmcp, instance)
+		}
+	}
+	return h.serve(req)
+}
+
+// serve runs an MCP request's pipeline on this replica.
+func (h *Handler) serve(req api.Context) error {
+	isCompositeRequest := strings.HasPrefix(req.URL.Path, "/mcp-connect-composite/")
+	internalComposite := authz.IsCompositeMCPRequest(req.User, req.PathValue("mcp_id"))
+	ownerInstance := handoffInstance(req.Request)
 
 	serverConfig, err := h.ensureServerIsDeployed(req)
 	if err != nil {
@@ -302,52 +481,27 @@ func (h *Handler) Proxy(req api.Context) error {
 		return err
 	}
 
-	isCompositeRequest := strings.HasSuffix(req.URL.Path, "/mcp-connect-composite/"+req.PathValue("mcp_id"))
-	if isCompositeRequest {
-		ownerMarkerPresent, ownerLocal := h.tunnelManager.ConsumeCompositeOwnerRequest(req.Request)
-		if ownerMarkerPresent && !ownerLocal {
-			http.Error(req.ResponseWriter, "invalid composite owner marker", http.StatusForbidden)
-
-			return nil
-		}
-
-		if !ownerLocal {
-			key := compositeSessionKey(serverConfig)
-			if !h.tunnelManager.HasCompositeSession(key) {
-				if err := h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key); err != nil {
-					http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
-
-					return nil
-				}
-			}
-
-			if err := h.tunnelManager.ForwardComposite(req.ResponseWriter, req.Request, key, serverConfig.MCPServerName); err != nil {
-				http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
-			}
-
-			return nil
-		}
-	}
-
 	var (
 		token       string
 		tokenSource oauth2.TokenSource
 		now         = time.Now()
 		// pairCall is the call of a request that authorizes with the upstream account a user connected through an agent
 		// (usesPairToken), so that it can be answered with a tool error when the account no longer works.
-		pairCall  *mcpCall
-		pairToken = !isCompositeRequest && serverConfig.Runtime != types.RuntimeVMCP && usesPairToken(serverConfig)
+		pairCall    *mcpCall
+		pairToken   = !isCompositeRequest && serverConfig.Runtime != types.RuntimeVMCP && usesPairToken(serverConfig)
+		localHeader string
+		capability  string
 	)
 	if pairToken {
 		pairCall = peekMCPCall(req.Request)
 	}
 	if !isCompositeRequest {
-		// For aggregate runtimes, the /mcp-connect/{mcp_id} path only handles audit logs and hooks.
-		// The URL is changed to /mcp-connect-composite/{mcp_id} which comes back here and handles
-		// the multi-MCP server configuration (and calls no audit logs nor hooks).
 		if serverConfig.Runtime == types.RuntimeVMCP {
-			compositeAudienceURL, compositeTargetURL := compositeLoopbackURLs(h.serverURL, serverConfig.MCPServerName, h.mcpSessionManager.TransformObotHostname)
-			serverConfig.URL = compositeTargetURL
+			if ownerInstance == "" {
+				return types.NewErrHTTP(http.StatusServiceUnavailable, "composite connection changed")
+			}
+			compositeAudienceURL, _ := compositeLoopbackURLs(h.serverURL, serverConfig.MCPServerName, h.mcpSessionManager.TransformObotHostname)
+			serverConfig.URL, localHeader, capability = h.tunnelManager.LocalCompositeTarget(serverConfig.MCPServerName)
 
 			authorizedMCPIDs := make([]string, 0, len(serverConfig.Components))
 
@@ -409,10 +563,6 @@ func (h *Handler) Proxy(req api.Context) error {
 			}
 		}
 
-		if token != "" {
-			serverConfig.Headers = append(serverConfig.Headers, "Authorization=Bearer "+token)
-		}
-
 		// At the outer vMCP gateway, derive attribution for this frontend request.
 		// At a component gateway, select the trusted values forwarded by mmmcp;
 		// re-deriving them from its pooled JWT would restore the opening caller.
@@ -429,12 +579,16 @@ func (h *Handler) Proxy(req api.Context) error {
 			}
 		}
 
-		client, err := h.mcpSessionManager.HTTPClientForServer(serverConfig, mcp.HTTPClientOptions{
-			TokenSource:   tokenSource,
-			DirectConnect: true,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to get HTTP client for server: %w", err)
+		transport := http.DefaultTransport
+		if localHeader == "" {
+			client, err := h.mcpSessionManager.HTTPClientForServer(serverConfig, mcp.HTTPClientOptions{
+				TokenSource:   tokenSource,
+				DirectConnect: true,
+			})
+			if err != nil {
+				return fmt.Errorf("failed to get HTTP client for server: %w", err)
+			}
+			transport = client.Transport
 		}
 
 		u, err := url.Parse(serverConfig.URL)
@@ -458,6 +612,10 @@ func (h *Handler) Proxy(req api.Context) error {
 			return fmt.Errorf("failed to prepare MCP request audit log: %w", err)
 		}
 		audit.setCaller(req.User)
+		if handoffInstance(req.Request) != "" {
+			// The owner never sees the client's key, which ingress replaced with the handoff token.
+			audit.setAPIKey(req.User)
+		}
 
 		// Initialization starts a new session, even if the client retained a stale ID.
 		if audit != nil && audit.initialize {
@@ -561,9 +719,14 @@ func (h *Handler) Proxy(req api.Context) error {
 		}
 
 		(&httputil.ReverseProxy{
-			Transport: client.Transport,
+			Transport: transport,
 			Rewrite: func(r *httputil.ProxyRequest) {
 				rewriteProxyRequest(r, u)
+				if localHeader != "" {
+					r.Out.URL.Path, r.Out.URL.RawPath = u.Path, ""
+					r.Out.Header.Set(localHeader, capability)
+					r.Out.Header.Set("Authorization", "Bearer "+token)
+				}
 				for name := range obotHeaders {
 					r.Out.Header.Set(name, obotHeaders.Get(name))
 				}
@@ -727,7 +890,8 @@ func deploymentError(err error) error {
 }
 
 func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, error) {
-	mcpID := req.PathValue("mcp_id")
+	ownerInstance := handoffInstance(req.Request)
+	mcpID := cmp.Or(ownerInstance, req.PathValue("mcp_id"))
 
 	if system.IsSystemMCPServerID(mcpID) {
 		return h.ensureSystemServerIsDeployed(req, mcpID)

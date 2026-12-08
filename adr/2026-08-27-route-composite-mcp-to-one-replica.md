@@ -1,9 +1,9 @@
 # 2026-08-27: Route each composite MCP server through one Obot replica
 
-- **Status:** Accepted
+- **Status:** Superseded
 - **Date:** 2026-08-27
 - **Supersedes:** None
-- **Superseded by:** None
+- **Superseded by:** [Run public vMCP requests on the owner](2026-12-03-run-public-vmcp-requests-on-the-owner.md) (what is routed to the owner and the owner marker's role)
 
 ## Related issues
 
