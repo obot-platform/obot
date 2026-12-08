@@ -342,6 +342,9 @@ func (s *Server) Wrap(f api.HandlerFunc) http.HandlerFunc {
 					Path:   "/",
 					MaxAge: -1,
 				})
+				// Clear the recovery cookie too. A disabled recovery user's would otherwise shadow any other sign-in in
+				// this browser for the rest of the hour.
+				auth.ClearRecoverySessionCookie(rw, strings.HasPrefix(s.baseURL, "https://"))
 				// A browser would show the refusal of a page as a bare text page, and the UI that explains it would
 				// never load, so the browser is sent to the login page instead, which says why.
 				if isPageLoad(req) && req.URL.String() != accountInactiveLoginPath {

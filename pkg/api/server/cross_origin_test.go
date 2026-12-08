@@ -58,6 +58,27 @@ func TestCrossOriginCookieRequests(t *testing.T) {
 			rejected: true,
 		},
 		{
+			// SameSite=Strict still sends the recovery cookie to a same-site sibling host.
+			name:   "same-site tenant posts with the secure recovery session cookie",
+			method: http.MethodPost,
+			headers: map[string]string{
+				"Sec-Fetch-Site": "same-site",
+				"Origin":         "https://tenant-b.example.ai",
+			},
+			cookies:  []string{auth.RecoverySessionCookieName(true)},
+			rejected: true,
+		},
+		{
+			name:   "same-site tenant posts with the recovery session cookie",
+			method: http.MethodPost,
+			headers: map[string]string{
+				"Sec-Fetch-Site": "same-site",
+				"Origin":         "https://tenant-b.example.ai",
+			},
+			cookies:  []string{auth.RecoverySessionCookieName(false)},
+			rejected: true,
+		},
+		{
 			name:   "cross-origin delete without fetch metadata",
 			method: http.MethodDelete,
 			headers: map[string]string{

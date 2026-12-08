@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,8 +21,15 @@ import (
 	"gorm.io/gorm"
 )
 
+// configuredAuthProviderGetter returns the auth provider users sign in through, or "" when none is configured. The
+// dispatcher is one.
+type configuredAuthProviderGetter interface {
+	GetConfiguredAuthProvider(context.Context) (string, error)
+}
+
 type LocalAuthHandler struct {
-	provider *localauth.Provider
+	provider      *localauth.Provider
+	authProviders configuredAuthProviderGetter
 }
 
 // LocalAuthUser is a user of the local auth provider, as returned by the API.
@@ -44,9 +52,10 @@ type localAuthActivationRequest struct {
 	SetupToken string `json:"setupToken"`
 }
 
-func NewLocalAuthHandler(provider *localauth.Provider) *LocalAuthHandler {
+func NewLocalAuthHandler(provider *localauth.Provider, authProviders configuredAuthProviderGetter) *LocalAuthHandler {
 	return &LocalAuthHandler{
-		provider: provider,
+		provider:      provider,
+		authProviders: authProviders,
 	}
 }
 
@@ -114,6 +123,8 @@ func (h *LocalAuthHandler) Create(req api.Context) error {
 }
 
 // SetPassword resets a local user's password, which also signs them out of all their sessions.
+// A support recovery session may reset Owner and Auditor accounts too, and its reset always makes the account change
+// the password at its next sign-in.
 func (h *LocalAuthHandler) SetPassword(req api.Context) error {
 	if err := h.enabled(req); err != nil {
 		return err
@@ -133,7 +144,8 @@ func (h *LocalAuthHandler) SetPassword(req api.Context) error {
 		return types.NewErrBadRequest("%s", apiMessage(req, "local_invalid_body", "detail", err.Error()))
 	}
 
-	err = h.provider.SetPassword(req.Context(), id, body.Password, defaultTrue(body.RequirePasswordChange))
+	// Support chose the password, so a recovery reset never lets the account keep it, whatever the request asks.
+	err = h.provider.SetPassword(req.Context(), id, body.Password, defaultTrue(body.RequirePasswordChange) || req.UserIsRecovery())
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return types.NewErrNotFound("%s", apiMessage(req, "local_user_not_found"))
 	} else if invalid, ok := errors.AsType[localauth.InvalidUserError](err); ok {
@@ -257,6 +269,8 @@ func (h *LocalAuthHandler) Delete(req api.Context) error {
 
 // userForMutation resolves the Local identity and applies the same role protections as OrgUser deletion.
 // A local account that has never signed in may not have an organization user yet.
+// A support recovery session may change Owner and Auditor accounts as an Owner can, because it's the only way back in
+// when every Local Owner is locked out. authz.RecoveryRoutes only lets it reset passwords.
 func (h *LocalAuthHandler) userForMutation(req api.Context, id uint) (*gatewaytypes.User, error) {
 	localUser, err := h.provider.GetUser(req.Context(), id)
 	if err != nil {
@@ -281,7 +295,7 @@ func (h *LocalAuthHandler) userForMutation(req api.Context, id uint) (*gatewayty
 		role = types.RoleOwner
 	}
 	privileged := role.HasRole(types.RoleOwner) || role.HasRole(types.RoleAuditor)
-	if !req.UserIsOwner() && privileged {
+	if !req.UserIsOwner() && !req.UserIsRecovery() && privileged {
 		slog.Info("Denied local auth user mutation", "targetLocalUserID", localUser.ID, "reason", "privileged_user_mutation_requires_owner")
 		return nil, types.NewErrHTTP(http.StatusForbidden, apiMessage(req, "local_privileged_user_requires_owner"))
 	}
@@ -289,10 +303,30 @@ func (h *LocalAuthHandler) userForMutation(req api.Context, id uint) (*gatewayty
 	return gatewayUser, nil
 }
 
+// enabled refuses every Local auth request while authentication is disabled, and a support recovery session's while
+// Local doesn't serve sign-ins.
 func (h *LocalAuthHandler) enabled(req api.Context) error {
 	if h.provider == nil {
 		return types.NewErrBadRequest("%s", apiMessage(req, "local_unavailable"))
 	}
+	return h.requireLocalServingForRecovery(req)
+}
+
+// requireLocalServingForRecovery refuses a support recovery session unless Local is the configured auth provider. The
+// session is there to repair sign-in, and Local accounts only matter to that while users sign in with them.
+func (h *LocalAuthHandler) requireLocalServingForRecovery(req api.Context) error {
+	if !req.UserIsRecovery() {
+		return nil
+	}
+
+	configured, err := h.authProviders.GetConfiguredAuthProvider(req.Context())
+	if err != nil {
+		return fmt.Errorf("failed to get configured auth provider: %w", err)
+	}
+	if configured != system.LocalAuthProvider {
+		return types.NewErrHTTP(http.StatusForbidden, apiMessage(req, "local_recovery_requires_local"))
+	}
+
 	return nil
 }
 

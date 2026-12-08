@@ -58,6 +58,7 @@ import (
 	"github.com/obot-platform/obot/pkg/otel"
 	"github.com/obot-platform/obot/pkg/producttelemetry"
 	"github.com/obot-platform/obot/pkg/proxy"
+	"github.com/obot-platform/obot/pkg/recovery"
 	"github.com/obot-platform/obot/pkg/scim"
 	scimsetup "github.com/obot-platform/obot/pkg/scim/setup"
 	"github.com/obot-platform/obot/pkg/serviceaccounts"
@@ -108,6 +109,7 @@ type (
 	EncryptionConfig  encryption.Options
 	MCPConfig         mcp.Options
 	LicenseConfig     license.Config
+	RecoveryConfig    recovery.Config
 )
 
 type Config struct {
@@ -176,6 +178,7 @@ type Config struct {
 	RateLimiterConfig
 	MCPConfig
 	LicenseConfig
+	RecoveryConfig
 	storageservices.Config
 }
 
@@ -216,6 +219,7 @@ type Services struct {
 	GatewayServer         *gserver.Server
 	Bootstrapper          *bootstrap.Bootstrap
 	LocalAuthProvider     *localauth.Provider
+	RecoveryService       *recovery.Service
 	// BifrostEngine is the embedded LLM gateway.
 	BifrostEngine *llmengine.Engine
 	// GuardrailEngine checks LLM gateway traffic and MCP tool calls.
@@ -1051,7 +1055,10 @@ func New(ctx context.Context, config Config) (*Services, error) {
 	gatewayServer.SetLLMGateway(bifrostEngine)
 
 	authenticators := gserver.NewGatewayTokenReviewer(gatewayClient, providerDispatcher)
-	var localAuthProvider *localauth.Provider
+	var (
+		localAuthProvider *localauth.Provider
+		recoveryService   *recovery.Service
+	)
 	if config.EnableAuthentication {
 		proxyManager = proxy.NewProxyManager(providerDispatcher, config.Hostname, config.UIHostname)
 
@@ -1110,6 +1117,15 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		}
 		// Add anonymous user authenticator
 		authenticators = union.NewFailOnError(authenticators, authn.Anonymous{})
+		// Support recovery heads the chain when there are keys to verify its grants with. A recovery session's cookie
+		// must win over any other sign-in in the same browser, such as the staged provider's during a switch.
+		recoveryService, err = recovery.NewService(gatewayClient, config.Hostname, config.RecoveryPublicKeys)
+		if err != nil {
+			return nil, err
+		}
+		if recoveryService != nil {
+			authenticators = union.NewFailOnError(recoveryService, authenticators)
+		}
 
 		// Clean up "nobody" user from previous "Authentication Disabled" runs.
 		// This reduces the chance that someone could authenticate as "nobody" and get admin access once authentication
@@ -1268,6 +1284,7 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		AgentDelegationCleanup:       vmcp.NewDelegatedSetupCleanup(storageClient, gatewayClient),
 		Bootstrapper:                 bootstrapper,
 		LocalAuthProvider:            localAuthProvider,
+		RecoveryService:              recoveryService,
 		BifrostEngine:                bifrostEngine,
 		GuardrailEngine:              guardrailEngine,
 

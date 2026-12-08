@@ -16,9 +16,10 @@ export const UNAUTHORIZED_PATHS = new Set([
 	// The local auth provider's login form: anonymous by definition, so a 401 from the layout's
 	// profile fetch must not bounce the user back to the provider list.
 	'/login/local',
-	// Activation carries its setup token in the URL fragment, so redirecting an anonymous visitor
-	// away would discard the only browser-side copy of it.
+	// Activation and Recovery links carry tokens as a URL fragment, so redirecting an anonymous
+	// visitor away would discard the only browser-side copy of them.
 	'/activate',
+	'/recover',
 	// The login page of an identity provider's SCIM provisioning app, which explains to anyone who
 	// opens the app that it does not sign them in. Okta and OneLogin require a separate app just to
 	// act as a SCIM provisioning container, and it needs a login URL (Okta) or SAML URLs (OneLogin),

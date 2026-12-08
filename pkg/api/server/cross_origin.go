@@ -16,7 +16,15 @@ const (
 )
 
 var (
-	obotCookies = []string{auth.ObotAccessTokenCookie, auth.ObotBootstrapCookie}
+	// obotCookies are the cookies that authenticate a browser to Obot. The recovery cookie is SameSite Strict, which
+	// doesn't stop a same-site sibling host, so it counts too. Both of its names are listed, because this list doesn't
+	// depend on whether the server URL is https.
+	obotCookies = []string{
+		auth.ObotAccessTokenCookie,
+		auth.ObotBootstrapCookie,
+		auth.RecoverySessionCookieName(true),
+		auth.RecoverySessionCookieName(false),
+	}
 
 	// unconfiguredCrossOriginGuard is used by a Server that was not built by NewServer, such as in tests. It trusts no
 	// origin but the request's own Host, and is shared, so that its rejections are logged at the same limited rate.
@@ -80,8 +88,8 @@ func (l *rejectionLog) log(req *http.Request) {
 	}
 }
 
-// rejectCrossOrigin reports whether req is a state-changing request that another origin made a browser send with Obot's
-// session or bootstrap cookie.
+// rejectCrossOrigin reports whether req is a state-changing request that another origin made a browser send with one of
+// Obot's cookies (obotCookies).
 //
 // Only cookie authentication is checked. A request with a header credential, such as a bearer token, is authenticated
 // by it, and clients, such as MCP clients and CLIs, send those from any origin. A cross-origin page cannot add such a
@@ -101,8 +109,8 @@ func (s *Server) rejectCrossOrigin(req *http.Request) bool {
 	return s.crossOrigin.reject(req)
 }
 
-// cookieAuthenticated reports whether req can be authenticated only by a browser cookie: it carries Obot's session or
-// bootstrap cookie and no header credential.
+// cookieAuthenticated reports whether req can be authenticated only by a browser cookie: it carries one of obotCookies
+// and no header credential.
 func cookieAuthenticated(req *http.Request) bool {
 	if hasHeaderCredential(req) {
 		return false

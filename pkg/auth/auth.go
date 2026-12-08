@@ -75,10 +75,27 @@ type authProviderGroupIDPrefixKey struct{}
 // Neither name is ever accepted in place of the other: accepting the unprefixed name over https would let a planted
 // cookie through again.
 func SetupLoginCookieName(secure bool) string {
+	return hostCookieName(setupLoginCookie, secure)
+}
+
+// hostCookieName returns name with the __Host- prefix when secure, and name unchanged otherwise.
+func hostCookieName(name string, secure bool) string {
 	if secure {
-		return hostCookiePrefix + setupLoginCookie
+		return hostCookiePrefix + name
 	}
-	return setupLoginCookie
+	return name
+}
+
+// hostCookie returns an HttpOnly cookie named by hostCookieName. Path=/, no Domain and Secure over https are what the
+// __Host- prefix requires.
+func hostCookie(name, value string, secure bool) *http.Cookie {
+	return &http.Cookie{
+		Name:     hostCookieName(name, secure),
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   secure,
+	}
 }
 
 // SetSetupLoginCookie marks this browser as having just finished the setup login for the token request id.
@@ -98,18 +115,13 @@ func ClearSetupLoginCookie(w http.ResponseWriter, secure bool) {
 	http.SetCookie(w, setupLoginCookieFor("", -1, secure))
 }
 
-// setupLoginCookieFor builds the setup login cookie. Path=/ and no Domain are required by the __Host- prefix, and
-// Path=/ also lets both /api/setup/oauth-complete and /oauth2/sign_out read it.
+// setupLoginCookieFor builds the setup login cookie. Its Path=/ also lets both /api/setup/oauth-complete and
+// /oauth2/sign_out read it.
 func setupLoginCookieFor(value string, maxAge int, secure bool) *http.Cookie {
-	return &http.Cookie{
-		Name:     SetupLoginCookieName(secure),
-		Value:    value,
-		Path:     "/",
-		MaxAge:   maxAge,
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
-	}
+	c := hostCookie(setupLoginCookie, value, secure)
+	c.MaxAge = maxAge
+	c.SameSite = http.SameSiteLaxMode
+	return c
 }
 
 func ClearAuthProviderVerifyCookie(w http.ResponseWriter) {

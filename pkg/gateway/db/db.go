@@ -196,6 +196,8 @@ func (db *DB) AutoMigrate() (err error) {
 		types.ClaudeWorkOrder{},
 		types.LocalAuthUser{},
 		types.LocalAuthSession{},
+		types.RecoveryGrant{},
+		types.RecoverySession{},
 		types.EnforcementDecisionLog{},
 		types.UserLifecycleEvent{},
 		types.Agent{},

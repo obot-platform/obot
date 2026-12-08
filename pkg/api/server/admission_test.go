@@ -10,6 +10,7 @@ import (
 	types2 "github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/authn"
+	"github.com/obot-platform/obot/pkg/auth"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/proxy"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
@@ -189,6 +190,95 @@ func TestWrapRefusesInactiveAndUnverifiableUsers(t *testing.T) {
 			}
 			if inactiveCookie != tt.wantInactiveCookie {
 				t.Errorf("account inactive cookie set = %v, want %v", inactiveCookie, tt.wantInactiveCookie)
+			}
+		})
+	}
+}
+
+// TestWrapClearsTheRecoverySessionOfADisabledUser checks that refusing a disabled user also clears the support recovery
+// cookie under the name, and with the attributes, that the server URL gives it, so that the browser deletes it.
+func TestWrapClearsTheRecoverySessionOfADisabledUser(t *testing.T) {
+	const pageAccept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+
+	for _, tt := range []struct {
+		name         string
+		baseURL      string
+		path         string
+		accept       string
+		wantStatus   int
+		wantCookie   string
+		wantSecure   bool
+		wantLocation string
+	}{
+		{
+			name:       "an API call over https",
+			baseURL:    "https://obot.example.ai",
+			path:       "/api/me",
+			wantStatus: http.StatusForbidden,
+			wantCookie: auth.RecoverySessionCookieName(true),
+			wantSecure: true,
+		},
+		{
+			name:         "a page load over https",
+			baseURL:      "https://obot.example.ai",
+			path:         "/identity-access",
+			accept:       pageAccept,
+			wantStatus:   http.StatusFound,
+			wantCookie:   auth.RecoverySessionCookieName(true),
+			wantSecure:   true,
+			wantLocation: accountInactiveLoginPath,
+		},
+		{
+			name:       "an API call over http",
+			baseURL:    "http://localhost:8080",
+			path:       "/api/me",
+			wantStatus: http.StatusForbidden,
+			wantCookie: auth.RecoverySessionCookieName(false),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &Server{
+				baseURL: tt.baseURL,
+				authenticator: authn.NewAuthenticator(failingAuthenticator{
+					err: &gclient.UserAccessDeniedError{
+						UserID: 7,
+						Status: types2.UserStatusDisabled,
+					},
+				}),
+			}
+			handler := s.Wrap(func(api.Context) error {
+				t.Fatal("the handler ran for a disabled user")
+				return nil
+			})
+
+			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			if tt.accept != "" {
+				req.Header.Set("Accept", tt.accept)
+			}
+			rec := httptest.NewRecorder()
+			handler(rec, req)
+
+			if rec.Code != tt.wantStatus {
+				t.Errorf("status = %d, want %d", rec.Code, tt.wantStatus)
+			}
+			if location := rec.Header().Get("Location"); location != tt.wantLocation {
+				t.Errorf("Location = %q, want %q", location, tt.wantLocation)
+			}
+
+			var cleared *http.Cookie
+			for _, cookie := range rec.Result().Cookies() {
+				if cookie.Name == tt.wantCookie {
+					cleared = cookie
+				}
+			}
+			if cleared == nil {
+				t.Fatalf("no %s cookie was set, want it cleared", tt.wantCookie)
+			}
+			if cleared.MaxAge >= 0 || cleared.Value != "" {
+				t.Errorf("%s cookie MaxAge = %d, value = %q; want it cleared", tt.wantCookie, cleared.MaxAge, cleared.Value)
+			}
+			if cleared.Path != "/" || cleared.Secure != tt.wantSecure {
+				t.Errorf("%s cookie Path = %q, Secure = %v; want /, %v", tt.wantCookie, cleared.Path, cleared.Secure, tt.wantSecure)
 			}
 		})
 	}

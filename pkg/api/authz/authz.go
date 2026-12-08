@@ -37,6 +37,7 @@ var (
 		"GET /tunnel/composite/register/{key}",
 	)
 	tunnelPeerResources = newPathMatcher("GET /tunnel/peer")
+	recoveryResources   = newPathMatcher(RecoveryRoutes...)
 
 	adminAndOwnerRules = []string{
 		"/api/registry-settings",
@@ -484,6 +485,8 @@ var (
 			"POST /api/bootstrap/login",
 			"POST /api/bootstrap/logout",
 			"POST /api/local-auth/activate",
+			"POST /api/recovery/exchange",
+			"POST /api/recovery/sign-out",
 
 			"GET /api/app-oauth/authorize/{id}",
 			"GET /api/app-oauth/refresh/{id}",
@@ -710,6 +713,13 @@ func (a *Authorizer) Authorize(req *http.Request, userInfo user.Info) bool {
 	// that no rule for users, internal principals, any caller, or the UI ever applies to an agent.
 	if principal.ClaimsAgent(userInfo) {
 		return a.authorizeAgent(req, userInfo)
+	}
+
+	// A support recovery session reaches only RecoveryRoutes and the UI. This comes before the rules for users, so that
+	// none of the routes open to any caller apply to it either.
+	if principal.IsRecoverySession(userInfo) {
+		_, ok := recoveryResources.Match(req)
+		return ok || a.checkUI(req, newUser(userInfo))
 	}
 
 	// No vMCP instance route reaches what a user set up through an agent, for anyone, administrators included.

@@ -82,6 +82,10 @@ export async function activateInitialLocalAuthOwner(setupToken: string): Promise
 	await doPost('/local-auth/activate', { setupToken }, { dontLogErrors: true });
 }
 
+export async function exchangeRecoveryGrant(grant: string): Promise<void> {
+	await doPost('/recovery/exchange', { grant }, { dontLogErrors: true });
+}
+
 export async function changeLocalAuthPassword(password: string): Promise<void> {
 	await doPost('/local-auth/change-password', { password });
 }

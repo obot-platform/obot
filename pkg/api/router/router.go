@@ -97,7 +97,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	mdmDevices := handlers.NewMDMDevicesHandler()
 	deviceEnroll := handlers.NewDeviceEnrollHandler(services.EntitlementProvider)
 	authProviders := handlers.NewAuthProviderHandler(services.ProviderDispatcher, services.PostgresDSN, services.EntitlementProvider)
-	localAuth := handlers.NewLocalAuthHandler(services.LocalAuthProvider)
+	localAuth := handlers.NewLocalAuthHandler(services.LocalAuthProvider, services.ProviderDispatcher)
 	defaultModelAliases := handlers.NewDefaultModelAliasHandler()
 	images := handlers.NewImageHandler()
 	mcp := handlers.NewMCPHandler(services.MCPSessionManager, services.AccessControlRuleHelper, oauthChecker, services.Router.Backend(), services.MCPImagePullSecrets, services.ServerURL, services.MCPSecretBindingAllowedLabel, services.ForceDynamicClient)
@@ -129,6 +129,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	tunnelHandler := handlers.NewTunnelHandler(services.TunnelManager)
 	mcpTunnelHandler := handlers.NewMCPTunnelHandler(services.TunnelManager)
 	k8sSettingsHandler := handlers.NewK8sSettingsHandler(services.MCPSessionManager)
+	recoveryHandler := handlers.NewRecoveryHandler(services.RecoveryService, services.ServerURL)
 
 	enforcement, err := handlers.NewEnforcementHandler(services.ServerURL)
 	if err != nil {
@@ -147,6 +148,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	// What users set up for vMCPs through agents, while approving a request and afterwards (see authz).
 	handlers.NewAgentDelegationSetupHandler(services.VMCPPreconfiguredOAuth, oauthChecker, services.AgentDelegationCleanup).RegisterRoutes(mux.HandleFunc)
 	handlers.NewAdminAuditEventHandler().RegisterRoutes(mux.HandleFunc)
+	recoveryHandler.RegisterRoutes(mux.HandleFunc)
 
 	// License
 	if services.BillingProvider != nil {
