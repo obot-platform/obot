@@ -1367,8 +1367,8 @@ func (m *MCPHandler) GetServerDetails(req api.Context) error {
 		return err
 	}
 
-	if server.Spec.Manifest.Runtime == types.RuntimeRemote || server.Spec.Manifest.Runtime == types.RuntimeVMCP {
-		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support details retrieval", server.Name, server.Spec.Manifest.Runtime)
+	if runtime := server.Spec.Manifest.Runtime; runtime == types.RuntimeRemote || runtime == types.RuntimeVMCP || runtime == types.RuntimeBuiltin {
+		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support details retrieval", server.Name, runtime)
 	}
 
 	if !req.UserCanViewAdmin() {
@@ -1779,7 +1779,7 @@ func (m *MCPHandler) StreamServerLogs(req api.Context) error {
 		return err
 	}
 
-	if runtime := server.Spec.Manifest.Runtime; runtime == types.RuntimeRemote || runtime == types.RuntimeVMCP {
+	if runtime := server.Spec.Manifest.Runtime; runtime == types.RuntimeRemote || runtime == types.RuntimeVMCP || runtime == types.RuntimeBuiltin {
 		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support log retrieval", server.Name, runtime)
 	}
 

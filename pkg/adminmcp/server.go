@@ -3,6 +3,7 @@ package adminmcp
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,14 +16,36 @@ import (
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const EntryID = "builtin-obot-admin"
+const (
+	EntryID     = "builtin-obot-admin"
+	displayName = "Obot Admin"
+)
 
-const displayName = "Obot Admin"
+var (
+	listTool = mcp.Tool{
+		Name:        "list_mcp_catalog_entries",
+		Description: "List entries in the default MCP catalog.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}
+)
 
-var listTool = mcp.Tool{
-	Name:        "list_mcp_catalog_entries",
-	Description: "List entries in the default MCP catalog.",
-	Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+type entry struct {
+	ID          string        `json:"id"`
+	CatalogID   string        `json:"catalogID"`
+	Name        string        `json:"name"`
+	Description string        `json:"description,omitempty"`
+	Runtime     types.Runtime `json:"runtime"`
+}
+
+type catalogEntries struct {
+	Items []entry `json:"items"`
+}
+
+type requestAccessKey struct{}
+
+type requestAccess struct {
+	caller  kuser.Info
+	storage kclient.Reader
 }
 
 // EnsureCatalogEntry seeds the Obot-owned definition without rewriting existing metadata.
@@ -52,25 +75,6 @@ func ToolPreview() []types.MCPServerTool {
 	}}
 }
 
-type entry struct {
-	ID          string        `json:"id"`
-	CatalogID   string        `json:"catalogID"`
-	Name        string        `json:"name"`
-	Description string        `json:"description,omitempty"`
-	Runtime     types.Runtime `json:"runtime"`
-}
-
-type catalogEntries struct {
-	Items []entry `json:"items"`
-}
-
-type requestAccessKey struct{}
-
-type requestAccess struct {
-	caller  kuser.Info
-	storage kclient.Reader
-}
-
 func NewHandler() http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: displayName, Version: version.Get().String()}, nil)
 	mcp.AddTool(server, &listTool, listCatalogEntries)
@@ -97,6 +101,7 @@ func listCatalogEntries(ctx context.Context, _ *mcp.CallToolRequest, _ struct{})
 		if status, ok := errors.AsType[*types.ErrHTTP](err); ok && status.Code == http.StatusForbidden {
 			return nil, catalogEntries{}, errors.New(status.Message)
 		}
+		slog.Error("failed to list MCP catalog entries", "error", err)
 		return nil, catalogEntries{}, errors.New("failed to list MCP catalog entries")
 	}
 
