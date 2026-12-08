@@ -16,6 +16,8 @@ import (
 	"github.com/obot-platform/obot/pkg/version"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -987,4 +989,43 @@ components:
 	require.Empty(t, vmcps.Items)
 	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
 	require.Contains(t, catalog.Status.SyncErrors[dir], "was not found")
+}
+
+func TestReconcileRemovedVMCPsFromUnconfiguredSource(t *testing.T) {
+	tests := []struct {
+		name              string
+		incompleteSources map[string]string
+		wantDeleted       bool
+	}{
+		{
+			name:        "all sources read",
+			wantDeleted: true,
+		},
+		{
+			name:              "a source failed to read",
+			incompleteSources: map[string]string{"github.com/obot-platform/catalog": "clone failed"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			catalog := testCatalog()
+			vmcp := &v1.VMCP{
+				Name:      "default-bundle",
+				Namespace: catalog.Namespace,
+				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: v1.SchemeGroupVersion.String(),
+					Kind:       "MCPCatalog",
+					Name:       catalog.Name,
+					UID:        catalog.UID,
+				}},
+				Spec: v1.VMCPSpec{SourceURL: "github.com/obot-platform/old-catalog"},
+			}
+			c := newCatalogFakeClient(catalog, vmcp)
+
+			require.NoError(t, reconcileRemovedVMCPs(t.Context(), c, catalog, nil, nil, tt.incompleteSources))
+
+			err := c.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &v1.VMCP{})
+			require.Equal(t, tt.wantDeleted, apierrors.IsNotFound(err))
+		})
+	}
 }

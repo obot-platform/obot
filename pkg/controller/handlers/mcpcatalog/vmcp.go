@@ -360,9 +360,17 @@ func reconcileRemovedVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MC
 	if err := c.List(ctx, &existing, kclient.InNamespace(catalog.Namespace)); err != nil {
 		return fmt.Errorf("failed to list catalog vMCPs: %w", err)
 	}
+	configuredSources := make(map[string]struct{}, len(catalog.Spec.SourceURLs))
+	for _, sourceURL := range catalog.Spec.SourceURLs {
+		configuredSources[mcp.SourceIDForURL(sourceURL)] = struct{}{}
+	}
 	for index := range existing.Items {
 		vmcp := &existing.Items[index]
 		if _, incomplete := incompleteSources[vmcp.Spec.SourceURL]; incomplete || !catalogOwnsVMCP(vmcp, catalog.Name) {
+			continue
+		}
+		// A renamed source that failed to read may still supply vMCPs stored under its old URL.
+		if _, configured := configuredSources[mcp.SourceIDForURL(vmcp.Spec.SourceURL)]; !configured && len(incompleteSources) > 0 {
 			continue
 		}
 		if _, wanted := desiredNames[vmcp.Name]; wanted {

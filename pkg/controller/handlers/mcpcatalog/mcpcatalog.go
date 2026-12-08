@@ -706,7 +706,9 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 				continue
 			}
 			key := catalogvalidation.VMCPEntryKey(header.EntryKey, header.DisplayName)
-			if previous, exists := vmcpIndexes[key]; exists {
+			// Without an entryKey or displayName there is no identity to duplicate; the
+			// displayName check below reports it.
+			if previous, exists := vmcpIndexes[key]; exists && (header.EntryKey != "" || header.DisplayName != "") {
 				// Neither definition is authoritative when the source repeats an identity.
 				objs[previous] = nil
 				errs = append(errs, fmt.Errorf("duplicate vMCP source entry key %q", key))
