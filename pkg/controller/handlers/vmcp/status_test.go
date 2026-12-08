@@ -158,6 +158,12 @@ func TestSyncReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false, "invalid component definition")
+	// A missing source does not hide the configuration error.
+	vmcp.Spec.SourceURL = "https://example.com/catalog"
+	if err := client.Update(t.Context(), vmcp); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "catalog entry \"deleted-entry\" is missing; invalid component definition")
 }
 
 func TestSyncStatusDeletesSupersededStaticConfiguration(t *testing.T) {

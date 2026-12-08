@@ -68,7 +68,10 @@ func (h *Handler) SyncStatus(req router.Request, _ router.Response) error {
 		}
 		status.Ready, status.Error = true, status.ConfigurationError
 		if vmcp.Spec.SourceURL != "" && status.SourceMissing {
-			status.Error = fmt.Sprintf("catalog entry %q is missing", component.MCPServerCatalogEntryID)
+			status.Error = strings.Join(slices.DeleteFunc([]string{
+				fmt.Sprintf("catalog entry %q is missing", component.MCPServerCatalogEntryID),
+				status.ConfigurationError,
+			}, func(message string) bool { return message == "" }), "; ")
 		}
 		if ref := vmcpconfig.ComponentOAuthCredentialReference(component); status.Error == "" && ref != "" {
 			checkHash, err := vmcpconfig.OAuthCredentialCheckHash(req, vmcp.Namespace, ref, component.MCPServerCatalogEntryID)

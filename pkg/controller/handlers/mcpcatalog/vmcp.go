@@ -172,10 +172,11 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			}
 			if existing != nil {
 				retained[existing.Name] = struct{}{}
-				if reduced := onRefusal[vmcp.Name]; reduced != nil {
+				// A version-skipped vMCP is kept as it is, without reductions.
+				if reduced := onRefusal[vmcp.Name]; reduced != nil && !errors.Is(err, errComponentVersionSkipped) {
 					entries = append(entries, reduced)
-					delete(onRefusal, vmcp.Name)
 				}
+				delete(onRefusal, vmcp.Name)
 			}
 			continue
 		}
