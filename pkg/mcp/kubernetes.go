@@ -254,6 +254,7 @@ func (k *kubernetesBackend) ensureServerDeployment(ctx context.Context, server S
 	// Use the pod name as the scope, so we get a new session if the pod restarts. MCP sessions aren't persistent on the server side.
 	return ServerConfig{
 		URL:                     fullURL,
+		Internal:                true,
 		MCPServerName:           server.MCPServerName,
 		Audiences:               server.Audiences,
 		AuditLogMetadata:        server.AuditLogMetadata,

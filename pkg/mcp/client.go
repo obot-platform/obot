@@ -176,6 +176,10 @@ func (sm *SessionManager) loadSession(ctx context.Context, server ServerConfig, 
 		// That's OK because this is just used for listing/getting tools, prompts, resources, etc.
 	}, &gomcp.ClientOptions{Capabilities: &gomcp.ClientCapabilities{}})
 
+	if !directConnect {
+		// The client connects to Obot's own gateway, not to server.URL.
+		server.Internal = true
+	}
 	httpClient, err := sm.HTTPClientForServer(server, HTTPClientOptions{Timeout: 0, DirectConnect: directConnect})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create HTTP client: %w", err)

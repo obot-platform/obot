@@ -65,6 +65,12 @@ type ServerConfig struct {
 	PassthroughHeaderNames   []string           `json:"passthroughHeaderNames"`
 	PassthroughHeaderValues  []string           `json:"passthroughHeaderValues"`
 
+	// Internal marks URL as an address Obot produced: a hosted server's endpoint, or Obot's own gateway. Connections
+	// to it use the backend's address policy, which allows those addresses. Any other URL is held to the remote MCP
+	// URL policy, so an unmarked internal URL fails closed. Not serialized, so it never changes a server's ID or
+	// digest.
+	Internal bool `json:"-"`
+
 	// Containerized configuration.
 	ContainerImage string `json:"containerImage"`
 	ContainerPort  int    `json:"containerPort"`

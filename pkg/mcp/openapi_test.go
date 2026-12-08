@@ -412,7 +412,10 @@ func TestOpenAPISharedHeadersAreRequestScoped(t *testing.T) {
 			want:   "Bearer second-key",
 		},
 	} {
-		client, err := manager.HTTPClientForServer(test.config, HTTPClientOptions{})
+		config := test.config
+		// A hosted server's endpoint, as the Docker backend marks it.
+		config.Internal = true
+		client, err := manager.HTTPClientForServer(config, HTTPClientOptions{})
 		require.NoError(t, err)
 		wg.Go(func() {
 			for range 10 {
