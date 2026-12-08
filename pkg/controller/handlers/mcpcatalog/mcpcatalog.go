@@ -276,6 +276,21 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		if err != nil {
 			return fmt.Errorf("failed to move tunnel assignments to renamed entries: %w", err)
 		}
+		// Missing entries cannot be reconciled safely from a partial desired set, and a vMCP
+		// retained after an error or refusal may still snapshot them. Deleting after the apply
+		// keeps a vMCP that moves to another entry from briefly referencing a deleted one.
+		if len(mcpCatalog.Status.SyncErrors) == 0 {
+			// The old object of a renamed entry holds its assignment until the move takes it, so it is kept this pass:
+			// deleting or detaching it first would leave a moment with no assignment, when a tunnel change could pass its
+			// checks, and would lose an administrator's change made before the move.
+			retained := slices.Clone(toAdd)
+			for _, move := range moves {
+				retained = append(retained, &v1.MCPServerCatalogEntry{Name: move.from.Name, Namespace: move.from.Namespace})
+			}
+			if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, retained); err != nil {
+				return err
+			}
+		}
 		// A full sync kept the old objects of moved assignments; sync again so it removes them now that they hold none.
 		resync := moved && len(mcpCatalog.Status.SyncErrors) == 0
 		if forceSync || resync {
@@ -296,13 +311,6 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		return nil
 	}
 
-	// Missing entries cannot be reconciled safely from a partial desired set, and a vMCP
-	// retained after an error may still snapshot them.
-	if len(mcpCatalog.Status.SyncErrors) == 0 {
-		if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, toAdd); err != nil {
-			return err
-		}
-	}
 	if err := reconcileRemovedVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, retainedVMCPs, incompleteSources); err != nil {
 		return err
 	}
