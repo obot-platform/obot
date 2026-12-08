@@ -78,19 +78,9 @@ type delegatedLoopbackTokenSource struct {
 }
 
 func (a compositeComponentAuth) OAuthHandler(ctx context.Context, _ mmmcpconfig.Server) (auth.OAuthHandler, error) {
-	bearer, ok := strings.CutPrefix(component.RequestHeadersFromContext(ctx).Get("Authorization"), "Bearer ")
-	if !ok || bearer == "" {
-		return nil, nil
-	}
-
-	// The loopback of an agent acting on behalf of a user carries its delegation, so that the composite's connections
-	// to the vMCP's components act for the agent on behalf of the same user. Only a loopback token is accepted here:
-	// never the token the agent itself presents, which is not scoped to a composite.
-	if persistent.ClaimsDelegatedToken(bearer) {
-		delegated, err := a.tokens.DecodeDelegatedToken(ctx, bearer)
-		if err != nil || delegated.Loopback == nil || !slices.Contains(delegated.Loopback.Groups, types.GroupCompositeMCP) {
-			return nil, nil
-		}
+	bearer, tokenContext, delegated := decodeCompositeLoopback(ctx, a.tokens, component.RequestHeadersFromContext(ctx).Get("Authorization"))
+	switch {
+	case delegated != nil:
 		source := delegatedLoopbackTokenSource{
 			ctx:        a.ctx,
 			tokens:     a.tokens,
@@ -105,24 +95,70 @@ func (a compositeComponentAuth) OAuthHandler(ctx context.Context, _ mmmcpconfig.
 				Expiry:      delegated.ExpiresAt,
 			}, source),
 		}, nil
-	}
-
-	tokenContext, err := a.tokens.DecodeToken(ctx, bearer)
-	if err != nil || !slices.Contains(tokenContext.UserGroups, types.GroupCompositeMCP) {
+	case tokenContext != nil:
+		return compositeComponentOAuthHandler{
+			tokenSource: oauth2.ReuseTokenSource(&oauth2.Token{
+				AccessToken: bearer,
+				TokenType:   "Bearer",
+				Expiry:      tokenContext.ExpiresAt.Time,
+			}, compositeLoopbackTokenSource{
+				ctx:          a.ctx,
+				tokens:       a.tokens,
+				tokenContext: *tokenContext,
+			}),
+		}, nil
+	default:
 		return nil, nil
 	}
+}
 
-	return compositeComponentOAuthHandler{
-		tokenSource: oauth2.ReuseTokenSource(&oauth2.Token{
-			AccessToken: bearer,
-			TokenType:   "Bearer",
-			Expiry:      tokenContext.ExpiresAt.Time,
-		}, compositeLoopbackTokenSource{
-			ctx:          a.ctx,
-			tokens:       a.tokens,
-			tokenContext: *tokenContext,
-		}),
-	}, nil
+// decodeCompositeLoopback decodes the composite loopback token in authorization, a request's Authorization header: an
+// agent's loopback on behalf of a user (delegated), or any other caller's (tokenContext). Both are nil when it holds no
+// valid composite loopback token.
+//
+// The loopback of an agent acting on behalf of a user carries its delegation, so that the composite's connections to
+// the vMCP's components act for the agent on behalf of the same user. Only a loopback token is accepted here: never the
+// token the agent itself presents, which is not scoped to a composite.
+func decodeCompositeLoopback(ctx context.Context, tokens compositeTokenService, authorization string) (bearer string, tokenContext *persistent.TokenContext, delegated *persistent.DelegatedToken) {
+	bearer, ok := strings.CutPrefix(authorization, "Bearer ")
+	if !ok || bearer == "" {
+		return "", nil, nil
+	}
+
+	if persistent.ClaimsDelegatedToken(bearer) {
+		delegated, err := tokens.DecodeDelegatedToken(ctx, bearer)
+		if err != nil || delegated.Loopback == nil || !slices.Contains(delegated.Loopback.Groups, types.GroupCompositeMCP) {
+			return "", nil, nil
+		}
+		return bearer, nil, delegated
+	}
+
+	tokenContext, err := tokens.DecodeToken(ctx, bearer)
+	if err != nil || !slices.Contains(tokenContext.UserGroups, types.GroupCompositeMCP) {
+		return "", nil, nil
+	}
+	return bearer, tokenContext, nil
+}
+
+// compositeCallerKey identifies everything a component connection authenticated by the composite loopback token in
+// authorization acts as: a digest of the token's claims, without the times it was issued and expires, which the
+// connection's token source changes as it re-mints the token. Because it digests the whole decoded token rather than
+// chosen claims, a claim added later is covered too. ok is false when authorization holds no valid composite loopback
+// token, so that the request shares no component connection.
+func compositeCallerKey(ctx context.Context, tokens compositeTokenService, authorization string) (key string, ok bool) {
+	_, tokenContext, delegated := decodeCompositeLoopback(ctx, tokens, authorization)
+	switch {
+	case delegated != nil:
+		claims := *delegated
+		claims.ExpiresAt = time.Time{}
+		return "delegated:" + utils.Digest(claims), true
+	case tokenContext != nil:
+		claims := *tokenContext
+		claims.IssuedAt, claims.ExpiresAt = persistent.Time{}, persistent.Time{}
+		return "loopback:" + utils.Digest(claims), true
+	default:
+		return "", false
+	}
 }
 
 func (h compositeComponentOAuthHandler) TokenSource(context.Context) (oauth2.TokenSource, error) {
