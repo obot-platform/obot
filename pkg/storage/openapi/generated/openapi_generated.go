@@ -458,6 +458,7 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		v1.AuthProviderList{}.OpenAPIModelName():                                                  schema_storage_apis_obotobotai_v1_AuthProviderList(ref),
 		v1.AuthProviderSpec{}.OpenAPIModelName():                                                  schema_storage_apis_obotobotai_v1_AuthProviderSpec(ref),
 		v1.AuthProviderStatus{}.OpenAPIModelName():                                                schema_storage_apis_obotobotai_v1_AuthProviderStatus(ref),
+		v1.CatalogEntryTunnelAssignment{}.OpenAPIModelName():                                      schema_storage_apis_obotobotai_v1_CatalogEntryTunnelAssignment(ref),
 		v1.ClaudeSessionRepository{}.OpenAPIModelName():                                           schema_storage_apis_obotobotai_v1_ClaudeSessionRepository(ref),
 		v1.DefaultModelAlias{}.OpenAPIModelName():                                                 schema_storage_apis_obotobotai_v1_DefaultModelAlias(ref),
 		v1.DefaultModelAliasList{}.OpenAPIModelName():                                             schema_storage_apis_obotobotai_v1_DefaultModelAliasList(ref),
@@ -11438,6 +11439,12 @@ func schema_obot_platform_obot_apiclient_types_MCPServerCatalogEntrySnapshot(ref
 							},
 						},
 					},
+					"oauthRouteRevision": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
 				},
 				Required: []string{"manifest"},
 			},
@@ -16703,11 +16710,17 @@ func schema_obot_platform_obot_apiclient_types_RemoteCatalogConfig(ref common.Re
 							Format:      "",
 						},
 					},
-					"urlTemplate": {
+					"tunnelRequired": {
 						SchemaProps: spec.SchemaProps{
 							Description: "Optional: MCPTunnel used to reach the remote MCP server",
-							Type:        []string{"string"},
+							Type:        []string{"boolean"},
 							Format:      "",
+						},
+					},
+					"urlTemplate": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
 						},
 					},
 					"hostname": {
@@ -16763,12 +16776,18 @@ func schema_obot_platform_obot_apiclient_types_RemoteRuntimeConfig(ref common.Re
 							Format:      "",
 						},
 					},
-					"isTemplate": {
+					"tunnelRequired": {
 						SchemaProps: spec.SchemaProps{
 							Description: "Optional: MCPTunnel used to reach the remote MCP server",
-							Default:     false,
 							Type:        []string{"boolean"},
 							Format:      "",
+						},
+					},
+					"isTemplate": {
+						SchemaProps: spec.SchemaProps{
+							Default: false,
+							Type:    []string{"boolean"},
+							Format:  "",
 						},
 					},
 					"urlTemplate": {
@@ -20867,6 +20886,12 @@ func schema_obot_platform_obot_apiclient_types_VMCPComponentStatus(ref common.Re
 							Format: "",
 						},
 					},
+					"tunnelAssignmentError": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
 					"connectionSnapshot": {
 						SchemaProps: spec.SchemaProps{
 							Description: "ConnectionSnapshot is an outdated snapshot that migrated connections retain when the component itself is current. Updating the vMCP releases it.",
@@ -23231,6 +23256,48 @@ func schema_storage_apis_obotobotai_v1_AuthProviderStatus(ref common.ReferenceCa
 	}
 }
 
+func schema_storage_apis_obotobotai_v1_CatalogEntryTunnelAssignment(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CatalogEntryTunnelAssignment is administrator-owned state. Sync can import a changed destination without projecting a stale approval into a runtime manifest.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"sourceURL": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"entryKey": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"tunnelName": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"expectedURL": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+				},
+				Required: []string{"sourceURL", "entryKey", "tunnelName", "expectedURL"},
+			},
+		},
+	}
+}
+
 func schema_storage_apis_obotobotai_v1_ClaudeSessionRepository(ref common.ReferenceCallback) common.OpenAPIDefinition {
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
@@ -25410,6 +25477,11 @@ func schema_storage_apis_obotobotai_v1_MCPServerCatalogEntrySpec(ref common.Refe
 							Format:  "",
 						},
 					},
+					"tunnelAssignment": {
+						SchemaProps: spec.SchemaProps{
+							Ref: ref(v1.CatalogEntryTunnelAssignment{}.OpenAPIModelName()),
+						},
+					},
 					"sourceURL": {
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"string"},
@@ -25428,7 +25500,7 @@ func schema_storage_apis_obotobotai_v1_MCPServerCatalogEntrySpec(ref common.Refe
 			},
 		},
 		Dependencies: []string{
-			"github.com/obot-platform/obot/apiclient/types.MCPServerCatalogEntryManifest"},
+			"github.com/obot-platform/obot/apiclient/types.MCPServerCatalogEntryManifest", v1.CatalogEntryTunnelAssignment{}.OpenAPIModelName()},
 	}
 }
 
@@ -25758,6 +25830,12 @@ func schema_storage_apis_obotobotai_v1_MCPServerSpec(ref common.ReferenceCallbac
 						SchemaProps: spec.SchemaProps{
 							Default: map[string]interface{}{},
 							Ref:     ref("github.com/obot-platform/obot/apiclient/types.MCPServerManifest"),
+						},
+					},
+					"oauthRouteRevision": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
 						},
 					},
 					"unsupportedTools": {
@@ -30467,6 +30545,13 @@ func schema_storage_apis_obotobotai_v1_UpstreamOAuthRequirement(ref common.Refer
 							Format:  "",
 						},
 					},
+					"routeRevision": {
+						SchemaProps: spec.SchemaProps{
+							Description: "RouteRevision is the route of the component when challenged (mcp.ServerConfig.OAuthRouteRevision): only a token authorized for it can meet the requirement.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 					"statusCode": {
 						SchemaProps: spec.SchemaProps{
 							Default: 0,
@@ -31130,6 +31215,12 @@ func schema_storage_apis_obotobotai_v1_VMCPComponentStatus(ref common.ReferenceC
 					"needsUpdate": {
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"boolean"},
+							Format: "",
+						},
+					},
+					"tunnelAssignmentError": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
 							Format: "",
 						},
 					},

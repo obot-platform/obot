@@ -47,7 +47,10 @@ var (
 )
 
 type ServerConfig struct {
-	Runtime types.Runtime `json:"runtime"`
+	// OAuthRouteRevision binds upstream OAuth state to the deployed route. It is omitted when empty, because the config
+	// is hashed into the server ID: a field that always serialized would redeploy every server.
+	OAuthRouteRevision string        `json:"oauthRouteRevision,omitempty"`
+	Runtime            types.Runtime `json:"runtime"`
 
 	// uvx/npx based configuration.
 	Command string   `json:"command"`
@@ -617,6 +620,12 @@ func configureRemoteRuntime(serverConfig *ServerConfig, remoteConfig *types.Remo
 		return nil, fmt.Errorf("remote runtime requires remote config")
 	}
 
+	// This conversion is shared by MCP requests, tool previews, and OAuth
+	// discovery. Stop before a direct transport can be constructed.
+	if err := types.ValidateRequiredTunnel(remoteConfig.TunnelRequired, remoteConfig.TunnelName); err != nil {
+		return nil, err
+	}
+
 	serverConfig.URL = remoteConfig.URL
 	serverConfig.LocalhostCallbackEnabled = remoteConfig.LocalhostCallbackEnabled
 	serverConfig.LocalhostCallbackPath = remoteConfig.LocalhostCallbackPath
@@ -752,6 +761,7 @@ func ServerToServerConfig(mcpServer v1.MCPServer, audiences []string, userID, sc
 	}
 
 	serverConfig := ServerConfig{
+		OAuthRouteRevision:     mcpServer.Spec.OAuthRouteRevision,
 		Env:                    make([]string, 0, len(mcpServer.Spec.Manifest.Config)),
 		UserID:                 userID,
 		OwnerUserID:            mcpServer.Spec.UserID,

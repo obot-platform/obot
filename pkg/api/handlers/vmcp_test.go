@@ -1496,7 +1496,7 @@ func TestLoadComponentSnapshotsRejectsNewServerWithoutStaticOAuth(t *testing.T) 
 				Request: httptest.NewRequest(http.MethodPost, "/api/vmcps", nil),
 				Storage: storage,
 				User:    principaltest.AsUser(&user.DefaultInfo{UID: "user-1", Groups: []string{types.GroupAdmin}}),
-			}, &manifest, "", existing, tt.rejectUnconfigured)
+			}, &manifest, "", existing, tt.rejectUnconfigured, nil)
 			if tt.wantError {
 				require.ErrorContains(t, err, `MCP server "Stored entry" requires administrator OAuth configuration before it can be added to a vMCP`)
 			} else {
@@ -1721,7 +1721,7 @@ func TestVMCPSnapshotLoadingPrunesDisallowedProfileTools(t *testing.T) {
 				Request: httptest.NewRequest(http.MethodPost, "/api/vmcps", nil),
 				Storage: storage,
 				User:    principaltest.AsUser(&user.DefaultInfo{UID: "user-1", Groups: []string{types.GroupAdmin}}),
-			}, &manifest, "", nil, true); err != nil {
+			}, &manifest, "", nil, true, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err := manifest.Validate(); (err != nil) != tc.wantError {
@@ -2591,7 +2591,7 @@ func TestReleaseOutdatedLegacyComponentsKeepsGoingPastARefusal(t *testing.T) {
 		ResponseWriter: httptest.NewRecorder(),
 		Request:        httptest.NewRequest(http.MethodPost, "/api/vmcps/vmcp1/trigger-update", nil),
 		Storage:        storage,
-	}, vmcp)
+	}, vmcp, nil)
 	if httpErr, ok := errors.AsType[*types.ErrHTTP](err); !ok || httpErr.Code != http.StatusPaymentRequired ||
 		!strings.Contains(httpErr.Message, "There isn't room on the plan for this.") {
 		t.Fatalf("releaseOutdatedLegacyComponents() error = %v, want the plan's refusal", err)
@@ -2605,4 +2605,36 @@ func TestReleaseOutdatedLegacyComponentsKeepsGoingPastARefusal(t *testing.T) {
 			t.Errorf("%s kept its outdated snapshot = %v, want %v", name, kept, wantLegacy)
 		}
 	}
+}
+
+// TestLoadComponentSnapshotsKeepsRouteHistoryWhenTheEntryChanges checks that a component that keeps its ID but moves to
+// another catalog entry continues the route history of its server: its OAuth grants are keyed by the component, so a
+// snapshot that restarted the history at "" could never replace the versioned grants the server already holds.
+func TestLoadComponentSnapshotsKeepsRouteHistoryWhenTheEntryChanges(t *testing.T) {
+	entry := vmcpCatalogEntryForTest("entry")
+	entry.Spec.Manifest.RemoteConfig = &types.RemoteCatalogConfig{FixedURL: "https://example.com/mcp"}
+	storage := newVMCPTestStorage(entry)
+	manifest := testVMCPManifest()
+	manifest.Components[0].ID = "component"
+	existing := []types.VMCPComponent{{
+		ID:                      "component",
+		MCPServerCatalogEntryID: "replaced-entry",
+		CatalogEntry: types.MCPServerCatalogEntrySnapshot{
+			OAuthRouteRevision: "route-old",
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Runtime:      types.RuntimeRemote,
+				RemoteConfig: &types.RemoteCatalogConfig{FixedURL: "https://example.com/mcp", TunnelName: "mt1office"},
+			},
+		},
+	}}
+
+	require.NoError(t, vmcpHandlerForTest(t, storage).loadComponentSnapshots(api.Context{
+		Request: httptest.NewRequest(http.MethodPut, "/api/vmcps/vmcp", nil),
+		Storage: storage,
+		User:    principaltest.AsUser(&user.DefaultInfo{UID: "user-1", Groups: []string{types.GroupAdmin}}),
+	}, &manifest, "", existing, true, nil))
+
+	revision := manifest.Components[0].CatalogEntry.OAuthRouteRevision
+	require.NotEmpty(t, revision, "moving from a tunnel to a direct route must not reset the revision")
+	require.NotEqual(t, "route-old", revision)
 }

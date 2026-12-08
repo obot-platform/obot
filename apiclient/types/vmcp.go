@@ -75,8 +75,9 @@ type VMCPComponent struct {
 // MCPServerCatalogEntrySnapshot is the catalog-entry data retained by a VMCP.
 // Source ownership and mutable status are deliberately not included.
 type MCPServerCatalogEntrySnapshot struct {
-	Manifest         MCPServerCatalogEntryManifest `json:"manifest"`
-	UnsupportedTools []string                      `json:"unsupportedTools,omitempty"`
+	Manifest           MCPServerCatalogEntryManifest `json:"manifest"`
+	UnsupportedTools   []string                      `json:"unsupportedTools,omitempty"`
+	OAuthRouteRevision string                        `json:"oauthRouteRevision,omitempty"`
 }
 
 // MarshalJSON excludes tool previews from storage, API responses, and snapshot
@@ -216,11 +217,12 @@ type VMCPStatus struct {
 }
 
 type VMCPComponentStatus struct {
-	Name          string `json:"name"`
-	Ready         bool   `json:"ready,omitempty"`
-	Error         string `json:"error,omitempty"`
-	SourceMissing bool   `json:"sourceMissing,omitempty"`
-	NeedsUpdate   bool   `json:"needsUpdate,omitempty"`
+	Name                  string `json:"name"`
+	Ready                 bool   `json:"ready,omitempty"`
+	Error                 string `json:"error,omitempty"`
+	SourceMissing         bool   `json:"sourceMissing,omitempty"`
+	NeedsUpdate           bool   `json:"needsUpdate,omitempty"`
+	TunnelAssignmentError string `json:"tunnelAssignmentError,omitempty"`
 	// ConnectionSnapshot is an outdated snapshot that migrated connections retain when the
 	// component itself is current. Updating the vMCP releases it.
 	ConnectionSnapshot *MCPServerCatalogEntrySnapshot `json:"connectionSnapshot,omitempty"`

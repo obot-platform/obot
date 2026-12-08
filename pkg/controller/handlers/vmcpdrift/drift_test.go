@@ -1,4 +1,4 @@
-package vmcp
+package vmcpdrift
 
 import (
 	"context"
@@ -230,6 +230,32 @@ func TestDetectDriftReportsOutdatedConnections(t *testing.T) {
 	reconcile()
 	require.Equal(t, version, vmcp.ResourceVersion, "unchanged status was written again")
 
+	// A stale source approval should not hide an independently outdated connection.
+	originalSpec := entry.Spec.DeepCopy()
+	entry.Spec.SourceURL = "https://example.com/catalog"
+	entry.Spec.MCPCatalogName = "catalog"
+	require.NoError(t, client.Create(t.Context(), &v1.MCPCatalog{
+		Name:      entry.Spec.MCPCatalogName,
+		Namespace: entry.Namespace,
+		Spec:      v1.MCPCatalogSpec{SourceURLs: []string{entry.Spec.SourceURL}},
+	}))
+	entry.Spec.Manifest.EntryKey = "server"
+	entry.Spec.Manifest.Runtime = types.RuntimeRemote
+	entry.Spec.Manifest.RemoteConfig = &types.RemoteCatalogConfig{FixedURL: "https://example.com/new"}
+	entry.Spec.TunnelAssignment = &v1.CatalogEntryTunnelAssignment{
+		SourceURL:   entry.Spec.SourceURL,
+		EntryKey:    entry.Spec.Manifest.EntryKey,
+		TunnelName:  "mt1office",
+		ExpectedURL: "https://example.com/old",
+	}
+	require.NoError(t, client.Update(t.Context(), entry))
+	status = reconcile()
+	require.Contains(t, status.TunnelAssignmentError, "expectedURL must match")
+	require.True(t, status.NeedsUpdate)
+	require.NotNil(t, status.ConnectionSnapshot)
+	entry.Spec = *originalSpec
+	require.NoError(t, client.Update(t.Context(), entry))
+
 	// A deleting connection no longer needs an update.
 	require.NoError(t, client.Delete(t.Context(), outdated))
 	status = reconcile()
@@ -255,4 +281,101 @@ func TestDetectDriftReportsOutdatedConnections(t *testing.T) {
 	status = reconcile()
 	require.True(t, status.NeedsUpdate)
 	require.Nil(t, status.ConnectionSnapshot)
+}
+
+// TestDetectDriftSeparatesInvalidAssignmentsFromFailedChecks checks that an assignment that is invalid, such as one to a
+// tunnel that is gone, is recorded in the status, and that a check that could not be made, such as storage failing, is
+// returned so the reconcile is retried instead of recording a failure nothing would clear.
+func TestDetectDriftSeparatesInvalidAssignmentsFromFailedChecks(t *testing.T) {
+	const (
+		source = "https://example.com/catalog"
+		target = "https://example.com/mcp"
+	)
+	catalog := &v1.MCPCatalog{
+		Name:      "catalog",
+		Namespace: "default",
+	}
+	catalog.SetSources([]string{source})
+	entry := &v1.MCPServerCatalogEntry{
+		Name:      "entry",
+		Namespace: "default",
+		Annotations: map[string]string{
+			v1.CatalogEntryTunnelSourceRevisionAnnotation: catalog.TunnelSourceRevision(source),
+		},
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: catalog.Name,
+			SourceURL:      source,
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Name:         "Server",
+				EntryKey:     "server",
+				Runtime:      types.RuntimeRemote,
+				RemoteConfig: &types.RemoteCatalogConfig{FixedURL: target},
+			},
+			TunnelAssignment: &v1.CatalogEntryTunnelAssignment{
+				SourceURL:   source,
+				EntryKey:    "server",
+				TunnelName:  "mt1office",
+				ExpectedURL: target,
+			},
+		},
+	}
+	snapshot := types.MCPServerCatalogEntrySnapshot{Manifest: entry.Spec.Manifest}
+	vmcp := &v1.VMCP{
+		Name:      "vmcp1bundle",
+		Namespace: "default",
+		Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{
+			Components: []types.VMCPComponent{{
+				ID:                      "server",
+				Name:                    "server",
+				MCPServerCatalogEntryID: entry.Name,
+				CatalogEntry:            snapshot,
+				SourceDigest:            vmcpconfig.SourceDigest(snapshot),
+			}},
+		}},
+	}
+
+	for _, tt := range []struct {
+		name      string
+		getError  error
+		wantError string
+		wantSaved string
+	}{
+		{
+			name:      "tunnel is gone",
+			wantSaved: "mt1office",
+		},
+		{
+			name:      "storage is unavailable",
+			getError:  errors.New("storage unavailable"),
+			wantError: "storage unavailable",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(vmcp.DeepCopy(), entry.DeepCopy(), catalog.DeepCopy()).
+				WithStatusSubresource(vmcp).
+				WithIndex(&v1.VMCPInstance{}, "spec.manifest.vmcpID", vmcpInstanceVMCPID).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Get: func(ctx context.Context, client kclient.WithWatch, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+						if _, ok := obj.(*v1.MCPTunnel); ok && tt.getError != nil {
+							return tt.getError
+						}
+						return client.Get(ctx, key, obj, opts...)
+					},
+				}).
+				Build()
+			var current v1.VMCP
+			require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &current))
+
+			err := DetectDrift(router.Request{Ctx: t.Context(), Client: client, Object: &current}, nil)
+			if tt.wantError != "" {
+				require.ErrorContains(t, err, tt.wantError)
+				require.Empty(t, current.Status.Components, "a check that failed was recorded as an assignment error")
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &current))
+			require.Len(t, current.Status.Components, 1)
+			require.Contains(t, current.Status.Components[0].TunnelAssignmentError, tt.wantSaved)
+		})
+	}
 }

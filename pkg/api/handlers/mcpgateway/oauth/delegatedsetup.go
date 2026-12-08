@@ -142,7 +142,7 @@ func (f *MCPOAuthHandlerFactory) completeDelegatedSetupCallback(req api.Context,
 		slog.Warn("Failed to exchange the code of a user's upstream account through an agent", "agent", owner.AgentID, "user", owner.UserID, "mcpID", consumed.MCPID, "error", err)
 		return finish(errors.New("upstream authentication failed"), string(ErrServerError))
 	}
-	if err := f.stateMgr.gatewayClient.ReplaceMCPOAuthToken(req.Context(), consumed.UserID, consumed.MCPID, consumed.URL, "", conf, token); err != nil {
+	if err := f.stateMgr.gatewayClient.ReplaceMCPOAuthTokenForRoute(req.Context(), consumed.UserID, consumed.MCPID, consumed.URL, "", consumed.RouteRevision, "", conf, token, "", f.routeCheck(req.Context(), consumed)); err != nil {
 		return err
 	}
 	// The delegation may have been revoked while the code was exchanged, and its removal may have run before the

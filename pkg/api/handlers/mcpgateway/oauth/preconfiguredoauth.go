@@ -103,6 +103,13 @@ func (f *MCPOAuthHandlerFactory) StartPreconfiguredOAuth(req api.Context, vmcpID
 	if err != nil {
 		return none, err
 	}
+	// The server below is built from the definition, not through the connection path that enforces this, so a component
+	// that requires a tunnel must be refused here, before discovery can reach its URL directly.
+	if remote := component.CatalogEntry.Manifest.RemoteConfig; remote != nil {
+		if err := types.ValidateRequiredTunnel(remote.TunnelRequired, remote.TunnelName); err != nil {
+			return none, types.NewErrBadRequest("component %q: %v", componentID, err)
+		}
+	}
 	target, err := f.preconfiguredOAuthTargetURL(req.Context(), vmcp, component)
 	if err != nil {
 		return none, err
@@ -245,6 +252,7 @@ func preconfiguredOAuthServer(vmcp v1.VMCP, component types.VMCPComponent, targe
 				RemoteConfig: &types.RemoteRuntimeConfig{
 					URL:                      target,
 					TunnelName:               remote.TunnelName,
+					TunnelRequired:           remote.TunnelRequired,
 					StaticOAuthRequired:      remote.StaticOAuthRequired,
 					LocalhostCallbackEnabled: remote.LocalhostCallbackEnabled,
 					LocalhostCallbackPath:    remote.LocalhostCallbackPath,
@@ -263,6 +271,7 @@ func preconfiguredOAuthServer(vmcp v1.VMCP, component types.VMCPComponent, targe
 		MCPServerNamespace:       vmcp.Namespace,
 		MCPCatalogEntryName:      component.MCPServerCatalogEntryID,
 		ComponentMCPServer:       true,
+		OAuthRouteRevision:       component.CatalogEntry.OAuthRouteRevision,
 	}
 }
 
@@ -349,7 +358,8 @@ func (f *MCPOAuthHandlerFactory) completePreconfiguredOAuthCallback(req api.Cont
 	key := kclient.ObjectKey{Namespace: req.Namespace(), Name: vmcpID}
 	check := func(vmcp *v1.VMCP, component types.VMCPComponent) error {
 		changed := types.NewErrHTTP(http.StatusConflict, fmt.Sprintf("component %q of vMCP %q changed since its authorization started; start a new authorization", component.ID, vmcp.Name))
-		if vmcpconfig.PreconfiguredOAuthDefinitionHash(component) != pending.GrantDefinitionHash {
+		// The hash covers the tunnel, but a route that came back to an earlier one has the earlier hash again.
+		if vmcpconfig.PreconfiguredOAuthDefinitionHash(component) != pending.GrantDefinitionHash || component.CatalogEntry.OAuthRouteRevision != pending.RouteRevision {
 			return changed
 		}
 		target, err := f.preconfiguredOAuthTargetURL(req.Context(), *vmcp, component)
@@ -395,7 +405,7 @@ func (f *MCPOAuthHandlerFactory) completePreconfiguredOAuthCallback(req api.Cont
 		return failPreconfiguredOAuth(preconfiguredOAuthUpstream, types.NewErrBadRequest("upstream authentication failed"))
 	}
 	if _, err := f.preconfiguredOAuth.Authorize(req.Context(), req.Storage, key, componentID, check, func(ctx context.Context, owner, mcpID, grantID string) error {
-		return f.stateMgr.gatewayClient.ReplaceMCPOAuthGrant(ctx, owner, mcpID, consumed.URL, grantID, consumed.GrantInitiatorUserID, conf, token)
+		return f.stateMgr.gatewayClient.ReplaceMCPOAuthGrantForRoute(ctx, owner, mcpID, consumed.URL, consumed.RouteRevision, grantID, consumed.GrantInitiatorUserID, conf, token)
 	}); err != nil {
 		if _, refused := errors.AsType[*types.ErrHTTP](err); refused {
 			// The fresh read as the grant is stored found the vMCP or the component changed or gone (check).

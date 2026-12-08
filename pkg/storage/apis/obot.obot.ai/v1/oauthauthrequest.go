@@ -22,12 +22,15 @@ type OAuthAuthRequest struct {
 // UpstreamOAuthRequirement is owned by an OAuth transaction after temporary ticket handoff.
 // It contains no credentials or operation payload; completion is recorded only by the callback.
 type UpstreamOAuthRequirement struct {
-	Component        string `json:"component"`
-	Realm            string `json:"realm,omitempty"`
-	ErrorURI         string `json:"errorURI,omitempty"`
-	ConnectID        string `json:"connectID"`
-	URL              string `json:"url"`
-	TargetHash       string `json:"targetHash"`
+	Component  string `json:"component"`
+	Realm      string `json:"realm,omitempty"`
+	ErrorURI   string `json:"errorURI,omitempty"`
+	ConnectID  string `json:"connectID"`
+	URL        string `json:"url"`
+	TargetHash string `json:"targetHash"`
+	// RouteRevision is the route of the component when challenged (mcp.ServerConfig.OAuthRouteRevision): only a
+	// token authorized for it can meet the requirement.
+	RouteRevision    string `json:"routeRevision,omitempty"`
 	StatusCode       int    `json:"statusCode"`
 	ResourceMetadata string `json:"resourceMetadata,omitempty"`
 	Scope            string `json:"scope,omitempty"`

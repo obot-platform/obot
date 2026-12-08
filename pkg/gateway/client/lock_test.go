@@ -2,9 +2,12 @@ package client
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestComputeLockAdmitsOneCallerAtATime(t *testing.T) {
@@ -67,4 +70,37 @@ func TestComputeLockWaiterGivesUpWithItsRequest(t *testing.T) {
 	if err := c.WithComputeLock(t.Context(), func() error { return nil }); err != nil {
 		t.Fatalf("the lock isn't free again: %v", err)
 	}
+}
+
+func TestWithGateNAdmitsUpToNCallers(t *testing.T) {
+	client := newTestClient(t)
+	const callers, limit = 6, 2
+
+	var running, peak atomic.Int32
+	release := make(chan struct{})
+	var wait sync.WaitGroup
+	for range callers {
+		wait.Go(func() {
+			require.NoError(t, client.withGateN(t.Context(), 0x1234, limit, func() error {
+				now := running.Add(1)
+				defer running.Add(-1)
+				for {
+					seen := peak.Load()
+					if now <= seen || peak.CompareAndSwap(seen, now) {
+						break
+					}
+				}
+				<-release
+				return nil
+			}))
+		})
+	}
+	require.Eventually(t, func() bool { return running.Load() == limit }, 5*time.Second, time.Millisecond)
+	close(release)
+	wait.Wait()
+	require.EqualValues(t, limit, peak.Load())
+}
+
+func TestMCPOAuthRouteWriteLimitIsOneOnSQLite(t *testing.T) {
+	require.Equal(t, 1, newTestClient(t).mcpOAuthRouteWriteLimit(t.Context()))
 }

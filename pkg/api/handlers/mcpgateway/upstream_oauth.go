@@ -117,6 +117,7 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 				ConnectID:        target.ConnectID(),
 				URL:              current.URL,
 				TargetHash:       mcp.OAuthTargetHash(server, current),
+				RouteRevision:    current.OAuthRouteRevision,
 				StatusCode:       challenge.StatusCode,
 				ResourceMetadata: challenge.ResourceMetadata,
 				Scope:            challenge.Scope,
@@ -127,7 +128,7 @@ func upstreamOAuthResponse(req api.Context, cfg mcp.ServerConfig, manager *mcp.S
 				return nil, fmt.Errorf("invalid upstream target configuration")
 			}
 			// Remember the token the challenge was issued against, so a later token shows the user authorized since.
-			token, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), requirement.ConnectID, requirement.URL)
+			token, err := req.GatewayClient.GetMCPOAuthTokenForRoute(req.Context(), req.User.GetUID(), requirement.ConnectID, requirement.URL, requirement.RouteRevision)
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil, fmt.Errorf("failed to read upstream token: %w", err)
 			}

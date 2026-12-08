@@ -322,7 +322,7 @@ func challengeUnmet(req api.Context, challenge gatewaytypes.MCPOAuthChallenge, u
 		return true, nil
 	}
 	for _, requirement := range challenge.Requirements {
-		upstream, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), userID, requirement.ConnectID, requirement.URL)
+		upstream, err := req.GatewayClient.GetMCPOAuthTokenForRoute(req.Context(), userID, requirement.ConnectID, requirement.URL, requirement.RouteRevision)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return true, nil
 		} else if err != nil {

@@ -689,6 +689,13 @@ func TestServerToServerConfig_RemoteTunnelName(t *testing.T) {
 	if config.TunnelName != mcpServer.Spec.Manifest.RemoteConfig.TunnelName {
 		t.Fatalf("TunnelName = %q, want %q", config.TunnelName, mcpServer.Spec.Manifest.RemoteConfig.TunnelName)
 	}
+
+	mcpServer.Spec.Manifest.RemoteConfig.TunnelRequired = true
+	mcpServer.Spec.Manifest.RemoteConfig.TunnelName = ""
+	_, _, err = ServerToServerConfig(mcpServer, nil, "test-user-id", "test-scope", "test-catalog", nil, false)
+	if err == nil || !strings.Contains(err.Error(), "MCP tunnel assignment required") {
+		t.Fatalf("missing required tunnel: got %v", err)
+	}
 }
 
 func TestServerToServerConfig_WithPrefix(t *testing.T) {

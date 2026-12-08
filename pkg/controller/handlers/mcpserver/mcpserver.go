@@ -39,6 +39,9 @@ type Handler struct {
 	baseURL                      string
 	mcpRuntimeBackend            string
 	mcpImagePullSecrets          []string
+	// storage reads without the controller's cache. The cache can still show a route that storage, and so a user's
+	// authorization, has moved past, and pruning against it would delete the grant just authorized.
+	storage kclient.Reader
 }
 
 func effectiveDenyAllEgress(v *bool, domains []string, defaultWhenEmpty bool) bool {
@@ -48,7 +51,7 @@ func effectiveDenyAllEgress(v *bool, domains []string, defaultWhenEmpty bool) bo
 	return defaultWhenEmpty && len(domains) == 0
 }
 
-func New(gatewayClient *gateway.Client, mcpSessionManager *mcp.SessionManager, tokenStore mcp.GlobalTokenStore, networkPolicyProviderEnabled, defaultDenyAllEgress bool, singleUserIdleShutdownDelay, multiUserIdleShutdownDelay time.Duration, baseURL string, mcpRuntimeBackend string, mcpImagePullSecrets []string) *Handler {
+func New(gatewayClient *gateway.Client, mcpSessionManager *mcp.SessionManager, tokenStore mcp.GlobalTokenStore, networkPolicyProviderEnabled, defaultDenyAllEgress bool, singleUserIdleShutdownDelay, multiUserIdleShutdownDelay time.Duration, baseURL string, mcpRuntimeBackend string, mcpImagePullSecrets []string, storage kclient.Reader) *Handler {
 	return &Handler{
 		gatewayClient:                gatewayClient,
 		mcpSessionManager:            mcpSessionManager,
@@ -60,6 +63,7 @@ func New(gatewayClient *gateway.Client, mcpSessionManager *mcp.SessionManager, t
 		baseURL:                      baseURL,
 		mcpRuntimeBackend:            mcpRuntimeBackend,
 		mcpImagePullSecrets:          mcpImagePullSecrets,
+		storage:                      storage,
 	}
 }
 
@@ -432,6 +436,35 @@ func (h *Handler) SyncOAuthMetadata(req router.Request, _ router.Response) error
 	return setOAuthMetadata(req, server, statusMetadata, &syncTime)
 }
 
+func (h *Handler) PruneSupersededOAuthGrants(req router.Request, _ router.Response) error {
+	server := req.Object.(*v1.MCPServer)
+	if server.Spec.OAuthRouteRevision == "" {
+		return nil
+	}
+	ids := []string{server.Name}
+	if !server.Spec.IsSingleUser() {
+		var instances v1.MCPServerInstanceList
+		if err := req.List(&instances, &kclient.ListOptions{
+			Namespace:     server.Namespace,
+			FieldSelector: fields.OneTermEqualSelector("spec.mcpServerName", server.Name),
+		}); err != nil {
+			return err
+		}
+		for _, instance := range instances.Items {
+			ids = append(ids, instance.Name)
+		}
+	}
+	reader := h.storage
+	if reader == nil {
+		reader = req.Client
+	}
+	return h.gatewayClient.PruneMCPOAuthTokensForRoute(req.Ctx, ids, func() (string, error) {
+		var current v1.MCPServer
+		err := reader.Get(req.Ctx, kclient.ObjectKey{Namespace: server.Namespace, Name: server.Name}, &current)
+		return current.Spec.OAuthRouteRevision, kclient.IgnoreNotFound(err)
+	})
+}
+
 func (h *Handler) SyncThirdPartyAuthStatus(req router.Request, _ router.Response) error {
 	server := req.Object.(*v1.MCPServer)
 	if server.Spec.Manifest.Runtime != types.RuntimeRemote || server.Spec.Manifest.RemoteConfig == nil {
@@ -445,7 +478,7 @@ func (h *Handler) SyncThirdPartyAuthStatus(req router.Request, _ router.Response
 		return nil
 	}
 
-	token, err := h.gatewayClient.GetMCPOAuthToken(req.Ctx, server.Spec.UserID, server.Name, server.Spec.Manifest.RemoteConfig.URL)
+	token, err := h.gatewayClient.GetMCPOAuthTokenForRoute(req.Ctx, server.Spec.UserID, server.Name, server.Spec.Manifest.RemoteConfig.URL, server.Spec.OAuthRouteRevision)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}

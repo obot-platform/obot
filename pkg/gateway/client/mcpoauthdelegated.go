@@ -22,6 +22,12 @@ import (
 // who must be the pair's user, from the Obot page at returnPath. Only that user can complete it, and the callback sends
 // them back to returnPath (MCPOAuthPendingState.ReturnPath).
 func (c *Client) CreateMCPOAuthDelegatedSetupPendingState(ctx context.Context, owner, mcpID, mcpURL, tunnelName, initiatorUserID, returnPath, state, verifier, resourceURL string, oauthConf *oauth2.Config) error {
+	return c.CreateMCPOAuthDelegatedSetupPendingStateForRoute(ctx, owner, mcpID, mcpURL, tunnelName, "", initiatorUserID, returnPath, state, verifier, resourceURL, oauthConf)
+}
+
+// CreateMCPOAuthDelegatedSetupPendingStateForRoute is CreateMCPOAuthDelegatedSetupPendingState for a component whose route changed at least once: the pending
+// authorization is bound to routeRevision.
+func (c *Client) CreateMCPOAuthDelegatedSetupPendingStateForRoute(ctx context.Context, owner, mcpID, mcpURL, tunnelName, routeRevision, initiatorUserID, returnPath, state, verifier, resourceURL string, oauthConf *oauth2.Config) error {
 	pair, ok := principal.ParseDelegatedOwner(owner)
 	if !ok {
 		return fmt.Errorf("owner %q is not a user's setup through an agent", owner)
@@ -34,6 +40,7 @@ func (c *Client) CreateMCPOAuthDelegatedSetupPendingState(ctx context.Context, o
 	}
 	ps := newBoundMCPOAuthPendingState(owner, mcpID, mcpURL, tunnelName, initiatorUserID, state, verifier, resourceURL, oauthConf)
 	ps.ReturnPath = returnPath
+	ps.RouteRevision = routeRevision
 	return c.createBoundMCPOAuthPendingState(ctx, ps)
 }
 

@@ -29,6 +29,7 @@ import (
 	"github.com/obot-platform/obot/pkg/controller/handlers/subscription"
 	"github.com/obot-platform/obot/pkg/controller/handlers/systemmcpserver"
 	vmcphandler "github.com/obot-platform/obot/pkg/controller/handlers/vmcp"
+	"github.com/obot-platform/obot/pkg/controller/handlers/vmcpdrift"
 	"github.com/obot-platform/obot/pkg/controller/handlers/vmcpinstance"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/substrate"
@@ -52,7 +53,7 @@ func (c *Controller) setupRoutes() {
 	mcpCatalog := mcpcatalog.New(c.services.DefaultMCPCatalogPath, c.services.DefaultSystemMCPCatalogPath, c.services.ImageRegistry, c.services.GatewayClient, c.services.AccessControlRuleHelper, c.services.MCPSessionManager, c.services.GitMaxRepoSizeMB)
 	mdmAssetSource := mdmassetsource.New(c.services.MDMAssetSource, c.services.ServerURL, c.services.GatewayClient)
 	skillRepository := skillrepository.New(c.services.GatewayClient, c.services.GitMaxRepoSizeMB)
-	mcpserver := mcpserver.New(c.services.GatewayClient, c.services.MCPSessionManager, c.services.MCPOAuthTokenStorage, c.services.MCPNetworkPolicyEnabled, c.services.MCPDefaultDenyAllEgress, c.services.SingleUserIdleServerShutdownInterval, c.services.MultiUserIdleServerShutdownInterval, c.services.ServerURL, c.services.MCPRuntimeBackend, c.services.MCPImagePullSecrets)
+	mcpserver := mcpserver.New(c.services.GatewayClient, c.services.MCPSessionManager, c.services.MCPOAuthTokenStorage, c.services.MCPNetworkPolicyEnabled, c.services.MCPDefaultDenyAllEgress, c.services.SingleUserIdleServerShutdownInterval, c.services.MultiUserIdleServerShutdownInterval, c.services.ServerURL, c.services.MCPRuntimeBackend, c.services.MCPImagePullSecrets, c.services.StorageClient)
 	mcpserverinstance := mcpserverinstance.New(c.services.GatewayClient)
 	vmcpinstance := vmcpinstance.New(c.services.GatewayClient)
 	vmcpHandler := vmcphandler.New(c.services.GatewayClient, c.services.AccessControlRuleHelper, c.services.VMCPPreconfiguredOAuth, c.services.MCPSessionManager)
@@ -168,6 +169,7 @@ func (c *Controller) setupRoutes() {
 	root.Type(&v1.MCPServer{}).HandlerFunc(mcpserver.EnsureMCPServerInstanceUserCount)
 	root.Type(&v1.MCPServer{}).HandlerFunc(mcpserver.SyncOAuthCredentialStatus)
 	root.Type(&v1.MCPServer{}).HandlerFunc(mcpserver.SyncOAuthMetadata)
+	root.Type(&v1.MCPServer{}).HandlerFunc(mcpserver.PruneSupersededOAuthGrants)
 	root.Type(&v1.MCPServer{}).HandlerFunc(mcpserver.SyncThirdPartyAuthStatus)
 	root.Type(&v1.MCPServer{}).HandlerFunc(c.secretBindingHandler().SyncMCPServerStatus)
 	root.Type(&v1.MCPServer{}).HandlerFunc(mcpserver.ShutdownIdleServers)
@@ -191,7 +193,7 @@ func (c *Controller) setupRoutes() {
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcpHandler.CollectPreconfiguredOAuth)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcpHandler.SyncStatus)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcphandler.EnsureMCPServers)
-	root.Type(&v1.VMCP{}).HandlerFunc(vmcphandler.DetectDrift)
+	root.Type(&v1.VMCP{}).HandlerFunc(vmcpdrift.DetectDrift)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcphandler.RecordUpdate)
 	root.Type(&v1.VMCPUpdate{}).HandlerFunc(vmcphandler.CleanupUpdate)
 	// Last, so the probes, which reach remote servers, delay none of the vMCP's other handlers.

@@ -27,6 +27,9 @@ const (
 	GrantTargetMismatch = "the grant was authorized for another upstream URL than the one the vMCP now configures"
 	// GrantTargetNotFixed explains a grant for a component whose upstream URL the vMCP no longer fixes for everyone.
 	GrantTargetNotFixed = "the vMCP no longer fixes the upstream URL the grant was authorized for"
+	// GrantRouteChanged explains a grant that was authorized for another route to the component, direct or through
+	// another MCP tunnel, than the one the vMCP now uses.
+	GrantRouteChanged = "the component's route changed since the grant was authorized"
 )
 
 // PreconfiguredOAuthGateway is the storage of preconfigured OAuth grants: MCP OAuth tokens whose owner is a
@@ -223,6 +226,9 @@ func (s *PreconfiguredOAuthStore) SelectGrants(ctx context.Context, vmcp v1.VMCP
 func grantState(grant gatewaytypes.MCPOAuthGrantMetadata, component types.VMCPComponent) (string, string) {
 	if grant.InvalidatedAt != nil {
 		return types.VMCPPreconfiguredOAuthInvalid, grant.InvalidReason
+	}
+	if grant.RouteRevision != component.CatalogEntry.OAuthRouteRevision {
+		return types.VMCPPreconfiguredOAuthInvalid, GrantRouteChanged
 	}
 	if target, ok := StaticComponentTargetURL(component); ok && target != grant.URL {
 		return types.VMCPPreconfiguredOAuthInvalid, "the component's upstream URL changed since the grant was authorized"

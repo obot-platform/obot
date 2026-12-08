@@ -2,13 +2,16 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	storagescheme "github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
@@ -268,4 +271,18 @@ func TestHTTPClientForServer(t *testing.T) {
 			t.Fatal("invalid tunnel name returned no error")
 		}
 	})
+}
+
+// TestServerIDIgnoresAnUnsetOAuthRouteRevision checks that the route revision only enters the server ID once a route has
+// changed: a server that never had one keeps the ID, and so the deployment, it had before the field existed.
+func TestServerIDIgnoresAnUnsetOAuthRouteRevision(t *testing.T) {
+	server := ServerConfig{Runtime: types.RuntimeRemote, URL: "https://example.com/mcp"}
+
+	encoded, err := json.Marshal(server)
+	require.NoError(t, err)
+	require.NotContains(t, strings.ToLower(string(encoded)), "oauthrouterevision")
+
+	versioned := server
+	versioned.OAuthRouteRevision = "route-one"
+	require.NotEqual(t, serverID(server), serverID(versioned))
 }
