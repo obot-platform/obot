@@ -258,7 +258,8 @@ func (c *Controller) PostStart(ctx context.Context, client kclient.Client) {
 	}
 
 	if err := adminmcp.EnsureCatalogEntry(ctx, client); err != nil {
-		panic(fmt.Errorf("failed to seed the Obot Admin catalog entry: %w", err))
+		// Obot Admin is optional, so its absence until the next startup must not stop Obot from starting.
+		slog.Error("failed to seed Obot Admin; it will be retried on the next startup", "error", err)
 	}
 
 	if err := c.mcpCatalogHandler.SetUpDefaultSystemMCPCatalog(ctx, client); err != nil {

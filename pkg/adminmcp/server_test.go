@@ -1,6 +1,8 @@
 package adminmcp
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
@@ -11,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestEnsureCatalogEntry(t *testing.T) {
@@ -64,4 +67,28 @@ func TestEnsureCatalogEntryAccessRule(t *testing.T) {
 	require.NoError(t, client.Delete(ctx, &persisted))
 	require.NoError(t, EnsureCatalogEntry(ctx, client))
 	require.True(t, apierrors.IsNotFound(client.Get(ctx, key, &rule)))
+}
+
+func TestEnsureCatalogEntryRetriesAfterRuleFailure(t *testing.T) {
+	failRule := true
+	client := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, client kclient.WithWatch, obj kclient.Object, opts ...kclient.CreateOption) error {
+			if _, ok := obj.(*v1.AccessControlRule); ok && failRule {
+				return errors.New("storage unavailable")
+			}
+			return client.Create(ctx, obj, opts...)
+		},
+	}).Build()
+	ctx := t.Context()
+	entryKey := kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: EntryID}
+	ruleKey := kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: AccessRuleID}
+
+	// A failed rule removes the new entry, so the next startup seeds both rather than an entry nobody can read.
+	require.ErrorContains(t, EnsureCatalogEntry(ctx, client), "storage unavailable")
+	require.True(t, apierrors.IsNotFound(client.Get(ctx, entryKey, &v1.MCPServerCatalogEntry{})))
+
+	failRule = false
+	require.NoError(t, EnsureCatalogEntry(ctx, client))
+	require.NoError(t, client.Get(ctx, entryKey, &v1.MCPServerCatalogEntry{}))
+	require.NoError(t, client.Get(ctx, ruleKey, &v1.AccessControlRule{}))
 }
