@@ -245,6 +245,14 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 				return fmt.Errorf("failed to update catalog status: %w", err)
 			}
 		}
+		// Missing entries cannot be reconciled safely from a partial desired set, and a vMCP
+		// retained after an error or refusal may still snapshot them. Deleting after the apply
+		// keeps a vMCP that moves to another entry from briefly referencing a deleted one.
+		if len(mcpCatalog.Status.SyncErrors) == 0 {
+			if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, toAdd); err != nil {
+				return err
+			}
+		}
 		if forceSync {
 			delete(mcpCatalog.Annotations, v1.MCPCatalogSyncAnnotation)
 			if mcpCatalog.Annotations == nil {
@@ -260,13 +268,6 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		return nil
 	}
 
-	// Missing entries cannot be reconciled safely from a partial desired set, and a vMCP
-	// retained after an error may still snapshot them.
-	if len(mcpCatalog.Status.SyncErrors) == 0 {
-		if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, toAdd); err != nil {
-			return err
-		}
-	}
 	if err := reconcileRemovedVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, retainedVMCPs, incompleteSources); err != nil {
 		return err
 	}
