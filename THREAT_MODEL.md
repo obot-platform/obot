@@ -47,7 +47,7 @@ See [Network and workload isolation](docs/docs/security/isolation.md).
 
 ## Device management (Obot Sentry)
 
-Device enforcement is experimental, and it depends on the device cooperating. It is not a security boundary against the device's own user. Ways for a user to get around enforcement on a device they control are out of scope.
+Device enforcement is stable for Claude Code and beta for other clients, and it depends on the device cooperating. It is not a security boundary against the device's own user. Ways for a user to get around enforcement on a device they control are out of scope.
 
 ## Identity provider groups
 
