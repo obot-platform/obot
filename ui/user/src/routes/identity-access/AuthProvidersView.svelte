@@ -15,7 +15,12 @@
 	import LicenseProviderDialog from '$lib/components/admin/license/LicenseProviderDialog.svelte';
 	import { describeGroupReference } from '$lib/components/admin/scim/groupReferences';
 	import IconButton from '$lib/components/primitives/IconButton.svelte';
-	import { CommonAuthProviderIds, PAGE_TRANSITION_DURATION, SCIM_VIEW_PATH } from '$lib/constants';
+	import {
+		CommonAuthProviderIds,
+		PAGE_TRANSITION_DURATION,
+		RECOVERY_AUTH_PROVIDER,
+		SCIM_VIEW_PATH
+	} from '$lib/constants';
 	import { HttpError, parseErrorContent } from '$lib/errors.js';
 	import { m } from '$lib/i18n';
 	import { reloadPage } from '$lib/navigation';
@@ -166,17 +171,20 @@
 	});
 	// A switch is only offered when this provider would replace a different one. Configuring the
 	// first provider on a fresh install stays the plain form.
-	let isOwner = $derived(!!profile.current.isOwner?.());
+	// A support recovery session switches providers as an Owner does. It may not reveal credentials or
+	// deconfigure a provider, so it re-enters secrets and gets no cleanup offer.
+	let recovering = $derived(!!profile.current.isRecoveryUser?.());
+	let canSwitchProvider = $derived(!!profile.current.isOwner?.() || recovering);
 	let isReadonly = $derived(!!profile.current.isAdminReadonly?.());
 	let canRevealCredentials = $derived(
-		!isReadonly || profile.current.groups.includes(Group.AUDITOR)
+		!recovering && (!isReadonly || profile.current.groups.includes(Group.AUDITOR))
 	);
 	// Replacing the provider everyone signs in with is an owner operation, so an administrator is
 	// not offered the switch at all rather than being stopped partway through it.
 	function switchNeedsOwner(provider: AuthProvider) {
 		return (
 			!isReadonly &&
-			!isOwner &&
+			!canSwitchProvider &&
 			atLeastOneConfigured &&
 			!provider.configured &&
 			activeProvider?.id !== provider.id
@@ -281,7 +289,8 @@
 	// life.
 	let autoOpenedStagedSwitch = $state(false);
 	$effect(() => {
-		if (autoOpenedStagedSwitch || !isOwner || isBootstrapUser || localAuthConfigureOpen) return;
+		if (autoOpenedStagedSwitch || !canSwitchProvider || isBootstrapUser || localAuthConfigureOpen)
+			return;
 		if (!stagedProvider) return;
 
 		autoOpenedStagedSwitch = true;
@@ -487,8 +496,10 @@
 			} catch (err: unknown) {
 				configureError = parseErrorContent(err).message;
 				// Group data left from an earlier configuration blocks setting a provider up for SCIM
-				// until its auth provider cleanup, which deconfiguring runs, removes it.
+				// until its auth provider cleanup, which deconfiguring runs, removes it. A support
+				// recovery session can't deconfigure, so it isn't offered the cleanup.
 				if (
+					!recovering &&
 					err instanceof HttpError &&
 					err.statusCode === 409 &&
 					configuringAuthProvider.scim &&
@@ -562,6 +573,10 @@
 		try {
 			const incoming = stagedProvider;
 			await AdminService.activateAuthProvider(stagedProvider.id);
+			if (recovering) {
+				await reloadWhenRecoveryEnds();
+				return;
+			}
 			confirmSwitch = false;
 			providerConfigure?.close();
 			await refreshAuthProviders();
@@ -574,6 +589,31 @@
 			providerConfigure?.open();
 		} finally {
 			switching = false;
+		}
+	}
+
+	const RECOVERY_END_POLL_INTERVAL_MS = 1000;
+	const RECOVERY_END_POLL_ATTEMPTS = 60;
+
+	// The switch is applied asynchronously and ends the recovery session once it takes effect. Wait for
+	// /api/me to stop answering as the recovery session, then reload into the new sign-in.
+	async function reloadWhenRecoveryEnds() {
+		for (let i = 0; i < RECOVERY_END_POLL_ATTEMPTS; i++) {
+			if (!(await stillRecovering())) break;
+			await new Promise((resolve) => setTimeout(resolve, RECOVERY_END_POLL_INTERVAL_MS));
+		}
+		reloadPage();
+	}
+
+	// Plain fetch keeps a signed-out answer from raising an error toast or the session expired dialog.
+	async function stillRecovering() {
+		try {
+			const resp = await fetch(`${UserService.baseURL}/me`);
+			if (!resp.ok) return false;
+			const me = (await resp.json()) as { currentAuthProvider?: string };
+			return me.currentAuthProvider === RECOVERY_AUTH_PROVIDER;
+		} catch {
+			return false;
 		}
 	}
 
@@ -776,7 +816,7 @@
 					provider={authProvider}
 					staged={authProvider.staged}
 					onConfigure={() => handleClickConfigure(authProvider)}
-					onDeconfigure={activeProvider?.id === authProvider.id
+					onDeconfigure={activeProvider?.id === authProvider.id || recovering
 						? undefined
 						: () => {
 								confirmDeconfigureAuthProvider = authProvider;

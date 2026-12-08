@@ -78,6 +78,12 @@ export const LOCAL_AUTH_MIN_PASSWORD_LENGTH = 12;
  */
 export const BOOTSTRAP_AUTH_PROVIDER = 'bootstrap';
 
+/**
+ * The auth provider name the server reports (`currentAuthProvider`) for a support recovery session and, in user
+ * lists, for a support recovery user.
+ */
+export const RECOVERY_AUTH_PROVIDER = 'obot-recovery';
+
 export const ADMIN_SESSION_STORAGE = {
 	LAST_VISITED_MCP_SERVER: 'last-visited-mcp-server'
 } as const;

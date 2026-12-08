@@ -1,5 +1,5 @@
 import { page as appPage } from '$app/state';
-import { LOCAL_AUTH_MIN_PASSWORD_LENGTH } from '$lib/constants';
+import { LOCAL_AUTH_MIN_PASSWORD_LENGTH, RECOVERY_AUTH_PROVIDER } from '$lib/constants';
 import { AdminService, Group, Role, type LocalAuthUser, type OrgUser } from '$lib/services';
 import { createMockProfile, preparePageData } from '../../tests/helpers/pageData';
 import { worker } from '../../tests/mocks/worker';
@@ -168,6 +168,23 @@ describe('UsersView', () => {
 		await expect.element(page.getByRole('button', { name: 'View Access Policies' })).toBeEnabled();
 		await expect.element(page.getByRole('button', { name: 'Update Role' })).toBeDisabled();
 		await expect.element(page.getByRole('button', { name: 'Delete User' })).toBeDisabled();
+	});
+
+	it('labels the support recovery user', async () => {
+		const recoveryUser = orgUser({
+			id: '8',
+			email: 'support@obot.example',
+			username: 'obot-recovery:support@obot.example',
+			currentAuthProvider: RECOVERY_AUTH_PROVIDER
+		});
+		await renderUsersView([activeUser, recoveryUser]);
+
+		await expect
+			.element(userRow(recoveryUser.email).getByText('Support recovery', { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(userRow(activeUser.email).getByText('Support recovery', { exact: true }))
+			.not.toBeInTheDocument();
 	});
 
 	it('offers to update the role of a user that Obot manages', async () => {

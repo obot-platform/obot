@@ -105,6 +105,11 @@ func (s *Server) getUsers(apiContext api.Context) error {
 		return fmt.Errorf("failed to get SCIM-provisioned users: %v", err)
 	}
 
+	recovery, err := apiContext.GatewayClient.RecoveryUsers(apiContext.Context())
+	if err != nil {
+		return fmt.Errorf("failed to get support recovery users: %v", err)
+	}
+
 	// Build response with computed effective roles
 	items := make([]types2.User, 0, len(validUsers))
 	for _, user := range validUsers {
@@ -113,7 +118,7 @@ func (s *Server) getUsers(apiContext api.Context) error {
 			effectiveRole = role
 		}
 
-		result := types.ConvertUserWithEffectiveRole(&user, "", effectiveRole)
+		result := types.ConvertUserWithEffectiveRole(&user, recoveryAuthProvider(recovery, user.ID), effectiveRole)
 		result.AuthProviderGroups = userGroupMemberships[user.ID]
 		setSCIMManagement(result, user.ID, managed)
 		items = append(items, *result)
@@ -174,10 +179,24 @@ func (s *Server) getUser(apiContext api.Context) error {
 		return fmt.Errorf("failed to check the SCIM binding of user: %v", err)
 	}
 
-	result := types.ConvertUserWithEffectiveRole(user, "", effectiveRole)
+	recovery, err := apiContext.GatewayClient.RecoveryUsers(apiContext.Context())
+	if err != nil {
+		return fmt.Errorf("failed to get support recovery users: %v", err)
+	}
+
+	result := types.ConvertUserWithEffectiveRole(user, recoveryAuthProvider(recovery, user.ID), effectiveRole)
 	result.AuthProviderGroups = groupIDs
 	setSCIMManagement(result, user.ID, managed)
 	return apiContext.Write(result)
+}
+
+// recoveryAuthProvider returns the auth provider to show for a user in a listing: obot-recovery for a support recovery
+// user, so the UI can label it, and none otherwise.
+func recoveryAuthProvider(recovery map[uint]struct{}, userID uint) string {
+	if _, ok := recovery[userID]; ok {
+		return system.RecoveryAuthProvider
+	}
+	return ""
 }
 
 func (s *Server) updateUser(apiContext api.Context) error {

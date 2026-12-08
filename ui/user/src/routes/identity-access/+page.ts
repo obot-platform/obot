@@ -30,7 +30,9 @@ export const load: PageLoad = async ({ fetch, parent, url }) => {
 		// Temporary, so that browsers don't remember it and 'agents' stays free to mean something else.
 		throw redirect(302, `${redirected.pathname}${redirected.search}`);
 	}
-	const hasAdminAccess = profile.hasAdminAccess?.() ?? false;
+	// The root layout keeps a support recovery session on the auth providers view, which it loads as
+	// an admin does.
+	const hasAdminAccess = !!(profile.hasAdminAccess?.() || profile.isRecoveryUser?.());
 	const requestedView = url.searchParams.get('view');
 	const view =
 		requestedView && views.has(requestedView) && (hasAdminAccess || requestedView === 'api-keys')

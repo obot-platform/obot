@@ -1,3 +1,4 @@
+import { AUTH_PROVIDERS_VIEW_PATH, RECOVERY_AUTH_PROVIDER } from '$lib/constants';
 import { Group } from '$lib/services';
 import { load } from './+layout';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -87,6 +88,74 @@ describe('root layout product analytics consent', () => {
 	it('does not expose consent UI after another read failure', async () => {
 		const data = await loadWith(createFetch([Group.ADMIN], 500));
 		expect(data.productTelemetryConsentAvailable).toBeUndefined();
+	});
+});
+
+// createProfileFetch answers the layout's requests for a signed-in user whose profile is me.
+function createProfileFetch(me: Record<string, unknown>) {
+	return vi.fn(async (input: RequestInfo | URL) => {
+		const path = new URL(String(input)).pathname;
+		switch (path) {
+			case '/api/me':
+				return response({
+					id: 'user-2',
+					username: 'owner@example.com',
+					email: 'owner@example.com',
+					iconURL: '',
+					role: 0,
+					effectiveRole: 0,
+					groups: [],
+					...me
+				});
+			case '/api/version':
+			case '/api/license':
+			case '/api/app-preferences':
+				return response({});
+			default:
+				throw new Error(`Unexpected request: ${path}`);
+		}
+	});
+}
+
+function createRecoveryFetch() {
+	return createProfileFetch({ currentAuthProvider: RECOVERY_AUTH_PROVIDER });
+}
+
+describe('root layout password change', () => {
+	it('sends a session that must change its password to the password page', async () => {
+		await expect(
+			loadWith(createProfileFetch({ requirePasswordChange: true }), new URL('http://localhost/'))
+		).rejects.toMatchObject({ status: 303, location: '/change-password?rd=%2F' });
+	});
+
+	it('lets the session open a recovery link, which the redirect would lose', async () => {
+		const data = await loadWith(
+			createProfileFetch({ requirePasswordChange: true }),
+			new URL('http://localhost/recover')
+		);
+		expect(data.profile.requirePasswordChange).toBe(true);
+	});
+});
+
+describe('root layout support recovery', () => {
+	it.each([
+		['the auth providers view', `http://localhost${AUTH_PROVIDERS_VIEW_PATH}`],
+		['/recover', 'http://localhost/recover'],
+		['the Local sign-in page', 'http://localhost/login/local?rd=%2F']
+	])('lets the session open %s', async (_name, url) => {
+		const data = await loadWith(createRecoveryFetch(), new URL(url));
+		expect(data.profile.isRecoveryUser?.()).toBe(true);
+	});
+
+	it.each([
+		['the home page', 'http://localhost/'],
+		['another Identity & Access view', 'http://localhost/identity-access?view=users'],
+		['an admin page', 'http://localhost/admin/mcp-servers']
+	])('sends the session from %s to the auth providers view', async (_name, url) => {
+		await expect(loadWith(createRecoveryFetch(), new URL(url))).rejects.toMatchObject({
+			status: 303,
+			location: AUTH_PROVIDERS_VIEW_PATH
+		});
 	});
 });
 

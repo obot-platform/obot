@@ -8,7 +8,7 @@
 	import Search from '$lib/components/Search.svelte';
 	import UserLimitNotice from '$lib/components/admin/license/UserLimitNotice.svelte';
 	import Table from '$lib/components/table/Table.svelte';
-	import { PAGE_SIZE, PAGE_TRANSITION_DURATION } from '$lib/constants';
+	import { PAGE_SIZE, PAGE_TRANSITION_DURATION, RECOVERY_AUTH_PROVIDER } from '$lib/constants';
 	import { isAbortError } from '$lib/errors';
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
@@ -107,7 +107,8 @@
 			readOnlyAdmin: Boolean(user.role & Role.ADMIN_READONLY),
 			// Only an Owner can enable a user with any of these roles, from their own role or a group.
 			privileged: (user.effectiveRole & PRIVILEGED_ROLES) !== 0,
-			claudeTag: isClaudeTagUser(user)
+			claudeTag: isClaudeTagUser(user),
+			recovery: user.currentAuthProvider === RECOVERY_AUTH_PROVIDER
 		};
 	}
 
@@ -138,6 +139,7 @@
 			readOnlyAdmin: false,
 			privileged: false,
 			claudeTag: false,
+			recovery: false,
 			managementSource: undefined as OrgUser['managementSource'],
 			lastActiveDay: undefined as string | undefined,
 			displayName: undefined as string | undefined,
@@ -544,6 +546,14 @@
 												use:tooltip={m.identity_access_users_scim_managed_tooltip()}
 											>
 												{m.identity_access_scim_tab()}
+											</span>
+										{/if}
+										{#if d.recovery}
+											<span
+												class="badge badge-warning badge-soft badge-xs whitespace-nowrap"
+												use:tooltip={m.identity_access_users_recovery_tooltip()}
+											>
+												{m.identity_access_users_recovery_badge()}
 											</span>
 										{/if}
 									</div>

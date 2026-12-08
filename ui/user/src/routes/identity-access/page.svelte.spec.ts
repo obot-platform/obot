@@ -1,6 +1,10 @@
 import { replaceState } from '$app/navigation';
 import { page as appPage } from '$app/state';
-import { CommonAuthProviderIds, LOCAL_AUTH_MIN_PASSWORD_LENGTH } from '$lib/constants';
+import {
+	CommonAuthProviderIds,
+	LOCAL_AUTH_MIN_PASSWORD_LENGTH,
+	RECOVERY_AUTH_PROVIDER
+} from '$lib/constants';
 import * as navigation from '$lib/navigation';
 import { AdminService, Group, Role } from '$lib/services';
 import type { AuthProvider } from '$lib/services/admin/types';
@@ -177,6 +181,7 @@ async function renderIdentityAccessPage({
 	authProviders = [googleProvider, entraProvider],
 	authEnabled = true,
 	bootstrap = false,
+	recovery = false,
 	view = 'auth-providers',
 	provider,
 	groups,
@@ -190,6 +195,7 @@ async function renderIdentityAccessPage({
 	authProviders?: AuthProvider[];
 	authEnabled?: boolean;
 	bootstrap?: boolean;
+	recovery?: boolean;
 	view?: string;
 	provider?: string;
 	groups?: string[];
@@ -205,6 +211,10 @@ async function renderIdentityAccessPage({
 	if (bootstrap) {
 		profile.currentAuthProvider = 'bootstrap';
 		profile.isBootstrapUser = () => true;
+	}
+	if (recovery) {
+		profile.currentAuthProvider = RECOVERY_AUTH_PROVIDER;
+		profile.isRecoveryUser = () => true;
 	}
 
 	(appPage.url as URL).searchParams.set('view', view);
@@ -2027,6 +2037,75 @@ describe('Identity & Access Page', () => {
 				await expect
 					.element(link)
 					.toHaveAttribute('href', '/identity-access?view=auth-providers&subview=scim');
+			});
+
+			describe('during a support recovery session', () => {
+				// A recovery session can't reveal credentials, so the switch dialog loads the stored ones.
+				const renderAsRecovery = () => {
+					worker.use(
+						http.get(`/api/auth-providers/${googleProvider.id}/configuration`, () =>
+							HttpResponse.json({})
+						)
+					);
+					return renderIdentityAccessPage({
+						authProviders: [localConfigured, verifiedGoogle],
+						groups: [Group.USER],
+						recovery: true
+					});
+				};
+
+				function mockActivate() {
+					const activate = vi.fn(() => new HttpResponse(null, { status: 204 }));
+					worker.use(http.post(`/api/auth-providers/${googleProvider.id}/activate`, activate));
+					return activate;
+				}
+
+				function mockMe(...currentAuthProviders: string[]) {
+					const me = vi.fn(() =>
+						HttpResponse.json({
+							...getProfileResponse,
+							currentAuthProvider: currentAuthProviders.shift() ?? 'google'
+						})
+					);
+					worker.use(http.get('/api/me', me));
+					return me;
+				}
+
+				async function switchToGoogle() {
+					await page.getByRole('button', { name: /^Switch to/, exact: false }).click();
+					await page.getByRole('button', { name: 'Switch to Google', exact: true }).last().click();
+				}
+
+				it('reloads into the new sign-in once the switch ends the recovery session', async () => {
+					const activate = mockActivate();
+					const me = mockMe('google');
+					await renderAsRecovery();
+
+					await switchToGoogle();
+
+					await vi.waitFor(() => expect(navigation.reloadPage).toHaveBeenCalledOnce());
+					expect(activate).toHaveBeenCalledOnce();
+					expect(me).toHaveBeenCalledOnce();
+				});
+
+				it('waits while the recovery session is still signed in', async () => {
+					mockActivate();
+					const me = mockMe(RECOVERY_AUTH_PROVIDER, 'google');
+					await renderAsRecovery();
+					vi.useFakeTimers({ toFake: ['setTimeout'] });
+					try {
+						await switchToGoogle();
+
+						await vi.waitFor(() => expect(me).toHaveBeenCalledOnce());
+						expect(navigation.reloadPage).not.toHaveBeenCalled();
+
+						await vi.advanceTimersByTimeAsync(1000);
+						await vi.waitFor(() => expect(navigation.reloadPage).toHaveBeenCalledOnce());
+						expect(me).toHaveBeenCalledTimes(2);
+					} finally {
+						vi.useRealTimers();
+					}
+				});
 			});
 		});
 	});

@@ -1,5 +1,6 @@
 import { page as appPage } from '$app/state';
-import { COMMUNITY_SIGNUP_BANNER_COPY } from '$lib/constants';
+import { COMMUNITY_SIGNUP_BANNER_COPY, RECOVERY_AUTH_PROVIDER } from '$lib/constants';
+import * as navigation from '$lib/navigation';
 import { Group } from '$lib/services';
 import type { AuthProvider, License } from '$lib/services/admin/types';
 import type { Profile, Version } from '$lib/services/user/types';
@@ -19,6 +20,8 @@ import { createRawSnippet, tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page } from 'vitest/browser';
+
+vi.mock(import('$lib/navigation'), { spy: true });
 
 const children = createRawSnippet(() => ({ render: () => '<div></div>' }));
 
@@ -217,6 +220,81 @@ describe('Layout.svelte', () => {
 				await expectAdminOnlyNavigation();
 				await expectNoLink('/admin/product-analytics');
 			});
+		});
+	});
+
+	describe('during a support recovery session', () => {
+		const recoveryUser: Partial<Profile> = {
+			email: 'owner@example.com',
+			currentAuthProvider: RECOVERY_AUTH_PROVIDER,
+			isRecoveryUser: () => true
+		};
+
+		it('shows the session banner first and hides the sidebar', async () => {
+			await renderLayout(
+				[Group.USER],
+				{
+					billingEnabled: true,
+					licenseEntitlementViolations: [{ type: 'memoryLimit', namespace: '', name: '' }]
+				},
+				{},
+				recoveryUser
+			);
+
+			await expect
+				.element(page.getByText(/Signed in for support recovery as owner@example\.com/))
+				.toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Finish recovery', exact: true }))
+				.toBeVisible();
+			await expect
+				.element(page.getByText(/This environment is over its plan/))
+				.not.toBeInTheDocument();
+			await expectNoLink('/identity-access');
+		});
+
+		it('has no profile menu', async () => {
+			await renderLayout([Group.USER], {}, {}, recoveryUser);
+
+			await expect
+				.element(page.getByRole('button', { name: 'Finish recovery', exact: true }))
+				.toBeVisible();
+			await expect.element(page.getByCSS('#btn-navbar-profile')).not.toBeInTheDocument();
+		});
+
+		it('keeps the profile menu outside of recovery', async () => {
+			await renderLayout([Group.USER]);
+
+			await expect.element(page.getByCSS('#btn-navbar-profile')).toBeInTheDocument();
+		});
+
+		it('ends the recovery session, then signs out, on Finish recovery', async () => {
+			const signOut = vi.fn(() => new HttpResponse(null, { status: 204 }));
+			worker.use(http.post('/api/recovery/sign-out', signOut));
+			vi.mocked(navigation.navigateTo).mockImplementation(() => {});
+			await renderLayout([Group.USER], {}, {}, recoveryUser);
+
+			await page.getByRole('button', { name: 'Finish recovery', exact: true }).click();
+
+			await vi.waitFor(() =>
+				expect(navigation.navigateTo).toHaveBeenCalledWith('/oauth2/sign_out?rd=/')
+			);
+			expect(signOut).toHaveBeenCalledOnce();
+		});
+
+		it('stays on the page when ending the recovery session fails', async () => {
+			const signOut = vi.fn(() => new HttpResponse('boom', { status: 500 }));
+			worker.use(http.post('/api/recovery/sign-out', signOut));
+			vi.mocked(navigation.navigateTo)
+				.mockClear()
+				.mockImplementation(() => {});
+			await renderLayout([Group.USER], {}, {}, recoveryUser);
+
+			await page.getByRole('button', { name: 'Finish recovery', exact: true }).click();
+
+			await vi.waitFor(() => expect(signOut).toHaveBeenCalledOnce());
+			await tick();
+			expect(navigation.navigateTo).not.toHaveBeenCalled();
 		});
 	});
 

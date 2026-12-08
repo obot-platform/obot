@@ -57,8 +57,9 @@
 		type Layout as LayoutState
 	} from '$lib/context/layout.svelte';
 	import { m } from '$lib/i18n';
+	import { navigateTo } from '$lib/navigation';
 	import { localState } from '$lib/runes/localState.svelte';
-	import { Group } from '$lib/services';
+	import { Group, UserService } from '$lib/services';
 	import {
 		license as licenseStore,
 		profile,
@@ -73,6 +74,7 @@
 	import AppNotificationBanner from './AppNotificationBanner.svelte';
 	import DotDotDot from './DotDotDot.svelte';
 	import InfoTooltip from './InfoTooltip.svelte';
+	import WarningBanner from './WarningBanner.svelte';
 	import SetupSplashDialog from './admin/SetupSplashDialog.svelte';
 	import CommunitySignupBanner from './admin/license/CommunitySignupBanner.svelte';
 	import LicenseViolationBanner from './admin/license/LicenseViolationBanner.svelte';
@@ -96,7 +98,8 @@
 		X,
 		Logs,
 		Settings2,
-		ChevronRight
+		ChevronRight,
+		LifeBuoy
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { fade, slide, type TransitionConfig } from 'svelte/transition';
@@ -175,7 +178,7 @@
 		classes,
 		children,
 		onRenderSubContent,
-		hideSidebar,
+		hideSidebar: hideSidebarProp,
 		whiteBackground,
 		main,
 		rightNavActions,
@@ -191,10 +194,16 @@
 		banner,
 		layoutContext,
 		disableResize,
-		hideProfileButton,
+		hideProfileButton: hideProfileButtonProp,
 		alwaysShowHeaderTitle,
 		titleContent
 	}: Props = $props();
+	// A support recovery session may only use the auth providers view, so it gets no navigation and no
+	// profile menu. Its banner comes first in the chain below: it can't be dismissed, and its Finish
+	// recovery button is the only way out.
+	let recovering = $derived(!!profile.current.isRecoveryUser?.());
+	let hideSidebar = $derived(hideSidebarProp || recovering);
+	let hideProfileButton = $derived(hideProfileButtonProp || recovering);
 	let nav = $state<HTMLDivElement>();
 	let sidebarScroll = $state<HTMLDivElement>();
 	let pathname = $derived(page.url.pathname);
@@ -370,6 +379,16 @@
 			adminConfigStore.initialize();
 		}
 	});
+
+	async function finishRecovery() {
+		try {
+			await UserService.endRecoverySession();
+		} catch {
+			// The request has already reported the failure. Signing out now would leave the session open.
+			return;
+		}
+		navigateTo('/oauth2/sign_out?rd=/');
+	}
 
 	untrack(() => (layoutContext?.initLayout ?? defaultInitLayout)());
 	const layout = untrack(() => (layoutContext?.getLayout ?? defaultGetLayout)());
@@ -607,7 +626,17 @@
 			{...main?.props}
 		>
 			<div class="sticky top-0 left-0 z-50 w-full">
-				{#if banner}
+				{#if recovering}
+					<!-- Finish recovery ends the recovery session, then signs out of anything else in this browser. -->
+					<WarningBanner
+						icon={LifeBuoy}
+						text={m.identity_access_recovery_session_banner({ email: profile.current.email })}
+					>
+						<button class="btn btn-xs btn-warning shrink-0" type="button" onclick={finishRecovery}>
+							{m.identity_access_recovery_finish()}
+						</button>
+					</WarningBanner>
+				{:else if banner}
 					{@render banner()}
 				{:else if (hasLicenseEntitlementViolations || isNearUserLimit) && !profile.current.isAdminReadonly?.()}
 					<LicenseViolationBanner warnUserLimit={isNearUserLimit}>
@@ -677,7 +706,9 @@
 						{/if}
 					{/snippet}
 					{#snippet rightMenu()}
-						{#if overrideRightMenu}
+						{#if recovering}
+							<!-- No profile menu: Finish recovery in the banner is the way out. -->
+						{:else if overrideRightMenu}
 							{@render overrideRightMenu()}
 						{:else if !hideProfileButton}
 							<div class="flex h-16 shrink-0 items-center">
