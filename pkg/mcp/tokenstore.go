@@ -173,12 +173,27 @@ func (t *tokenStore) TokenSource(ctx context.Context) (oauth2.TokenSource, error
 		return oauth2.ReuseTokenSource(token, &pairTokenRefresher{store: t, httpClient: httpClient}), nil
 	}
 	if ExpiredWithoutRefreshToken(token) {
-		// The token expired and cannot be refreshed, so only signing in again replaces it. Requests go without a token,
-		// as they do when the user has none, so that the server's 401 starts that sign-in. A token source would instead
-		// fail every request before it is sent, and the user would never be asked to sign in.
+		// The token expired and cannot be refreshed, so only signing in again replaces it. It is removed, and requests go
+		// without a token, so that the user is in the state of one who never signed in: the server's 401 starts the
+		// sign-in, and nothing reports the account as connected. A token source would instead fail every request before
+		// it is sent, and the user would never be asked to sign in.
+		t.forgetUnrefreshableToken(ctx, token)
 		return nil, nil
 	}
 	return newStorageBackedTokenSource(t, config, token, httpClient), nil
+}
+
+// forgetUnrefreshableToken removes token, a user's own token that expired with no refresh token. It is removed by its
+// grant ID, so that a token the user stored by signing in again since it was read, which has a new grant ID, is kept.
+// A failure is only logged: the token is not used either way.
+func (t *tokenStore) forgetUnrefreshableToken(ctx context.Context, token *oauth2.Token) {
+	grantID, _ := token.Extra("obot_grant_id").(string)
+	if grantID == "" {
+		return
+	}
+	if err := t.gatewayClient.DeleteMCPOAuthGrants(ctx, t.userID, t.mcpID, []string{grantID}); err != nil {
+		slog.WarnContext(ctx, "Failed to remove an expired OAuth token that has no refresh token", "mcpID", t.mcpID, "error", err)
+	}
 }
 
 func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
@@ -377,7 +392,7 @@ func (t *tokenStore) usableGrant(grant *gatewaytypes.MCPOAuthToken) bool {
 }
 
 // ExpiredWithoutRefreshToken reports whether token can no longer be used and cannot be refreshed, so that only
-// authorizing the account again replaces it. A user's token like this is not sent (tokenStore.TokenSource).
+// authorizing the account again replaces it. A user's token like this is removed, not sent (tokenStore.TokenSource).
 func ExpiredWithoutRefreshToken(token *oauth2.Token) bool {
 	return !token.Valid() && token.RefreshToken == ""
 }

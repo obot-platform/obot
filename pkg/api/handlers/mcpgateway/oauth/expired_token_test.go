@@ -126,6 +126,9 @@ func TestVMCPAsksToSignInAgainWhenComponentTokenExpiredWithoutRefreshToken(t *te
 	require.Equal(t, "https://obot.example/auth/mcp/composite/"+instance.Name, authURL)
 	require.Positive(t, anonymous.Load(), "the component must be reached without the expired token")
 	require.Zero(t, withStaleToken.Load(), "the expired token must not be sent")
+	_, stored, err := connectionTokens.GetTokenConfig(t.Context())
+	require.NoError(t, err)
+	require.Nil(t, stored, "the expired token must be removed, so that nothing reports the component as signed in")
 
 	// The setup page the user is sent to offers the component's sign-in.
 	pending, err := factory.pendingVMCPAuth(req, instance.Name, "")

@@ -199,7 +199,9 @@ func TestStaticOAuthPendingUsesStoredAuthentication(t *testing.T) {
 	require.False(t, pending)
 }
 
-func TestStaticOAuthPendingWhenTokenExpiredWithoutRefreshToken(t *testing.T) {
+// TestStaticOAuthPendingFollowsTheStoredToken checks that the token the user's connection would send decides whether
+// the user must sign in, not Status.UserHasAuthenticated, which lags a token that is removed or expires.
+func TestStaticOAuthPendingFollowsTheStoredToken(t *testing.T) {
 	expired := time.Now().Add(-time.Hour)
 	tests := []struct {
 		name              string
@@ -207,6 +209,11 @@ func TestStaticOAuthPendingWhenTokenExpiredWithoutRefreshToken(t *testing.T) {
 		token             *oauth2.Token
 		pending           bool
 	}{
+		{
+			name:              "removed after the status recorded the sign-in",
+			userAuthenticated: true,
+			pending:           true,
+		},
 		{
 			name:              "expired with no refresh token, after the user signed in",
 			userAuthenticated: true,
@@ -239,7 +246,11 @@ func TestStaticOAuthPendingWhenTokenExpiredWithoutRefreshToken(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			storage := &staticOAuthTokenStorage{config: &oauth2.Config{ClientID: "client"}, token: tt.token}
+			storage := &staticOAuthTokenStorage{}
+			if tt.token != nil {
+				storage.config = &oauth2.Config{ClientID: "client"}
+				storage.token = tt.token
+			}
 			factory := MCPOAuthHandlerFactory{tokenStore: staticOAuthGlobalTokenStore{storage: storage}}
 			handler := &mcpOAuthHandler{userID: "user", mcpID: "server", mcpURL: "https://example.com/mcp"}
 			server := v1.MCPServer{

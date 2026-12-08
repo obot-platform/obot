@@ -159,8 +159,8 @@ func mcpToolErrorResponse(id jsonrpc.ID, failure vmcpaccess.AgentReadinessFailur
 	return mcpJSONResponse(body)
 }
 
-// forgetRefusedPairToken removes the pair's upstream token that the provider refused to refresh
-// (mcp.RefusedRefresh), so that the user's setup through the agent shows the account as to connect again, and the
+// forgetRefusedPairToken removes the pair's upstream token that the provider refused to refresh, or that expired with
+// no refresh token (mcp.RefusedRefresh), so that the user's setup through the agent shows the account as to connect again, and the
 // agent's next connection on behalf of the user is refused until it is. Only a token that is still expired is
 // removed, by its grant ID: one the user connected again in the meantime is valid, and kept.
 func forgetRefusedPairToken(req api.Context, store mcp.TokenStorage, owner, mcpID string) {
@@ -173,6 +173,6 @@ func forgetRefusedPairToken(req api.Context, store mcp.TokenStorage, owner, mcpI
 		return
 	}
 	if err := req.GatewayClient.DeleteMCPOAuthGrants(req.Context(), owner, mcpID, []string{grantID}); err != nil {
-		slog.WarnContext(req.Context(), "Failed to remove an upstream account that its provider refused to refresh", "mcpID", mcpID, "error", err)
+		slog.WarnContext(req.Context(), "Failed to remove an upstream account that cannot be refreshed", "mcpID", mcpID, "error", err)
 	}
 }
