@@ -69,10 +69,16 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 			want:       []string{"denied", "allowed"},
 		},
 		{
-			name:       "read-only admin keeps Obot Admin",
+			name:       "admin keeps Obot Admin",
+			components: []string{"builtin"},
+			ownerRoles: []string{types.GroupAdmin, types.GroupAdminReadonly},
+			want:       []string{"builtin"},
+		},
+		{
+			name:       "read-only admin loses Obot Admin",
 			components: []string{"builtin"},
 			ownerRoles: []string{types.GroupAdminReadonly, types.GroupBasic},
-			want:       []string{"builtin"},
+			deleted:    true,
 		},
 		{
 			name:       "auditor loses Obot Admin",
@@ -154,12 +160,12 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			// Mirrors the default rule that grants Obot Admin to administrative readers.
+			// Mirrors the default rule that grants Obot Admin to Admins and Owners.
 			if err := indexer.Add(&v1.AccessControlRule{
 				Name: "obot-admin", Namespace: system.DefaultNamespace,
 				Spec: v1.AccessControlRuleSpec{
 					MCPCatalogID: system.DefaultCatalog,
-					Manifest:     types.AccessControlRuleManifest{Subjects: []types.Subject{{Type: types.SubjectTypeObotGroup, ID: types.GroupAdminReadonly}}},
+					Manifest:     types.AccessControlRuleManifest{Subjects: []types.Subject{{Type: types.SubjectTypeObotGroup, ID: types.GroupAdmin}}},
 				},
 			}); err != nil {
 				t.Fatal(err)

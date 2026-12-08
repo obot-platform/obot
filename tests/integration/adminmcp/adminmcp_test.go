@@ -201,6 +201,8 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	var personal types.VMCP
 	member.Post(t, "/api/vmcps?scope=personal", builtinManifest, &personal)
 	personalPath := "/api/vmcps/" + personal.ID
+	// Refreshing snapshots follows the same access rule as adding the component.
+	member.Post(t, personalPath+"/trigger-update", nil, &personal)
 
 	status, body = owner.Request(t, http.MethodPatch, rolePath, types.User{Role: types.RoleBasic | types.RoleAdminReadonly})
 	require.Equal(t, http.StatusOK, status, body)
@@ -212,12 +214,15 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	}
 	member.Get(t, entryPath, &detail)
 	require.Equal(t, builtin.ID, detail.ID)
-	// The default access rule grants Obot Admin to Read-Only Admins, so they keep, edit, refresh and add it.
-	personal.DisplayName = "Renamed personal Obot Admin vMCP"
-	member.Put(t, personalPath, personal.VMCPManifest, &personal)
-	member.Post(t, personalPath+"/trigger-update", nil, &personal)
-	var added types.VMCP
-	member.Post(t, "/api/vmcps?scope=personal", builtinManifest, &added)
+	// The default access rule names only Admins and Owners, so pruning removes Obot Admin from a Read-Only
+	// Admin's personal vMCP, deleting a vMCP with no other components.
+	require.Eventually(t, func() bool {
+		// The owner checks, since authorization hides a missing vMCP from its former owner behind 403.
+		status, _ := owner.Request(t, http.MethodGet, personalPath, nil)
+		return status == http.StatusNotFound
+	}, 10*time.Second, 200*time.Millisecond)
+	status, body = member.Request(t, http.MethodPost, "/api/vmcps?scope=personal", builtinManifest)
+	require.Equal(t, http.StatusForbidden, status, body)
 	// Read-only roles cannot generate previews for the catalog entry or another user's vMCP.
 	for _, preview := range []string{entryPath + "/generate-tool-previews?dryRun=true", previewPath} {
 		status, body = member.Request(t, http.MethodPost, preview, nil)
@@ -228,14 +233,6 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	// An auditor may still call the tool through a vMCP that grants it.
 	requireCatalogListing(t, adminClient, tool.Name, entry.ID, builtin.ID)
-	// The default rule does not name auditors, so pruning deletes vMCPs left with no other components.
-	for _, path := range []string{personalPath, "/api/vmcps/" + added.ID} {
-		require.Eventually(t, func() bool {
-			// The owner checks, since authorization hides a missing vMCP from its former owner behind 403.
-			status, _ := owner.Request(t, http.MethodGet, path, nil)
-			return status == http.StatusNotFound
-		}, 10*time.Second, 200*time.Millisecond)
-	}
 
 	status, body = owner.Request(t, http.MethodPatch, rolePath, types.User{Role: types.RoleBasic})
 	require.Equal(t, http.StatusOK, status, body)

@@ -18,7 +18,7 @@ import (
 
 const (
 	EntryID = "builtin-obot-admin"
-	// AccessRuleID names the default rule that grants the entry to administrative readers.
+	// AccessRuleID names the default rule that grants the entry to Admins and Owners.
 	AccessRuleID = system.AccessControlRulePrefix + "-builtin-obot-admin"
 	displayName  = "Obot Admin"
 )
@@ -79,7 +79,7 @@ func EnsureCatalogEntry(ctx context.Context, client kclient.Client) error {
 			Generated:    true,
 			Manifest: types.AccessControlRuleManifest{
 				DisplayName: displayName,
-				Subjects:    []types.Subject{{Type: types.SubjectTypeObotGroup, ID: types.GroupAdminReadonly}},
+				Subjects:    []types.Subject{{Type: types.SubjectTypeObotGroup, ID: types.GroupAdmin}},
 				Resources:   []types.Resource{{Type: types.ResourceTypeMCPServerCatalogEntry, ID: EntryID}},
 			},
 		},

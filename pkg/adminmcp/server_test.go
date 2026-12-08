@@ -46,7 +46,7 @@ func TestEnsureCatalogEntryAccessRule(t *testing.T) {
 	require.NoError(t, client.Get(ctx, key, &rule))
 	require.Equal(t, system.DefaultCatalog, rule.Spec.MCPCatalogID)
 	require.True(t, rule.Spec.Generated)
-	require.Equal(t, []types.Subject{{Type: types.SubjectTypeObotGroup, ID: types.GroupAdminReadonly}}, rule.Spec.Manifest.Subjects)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeObotGroup, ID: types.GroupAdmin}}, rule.Spec.Manifest.Subjects)
 	require.Equal(t, []types.Resource{{Type: types.ResourceTypeMCPServerCatalogEntry, ID: EntryID}}, rule.Spec.Manifest.Resources)
 
 	// Admins own the rule after it is created, so startup keeps their edits.

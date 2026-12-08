@@ -118,9 +118,8 @@ func TestBuiltinCatalogEntryAccess(t *testing.T) {
 			groups: []string{types.GroupAuditor, types.GroupBasic},
 		},
 		{
-			name:    "read-only admin",
-			groups:  []string{types.GroupAdminReadonly, types.GroupBasic},
-			canRead: true,
+			name:   "read-only admin",
+			groups: []string{types.GroupAdminReadonly, types.GroupBasic},
 		},
 		{
 			name:    "admin",
