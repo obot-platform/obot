@@ -199,7 +199,8 @@ An `obot::` reference can name any entry in an Obot catalog, including other
 catalogs, and no access check applies. Anyone who can push to a catalog source
 can therefore expose those entries, with their OAuth configuration, to the
 users in the vMCP's profiles. Only add sources whose committers you trust with
-that access. Entries in Power User workspaces cannot be referenced.
+that access. Entries in Power User workspaces cannot be referenced, nor can
+entries removed from Git that Obot keeps only for running servers.
 :::
 
 ```yaml

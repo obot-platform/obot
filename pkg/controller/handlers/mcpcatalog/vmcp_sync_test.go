@@ -970,38 +970,49 @@ components:
 	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: catalog.Namespace, Name: id}, &v1.MCPServerCatalogEntry{}))
 }
 
-func TestCatalogSyncVMCPObotReferenceExcludesWorkspaceEntries(t *testing.T) {
-	dir := t.TempDir()
-	catalog := testCatalog()
-	catalog.Spec.SourceURLs = []string{dir}
-	entry := &v1.MCPServerCatalogEntry{
-		Name:      "pu-search-abcde",
-		Namespace: catalog.Namespace,
-		Spec: v1.MCPServerCatalogEntrySpec{
-			PowerUserWorkspaceID: "workspace",
-			Editable:             true,
-			Manifest: types.MCPServerCatalogEntryManifest{
+func TestCatalogSyncVMCPObotReferenceExcludesUnreferenceableEntries(t *testing.T) {
+	tests := []struct {
+		name string
+		spec v1.MCPServerCatalogEntrySpec
+	}{
+		{
+			name: "power user workspace entry",
+			spec: v1.MCPServerCatalogEntrySpec{PowerUserWorkspaceID: "workspace"},
+		},
+		{
+			name: "detached entry from another catalog",
+			spec: v1.MCPServerCatalogEntrySpec{MCPCatalogName: "other", SourceURL: "https://example.com/other", Detached: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			catalog := testCatalog()
+			catalog.Spec.SourceURLs = []string{dir}
+			spec := tt.spec
+			spec.Manifest = types.MCPServerCatalogEntryManifest{
 				Name:      "Search",
 				Runtime:   types.RuntimeNPX,
 				NPXConfig: &types.NPXRuntimeConfig{Package: "search"},
-			},
-		},
-	}
-	client := newCatalogFakeClient(catalog, entry)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "bundle.yaml"), []byte(`type: vmcp
+			}
+			entry := &v1.MCPServerCatalogEntry{Name: "search-abcde", Namespace: catalog.Namespace, Spec: spec}
+			client := newCatalogFakeClient(catalog, entry)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "bundle.yaml"), []byte(`type: vmcp
 entryKey: bundle
 displayName: Bundle
 components:
   - id: search
-    mcpServerCatalogEntryKey: obot::pu-search-abcde
+    mcpServerCatalogEntryKey: obot::search-abcde
 `), 0o600))
-	require.NoError(t, newParseTestHandler(t).SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
+			require.NoError(t, newParseTestHandler(t).SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
 
-	var vmcps v1.VMCPList
-	require.NoError(t, client.List(t.Context(), &vmcps))
-	require.Empty(t, vmcps.Items)
-	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
-	require.Contains(t, catalog.Status.SyncErrors[dir], "was not found")
+			var vmcps v1.VMCPList
+			require.NoError(t, client.List(t.Context(), &vmcps))
+			require.Empty(t, vmcps.Items)
+			require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
+			require.Contains(t, catalog.Status.SyncErrors[dir], "was not found")
+		})
+	}
 }
 
 func TestReconcileRemovedVMCPsFromUnconfiguredSource(t *testing.T) {

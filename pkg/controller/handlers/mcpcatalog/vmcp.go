@@ -100,8 +100,9 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		deletingEntries := make(map[string]struct{})
 		for i := range stored.Items {
 			entry := &stored.Items[i]
-			// Power User workspace entries are personal, so Git sources cannot reference them.
-			if _, removed := removedEntries[entry.Name]; removed || entry.Spec.PowerUserWorkspaceID != "" {
+			// Power User workspace entries are personal, and detached entries were removed from
+			// their source and only kept for running servers, so Git sources cannot reference them.
+			if _, removed := removedEntries[entry.Name]; removed || entry.Spec.PowerUserWorkspaceID != "" || entry.Spec.Detached {
 				continue
 			}
 			if entry.DeletionTimestamp.IsZero() {
@@ -206,7 +207,7 @@ func (h *Handler) validateAndStoreCatalogVMCP(ctx context.Context, vmcp, existin
 		)
 		if err != nil {
 			if _, notFound := errors.AsType[gclient.CredentialNotFoundError](err); !notFound {
-				return fmt.Errorf("failed to read vMCP %q configuration: %v", vmcp.Name, err)
+				return fmt.Errorf("failed to read configuration: %w", err)
 			}
 		}
 		previousConfiguration = credential.Secrets
@@ -232,7 +233,7 @@ func (h *Handler) validateAndStoreCatalogVMCP(ctx context.Context, vmcp, existin
 		Name:    vmcpconfig.StaticConfigurationCredentialName(vmcp),
 		Secrets: staticConfiguration,
 	}); err != nil {
-		return fmt.Errorf("failed to store vMCP %q configuration: %v", vmcp.Name, err)
+		return fmt.Errorf("failed to store configuration: %w", err)
 	}
 	return nil
 }
