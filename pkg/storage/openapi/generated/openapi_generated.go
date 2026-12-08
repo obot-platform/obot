@@ -19963,8 +19963,16 @@ func schema_obot_platform_obot_apiclient_types_TokenUsageStats(ref common.Refere
 							},
 						},
 					},
+					"modelCount": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ModelCount is how many distinct models served requests, including those not in the top lists.",
+							Default:     0,
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
 				},
-				Required: []string{"start", "end", "bucketSeconds", "totals", "buckets", "providers", "topModelsByRequests", "topModelsBySpend"},
+				Required: []string{"start", "end", "bucketSeconds", "totals", "buckets", "providers", "topModelsByRequests", "topModelsBySpend", "modelCount"},
 			},
 		},
 		Dependencies: []string{
