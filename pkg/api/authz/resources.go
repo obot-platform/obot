@@ -120,6 +120,12 @@ var (
 			"POST   /mcp-connect-composite/{mcp_id}",
 			"DELETE /mcp-connect-composite/{mcp_id}",
 		},
+		// A public vMCP request forwarded to its connection's owner arrives on the composite route.
+		types.GroupVMCPHandoff: {
+			"GET    /mcp-connect-composite/{mcp_id}",
+			"POST   /mcp-connect-composite/{mcp_id}",
+			"DELETE /mcp-connect-composite/{mcp_id}",
+		},
 		types.GroupSkills: {
 			"GET /api/skills/{skill_id}",
 			"GET /api/skills/{skill_id}/download",

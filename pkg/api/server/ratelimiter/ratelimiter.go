@@ -88,6 +88,11 @@ func (l *RateLimiter) ApplyLimit(u user.Info, rw http.ResponseWriter, req *http.
 		return nil
 	}
 
+	// Ingress already charged a public vMCP request it forwarded to the connection's owner.
+	if slices.Contains(groups, types.GroupVMCPHandoff) {
+		return nil
+	}
+
 	// So is a vMCP's loopback to its own components: the client's request to the vMCP was
 	// already limited, and one cold connect fans out to several requests per component, so
 	// charging them to the user lets a large vMCP exhaust the user's own limit. The exemption

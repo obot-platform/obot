@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,9 +24,11 @@ import (
 	"github.com/obot-platform/obot/pkg/api"
 	obotmcp "github.com/obot-platform/obot/pkg/mcp"
 	"github.com/obot-platform/obot/pkg/safehttp"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	"golang.org/x/oauth2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apiserver/pkg/authentication/user"
 )
 
 func TestVMCPToolSearchThroughEmbeddedMMMCP(t *testing.T) {
@@ -543,14 +546,84 @@ func TestCompositeLoopbackURLsUsesBackendTargetAndPublicAudience(t *testing.T) {
 	}
 }
 
-func TestCompositeSessionKeyUsesResolvedServerName(t *testing.T) {
-	firstAlias := obotmcp.ServerConfig{MCPServerName: "resolved-composite", UserID: "user1"}
-	secondAlias := obotmcp.ServerConfig{MCPServerName: "resolved-composite", UserID: "user2"}
-	if compositeSessionKey(firstAlias) != compositeSessionKey(secondAlias) {
-		t.Fatal("different URL IDs resolving to one MCP server name did not share an affinity key")
+func TestProxyCompositeRefusesUnmarkedRequests(t *testing.T) {
+	// A scoped composite token reaches the route, but only the owner's loopback and tunnel mark internal traffic.
+	composite := &user.DefaultInfo{
+		UID:    "1",
+		Groups: []string{types.GroupCompositeMCP},
+		Extra:  map[string][]string{"authorized_mcp_ids": {"vmcpi1test"}},
 	}
-	if compositeSessionKey(firstAlias) == compositeSessionKey(obotmcp.ServerConfig{MCPServerName: "other-composite"}) {
-		t.Fatal("different MCP server names shared an affinity key")
+	// So is a handoff: a token captured in transit cannot be replayed at the owner without coming through its tunnel.
+	handoff := &user.DefaultInfo{
+		UID:    "1",
+		Groups: []string{types.GroupVMCPHandoff},
+		Extra:  map[string][]string{"mcp_id": {"vmcpi1test"}, "resource": {"https://public.example/mcp-connect/vmcp1test"}},
+	}
+	for _, tc := range []struct {
+		caller user.Info
+		marker string
+	}{
+		{caller: composite, marker: ""},
+		{caller: composite, marker: "forged"},
+		{caller: handoff, marker: ""},
+		{caller: handoff, marker: "forged"},
+	} {
+		caller, marker := tc.caller, tc.marker
+		request := httptest.NewRequest(http.MethodPost, "/mcp-connect-composite/vmcpi1test", nil)
+		request.SetPathValue("mcp_id", "vmcpi1test")
+		if marker != "" {
+			request.Header.Set("X-Obot-MCP-Composite-Owner", marker)
+		}
+		recorder := httptest.NewRecorder()
+		if err := (&Handler{}).ProxyComposite(api.Context{Request: request, ResponseWriter: recorder, User: caller}); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("marker %q: status = %d, want %d", marker, recorder.Code, http.StatusForbidden)
+		}
+	}
+}
+
+func TestRestoreHandoffRequiresATokenBoundToThisConnection(t *testing.T) {
+	handoff := func(mcpID, resource string) (*http.Request, user.Info) {
+		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/mcp-connect-composite/vmcpi1own?x=1", nil)
+		request.SetPathValue("mcp_id", "vmcpi1own")
+		request.Header.Set(tunnel.HandoffClientAddrHeader, "203.0.113.9:4321")
+		return request, &user.DefaultInfo{
+			UID:    "42",
+			Groups: []string{types.GroupVMCPHandoff},
+			Extra:  map[string][]string{"mcp_id": {mcpID}, "resource": {resource}},
+		}
+	}
+
+	for _, refused := range []struct {
+		name     string
+		mcpID    string
+		resource string
+	}{
+		{name: "another connection", mcpID: "vmcpi1other", resource: "https://public.example/mcp-connect/vmcp1records"},
+		{name: "a path below the connect URL", mcpID: "vmcpi1own", resource: "https://public.example/mcp-connect/vmcp1records/extra"},
+		{name: "another route", mcpID: "vmcpi1own", resource: "https://public.example/api/me"},
+		{name: "no host", mcpID: "vmcpi1own", resource: "/mcp-connect/vmcp1records"},
+	} {
+		request, caller := handoff(refused.mcpID, refused.resource)
+		if _, _, err := restoreHandoff(request, caller); err == nil {
+			t.Errorf("%s: a handoff token for %s was accepted", refused.name, refused.resource)
+		}
+	}
+
+	request, caller := handoff("vmcpi1own", "https://public.example/mcp-connect/vmcp1records")
+	public, restored, err := restoreHandoff(request, caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if public.Host != "public.example" || public.URL.Path != "/mcp-connect/vmcp1records" || public.URL.RawQuery != "x=1" ||
+		public.PathValue("mcp_id") != "vmcp1records" || handoffInstance(public) != "vmcpi1own" ||
+		public.RemoteAddr != "203.0.113.9:4321" || public.Header.Get(tunnel.HandoffClientAddrHeader) != "" {
+		t.Fatalf("restored request = host %q, URL %q, mcp_id %q, instance %q", public.Host, public.URL, public.PathValue("mcp_id"), handoffInstance(public))
+	}
+	if !slices.Equal(restored.GetGroups(), []string{types.GroupMCP, types.GroupAuthenticated}) || restored.GetUID() != "42" {
+		t.Fatalf("restored caller = %+v", restored)
 	}
 }
 

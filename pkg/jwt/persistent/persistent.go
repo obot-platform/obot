@@ -229,8 +229,8 @@ func (t *TokenService) AuthenticateRequest(req *http.Request) (*authenticator.Re
 		extra["authorized_mcp_ids"] = append(extra["authorized_mcp_ids"], tokenContext.MCPID)
 	}
 
-	// Only signed internal composite tokens propagate the originating API key.
-	if slices.Contains(tokenContext.UserGroups, apitypes.GroupCompositeMCP) && tokenContext.MCPID != "" {
+	// Only signed internal composite and vMCP handoff tokens propagate the originating API key.
+	if (slices.Contains(tokenContext.UserGroups, apitypes.GroupCompositeMCP) || slices.Contains(tokenContext.UserGroups, apitypes.GroupVMCPHandoff)) && tokenContext.MCPID != "" {
 		extra[principal.APIKeyIDExtra] = []string{tokenContext.APIKeyID}
 		extra[principal.APIKeyNameExtra] = []string{tokenContext.APIKeyName}
 		extra[principal.APIKeyRawNameExtra] = []string{tokenContext.APIKeyRawName}

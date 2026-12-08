@@ -66,7 +66,7 @@ func TestCompositeAuthorizationLinksAcrossReplicas(t *testing.T) {
 				if requests.Add(1)%2 == 0 {
 					manager = second
 				}
-				if err := manager.ForwardComposite(w, r, key, "resolved-server"); err != nil {
+				if _, err := manager.ForwardPublicComposite(w, r, key, "resolved-server", "handoff-token"); err != nil {
 					http.Error(w, err.Error(), http.StatusBadGateway)
 				}
 			}))
@@ -81,7 +81,7 @@ func TestCompositeAuthorizationLinksAcrossReplicas(t *testing.T) {
 					return &mcp.ElicitResult{Action: "accept"}, nil
 				},
 			})
-			session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ingress.URL, HTTPClient: ingress.Client()}, &mcp.ClientSessionOptions{ProtocolVersion: protocol})
+			session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ingress.URL + "/mcp-connect/resolved-server", HTTPClient: ingress.Client()}, &mcp.ClientSessionOptions{ProtocolVersion: protocol})
 			require.NoError(t, err)
 			defer session.Close()
 			pending, err := session.CallTool(ctx, &mcp.CallToolParams{Name: catalog.AuthorizationToolName})
