@@ -38,10 +38,9 @@ export async function loadLLM(): Promise<LLMSummary> {
 		requests: stats.totals.requests,
 		successRate:
 			stats.totals.requests > 0 ? stats.totals.successes / stats.totals.requests : undefined,
-		modelCount: Math.max(
-			stats.topModelsBySpend?.length ?? 0,
-			stats.topModelsByRequests?.length ?? 0
-		),
+		modelCount:
+			stats.modelCount ??
+			Math.max(stats.topModelsBySpend?.length ?? 0, stats.topModelsByRequests?.length ?? 0),
 		topModel: top
 			? { model: top.model, provider: top.provider, spend: top.totalSpend, requests: top.requests }
 			: undefined,
@@ -122,13 +121,13 @@ export async function loadMCPInventory(allVMCPs: boolean): Promise<MCPInventoryS
 	]);
 	requireOne(results);
 	const [vmcps, entries] = results;
-	const entryList = valueOf(entries);
+	const entryList = valueOf(entries)?.filter((entry) => !entry.deleted);
 	return {
 		vmcps: valueOf(vmcps)?.length,
 		catalogEntries: entryList?.length,
 		icons: (entryList ?? []).flatMap((entry) => {
 			const icon = entry.manifest?.icon;
-			if (entry.deleted || !icon) return [];
+			if (!icon) return [];
 			return [{ id: entry.id, name: entry.manifest.name ?? '', icon }];
 		})
 	};
@@ -249,7 +248,7 @@ export interface UsersSummary {
 export async function loadUsers(): Promise<UsersSummary> {
 	const users = await UserService.listUsers(quiet);
 	const { start } = lastDays(7);
-	const since = start.getTime();
+	const since = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
 	return {
 		users: users.length,
 		active: users.filter((u) => u.lastActiveDay && new Date(u.lastActiveDay).getTime() >= since)

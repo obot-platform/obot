@@ -1,9 +1,11 @@
+import { HttpError } from '$lib/errors';
 import { localState } from '$lib/runes/localState.svelte';
 import {
 	dashboardLayoutKey,
 	parseDashboardConfig,
 	type DashboardConfig
 } from '$lib/services/dashboard/layout';
+import { notifications } from '$lib/stores';
 
 // Rune-based helpers for the dashboard page. Each must be called while the page component
 // initializes, because they register effects.
@@ -46,10 +48,13 @@ export function trackRangeDataset<T>(options: {
 				fetchedRange = rangeKey;
 				data = result;
 			})
-			.catch(() => {
+			.catch((error) => {
 				if (controller.signal.aborted) return;
 				fetchedRange = null;
 				data = undefined;
+				if (!(error instanceof HttpError) && error?.name !== 'AbortError') {
+					notifications.add(error);
+				}
 			})
 			.finally(() => {
 				if (controller.signal.aborted) return;

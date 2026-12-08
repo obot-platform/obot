@@ -1,6 +1,10 @@
 import { Group } from '$lib/services';
 import { createMockProfile, preparePageData } from '../../tests/helpers/pageData';
-import { getTokenUsageStatsResponse, getVersionResponse } from '../../tests/mocks/data';
+import {
+	getTokenUsageStatsResponse,
+	getVersionResponse,
+	listUsersResponse
+} from '../../tests/mocks/data';
 import { worker } from '../../tests/mocks/worker';
 import DashboardPage from './+page.svelte';
 import { http, HttpResponse } from 'msw';
@@ -190,10 +194,14 @@ describe('Dashboard hub', () => {
 		await renderDashboard([Group.ADMIN]);
 
 		await expect
-			.element(page.getByRole('link', { name: 'LLM spend' }).getByText('No model usage this week'))
+			.element(
+				page.getByRole('link', { name: 'LLM spend' }).getByText('No model usage in the last 7 days')
+			)
 			.toBeVisible();
 		await expect
-			.element(page.getByRole('link', { name: 'LLM requests' }).getByText('No requests this week'))
+			.element(
+				page.getByRole('link', { name: 'LLM requests' }).getByText('No requests in the last 7 days')
+			)
 			.toBeVisible();
 	});
 
@@ -202,7 +210,9 @@ describe('Dashboard hub', () => {
 		await renderDashboard([Group.ADMIN]);
 
 		await expect
-			.element(card('llm').getByRole('link', { name: '10% of LLM requests failed this week' }))
+			.element(
+				card('llm').getByRole('link', { name: '10% of LLM requests failed in the last 7 days' })
+			)
 			.toHaveAttribute('href', '/audit-logs?view=llm');
 		await expect
 			.element(card('skills').getByRole('link', { name: '1 skill failed validation' }))

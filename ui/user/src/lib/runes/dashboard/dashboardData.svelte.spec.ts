@@ -1,3 +1,5 @@
+import { createHttpError } from '$lib/errors';
+import { notifications } from '$lib/stores';
 import {
 	trackProbe,
 	trackRangeDataset,
@@ -72,6 +74,34 @@ describe('trackRangeDataset', () => {
 		flushSync();
 		expect(dataset?.loading).toBe(true);
 		expect(fn).toHaveBeenCalledTimes(2);
+		destroy();
+	});
+});
+
+describe('trackRangeDataset errors', () => {
+	it('reports a failure without an HTTP response, but not one doGet already reported', async () => {
+		const add = vi.spyOn(notifications, 'add').mockImplementation(() => {});
+		let range = $state(rangeA);
+		const { fn, pending } = deferredFetch<string>();
+		let dataset: RangeDataset<string> | undefined;
+		const destroy = $effect.root(() => {
+			dataset = trackRangeDataset({ enabled: () => true, range: () => range, fetch: fn });
+		});
+		flushSync();
+
+		const networkError = new TypeError('Failed to fetch');
+		pending[0].reject(networkError);
+		await vi.waitFor(() => expect(dataset?.loading).toBe(false));
+		expect(add).toHaveBeenCalledWith(networkError);
+
+		add.mockClear();
+		range = rangeB;
+		flushSync();
+		pending[1].reject(createHttpError(500, '/x', 'boom'));
+		await vi.waitFor(() => expect(dataset?.loading).toBe(false));
+		expect(add).not.toHaveBeenCalled();
+
+		add.mockRestore();
 		destroy();
 	});
 });
