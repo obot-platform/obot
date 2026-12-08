@@ -18,9 +18,9 @@ read catalog metadata through the existing vMCP flow.
 
 ## Decision
 
-Run Obot Admin in Obot's process as a built-in vMCP component. An Admin or Owner
-adds it to a vMCP in the Obot UI and gives the vMCP URL to a coding agent. The
-agent connects using the existing browser OAuth flow.
+Run Obot Admin in Obot's process as a built-in vMCP component. A user with
+catalog access to it adds it to a vMCP in the Obot UI and gives the vMCP URL to
+a coding agent. The agent connects using the existing browser OAuth flow.
 
 The vMCP profile controls access to the component and its tools. The first
 release exposes one read-only tool that lists entries in the default MCP
@@ -36,9 +36,16 @@ one Obot-owned `MCPServerCatalogEntry` exists in it under a reserved, stable ID.
 Startup creates the entry only when it is missing. The entry is non-editable and
 has no source URL, so catalog sync leaves it alone.
 
+An access control rule governs the entry like any other catalog entry. The
+controller also creates a default rule in the default catalog that grants the
+entry to the Obot Admin group, which includes Admins and Owners. Admins can edit
+the rule like any other. Startup creates it only when it is missing, so a
+deleted rule returns on the next startup.
+
 The vMCP designer discovers the entry through its existing catalog API for
-Admins and Owners. Adding it uses the existing vMCP component snapshot and
-drift detection paths.
+users the rules grant it to. Adding it uses the existing vMCP component
+snapshot and drift detection paths, and the existing access pruner removes it
+from personal vMCPs whose owner loses access.
 
 ### Gateway dispatch
 
@@ -60,6 +67,11 @@ Reusing vMCPs preserves the existing access and audit model. A separate public
 endpoint would duplicate those controls, and a separate deployment would add
 infrastructure and credential handling. The catalog operation's independent
 role check prevents a broad vMCP grant from conferring administrative access.
+
+A default access control rule keeps one access model for every catalog entry.
+Users who can read an entry can add it to a vMCP they manage, and admins adjust
+access through the existing rules UI instead of a role check unique to this
+entry.
 
 A stored entry lets the designer, snapshot loader, and drift detector resolve
 the same catalog record through their existing lookups.
