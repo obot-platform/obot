@@ -50,8 +50,8 @@ type requestAccess struct {
 	storage kclient.Reader
 }
 
-// EnsureCatalogEntry seeds the Obot-owned definition and its default access rule without rewriting either.
-// Admins may edit the rule like any other; a deleted rule is recreated on the next startup.
+// EnsureCatalogEntry seeds the Obot-owned definition without rewriting existing metadata. The default access rule is
+// seeded only with a new entry, so admins own it afterwards and deleting it revokes access.
 func EnsureCatalogEntry(ctx context.Context, client kclient.Client) error {
 	err := client.Create(ctx, &v1.MCPServerCatalogEntry{
 		Name:      EntryID,
@@ -67,8 +67,8 @@ func EnsureCatalogEntry(ctx context.Context, client kclient.Client) error {
 			},
 		},
 	})
-	if err := kclient.IgnoreAlreadyExists(err); err != nil {
-		return err
+	if err != nil {
+		return kclient.IgnoreAlreadyExists(err)
 	}
 	err = client.Create(ctx, &v1.AccessControlRule{
 		Name:       AccessRuleID,

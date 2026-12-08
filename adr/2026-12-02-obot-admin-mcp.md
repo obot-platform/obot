@@ -39,8 +39,8 @@ has no source URL, so catalog sync leaves it alone.
 An access control rule governs the entry like any other catalog entry. The
 controller also creates a default rule in the default catalog that grants the
 entry to the Obot Admin group, which includes Admins and Owners. Admins can edit
-the rule like any other. Startup creates it only when it is missing, so a
-deleted rule returns on the next startup.
+the rule like any other. Startup creates it only with a new entry, so deleting
+the rule revokes access.
 
 The vMCP designer discovers the entry through its existing catalog API for
 users the rules grant it to. Adding it uses the existing vMCP component

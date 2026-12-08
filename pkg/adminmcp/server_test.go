@@ -8,6 +8,7 @@ import (
 	"github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -57,11 +58,10 @@ func TestEnsureCatalogEntryAccessRule(t *testing.T) {
 	require.NoError(t, client.Get(ctx, key, &persisted))
 	require.Equal(t, rule.Spec, persisted.Spec)
 
-	// A deleted rule is recreated on the next startup.
+	// Deleting the rule revokes access, so startup does not recreate it.
 	persisted.Finalizers = nil
 	require.NoError(t, client.Update(ctx, &persisted))
 	require.NoError(t, client.Delete(ctx, &persisted))
 	require.NoError(t, EnsureCatalogEntry(ctx, client))
-	require.NoError(t, client.Get(ctx, key, &rule))
-	require.Len(t, rule.Spec.Manifest.Subjects, 1)
+	require.True(t, apierrors.IsNotFound(client.Get(ctx, key, &rule)))
 }
