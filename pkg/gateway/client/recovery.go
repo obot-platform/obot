@@ -52,8 +52,7 @@ func (c *Client) RedeemRecoveryGrant(ctx context.Context, grant types.RecoveryGr
 			return fmt.Errorf("failed to record recovery grant %s: %w", grant.JTI, err)
 		}
 
-		// Replace the session. Writing its single row locks it until we commit, so concurrent exchanges run one at a
-		// time and the check below sees every grant committed before this one.
+		// Replace the session. Writing its single row locks it until we commit, which the check below relies on.
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"token_hash", "recovery_grant_id", "expires_at"}),
@@ -67,9 +66,15 @@ func (c *Client) RedeemRecoveryGrant(ctx context.Context, grant types.RecoveryGr
 		}
 
 		// Refuse the grant if a newer one was exchanged. One issued at the same time is allowed.
-		// TODO(njhale): We aren't sure this check is race-free. It counts on the session row lock above serializing
-		// concurrent exchanges and on each one seeing every grant committed before it, on both SQLite and PostgreSQL.
-		// Prove that, or replace it, before relying on it.
+		// Running after the session write is what makes this safe when exchanges overlap. A newer exchange still waiting
+		// on that write replaces our session once we commit. One that got there first is visible here:
+		//   - On PostgreSQL, the write waits for any exchange ahead of us, even when the row doesn't exist yet. At READ
+		//     COMMITTED, this count then takes a fresh snapshot, so it sees that exchange's grant, and the rollback undoes
+		//     our write. A stricter isolation level fails our write with a serialization error instead.
+		//   - On SQLite, the grant insert above takes the database's write lock for the whole transaction, so exchanges
+		//     don't overlap at all. One that can't get the lock fails.
+		// Either way, an older grant never takes the session from a newer one. The PostgreSQL case is tested in
+		// recovery_postgres_test.go.
 		var newer int64
 		if err := tx.Model(new(types.RecoveryGrant)).Where("issued_at > ?", grant.IssuedAt).Count(&newer).Error; err != nil {
 			return fmt.Errorf("failed to read recovery grants: %w", err)

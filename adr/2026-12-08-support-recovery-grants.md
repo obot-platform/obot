@@ -88,7 +88,7 @@ That layout gives these guarantees:
 - **Single use.** A grant's row outlives the grant: cleanup deletes it only after `exp`, when the claim rules refuse the grant anyway. For its whole life, a grant is refused either as already exchanged or as expired. A replay fails at step 1, and two concurrent exchanges of one grant can't both insert its `jti`.
 - **One session.** The fixed row ID allows one session per installation. Each exchange overwrites the token hash, so the previous token stops matching and its session ends.
 - **Newer wins.** Step 3 refuses a grant issued before one already exchanged, so an old link can't be used after a newer one or take the session back. Cleanup always keeps the grant issued last, so this holds after that grant expires. Grants with the same `iat` don't supersede each other.
-- **Serialized exchanges.** Writing the session row in step 2 locks it until commit. That should run concurrent exchanges one at a time, each seeing every grant committed before it, but it isn't proven yet on both SQLite and PostgreSQL.
+- **Serialized exchanges.** Writing the session row in step 2 locks it until commit, so step 3 holds when exchanges overlap. On PostgreSQL, a later exchange waits on that write, even when the row doesn't exist yet, and its check then sees the grant that committed ahead of it. On SQLite, the first write in step 1 holds the database's write lock for the whole transaction, so exchanges run one at a time. An exchange that can't get the lock fails, which refuses its grant rather than letting an older one win.
 
 ### The session cookie
 
