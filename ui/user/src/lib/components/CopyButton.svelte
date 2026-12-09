@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tooltip } from '$lib/actions/tooltip.svelte';
 	import { m } from '$lib/i18n';
+	import type { Placement } from '@floating-ui/dom';
 	import { Check, Copy } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { twMerge } from 'tailwind-merge';
@@ -10,6 +11,8 @@
 		text?: string;
 		class?: string;
 		tooltipText?: string;
+		// Where the tooltip opens, above the button by default. Use `bottom` under a header, which covers a tooltip above.
+		tooltipPlacement?: Placement;
 		buttonText?: string;
 		disabled?: boolean;
 		classes?: {
@@ -24,6 +27,7 @@
 		text,
 		class: clazz = '',
 		tooltipText = m.core_copy(),
+		tooltipPlacement,
 		buttonText,
 		disabled,
 		classes,
@@ -96,7 +100,9 @@
 {#if text}
 	<button
 		{id}
-		use:tooltip={disabled || (copied && visibleText === message) ? undefined : message}
+		use:tooltip={disabled || (copied && visibleText === message)
+			? undefined
+			: { text: message, placement: tooltipPlacement }}
 		onclick={() => copy()}
 		{disabled}
 		aria-label={visibleText ? undefined : tooltipText}

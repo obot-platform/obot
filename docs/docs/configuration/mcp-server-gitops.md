@@ -191,8 +191,9 @@ components:
 ```
 
 To reference an existing catalog entry by its Obot ID, use the reserved source
-ID `obot`. Copy the entry ID from the catalog entry details URL
-(`/mcp-servers/c/<id>`) or use the entry's `id` from the API.
+ID `obot`. On the catalog entry details page, the copy icon next to the entry
+name copies the full `obot::<id>` value. The ID is also the last segment of the
+details URL (`/mcp-servers/c/<id>`) and the entry's `id` in the API.
 
 :::warning
 An `obot::` reference can name any entry in an Obot catalog, including other
