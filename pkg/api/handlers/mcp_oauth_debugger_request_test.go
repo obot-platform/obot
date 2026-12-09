@@ -12,6 +12,7 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api"
 	gatewayclient "github.com/obot-platform/obot/pkg/gateway/client"
+	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
@@ -74,6 +75,11 @@ func newOAuthDebuggerAuthServer(t *testing.T) *oauthDebuggerAuthServer {
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		// Record client credentials the same way whichever authentication style sent them.
+		if clientID, clientSecret, ok := r.BasicAuth(); ok {
+			r.PostForm.Set("client_id", clientID)
+			r.PostForm.Set("client_secret", clientSecret)
 		}
 		s.lock.Lock()
 		s.tokenForms = append(s.tokenForms, r.PostForm)
@@ -267,8 +273,73 @@ func TestOAuthDebuggerRequestsAcrossRouteScopes(t *testing.T) {
 
 			_, err = h.gatewayClient.GetMCPOAuthPendingState(t.Context(), registered.State)
 			assert.Error(t, err, "pending state should be deleted after the token exchange")
+
+			// An exchanged state cannot be used again.
+			_, err = h.do(t, (*MCPHandler).ExchangeOAuthDebuggerToken, oauthDebuggerTestUserID, server.Name, tt.scope, types.OAuthDebuggerTokenRequest{
+				Code:  "authorization-code",
+				State: registered.State,
+			})
+			assertOAuthDebuggerNotFound(t, err)
 		})
 	}
+}
+
+func TestOAuthDebuggerRequestsRejectUnknownState(t *testing.T) {
+	authServer := newOAuthDebuggerAuthServer(t)
+	server := newOAuthDebuggerTestServer(t, "ms1debugger", oauthDebuggerRouteScope{}, authServer)
+	h := newOAuthDebuggerRequestHarness(t, server)
+
+	_, err := h.do(t, (*MCPHandler).GetOAuthDebuggerAuthorizationURL, oauthDebuggerTestUserID, server.Name, oauthDebuggerRouteScope{}, types.OAuthDebuggerAuthorizationURLRequest{
+		State: "unknown",
+	})
+	assertOAuthDebuggerNotFound(t, err)
+
+	_, err = h.do(t, (*MCPHandler).ExchangeOAuthDebuggerToken, oauthDebuggerTestUserID, server.Name, oauthDebuggerRouteScope{}, types.OAuthDebuggerTokenRequest{
+		Code:  "authorization-code",
+		State: "unknown",
+	})
+	assertOAuthDebuggerNotFound(t, err)
+}
+
+func TestOAuthDebuggerDoesNotReturnStaticClientSecret(t *testing.T) {
+	authServer := newOAuthDebuggerAuthServer(t)
+	server := newOAuthDebuggerTestServer(t, "ms1debugger", oauthDebuggerRouteScope{}, authServer)
+	server.Spec.MCPServerCatalogEntryName = "entry1"
+	h := newOAuthDebuggerRequestHarness(t, server, &v1.MCPServerCatalogEntry{
+		Name:      "entry1",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			Manifest: types.MCPServerCatalogEntryManifest{Runtime: types.RuntimeRemote},
+		},
+	})
+	require.NoError(t, h.gatewayClient.UpsertCredential(t.Context(), gatewaytypes.Credential{
+		Context: system.MCPOAuthCredentialName("entry1"),
+		Name:    system.StaticOAuthCredentialName,
+		Secrets: map[string]string{"CLIENT_ID": "static-client", "CLIENT_SECRET": "static-secret"},
+	}))
+
+	recorder, err := h.do(t, (*MCPHandler).RegisterOAuthDebuggerClient, oauthDebuggerTestUserID, server.Name, oauthDebuggerRouteScope{}, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, recorder.Body.String(), "static-secret")
+	assert.NotContains(t, recorder.Body.String(), "client_secret")
+
+	var registered struct {
+		State  string            `json:"state"`
+		Client types.OAuthClient `json:"client"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &registered))
+	assert.True(t, registered.Client.Static)
+	assert.Equal(t, "static-client", registered.Client.ClientID)
+
+	// The secret is still used server-side for the exchange.
+	_, err = h.do(t, (*MCPHandler).ExchangeOAuthDebuggerToken, oauthDebuggerTestUserID, server.Name, oauthDebuggerRouteScope{}, types.OAuthDebuggerTokenRequest{
+		Code:  "authorization-code",
+		State: registered.State,
+	})
+	require.NoError(t, err)
+	tokenForm := authServer.lastTokenForm(t)
+	assert.Equal(t, "static-client", tokenForm.Get("client_id"))
+	assert.Equal(t, "static-secret", tokenForm.Get("client_secret"))
 }
 
 func TestOAuthDebuggerPreservesExistingScopes(t *testing.T) {
