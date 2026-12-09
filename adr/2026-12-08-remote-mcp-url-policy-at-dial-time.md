@@ -1,6 +1,6 @@
 # 2026-12-08: Enforce the remote MCP URL policy at dial time on shared transports
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-08
 - **Supersedes:** None
 - **Superseded by:** None
@@ -21,7 +21,8 @@ Each request the gateway proxied to an MCP server built a new HTTP transport, so
   - **Internal:** the backend's policy and allow list.
   - **Internal with dial retries:** for hosted Kubernetes services.
   - **Remote:** the global remote MCP URL policy, with no backend exceptions.
-- Destinations are remote unless marked internal. Backends mark the endpoints they host, the gateway marks the composite loopback, and sessions through Obot's gateway are marked when they are loaded. An unmarked internal destination fails closed.
+- Destinations are remote unless marked internal. Backends mark the endpoints they host, and sessions through Obot's gateway are marked when they are loaded. An unmarked internal destination fails closed.
+- The composite loopback doesn't go through `HTTPClientForServer`, so it needs no mark. The gateway sends it over `http.DefaultTransport` to the replica's own bridge listener (`tunnel.Manager.LocalCompositeTarget`). That address is fixed by Obot rather than taken from any configuration, and the hop authenticates with the bridge's capability header, so there is no destination for an address policy to check.
 - The gateway launches servers with `LaunchServerForProxy`, which skips the per-request pre-check. A request refused at dial time gets the same JSON-RPC error the pre-check produced, and is audited. `LaunchServer` keeps the pre-check for callers that don't connect afterwards.
 
 ## Rationale

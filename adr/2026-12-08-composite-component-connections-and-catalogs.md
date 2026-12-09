@@ -1,6 +1,6 @@
 # 2026-12-08: Per-caller component connections and self-refreshing composite catalogs
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-08
 - **Supersedes:** None
 - **Superseded by:** None
@@ -38,14 +38,14 @@ MMMCP also cached compiled catalogs in one process-wide registry with no expiry.
 - A dropped stream is reopened with full-jitter backoff (1 s to 5 min). A component gets only unwatched freshness (its `ttlMs`, at least 1 min) while its stream is down, and when it was discovered or reused across a stream's acknowledgement. A change made while no stream was open is found by rediscovery within that. Listeners are not told of such a change.
 - A component that refuses to be watched, or answers 401 or 403, is not retried by that watch, and its catalogs fall back to TTL freshness. A watch refused with 401 or 403 is dropped, so the next catalog compiled with the component watches it again with that request's credentials, which may since have been renewed. A watch the component doesn't support is kept until its catalogs go idle: support doesn't depend on credentials, so a new watch would fail the same way on every rebuild.
 - A change invalidates only the affected caller's catalogs for the changed family. Listening clients are sent `list_changed`.
-- A change that arrives while a catalog compiles has no catalog to invalidate yet, whether the compile already discovered the component or reuses its old features. The compile discovers that component once more before releasing its waiters, who may be relisting because of an earlier change, and so does a waiter's authorization retry. That second pass also discovers again components whose streams were acknowledged since the compile started. If it changes again even then, the catalog is installed with that component expired, and its listeners are sent `list_changed`. Features kept from a compile that needed authorization count changes from when they were discovered.
+- A change that arrives while a catalog compiles has no catalog to invalidate yet, whether the compile already discovered the component or reuses its old features. The compile discovers that component once more before releasing its waiters, who may be relisting because of an earlier change, and so does a waiter's authorization retry. That second pass also discovers again components whose streams were acknowledged since the compile started. If it changes again even then, the catalog is installed with that component expired, and its listeners are sent `list_changed`. Features kept from a compile that needed authorization count changes from when they were discovered. The components such a compile reused from an expired catalog are not kept, since their age is unknown there.
 - A catalog with a notification refresh pending or running is not expired until the refresh installs, so its replacement never reuses features from before the change. A refresh makes the components it discovered fresh again.
 
 **Watches never wake idle servers.**
 
 - Watch requests carry `X-Obot-Composite-Watch`. The gateway trusts that header only from the composite's own connections and strips it before forwarding. A `subscriptions/listen` request is a watch whoever sends it.
 - A watch doesn't count as activity for idle shutdown.
-- A watch of an idle hosted server gets `503` instead of launching the server. The next real request launches it as before, and the watch reopens with backoff.
+- A watch of an idle hosted server gets `503` instead of launching the server. That holds from the moment idle shutdown begins: the server is marked before it is stopped, because stopping it breaks its watch streams, which reconnect at once. A shutdown that fails leaves the mark, and the next pass stops the server again. The next real request launches it as before, and the watch reopens with backoff.
 - Remote servers have nothing to launch and are watched whether or not they are idle.
 
 ## Rationale
