@@ -16,13 +16,15 @@ import (
 func TestResolveSourceEntry(t *testing.T) {
 	const source = "https://example.com/catalog?ref=main"
 	catalog := &v1.MCPCatalog{
-		ObjectMeta: metav1.ObjectMeta{Name: "catalog", Namespace: "default"},
+		Name:      "catalog",
+		Namespace: "default",
 		Spec: v1.MCPCatalogSpec{
 			SourceURLs: []string{source},
 		},
 	}
 	entry := &v1.MCPServerCatalogEntry{
-		ObjectMeta: metav1.ObjectMeta{Name: "renamed-entry", Namespace: "default"},
+		Name:      "renamed-entry",
+		Namespace: "default",
 		Spec: v1.MCPServerCatalogEntrySpec{
 			MCPCatalogName: catalog.Name,
 			SourceURL:      source,
@@ -67,14 +69,17 @@ func TestResolveSourceEntry(t *testing.T) {
 func TestResolveSourceEntryAfterRenameLeftTheOldObject(t *testing.T) {
 	const source = "https://example.com/catalog"
 	catalog := &v1.MCPCatalog{
-		ObjectMeta: metav1.ObjectMeta{Name: "catalog", Namespace: "default"},
+		Name:      "catalog",
+		Namespace: "default",
 		Spec: v1.MCPCatalogSpec{
 			SourceURLs: []string{source},
 		},
 	}
 	entry := func(name string, created time.Time) *v1.MCPServerCatalogEntry {
 		return &v1.MCPServerCatalogEntry{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", CreationTimestamp: metav1.NewTime(created)},
+			Name:              name,
+			Namespace:         "default",
+			CreationTimestamp: metav1.NewTime(created),
 			Spec: v1.MCPServerCatalogEntrySpec{
 				MCPCatalogName: catalog.Name,
 				SourceURL:      source,

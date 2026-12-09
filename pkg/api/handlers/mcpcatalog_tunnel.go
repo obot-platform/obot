@@ -48,11 +48,9 @@ func (*MCPCatalogHandler) GetTunnelAssignment(req api.Context) error {
 		return types.NewErrNotFound("tunnel assignment not found")
 	}
 	response := catalogTunnelAssignmentResponse{
-		catalogTunnelAssignmentRequest: catalogTunnelAssignmentRequest{
-			TunnelName:  assignment.TunnelName,
-			ExpectedURL: assignment.ExpectedURL,
-		},
-		Valid: true,
+		TunnelName:  assignment.TunnelName,
+		ExpectedURL: assignment.ExpectedURL,
+		Valid:       true,
 	}
 	if entry.Spec.Manifest.RemoteConfig != nil {
 		response.CurrentURL = entry.Spec.Manifest.RemoteConfig.FixedURL
