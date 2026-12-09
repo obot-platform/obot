@@ -6,9 +6,14 @@ title: "Policy enforcement"
 
 Tool call enforcement controls which tool calls Claude Code, Codex, Cursor, and Kiro may run on enrolled devices. Before a supported client runs a tool, Obot Sentry checks it against the allowlist for the device configuration. A call runs only when an allow rule matches it.
 
-:::note
-Tool call enforcement is experimental.
-:::
+Support for enforcement differs by client:
+
+| Client | Support level |
+|--------|---------------|
+| Claude Code | Stable |
+| Codex | Beta |
+| Grok Build / Cursor | Beta |
+| Kiro | Beta |
 
 ### What enforcement does {#what-enforcement-does}
 

@@ -13,7 +13,7 @@ Roles determine platform capabilities. Resource policies and profiles determine 
 | [Skill policies](../registries/publish-skills.md) | Skill discovery and installation | Administrators bypass these grants; downloaded copies remain |
 | [API keys](../functionality/api-keys.md) | Programmatic credential capabilities | Cannot exceed the owning user's access |
 | [Agent identities](./agent-identities.md) | Non-human principals with their own keys | Have no roles or groups; access comes only from vMCP profiles, model policies and skill policies that name them |
-| [Sentry allowlists](../device-management/enforcement.md) | Supported local client tool calls | Experimental; runs on the user's device; [limitations](../device-management/enforcement.md#limitations) and fail-closed behavior apply |
+| [Sentry allowlists](../device-management/enforcement.md) | Supported local client tool calls | Stable for Claude Code and beta for other clients ([support levels](../device-management/enforcement.md#tool-call-enforcement)); runs on the user's device; [limitations](../device-management/enforcement.md#limitations) and fail-closed behavior apply |
 
 
 Use a regular test account with the intended group membership to verify grants. Review broadly matching profiles and policies before concluding a narrow rule is ineffective. [User management](./authentication.md) describes administrative account controls.

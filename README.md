@@ -95,7 +95,7 @@ The Obot CLI brings approved MCP servers and skills to users and their local AI 
 - Inventory installed AI clients, MCP servers, skills, and plugins.
 - Install hooks for Claude Code, Codex, Cursor, Kiro, and VS Code.
 - Record local tool calls alongside activity passing through Obot gateways.
-- Enforce tool-call allowlists for Claude Code, Codex, Cursor, and Kiro on managed devices (experimental).
+- Enforce tool-call allowlists for Claude Code, Codex, Cursor, and Kiro on managed devices (stable for Claude Code, beta for other clients).
 - Install manually or deploy through MDMs such as Microsoft Intune.
 
 ### Identity and Access Control
