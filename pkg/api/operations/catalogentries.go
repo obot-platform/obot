@@ -38,6 +38,8 @@ func ListCatalogEntries(ctx context.Context, storage kclient.Reader, caller kuse
 }
 
 // ListDefaultCatalogEntriesForAdmin returns the admin view of the default catalog using the caller's effective role.
+// It reads the user's stored role (obot_groups), not the credential's groups that ListCatalogEntries reads: the vMCP
+// component token carries no role groups, and like any vMCP component, Obot Admin ignores an API key's scopes.
 func ListDefaultCatalogEntriesForAdmin(ctx context.Context, storage kclient.Reader, caller kuser.Info) ([]v1.MCPServerCatalogEntry, error) {
 	if !principal.CanViewAdmin(principal.EffectiveRoleGroups(caller)) {
 		return nil, types.NewErrForbidden("administrative read access is required to list MCP catalog entries")
