@@ -116,8 +116,10 @@ type MCPServerStatus struct {
 	LastOAuthMetadataSync metav1.Time `json:"lastOAuthMetadataSync,omitzero"`
 	// LastRequestTime is the time of the last request to the server, in 15 minute granularity.
 	LastRequestTime metav1.Time `json:"lastRequestTime,omitzero"`
-	// Idle indicates whether the server is currently idle.
-	Idle bool `json:"idle,omitempty"`
+	// Idle is nil while the server is in use, false while idle shutdown is stopping it (or retrying a failed stop),
+	// and true once it is stopped. Watches are refused from the moment shutdown begins, so one that reconnects as
+	// the server stops can't start it again.
+	Idle *bool `json:"idle,omitempty"`
 }
 
 type OAuthMetadata struct {

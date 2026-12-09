@@ -26087,7 +26087,7 @@ func schema_storage_apis_obotobotai_v1_MCPServerStatus(ref common.ReferenceCallb
 					},
 					"idle": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Idle indicates whether the server is currently idle.",
+							Description: "Idle is nil while the server is in use, false while idle shutdown is stopping it (or retrying a failed stop), and true once it is stopped. Watches are refused from the moment shutdown begins, so one that reconnects as the server stops can't start it again.",
 							Type:        []string{"boolean"},
 							Format:      "",
 						},

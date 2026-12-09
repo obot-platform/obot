@@ -29,6 +29,12 @@ func (r *Router) Close() error {
 	return r.mcpGateway.Close()
 }
 
+// StopCompositeWatches ends the composite's watch streams, which would otherwise hold a graceful shutdown open
+// until its deadline.
+func (r *Router) StopCompositeWatches() {
+	r.mcpGateway.StopCompositeWatches()
+}
+
 func NewRouter(ctx context.Context, services *services.Services) (*Router, error) {
 	mux := services.APIServer
 

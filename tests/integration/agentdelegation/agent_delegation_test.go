@@ -541,7 +541,12 @@ func startUpstream(t *testing.T) *httptest.Server {
 		return &gomcp.CallToolResult{Content: []gomcp.Content{&gomcp.TextContent{Text: "purged"}}}, nil
 	})
 	upstream := httptest.NewServer(gomcp.NewStreamableHTTPHandler(func(*http.Request) *gomcp.Server { return server }, nil))
-	t.Cleanup(upstream.Close)
+	// Obot outlives this server and keeps watching the component for list changes, so Close would wait on that stream
+	// forever: drop Obot's connections first.
+	t.Cleanup(func() {
+		upstream.CloseClientConnections()
+		upstream.Close()
+	})
 	return upstream
 }
 

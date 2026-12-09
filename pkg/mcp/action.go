@@ -34,6 +34,9 @@ var (
 	ErrMissingRequiredConfig = errors.New("missing required config")
 )
 
+// watchRequestKey marks a request that only watches a server (ContextForWatch).
+type watchRequestKey struct{}
+
 // missingRequiredConfigError keeps the underlying error, and so its message and HTTP status,
 // while letting errors.Is match ErrMissingRequiredConfig.
 type missingRequiredConfigError struct {
@@ -571,8 +574,20 @@ func (sm *SessionManager) catalogNameForServer(ctx context.Context, server v1.MC
 	return catalogName, nil
 }
 
+// ContextForWatch marks ctx's request as one that only watches a server for changes. Watching is not activity: it
+// neither keeps a server from going idle nor wakes one.
+func ContextForWatch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, watchRequestKey{}, true)
+}
+
+// IsWatch reports whether ctx's request only watches a server for changes (ContextForWatch).
+func IsWatch(ctx context.Context) bool {
+	watch, _ := ctx.Value(watchRequestKey{}).(bool)
+	return watch
+}
+
 func (sm *SessionManager) updateLastRequestTime(ctx context.Context, server *v1.MCPServer) {
-	if time.Since(server.Status.LastRequestTime.Time) <= requestTimeUpdateInterval {
+	if IsWatch(ctx) || time.Since(server.Status.LastRequestTime.Time) <= requestTimeUpdateInterval {
 		return
 	}
 

@@ -48,10 +48,17 @@ import (
 
 const (
 	maxJSONRPCErrorRequestBody = 1 << 20
+
+	// compositeWatchHeader marks the requests of the streams the composite keeps open to watch its components for
+	// list changes. Only a composite caller's mark is trusted.
+	compositeWatchHeader = "X-Obot-Composite-Watch"
 )
 
 var (
 	errMCPServerRequiresConfiguration = errors.New("mcp server requires configuration")
+	// errMCPServerIdle refuses a watch of a hosted server that idle shutdown stopped: watching must not wake it. A
+	// real request starts it, and the watch's next retry then succeeds.
+	errMCPServerIdle = errors.New("mcp server is idle")
 )
 
 // handoffInstanceKey records, on a handoff restored by restoreHandoff, the connection it was forwarded to.
@@ -70,6 +77,9 @@ type Handler struct {
 	tunnelManager             *tunnel.Manager
 	secretBindingAllowedLabel string
 	serverURL                 string
+	// watches is cancelled by StopCompositeWatches, which ends every watch stream this handler serves.
+	watches     context.Context
+	stopWatches context.CancelFunc
 }
 
 // mcpResponse keeps the client response and its audit representation together.
@@ -217,6 +227,7 @@ func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, glob
 			Name:    "Obot MCP Gateway",
 			Version: version.Get().String(),
 		},
+		WatchHeaders: map[string]string{compositeWatchHeader: "true"},
 	})
 	if err != nil {
 		cancel()
@@ -224,9 +235,12 @@ func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, glob
 		return nil, fmt.Errorf("failed to create composite MCP server: %w", err)
 	}
 
+	watches, stopWatches := context.WithCancel(context.Background())
 	return &Handler{
 		ctx:                       ctx,
 		cancel:                    cancel,
+		watches:                   watches,
+		stopWatches:               stopWatches,
 		mcpSessionManager:         mcpSessionManager,
 		globalTokenStore:          globalTokenStore,
 		tokenService:              tokenService,
@@ -249,6 +263,7 @@ func (h *Handler) Close() error {
 	if h.cancel != nil {
 		h.cancel()
 	}
+	h.StopCompositeWatches()
 	if h.tunnelManager != nil {
 		h.tunnelManager.CloseCompositeSessions()
 	}
@@ -258,6 +273,17 @@ func (h *Handler) Close() error {
 	}
 
 	return nil
+}
+
+// StopCompositeWatches ends the watch streams this handler serves, and any it is asked to serve from now on, without
+// closing the composite. The composite keeps a catalog's streams to its components open until the catalog goes idle,
+// and they reach the components through this replica's own listener: a graceful shutdown would otherwise wait on
+// them until its deadline. Other requests, the composite's own included, are left to finish. The composite reopens
+// a stream with backoff, and while the listener is closed that fails, which only falls back to TTL freshness.
+func (h *Handler) StopCompositeWatches() {
+	if h != nil && h.stopWatches != nil {
+		h.stopWatches()
+	}
 }
 
 // forwardPublicVMCP selects the owner for an already authorized public vMCP
@@ -452,10 +478,25 @@ func (h *Handler) serve(req api.Context) error {
 	isCompositeRequest := strings.HasPrefix(req.URL.Path, "/mcp-connect-composite/")
 	internalComposite := authz.IsCompositeMCPRequest(req.User, req.PathValue("mcp_id"))
 	ownerInstance := handoffInstance(req.Request)
+	// A listen stream, or any request of a session the composite opened to watch a component, only watches it.
+	if req.Request.Header.Get("Mcp-Method") == "subscriptions/listen" || internalComposite && req.Request.Header.Get(compositeWatchHeader) != "" {
+		ctx, cancel := context.WithCancel(mcp.ContextForWatch(req.Context()))
+		defer cancel()
+		if h.watches != nil {
+			defer context.AfterFunc(h.watches, cancel)()
+		}
+		req.Request = req.WithContext(ctx)
+	}
+	req.Request.Header.Del(compositeWatchHeader)
 
 	serverConfig, err := h.ensureServerIsDeployed(req)
 	if err != nil {
 		if errors.Is(err, errMCPServerRequiresConfiguration) {
+			return nil
+		}
+		if errors.Is(err, errMCPServerIdle) {
+			http.Error(req.ResponseWriter, err.Error(), http.StatusServiceUnavailable)
+
 			return nil
 		}
 		// An agent that is not set up for the vMCP learns why, before any MCP exchange, instead of being challenged.
@@ -947,6 +988,12 @@ func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, err
 			mcpAuthRequiredResponse(req, true).write(req.ResponseWriter, nil)
 		}
 		return mcp.ServerConfig{}, errMCPServerRequiresConfiguration
+	}
+
+	// Refused from the moment idle shutdown begins (Idle false), not only once it ends: a watch reconnecting as the
+	// server stops would start it again.
+	if mcp.IsWatch(req.Context()) && mcpServer.Status.Idle != nil && mcpServerConfig.Runtime != types.RuntimeRemote {
+		return mcp.ServerConfig{}, errMCPServerIdle
 	}
 
 	mcpServerConfig, err = h.mcpSessionManager.LaunchServerForProxy(req.Context(), mcpServerConfig)
