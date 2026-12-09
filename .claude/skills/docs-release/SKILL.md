@@ -20,8 +20,6 @@ Run make commands from the repo root. Docker must be running (`gen-docs-release`
 
 ### 1. Find your remotes, then branch from obot-platform/obot main
 
-Remote names differ between checkouts, so look them up instead of assuming `origin` or `upstream`:
-
 ```bash
 git remote -v          # <UPSTREAM> points at obot-platform/obot, <FORK> at your fork
 gh api user --jq .login  # <GH_USER>, your GitHub username
