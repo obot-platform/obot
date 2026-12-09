@@ -10,8 +10,9 @@ import (
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// ResolveSourceEntry resolves the current entry object after a rename. Entry
-// keys are scoped to the exact configured source, including its ref and path.
+// ResolveSourceEntry resolves the entry object that Git currently defines for the source and key, which after a rename
+// is the object that replaced the old one. Entry keys are scoped to the exact configured source, including its ref and
+// path.
 func ResolveSourceEntry(ctx context.Context, client kclient.Client, catalog *v1.MCPCatalog, sourceURL, entryKey string) (*v1.MCPServerCatalogEntry, error) {
 	parsed, err := url.Parse(sourceURL)
 	if err != nil || parsed.User != nil {

@@ -1,120 +1,168 @@
 package mcpcatalog
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/obot-platform/nah/pkg/router"
-	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/stretchr/testify/require"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func TestCatalogSyncPreservesTunnelAssignmentAcrossRename(t *testing.T) {
+func writeRemoteEntry(t *testing.T, dir, key, displayName string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "entry.yaml"), []byte(
+		"entryKey: "+key+"\nname: "+displayName+"\nshortDescription: x\nruntime: remote\nremoteConfig:\n  fixedURL: https://1.1.1.1/mcp\n",
+	), 0o600))
+}
+
+func syncCatalog(t *testing.T, handler *Handler, client kclient.WithWatch, catalog *v1.MCPCatalog) {
+	t.Helper()
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
+	require.NoError(t, handler.SyncNow(t.Context(), client, router.Key(catalog.Namespace, catalog.Name)))
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
+}
+
+func listEntries(t *testing.T, client kclient.Client) []v1.MCPServerCatalogEntry {
+	t.Helper()
+	var entries v1.MCPServerCatalogEntryList
+	require.NoError(t, client.List(t.Context(), &entries))
+	return entries.Items
+}
+
+// assignTunnel saves an assignment on the entry for its current source and key, as the admin API does.
+func assignTunnel(t *testing.T, client kclient.Client, entry v1.MCPServerCatalogEntry) v1.MCPServerCatalogEntry {
+	t.Helper()
+	entry.Spec.TunnelAssignment = &v1.CatalogEntryTunnelAssignment{
+		SourceURL:   entry.Spec.SourceURL,
+		EntryKey:    entry.Spec.Manifest.EntryKey,
+		TunnelName:  "mt1office",
+		ExpectedURL: "https://1.1.1.1/mcp",
+	}
+	entry.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = "a-revision"
+	require.NoError(t, client.Update(t.Context(), &entry))
+	return entry
+}
+
+// TestCatalogSyncSourceChangeKeepsEntryAndClearsAssignment checks that moving a catalog's source updates an entry that
+// holds an assignment in place, as it does any other entry, and clears the assignment approved for the old source. The
+// entry must not be replaced: servers, access rules and vMCP components refer to it by name.
+func TestCatalogSyncSourceChangeKeepsEntryAndClearsAssignment(t *testing.T) {
+	before, after := t.TempDir(), t.TempDir()
+	writeRemoteEntry(t, before, "inventory", "Inventory")
+	writeRemoteEntry(t, after, "inventory", "Inventory")
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{before}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+
+	syncCatalog(t, handler, client, catalog)
+	entry := assignTunnel(t, client, listEntries(t, client)[0])
+	require.NoError(t, client.Create(t.Context(), &v1.MCPServer{
+		Name:      "ms1inventory",
+		Namespace: entry.Namespace,
+		Spec:      v1.MCPServerSpec{MCPServerCatalogEntryName: entry.Name},
+	}))
+
+	catalog.Spec.SourceURLs = []string{after}
+	require.NoError(t, client.Update(t.Context(), catalog))
+	syncCatalog(t, handler, client, catalog)
+
+	require.Empty(t, catalog.Status.SyncErrors)
+	entries := listEntries(t, client)
+	require.Len(t, entries, 1)
+	require.Equal(t, entry.Name, entries[0].Name, "moving the source replaced the entry")
+	require.Equal(t, after, entries[0].Spec.SourceURL)
+	require.Nil(t, entries[0].Spec.TunnelAssignment)
+	require.NotContains(t, entries[0].Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+}
+
+// TestCatalogSyncClearsAssignmentWhenAnotherKeyTakesTheEntry checks that when Git gives an existing entry's display name
+// to an entry with another key, the object is updated in place and the assignment approved for the old key is cleared,
+// so it cannot count again if that key returns.
+func TestCatalogSyncClearsAssignmentWhenAnotherKeyTakesTheEntry(t *testing.T) {
 	dir := t.TempDir()
+	writeRemoteEntry(t, dir, "inventory", "Inventory")
 	catalog := testCatalog()
 	catalog.Spec.SourceURLs = []string{dir}
-	client := &catalogAssignmentClearClient{WithWatch: newCatalogFakeClient(catalog)}
+	client := newCatalogFakeClient(catalog)
 	handler := newParseTestHandler(t)
-	ctx := t.Context()
-	syncEntry := func(name, url string) v1.MCPServerCatalogEntry {
-		t.Helper()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "entry.yaml"), []byte(
-			"entryKey: inventory\nname: "+name+"\nshortDescription: Inventory\nruntime: remote\nremoteConfig:\n  fixedURL: "+url+"\n",
-		), 0o600))
-		require.NoError(t, client.Get(ctx, kclient.ObjectKeyFromObject(catalog), catalog))
-		require.NoError(t, handler.SyncNow(ctx, client, router.Key(catalog.Namespace, catalog.Name)))
-		require.NoError(t, client.Get(ctx, kclient.ObjectKeyFromObject(catalog), catalog))
-		require.Empty(t, catalog.Status.SyncErrors)
-		var entries v1.MCPServerCatalogEntryList
-		require.NoError(t, client.List(ctx, &entries))
-		require.Len(t, entries.Items, 1)
-		return entries.Items[0]
-	}
 
-	const approvedURL = "https://1.1.1.1/mcp"
-	entry := syncEntry("Inventory", approvedURL)
-	assignment := v1.CatalogEntryTunnelAssignment{
-		SourceURL:   dir,
-		EntryKey:    "inventory",
-		TunnelName:  "mt1office",
-		ExpectedURL: approvedURL,
-	}
-	entry.Spec.TunnelAssignment = &assignment
-	require.NoError(t, client.Update(ctx, &entry))
+	syncCatalog(t, handler, client, catalog)
+	entry := assignTunnel(t, client, listEntries(t, client)[0])
 
-	const changedURL = "https://1.1.1.1/warehouse/mcp"
-	renamed := syncEntry("Warehouse", changedURL)
-	require.Equal(t, entry.Name, renamed.Name)
-	require.Equal(t, "Warehouse", renamed.Spec.Manifest.Name)
-	require.Equal(t, changedURL, renamed.Spec.Manifest.RemoteConfig.FixedURL)
-	require.Empty(t, renamed.Spec.Manifest.RemoteConfig.TunnelName)
-	require.Equal(t, &assignment, renamed.Spec.TunnelAssignment)
+	writeRemoteEntry(t, dir, "warehouse", "Inventory")
+	syncCatalog(t, handler, client, catalog)
 
-	client.clearBeforePatch = kclient.ObjectKeyFromObject(&renamed)
-	renamed = syncEntry("Warehouse Inventory", changedURL)
-	require.Nil(t, renamed.Spec.TunnelAssignment)
-	require.Empty(t, client.clearBeforePatch.Name)
+	require.Empty(t, catalog.Status.SyncErrors)
+	entries := listEntries(t, client)
+	require.Len(t, entries, 1)
+	require.Equal(t, entry.Name, entries[0].Name)
+	require.Equal(t, "warehouse", entries[0].Spec.Manifest.EntryKey)
+	require.Nil(t, entries[0].Spec.TunnelAssignment)
 }
 
-type catalogAssignmentClearClient struct {
-	kclient.WithWatch
-	clearBeforePatch kclient.ObjectKey
-}
+// TestCatalogSyncRenameReplacesEntryAndItsAssignment checks that renaming an entry in Git replaces it, as it always has,
+// and that its assignment does not follow: it is removed with an unused entry, and cleared when servers keep the old
+// entry as a detached one. An administrator applies the assignment again to the entry that replaces it.
+func TestCatalogSyncRenameReplacesEntryAndItsAssignment(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		withServer   bool
+		wantDetached bool
+	}{
+		{
+			name: "unused entry",
+		},
+		{
+			name:         "entry used by a server",
+			withServer:   true,
+			wantDetached: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeRemoteEntry(t, dir, "inventory", "Inventory")
+			catalog := testCatalog()
+			catalog.Spec.SourceURLs = []string{dir}
+			client := newCatalogFakeClient(catalog)
+			handler := newParseTestHandler(t)
 
-func (c *catalogAssignmentClearClient) Patch(ctx context.Context, obj kclient.Object, patch kclient.Patch, opts ...kclient.PatchOption) error {
-	if c.clearBeforePatch.Name != "" && kclient.ObjectKeyFromObject(obj) == c.clearBeforePatch {
-		// Model an administrator clearing the assignment after sync has
-		// already decided which entry to patch.
-		var current v1.MCPServerCatalogEntry
-		if err := c.Get(ctx, c.clearBeforePatch, &current); err != nil {
-			return err
-		}
-		current.Spec.TunnelAssignment = nil
-		if err := c.Update(ctx, &current); err != nil {
-			return err
-		}
-		c.clearBeforePatch = kclient.ObjectKey{}
+			syncCatalog(t, handler, client, catalog)
+			entry := assignTunnel(t, client, listEntries(t, client)[0])
+			if tt.withServer {
+				require.NoError(t, client.Create(t.Context(), &v1.MCPServer{
+					Name:      "ms1inventory",
+					Namespace: entry.Namespace,
+					Spec:      v1.MCPServerSpec{MCPServerCatalogEntryName: entry.Name},
+				}))
+			}
+
+			writeRemoteEntry(t, dir, "inventory", "Warehouse Inventory")
+			syncCatalog(t, handler, client, catalog)
+			require.Empty(t, catalog.Status.SyncErrors)
+
+			var replacement *v1.MCPServerCatalogEntry
+			var old *v1.MCPServerCatalogEntry
+			for _, listed := range listEntries(t, client) {
+				if listed.Name == entry.Name {
+					old = &listed
+				} else {
+					replacement = &listed
+				}
+			}
+			require.NotNil(t, replacement, "the renamed entry was not created")
+			require.Equal(t, "Warehouse Inventory", replacement.Spec.Manifest.Name)
+			require.Nil(t, replacement.Spec.TunnelAssignment, "the assignment followed the rename")
+			if tt.wantDetached {
+				require.NotNil(t, old, "the used entry was removed")
+				require.True(t, old.Spec.Detached)
+				require.Nil(t, old.Spec.TunnelAssignment)
+			} else {
+				require.Nil(t, old, "the unused entry was kept")
+			}
+		})
 	}
-	return c.WithWatch.Patch(ctx, obj, patch, opts...)
-}
-
-func TestFilterConflictingCatalogEntriesReportsAmbiguousSourceKeyPerSource(t *testing.T) {
-	const (
-		brokenSource  = "github.com/example/broken"
-		healthySource = "github.com/example/healthy"
-	)
-	remote := func(name, source, entryKey string) *v1.MCPServerCatalogEntry {
-		return &v1.MCPServerCatalogEntry{
-			Name:      name,
-			Namespace: "default",
-			Spec: v1.MCPServerCatalogEntrySpec{
-				MCPCatalogName: "default",
-				SourceURL:      source,
-				Manifest: types.MCPServerCatalogEntryManifest{
-					Name:         name,
-					EntryKey:     entryKey,
-					Runtime:      types.RuntimeRemote,
-					RemoteConfig: &types.RemoteCatalogConfig{FixedURL: "https://1.1.1.1/mcp"},
-				},
-			},
-		}
-	}
-	client := newCatalogFakeClient(
-		remote("stored-one", brokenSource, "inventory"),
-		remote("stored-two", brokenSource, "inventory"),
-	)
-
-	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), client, "default", []kclient.Object{
-		remote("inventory", brokenSource, "inventory"),
-		remote("healthy", healthySource, "healthy"),
-	})
-	require.NoError(t, err)
-	require.Len(t, filtered, 1)
-	require.Equal(t, "healthy", filtered[0].GetName())
-	require.Contains(t, errs[brokenSource], "ambiguous source key")
-	require.NotContains(t, errs, healthySource)
 }

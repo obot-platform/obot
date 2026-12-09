@@ -339,33 +339,11 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 		return nil, nil, err
 	}
 	existingByName := make(map[kclient.ObjectKey]v1.MCPServerCatalogEntry, len(existingEntries.Items))
-	type sourceEntryKey struct {
-		catalog, source, entryKey string
-	}
-	// Keep the storage identity of eligible entries stable across renames. This
-	// lets sync and admin writes use the same object without copying approvals.
-	stableNames := make(map[sourceEntryKey]string)
-	stableRefs := make(map[kclient.ObjectKey]sourceEntryKey)
 	for i := range existingEntries.Items {
 		entry := &existingEntries.Items[i]
 		existingByName[kclient.ObjectKeyFromObject(entry)] = *entry
-		if !entry.IsGitManaged() || entry.Spec.Manifest.EntryKey == "" {
-			continue
-		}
-		manifest := entry.Spec.Manifest
-		if entry.Spec.TunnelAssignment == nil && (manifest.Runtime != types.RuntimeRemote || manifest.RemoteConfig == nil || manifest.RemoteConfig.FixedURL == "") {
-			continue
-		}
-		ref := sourceEntryKey{entry.Spec.MCPCatalogName, entry.Spec.SourceURL, manifest.EntryKey}
-		stableRefs[kclient.ObjectKeyFromObject(entry)] = ref
-		if _, duplicate := stableNames[ref]; duplicate {
-			stableNames[ref] = ""
-		} else {
-			stableNames[ref] = entry.Name
-		}
 	}
 
-	claimedNames := make(map[kclient.ObjectKey]bool)
 	for _, obj := range objs {
 		entry, ok := obj.(*v1.MCPServerCatalogEntry)
 		if !ok {
@@ -373,28 +351,7 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 			continue
 		}
 
-		ref := sourceEntryKey{entry.Spec.MCPCatalogName, entry.Spec.SourceURL, entry.Spec.Manifest.EntryKey}
-		originalName := entry.Name
-		if stableName, found := stableNames[ref]; found {
-			if stableName == "" {
-				// Stored entries already share this key, so none can be chosen. Only this entry is skipped, and the
-				// source is reported incomplete, so the other sources sync and nothing is reconciled away.
-				addSyncError(errsBySourceURL, entry.Spec.SourceURL, fmt.Sprintf("catalog entry %q has an ambiguous source key: more than one stored entry uses it", entry.Spec.Manifest.Name))
-				continue
-			}
-			entry.Name = stableName
-		} else if previous, found := stableRefs[kclient.ObjectKeyFromObject(entry)]; found && previous != ref {
-			// The display name was reused for a different source key. A fresh
-			// object keeps the old assignment from resurfacing if that key returns.
-			entry.Name = name.SafeHashConcatName(ref.catalog, "source", ref.source, ref.entryKey, originalName)
-		}
 		key := kclient.ObjectKeyFromObject(entry)
-		renamed := originalName != entry.Name
-		if previousRenamed, duplicate := claimedNames[key]; duplicate && (renamed || previousRenamed) {
-			addSyncError(errsBySourceURL, entry.Spec.SourceURL, fmt.Sprintf("catalog entry %q resolves to %q, which another entry already uses", entry.Spec.Manifest.Name, key.Name))
-			continue
-		}
-		claimedNames[key] = renamed
 		existing, found := existingByName[key]
 		if !found {
 			if err := c.Get(ctx, key, &existing); err == nil {
@@ -415,10 +372,34 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 			addSyncError(errsBySourceURL, entry.Spec.SourceURL, fmt.Sprintf("catalog entry %q conflicts with an Obot-managed entry of the same identity", entry.Spec.Manifest.Name))
 			continue
 		}
+		// An entry is named from its display name, so Git can reuse an existing object for an entry of another source
+		// or key, such as when an administrator moves the source. The object is updated in place, as always, but its
+		// assignment was approved for the old source and key: it already stops counting as current, and clearing it
+		// keeps it from counting again if they ever return.
+		if existing.Spec.TunnelAssignment != nil && (existing.Spec.SourceURL != entry.Spec.SourceURL || existing.Spec.Manifest.EntryKey != entry.Spec.Manifest.EntryKey) {
+			if err := clearTunnelAssignment(ctx, c, key); err != nil {
+				return nil, nil, err
+			}
+		}
 		result = append(result, obj)
 	}
 
 	return result, errsBySourceURL, nil
+}
+
+// clearTunnelAssignment removes the saved tunnel assignment from the entry, with the revision it was saved under.
+func clearTunnelAssignment(ctx context.Context, c kclient.Client, key kclient.ObjectKey) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var entry v1.MCPServerCatalogEntry
+		if err := c.Get(ctx, key, &entry); err != nil {
+			return kclient.IgnoreNotFound(err)
+		}
+
+		entry.Spec.TunnelAssignment = nil
+		delete(entry.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+
+		return c.Update(ctx, &entry)
+	})
 }
 
 func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object) error {
