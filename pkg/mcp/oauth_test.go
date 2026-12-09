@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -1535,4 +1536,41 @@ func TestStorageBackedTokenSourceRetriesSaveAfterRotation(t *testing.T) {
 	require.Equal(t, 1, calls, "retry the save without consuming the old refresh token again")
 	require.Equal(t, 3, storage.setCalls)
 	require.Same(t, token, storage.lastToken)
+}
+
+// TestOAuthMetadataStatusCarriesEveryField guards the conversion shared by MCP server metadata sync and the
+// OAuth debugger: a dropped field would silently break CIMD or dynamic client registration. It fills every source
+// field by reflection, so a field added later to either struct fails here until the conversion handles it.
+func TestOAuthMetadataStatusCarriesEveryField(t *testing.T) {
+	// Source fields left out of the conversion on purpose, with the reason.
+	skipped := map[string]string{
+		"ResourceURL": "v1.OAuthMetadata has no field for it; the resource is still in ProtectedResourceMetadata",
+	}
+
+	var metadata OAuthMetadata
+	src := reflect.ValueOf(&metadata).Elem()
+	for i := range src.NumField() {
+		field := src.Field(i)
+		switch field.Kind() {
+		case reflect.String:
+			field.SetString("value-" + src.Type().Field(i).Name)
+		case reflect.Bool:
+			field.SetBool(true)
+		case reflect.Slice:
+			field.SetBytes([]byte(`{"field":"` + src.Type().Field(i).Name + `"}`))
+		default:
+			t.Fatalf("OAuthMetadata.%s has kind %s: teach this test to fill it", src.Type().Field(i).Name, field.Kind())
+		}
+	}
+	for name := range skipped {
+		_, ok := src.Type().FieldByName(name)
+		require.True(t, ok, "skipped field %s no longer exists on OAuthMetadata", name)
+	}
+
+	dst := reflect.ValueOf(OAuthMetadataStatus(metadata)).Elem()
+	require.Equal(t, src.NumField()-len(skipped), dst.NumField(),
+		"OAuthMetadata and v1.OAuthMetadata no longer match: convert the new field, or add it to skipped with the reason")
+	for i := range dst.NumField() {
+		require.False(t, dst.Field(i).IsZero(), "OAuthMetadataStatus does not set v1.OAuthMetadata.%s", dst.Type().Field(i).Name)
+	}
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/obot-platform/obot/pkg/version"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	"golang.org/x/oauth2"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const (
@@ -1744,4 +1745,17 @@ func urlHost(rawURL string) string {
 		return ""
 	}
 	return u.Host
+}
+
+// OAuthMetadataStatus converts discovered OAuth metadata to the form recorded on an MCP server.
+func OAuthMetadataStatus(metadata OAuthMetadata) *v1.OAuthMetadata {
+	return &v1.OAuthMetadata{
+		ProtectedResourceURL:              metadata.ProtectedResourceMetadataURL,
+		AuthorizationServerURL:            metadata.AuthorizationServerMetadataURL,
+		ProtectedResourceMetadata:         runtime.RawExtension{Raw: metadata.ProtectedResourceMetadata},
+		AuthorizationServerMetadata:       runtime.RawExtension{Raw: metadata.AuthorizationServerMetadata},
+		ClientRegistration:                runtime.RawExtension{Raw: metadata.ClientRegistration},
+		DynamicClientRegistration:         metadata.DynamicClientRegistration,
+		ClientIDMetadataDocumentSupported: metadata.ClientIDMetadataDocumentSupported,
+	}
 }

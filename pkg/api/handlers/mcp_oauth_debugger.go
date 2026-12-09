@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -32,11 +33,54 @@ const (
 
 // RegisterOAuthDebuggerClient registers an OAuth client for an MCP server and saves it for later debugger steps.
 func (m *MCPHandler) RegisterOAuthDebuggerClient(req api.Context) error {
-	server, serverConfig, err := m.mcpSessionManager.ServerForAction(req.Context(), req.PathValue("mcp_server_id"), req.User)
+	server, serverConfig, err := m.oauthDebuggerServer(req)
 	if err != nil {
 		return err
 	}
-	if err := m.validateOAuthDebuggerServer(req, server); err != nil {
+	return m.registerOAuthDebuggerClientFor(req, server, serverConfig, true)
+}
+
+// GetOAuthDebuggerAuthorizationURL creates fresh pending OAuth state and returns the remote authorization URL.
+func (m *MCPHandler) GetOAuthDebuggerAuthorizationURL(req api.Context) error {
+	server, _, err := m.oauthDebuggerServer(req)
+	if err != nil {
+		return err
+	}
+
+	var input types.OAuthDebuggerAuthorizationURLRequest
+	if err := req.Read(&input); err != nil {
+		return types.NewErrBadRequest("failed to read request body: %v", err)
+	}
+	return writeOAuthDebuggerAuthorizationURL(req, server, input.State)
+}
+
+// ExchangeOAuthDebuggerToken exchanges the debugger authorization code and stores the token like the quick MCP OAuth flow.
+func (m *MCPHandler) ExchangeOAuthDebuggerToken(req api.Context) error {
+	server, serverConfig, err := m.oauthDebuggerServer(req)
+	if err != nil {
+		return err
+	}
+
+	var input types.OAuthDebuggerTokenRequest
+	if err := req.Read(&input); err != nil {
+		return types.NewErrBadRequest("failed to read request body: %v", err)
+	}
+	return m.exchangeOAuthDebuggerToken(req, server, serverConfig, input.State, input.Code, true)
+}
+
+// oauthDebuggerServer resolves the deployed MCP server a server-scoped debugger request runs against.
+func (m *MCPHandler) oauthDebuggerServer(req api.Context) (v1.MCPServer, mcp.ServerConfig, error) {
+	server, serverConfig, err := m.mcpSessionManager.ServerForAction(req.Context(), req.PathValue("mcp_server_id"), req.User)
+	if err != nil {
+		return server, serverConfig, err
+	}
+	return server, serverConfig, m.validateOAuthDebuggerServer(req, server)
+}
+
+// registerOAuthDebuggerClientFor registers a client for the debugger's target. storeGrant reports whether the
+// target keeps the user's OAuth grant: only then can an existing grant constrain the registration.
+func (m *MCPHandler) registerOAuthDebuggerClientFor(req api.Context, server v1.MCPServer, serverConfig mcp.ServerConfig, storeGrant bool) error {
+	if err := validateOAuthDebuggerMetadata(server); err != nil {
 		return err
 	}
 
@@ -45,21 +89,23 @@ func (m *MCPHandler) RegisterOAuthDebuggerClient(req api.Context) error {
 		return err
 	}
 
-	existing, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), server.Name, serverConfig.URL)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return fmt.Errorf("read existing OAuth grant: %w", err)
-	}
-
-	// Registration and authorization must preserve the grant that token storage protects.
-	if existing != nil && existing.URL == serverConfig.URL && existing.AuthURL == authServer.AuthorizationEndpoint && existing.TokenURL == authServer.TokenEndpoint {
-		scopes := strings.Fields(registration.Scope)
-		for scope := range strings.FieldsSeq(existing.Scopes) {
-			if !slices.Contains(scopes, scope) {
-				scopes = append(scopes, scope)
-			}
+	if storeGrant {
+		existing, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), server.Name, serverConfig.URL)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("read existing OAuth grant: %w", err)
 		}
 
-		registration.Scope = strings.Join(scopes, " ")
+		// Registration and authorization must preserve the grant that token storage protects.
+		if existing != nil && existing.URL == serverConfig.URL && existing.AuthURL == authServer.AuthorizationEndpoint && existing.TokenURL == authServer.TokenEndpoint {
+			scopes := strings.Fields(registration.Scope)
+			for scope := range strings.FieldsSeq(existing.Scopes) {
+				if !slices.Contains(scopes, scope) {
+					scopes = append(scopes, scope)
+				}
+			}
+
+			registration.Scope = strings.Join(scopes, " ")
+		}
 	}
 
 	clientID, clientSecret, err := m.lookupStaticOAuthClient(req, server)
@@ -131,25 +177,13 @@ func (m *MCPHandler) RegisterOAuthDebuggerClient(req api.Context) error {
 	})
 }
 
-// GetOAuthDebuggerAuthorizationURL creates fresh pending OAuth state and returns the remote authorization URL.
-func (m *MCPHandler) GetOAuthDebuggerAuthorizationURL(req api.Context) error {
-	server, _, err := m.mcpSessionManager.ServerForAction(req.Context(), req.PathValue("mcp_server_id"), req.User)
-	if err != nil {
-		return err
-	}
-	if err := m.validateOAuthDebuggerServer(req, server); err != nil {
-		return err
-	}
-
-	var input types.OAuthDebuggerAuthorizationURLRequest
-	if err := req.Read(&input); err != nil {
-		return types.NewErrBadRequest("failed to read request body: %v", err)
-	}
-	if input.State == "" {
+// writeOAuthDebuggerAuthorizationURL returns the remote authorization URL for a state the target's client registration created.
+func writeOAuthDebuggerAuthorizationURL(req api.Context, server v1.MCPServer, state string) error {
+	if state == "" {
 		return types.NewErrBadRequest("state is required")
 	}
 
-	storedClient, err := getOAuthDebuggerPendingState(req, input.State)
+	storedClient, err := getOAuthDebuggerPendingState(req, state)
 	if err != nil {
 		return err
 	}
@@ -159,36 +193,24 @@ func (m *MCPHandler) GetOAuthDebuggerAuthorizationURL(req api.Context) error {
 	}
 
 	conf := oauthDebuggerConfigFromPendingState(storedClient)
-	authURL, err := mcp.AuthCodeURL(conf, storedClient.AuthURL, storedClient.ResourceURL, input.State, storedClient.Verifier)
+	authURL, err := mcp.AuthCodeURL(conf, storedClient.AuthURL, storedClient.ResourceURL, state, storedClient.Verifier)
 	if err != nil {
 		return err
 	}
 
-	return req.Write(types.OAuthDebuggerAuthorizationURL{OAuthURL: authURL, State: input.State})
+	return req.Write(types.OAuthDebuggerAuthorizationURL{OAuthURL: authURL, State: state})
 }
 
-// ExchangeOAuthDebuggerToken exchanges the debugger authorization code and stores the token like the quick MCP OAuth flow.
-func (m *MCPHandler) ExchangeOAuthDebuggerToken(req api.Context) error {
-	server, serverConfig, err := m.mcpSessionManager.ServerForAction(req.Context(), req.PathValue("mcp_server_id"), req.User)
-	if err != nil {
-		return err
-	}
-	if err := m.validateOAuthDebuggerServer(req, server); err != nil {
-		return err
-	}
-
-	var input types.OAuthDebuggerTokenRequest
-	if err := req.Read(&input); err != nil {
-		return types.NewErrBadRequest("failed to read request body: %v", err)
-	}
-	if input.Code == "" {
+// exchangeOAuthDebuggerToken exchanges the authorization code for the target, storing the token only when storeGrant is set.
+func (m *MCPHandler) exchangeOAuthDebuggerToken(req api.Context, server v1.MCPServer, serverConfig mcp.ServerConfig, state, code string, storeGrant bool) error {
+	if code == "" {
 		return types.NewErrBadRequest("code is required")
 	}
-	if input.State == "" {
+	if state == "" {
 		return types.NewErrBadRequest("state is required")
 	}
 
-	pendingState, err := getOAuthDebuggerPendingState(req, input.State)
+	pendingState, err := getOAuthDebuggerPendingState(req, state)
 	if err != nil {
 		return err
 	}
@@ -202,14 +224,25 @@ func (m *MCPHandler) ExchangeOAuthDebuggerToken(req api.Context) error {
 	if err != nil {
 		return err
 	}
+	if !storeGrant {
+		// Nothing else records an exchange for a target that keeps no grant, so log where the client credentials go.
+		var tokenEndpointHost string
+		if u, err := url.Parse(pendingState.TokenURL); err == nil {
+			tokenEndpointHost = u.Host
+		}
+		slog.Info("OAuth debugger exchanging an authorization code", "catalogEntry", server.Spec.MCPServerCatalogEntryName, "userID", req.User.GetUID(), "tokenEndpointHost", tokenEndpointHost)
+	}
+
 	exchangeContext := context.WithValue(req.Context(), oauth2.HTTPClient, httpClient)
-	token, err := mcp.ExchangeOAuthToken(exchangeContext, conf, input.Code, pendingState.Verifier, pendingState.ResourceURL)
+	token, err := mcp.ExchangeOAuthToken(exchangeContext, conf, code, pendingState.Verifier, pendingState.ResourceURL)
 	if err != nil {
 		return fmt.Errorf("failed to exchange OAuth code: %w", err)
 	}
 
-	if err := req.GatewayClient.ReplaceMCPOAuthToken(req.Context(), req.User.GetUID(), server.Name, serverConfig.URL, "", conf, token); err != nil {
-		return err
+	if storeGrant {
+		if err := req.GatewayClient.ReplaceMCPOAuthToken(req.Context(), req.User.GetUID(), server.Name, serverConfig.URL, "", conf, token); err != nil {
+			return err
+		}
 	}
 	_ = req.GatewayClient.DeleteMCPOAuthPendingState(req.Context(), pendingState.HashedState)
 
@@ -251,6 +284,11 @@ func (m *MCPHandler) validateOAuthDebuggerServer(req api.Context, server v1.MCPS
 	if server.Spec.Manifest.Runtime != types.RuntimeRemote {
 		return types.NewErrBadRequest("OAuth debugger only supports remote MCP servers")
 	}
+	return validateOAuthDebuggerMetadata(server)
+}
+
+// validateOAuthDebuggerMetadata checks that the target's discovered metadata describes an OAuth flow to debug.
+func validateOAuthDebuggerMetadata(server v1.MCPServer) error {
 	if server.Status.OAuthMetadata == nil {
 		return types.NewErrBadRequest("OAuth metadata has not been discovered for this MCP server")
 	}
