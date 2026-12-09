@@ -708,8 +708,8 @@ profiles:
 
 	// On an older version, the out-of-range entry is left out without a sync error, so unrelated
 	// removals from the catalog are still reconciled. The existing vMCP that depends on it is kept
-	// as it is, with its servers and configuration, and the entry is detached so it keeps serving.
-	// A profile change in the same sync is not applied to the skipped vMCP either.
+	// with its servers, configuration and snapshots, and the entry is detached so it keeps serving.
+	// A profile narrowed in the same sync still applies, as for any failed update.
 	version.Tag = "v0.20.0"
 	writeEntries(future)
 	deployed := vmcps.Items[0].Spec.Manifest
@@ -724,7 +724,9 @@ profiles:
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Len(t, vmcps.Items, 1)
 	require.Nil(t, vmcps.Items[0].DeletionTimestamp)
-	require.Equal(t, deployed, vmcps.Items[0].Spec.Manifest)
+	require.Equal(t, deployed.Components, vmcps.Items[0].Spec.Manifest.Components)
+	require.Len(t, vmcps.Items[0].Spec.Manifest.Profiles, 1)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, vmcps.Items[0].Spec.Manifest.Profiles[0].Subjects)
 	retained := vmcps.Items[0]
 
 	// Back in range, the entry is reattached and the kept vMCP is synced again.

@@ -36,8 +36,9 @@ type catalogAgentIDs struct {
 // prepareCatalogVMCPs resolves catalog vMCP components. vMCPs that reference an entry in
 // versionSkippedRefs are unavailable on this Obot version, like the entry, and are left out
 // without reporting a sync error. An existing vMCP left out this way is returned in retained, so
-// that it is kept as it is rather than removed, with its servers and configuration. Removed entries
-// its components reference are detached rather than deleted, so it keeps serving.
+// that it keeps its servers, configuration and snapshots rather than being removed; access
+// reductions and confirmed removals from Git still apply to it, as for any failed update. Removed
+// entries its components reference are detached rather than deleted, so it keeps serving.
 func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}, incompleteSources map[string]string, onRefusal map[string]*v1.VMCP, removedEntries map[string]struct{}) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
 	entries := make([]kclient.Object, 0, len(objs))
 	vmcps := make([]*v1.VMCP, 0)
@@ -176,8 +177,7 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			}
 			if existing != nil {
 				retained[existing.Name] = struct{}{}
-				// A version-skipped vMCP is kept as it is, without reductions.
-				if reduced := onRefusal[vmcp.Name]; reduced != nil && !errors.Is(err, errComponentVersionSkipped) {
+				if reduced := onRefusal[vmcp.Name]; reduced != nil {
 					entries = append(entries, reduced)
 				}
 				delete(onRefusal, vmcp.Name)
