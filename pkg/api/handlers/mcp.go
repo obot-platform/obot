@@ -1364,7 +1364,7 @@ func (m *MCPHandler) GetServerDetails(req api.Context) error {
 		return err
 	}
 
-	if runtime := server.Spec.Manifest.Runtime; runtime == types.RuntimeRemote || runtime == types.RuntimeVMCP || runtime == types.RuntimeBuiltin {
+	if runtime := server.Spec.Manifest.Runtime; mcp.DeploysNothing(runtime) {
 		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support details retrieval", server.Name, runtime)
 	}
 
@@ -1424,9 +1424,8 @@ func (m *MCPHandler) RestartServerDeployment(req api.Context) error {
 		return err
 	}
 
-	switch server.Spec.Manifest.Runtime {
-	case types.RuntimeRemote, types.RuntimeVMCP, types.RuntimeBuiltin:
-		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support restart", server.Name, server.Spec.Manifest.Runtime)
+	if runtime := server.Spec.Manifest.Runtime; mcp.DeploysNothing(runtime) {
+		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support restart", server.Name, runtime)
 	}
 
 	if !req.UserIsAdmin() {
@@ -1776,7 +1775,7 @@ func (m *MCPHandler) StreamServerLogs(req api.Context) error {
 		return err
 	}
 
-	if runtime := server.Spec.Manifest.Runtime; runtime == types.RuntimeRemote || runtime == types.RuntimeVMCP || runtime == types.RuntimeBuiltin {
+	if runtime := server.Spec.Manifest.Runtime; mcp.DeploysNothing(runtime) {
 		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support log retrieval", server.Name, runtime)
 	}
 

@@ -176,7 +176,7 @@ func (k *kubernetesBackend) ensureServerDeployment(ctx context.Context, server S
 		server.Webhooks[i] = webhook
 	}
 
-	if deploysNothing(server.Runtime) {
+	if DeploysNothing(server.Runtime) {
 		if cached := k.getDeploymentCache(server.MCPServerName); cached != nil && cached.hash == remoteDeploymentHash {
 			if _, ok := cached.prunedScopes.Load(server.Scope); ok {
 				// The record is this replica's alone: another replica may have deployed the server as hosted since.
@@ -434,7 +434,7 @@ func (k *kubernetesBackend) k8sObjects(ctx context.Context, server ServerConfig)
 	if server.Runtime == types.RuntimeOpenAPI {
 		server.ContainerImage = k.openAPIImage
 	}
-	if deploysNothing(server.Runtime) {
+	if DeploysNothing(server.Runtime) {
 		return nil, nil
 	}
 

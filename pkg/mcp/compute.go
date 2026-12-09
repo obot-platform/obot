@@ -111,7 +111,7 @@ func (c Compute) Usage() (types.EntitlementsUsage, error) {
 		usage    types.EntitlementsUsage
 	)
 	for _, server := range c.servers() {
-		if deploysNothing(server.runtime) {
+		if DeploysNothing(server.runtime) {
 			continue
 		}
 		resources, err := CoreResourceRequirements(server.resources)
