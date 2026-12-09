@@ -45,7 +45,7 @@ gh release view <STYLE_REF> --repo obot-platform/obot
 ```
 
 Match its structure exactly:
-1. One-paragraph opener: `We're excited to announce the <VERSION> release of the Obot MCP Platform. This release <one-sentence theme summary>.`
+1. One-paragraph opener: `We're excited to announce the <VERSION> release of the Obot Platform. This release <one-sentence theme summary>.`
 2. `## Big Updates` with 3-6 `### Feature Name` subsections. Each subsection is 1-3 short paragraphs in plain prose. Link to docs with `[docs](https://docs.obot.ai/...)` when a docs page exists.
 3. Optional `## Improvements` section with a short bulleted list of smaller usability/perf items. Include only if there are clearly several smaller user-facing improvements worth calling out. Omit otherwise (v0.21.0 has no Improvements section).
 4. `## Upgrade Notes` — usually `There are no major breaking changes in this release.` If the diff contains breaking changes (removed APIs, renamed config, schema migrations, removed env vars), call them out explicitly and concretely. Check commits with `chore: remove`, `BREAKING`, or schema/migration changes.
@@ -232,16 +232,6 @@ If a draft already exists for this version, `gh release create` will fail with "
 
 Print the draft URL returned by `gh release create` and a one-line summary of what's in the draft (feature count, callout count). End the turn telling the user the release exists as a draft on GitHub — they should review it there, edit if needed, and publish manually when ready. Remind them publishing is what creates the actual tag.
 
-## Tone reference (from v0.21.0)
+## Tone
 
-> We're excited to announce the v0.21.0 release of the Obot MCP Platform. This release introduces MCP server egress control with an Aviatrix integration and improves the admin dashboard experience.
->
-> ## Big Updates
->
-> ### Aviatrix Integration for MCP Server Egress Control
->
-> Obot now supports MCP server egress control for Kubernetes-hosted MCP servers, with Aviatrix as the first supported network policy provider.
->
-> Administrators can configure domain allowlists for individual `npx`, `uvx`, and `containerized` MCP servers. ...
-
-Match that register: declarative, concrete, no hype words, no rhetorical flourishes.
+Match the style reference's register: declarative, concrete, no hype words, no rhetorical flourishes.

@@ -18,11 +18,20 @@ Background reading if anything below looks out of date: `docs/README.md` ("Relea
 
 Run make commands from the repo root. Docker must be running (`gen-docs-release` uses a `node` container) and `jq` must be installed (`remove-docs-version`).
 
-### 1. Branch from upstream main
+### 1. Find your remotes, then branch from obot-platform/obot main
+
+Remote names differ between checkouts, so look them up instead of assuming `origin` or `upstream`:
 
 ```bash
-git fetch upstream main
-git checkout -b docs-release-vX.Y upstream/main
+git remote -v          # <UPSTREAM> points at obot-platform/obot, <FORK> at your fork
+gh api user --jq .login  # <GH_USER>, your GitHub username
+```
+
+If no remote points at your fork, find it with `gh repo list <GH_USER> --fork` and add it (`git remote add fork <url>`). If you have no fork, stop and ask the user.
+
+```bash
+git fetch <UPSTREAM> main
+git checkout -b docs-release-vX.Y <UPSTREAM>/main
 ```
 
 ### 2. Snapshot and drop
@@ -79,8 +88,8 @@ Then:
 ```bash
 git add -A docs
 git commit -m "chore: release vX.Y docs"
-git push origin docs-release-vX.Y     # origin is the user's fork
-gh pr create --repo obot-platform/obot --base main --head cjellick:docs-release-vX.Y \
+git push <FORK> docs-release-vX.Y     # the fork remote from step 1, never obot-platform/obot
+gh pr create --repo obot-platform/obot --base main --head <GH_USER>:docs-release-vX.Y \
   --title "chore: release vX.Y docs" --body-file <file>
 ```
 

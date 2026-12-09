@@ -87,6 +87,12 @@ title change) so they can correct it.
 
 ## Reference: a finished example
 
-See the advisory writeups already in the repo root (e.g. `GHSA-jgh3-fggc-mcpm.md`,
-`GHSA-pr6h-vr44-xq8j.md`, `GHSA-xwmw-prc4-v3cr.md`) for the exact tone and length
-to match.
+Before writing, read the three most recently published obot advisories and match
+their tone and length:
+
+```bash
+gh api 'repos/obot-platform/obot/security-advisories?state=published&sort=published&direction=desc&per_page=3' \
+  --jq '.[] | "# \(.summary)\n\n\(.description)\n\n---"'
+```
+
+The `summary` field is the advisory's title.
