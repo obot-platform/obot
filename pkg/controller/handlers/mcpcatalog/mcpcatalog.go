@@ -283,11 +283,11 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			// The old object of a renamed entry holds its assignment until the move takes it, so it is kept this pass:
 			// deleting or detaching it first would leave a moment with no assignment, when a tunnel change could pass its
 			// checks, and would lose an administrator's change made before the move.
-			retained := slices.Clone(toAdd)
+			kept := slices.Clone(toAdd)
 			for _, move := range moves {
-				retained = append(retained, &v1.MCPServerCatalogEntry{Name: move.from.Name, Namespace: move.from.Namespace})
+				kept = append(kept, &v1.MCPServerCatalogEntry{Name: move.from.Name, Namespace: move.from.Namespace})
 			}
-			if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, retained); err != nil {
+			if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, kept, retainedVMCPs); err != nil {
 				return err
 			}
 		}
@@ -632,7 +632,9 @@ func removedCatalogEntries(ctx context.Context, c kclient.Client, catalog *v1.MC
 	return removed, nil
 }
 
-func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object) error {
+// reconcileRemovedEntries deletes entries no longer in the desired set, detaching those still used
+// by servers or by retained vMCPs, which keep serving their saved snapshots.
+func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object, retained map[string]struct{}) error {
 	removed, err := removedCatalogEntries(ctx, c, catalog, desired)
 	if err != nil {
 		return err
@@ -673,6 +675,29 @@ func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.
 		}
 	}
 
+	// Component servers name their entry only once created (shared ones with the vMCP, per-user
+	// ones on first connection), so the server check above misses components without one.
+	// Pruning only runs without sync errors, so retained vMCPs here are the version-skipped ones;
+	// detaching their entries keeps them serving their snapshots instead of reporting them missing.
+	if len(retained) > 0 {
+		var vmcps v1.VMCPList
+		if err := c.List(ctx, &vmcps, kclient.InNamespace(catalog.Namespace)); err != nil {
+			return fmt.Errorf("failed to list vMCPs for removed catalog entries: %w", err)
+		}
+		for _, vmcp := range vmcps.Items {
+			if _, ok := retained[vmcp.Name]; !ok {
+				continue
+			}
+			for _, component := range vmcp.Spec.Manifest.Components {
+				entryName := component.MCPServerCatalogEntryID
+				if _, missing := missingNames[entryName]; missing {
+					referencedNames = append(referencedNames, entryName)
+					delete(missingNames, entryName)
+				}
+			}
+		}
+	}
+
 	for entryName := range missingNames {
 		entry := &v1.MCPServerCatalogEntry{Name: entryName, Namespace: catalog.Namespace}
 		if err := c.Delete(ctx, entry); err != nil && !apierrors.IsNotFound(err) {
@@ -685,7 +710,7 @@ func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.
 		if err := detachCatalogEntry(ctx, c, catalog, entryName); err != nil {
 			return fmt.Errorf("failed to detach catalog entry %q: %w", entryName, err)
 		}
-		slog.Info("Detached removed MCP catalog entry with active servers", "catalog", catalog.Name, "entry", entryName)
+		slog.Info("Detached removed MCP catalog entry still in use", "catalog", catalog.Name, "entry", entryName)
 	}
 
 	return nil
