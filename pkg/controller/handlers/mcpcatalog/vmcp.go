@@ -369,9 +369,15 @@ func reconcileRemovedVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MC
 	for _, sourceURL := range catalog.Spec.SourceURLs {
 		configuredSources[mcp.SourceIDForURL(sourceURL)] = struct{}{}
 	}
+	// Compare by source ID: a vMCP keeps the URL spelling it was stored with, which can differ
+	// from the configured spelling of the same source (for example, a trailing slash).
+	incompleteIDs := make(map[string]struct{}, len(incompleteSources))
+	for sourceURL := range incompleteSources {
+		incompleteIDs[mcp.SourceIDForURL(sourceURL)] = struct{}{}
+	}
 	for index := range existing.Items {
 		vmcp := &existing.Items[index]
-		if _, incomplete := incompleteSources[vmcp.Spec.SourceURL]; incomplete || !catalogOwnsVMCP(vmcp, catalog.Name) {
+		if _, incomplete := incompleteIDs[mcp.SourceIDForURL(vmcp.Spec.SourceURL)]; incomplete || !catalogOwnsVMCP(vmcp, catalog.Name) {
 			continue
 		}
 		// A renamed source that failed to read may still supply vMCPs stored under its old URL.
