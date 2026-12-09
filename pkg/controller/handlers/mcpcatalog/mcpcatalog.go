@@ -344,6 +344,23 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 		existingByName[kclient.ObjectKeyFromObject(entry)] = *entry
 	}
 
+	// Several desired entries can share one object name, because an entry is named from its display name alone. A
+	// saved assignment is only stale when none of them is the source and key it was approved for.
+	type sourceEntryKey struct {
+		source, entryKey string
+	}
+	desiredRefs := make(map[kclient.ObjectKey]map[sourceEntryKey]bool)
+	for _, obj := range objs {
+		if entry, ok := obj.(*v1.MCPServerCatalogEntry); ok {
+			key := kclient.ObjectKeyFromObject(entry)
+			if desiredRefs[key] == nil {
+				desiredRefs[key] = make(map[sourceEntryKey]bool)
+			}
+			desiredRefs[key][sourceEntryKey{entry.Spec.SourceURL, entry.Spec.Manifest.EntryKey}] = true
+		}
+	}
+	clearedAssignments := make(map[kclient.ObjectKey]bool)
+
 	for _, obj := range objs {
 		entry, ok := obj.(*v1.MCPServerCatalogEntry)
 		if !ok {
@@ -375,11 +392,14 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 		// An entry is named from its display name, so Git can reuse an existing object for an entry of another source
 		// or key, such as when an administrator moves the source. The object is updated in place, as always, but its
 		// assignment was approved for the old source and key: it already stops counting as current, and clearing it
-		// keeps it from counting again if they ever return.
-		if existing.Spec.TunnelAssignment != nil && (existing.Spec.SourceURL != entry.Spec.SourceURL || existing.Spec.Manifest.EntryKey != entry.Spec.Manifest.EntryKey) {
+		// keeps it from counting again if they ever return. An assignment that still matches one of the entries that
+		// share this object is kept, even when another of them is the one this sync applies last.
+		if assignment := existing.Spec.TunnelAssignment; assignment != nil && !clearedAssignments[key] &&
+			!desiredRefs[key][sourceEntryKey{assignment.SourceURL, assignment.EntryKey}] {
 			if err := clearTunnelAssignment(ctx, c, key); err != nil {
 				return nil, nil, err
 			}
+			clearedAssignments[key] = true
 		}
 		result = append(result, obj)
 	}

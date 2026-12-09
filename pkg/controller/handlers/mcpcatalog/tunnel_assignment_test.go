@@ -13,7 +13,12 @@ import (
 
 func writeRemoteEntry(t *testing.T, dir, key, displayName string) {
 	t.Helper()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "entry.yaml"), []byte(
+	writeRemoteEntryFile(t, dir, "entry.yaml", key, displayName)
+}
+
+func writeRemoteEntryFile(t *testing.T, dir, file, key, displayName string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(
 		"entryKey: "+key+"\nname: "+displayName+"\nshortDescription: x\nruntime: remote\nremoteConfig:\n  fixedURL: https://1.1.1.1/mcp\n",
 	), 0o600))
 }
@@ -163,6 +168,58 @@ func TestCatalogSyncRenameReplacesEntryAndItsAssignment(t *testing.T) {
 			} else {
 				require.Nil(t, old, "the unused entry was kept")
 			}
+		})
+	}
+}
+
+// TestCatalogSyncKeepsAssignmentWhenEntriesShareAnObjectName checks that an assignment saved on the entry that owns a
+// shared object survives the syncs an administrator's own request triggers. Entries are named from their display name
+// alone, so two of them, from two sources or with two keys, can share one object; the assignment is stale only when
+// none of them is the source and key it was approved for.
+func TestCatalogSyncKeepsAssignmentWhenEntriesShareAnObjectName(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		twoSources bool
+	}{
+		{
+			name:       "two sources",
+			twoSources: true,
+		},
+		{
+			name: "two keys in one source",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			first, second := t.TempDir(), t.TempDir()
+			sources := []string{first}
+			if tt.twoSources {
+				writeRemoteEntry(t, first, "inventory", "Shared Name")
+				writeRemoteEntry(t, second, "inventory", "Shared Name")
+				sources = []string{first, second}
+			} else {
+				writeRemoteEntryFile(t, first, "one.yaml", "one", "Shared Name")
+				writeRemoteEntryFile(t, first, "two.yaml", "two", "Shared Name")
+			}
+			catalog := testCatalog()
+			catalog.Spec.SourceURLs = sources
+			client := newCatalogFakeClient(catalog)
+			handler := newParseTestHandler(t)
+
+			syncCatalog(t, handler, client, catalog)
+			entries := listEntries(t, client)
+			require.Len(t, entries, 1, "entries with one display name must share one object")
+			assigned := assignTunnel(t, client, entries[0])
+
+			// The administrator's PUT requests a sync, and the next syncs follow.
+			for range 2 {
+				syncCatalog(t, handler, client, catalog)
+			}
+
+			entries = listEntries(t, client)
+			require.Len(t, entries, 1)
+			require.Equal(t, assigned.Name, entries[0].Name)
+			require.NotNil(t, entries[0].Spec.TunnelAssignment, "a sync cleared the assignment of an entry that still exists")
+			require.Contains(t, entries[0].Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
 		})
 	}
 }
