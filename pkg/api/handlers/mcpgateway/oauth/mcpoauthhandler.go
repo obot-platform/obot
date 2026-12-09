@@ -387,7 +387,8 @@ func (f *MCPOAuthHandlerFactory) downstreamOAuthClientName(req api.Context, oaut
 }
 
 func (f *MCPOAuthHandlerFactory) staticOAuthPending(ctx context.Context, mcpServer v1.MCPServer, oauthHandler *mcpOAuthHandler) (bool, error) {
-	if !mcp.RequiresStaticOAuth(mcpServer) {
+	remoteConfig := mcpServer.Spec.Manifest.RemoteConfig
+	if mcpServer.Spec.Manifest.Runtime != types.RuntimeRemote || remoteConfig == nil || !remoteConfig.StaticOAuthRequired {
 		return false, nil
 	}
 
@@ -395,7 +396,12 @@ func (f *MCPOAuthHandlerFactory) staticOAuthPending(ctx context.Context, mcpServ
 	if err != nil {
 		return false, fmt.Errorf("failed to check stored OAuth token for MCP server %s: %w", mcpServer.Name, err)
 	}
-	return conf == nil || token == nil || token.AccessToken == "", nil
+	// The token this user's connection would send decides, not Status.UserHasAuthenticated. The status is synced by
+	// the server's controller, from its owner's token, and lags a token that is removed or stops being usable. A token
+	// that expired with no refresh token is not sent, and is removed when the connection is made
+	// (mcp.ExpiredWithoutRefreshToken), so it counts as none. Otherwise a server that accepts requests without a token
+	// would never ask the user to sign in again.
+	return conf == nil || token == nil || token.AccessToken == "" || mcp.ExpiredWithoutRefreshToken(token), nil
 }
 
 func (f *MCPOAuthHandlerFactory) staticOAuthURL(ctx context.Context, serverConfig mcp.ServerConfig, oauthHandler *mcpOAuthHandler) (string, error) {

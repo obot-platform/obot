@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -667,6 +668,48 @@ func TestPairAccountBrokenMidSession(t *testing.T) {
 	var challenges int64
 	require.NoError(t, f.db.Model(&gatewaytypes.MCPOAuthChallenge{}).Count(&challenges).Error)
 	require.Zero(t, challenges)
+}
+
+// TestPairAccountExpiredWithoutRefreshTokenMidSession checks that an account the user connected through an agent, whose
+// access token expired with no refresh token, is handled as a refresh the provider refuses is: the tool call gets the
+// tool error that tells the agent to ask the user to approve it again, without reaching the upstream or the provider's
+// token endpoint, and the account is removed, so that the user's setup shows it is to connect again. Before, the
+// agent was told to retry later, for as long as the token was stored.
+func TestPairAccountExpiredWithoutRefreshTokenMidSession(t *testing.T) {
+	f, callers := newPairWire(t, pairWireOptions{preset: true, strict: true})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+
+	session, _ := f.connect(t, callers["agent for user 9"])
+	seen, err := whoami(ctx, session)
+	require.NoError(t, err)
+	require.Equal(t, "Bearer pair-nine", seen["authorization"])
+
+	var refreshes atomic.Int32
+	tokenEndpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		refreshes.Add(1)
+		http.Error(w, "unexpected refresh", http.StatusInternalServerError)
+	}))
+	t.Cleanup(tokenEndpoint.Close)
+
+	owner, connection := f.pairConnection(t, 9)
+	require.NoError(t, f.db.Model(&gatewaytypes.MCPOAuthToken{}).Where("user_id = ? AND mcp_id = ?", owner, connection).Updates(map[string]any{
+		"expiry":        time.Now().Add(-time.Hour),
+		"refresh_token": "",
+		"token_url":     tokenEndpoint.URL,
+		"auth_style":    oauth2.AuthStyleInParams,
+	}).Error)
+	f.upstream.requests()
+
+	result, err := session.CallTool(ctx, &gomcp.CallToolParams{Name: "whoami"})
+	require.NoError(t, err, "the expired account ended the session")
+	requireApprovalToolError(t, result)
+	for _, request := range f.upstream.requests() {
+		require.NotEqual(t, "tools/call", request.method, "the call reached the upstream with an expired account")
+	}
+	require.Zero(t, refreshes.Load(), "a token with no refresh token was refreshed")
+	_, err = f.gateway.GetMCPOAuthToken(ctx, owner, connection, f.upstream.server.URL)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound, "the expired account was kept")
 }
 
 // TestAgentActsForAUserAfterApprovalWithSetup checks, end to end in Go, an agent acting on behalf of a user after the

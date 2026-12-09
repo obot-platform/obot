@@ -220,7 +220,6 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	mux.HandleFunc("POST /api/vmcps", vmcps.Create)
 	mux.HandleFunc("GET /api/vmcps/{vmcp_id}", vmcps.Get)
 	mux.HandleFunc("POST /api/vmcps/{vmcp_id}/launch", mcp.LaunchServer)
-	mux.HandleFunc("POST /api/vmcps/{vmcp_id}/check-oauth", mcp.CheckOAuth)
 	mux.HandleFunc("GET /api/vmcps/{vmcp_id}/oauth-url", mcp.GetOAuthURL)
 	mux.HandleFunc("DELETE /api/vmcps/{vmcp_id}/oauth", mcp.ClearOAuthCredentials)
 	mux.HandleFunc("GET /api/vmcps/{vmcp_id}/oauth-status", mcp.GetVMCPOAuthStatus)

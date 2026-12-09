@@ -38,6 +38,10 @@ var (
 	// may pass, such as the provider being unreachable or failing. The grant is left valid.
 	ErrOAuthGrantUnavailable = errors.New("the vMCP's preconfigured OAuth grant could not be refreshed")
 
+	// errNoRefreshToken reports that a user's token expired and has no refresh token, so that, as with a refresh the
+	// provider refuses, only authorizing the account again replaces it.
+	errNoRefreshToken = errors.New("the access token expired and there is no refresh token")
+
 	errPreconfiguredOAuthWrite = errors.New("a vMCP's preconfigured OAuth grant is written only through an administrator's authorization")
 )
 
@@ -168,7 +172,28 @@ func (t *tokenStore) TokenSource(ctx context.Context) (oauth2.TokenSource, error
 		}
 		return oauth2.ReuseTokenSource(token, &pairTokenRefresher{store: t, httpClient: httpClient}), nil
 	}
+	if ExpiredWithoutRefreshToken(token) {
+		// The token expired and cannot be refreshed, so only signing in again replaces it. It is removed, and requests go
+		// without a token, so that the user is in the state of one who never signed in: the server's 401 starts the
+		// sign-in, and nothing reports the account as connected. A token source would instead fail every request before
+		// it is sent, and the user would never be asked to sign in.
+		t.forgetUnrefreshableToken(ctx, token)
+		return nil, nil
+	}
 	return newStorageBackedTokenSource(t, config, token, httpClient), nil
+}
+
+// forgetUnrefreshableToken removes token, a user's own token that expired with no refresh token. It is removed by its
+// grant ID, so that a token the user stored by signing in again since it was read, which has a new grant ID, is kept.
+// A failure is only logged: the token is not used either way.
+func (t *tokenStore) forgetUnrefreshableToken(ctx context.Context, token *oauth2.Token) {
+	grantID, _ := token.Extra("obot_grant_id").(string)
+	if grantID == "" {
+		return
+	}
+	if err := t.gatewayClient.DeleteMCPOAuthGrants(ctx, t.userID, t.mcpID, []string{grantID}); err != nil {
+		slog.WarnContext(ctx, "Failed to remove an expired OAuth token that has no refresh token", "mcpID", t.mcpID, "error", err)
+	}
 }
 
 func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
@@ -187,6 +212,10 @@ func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
 			// Another request refreshed it while this one waited.
 			result = token
 			return nil
+		}
+		if token.RefreshToken == "" {
+			// Only connecting the account again replaces it, as when the provider refuses a refresh (RefusedRefresh).
+			return errNoRefreshToken
 		}
 		conf := grantOAuthConfig(current)
 		refreshed, err := conf.TokenSource(withOAuthHTTPClient(ctx, r.httpClient), token).Token()
@@ -335,8 +364,12 @@ func (r *sharedGrantRefresher) invalidate(locked *gateway.MCPOAuthRefresh, grant
 }
 
 // RefusedRefresh reports whether err is the provider refusing to refresh a token with invalid_grant: the account was
-// revoked, or the refresh token expired. Only authorizing the account again fixes it.
+// revoked, or the refresh token expired. It is also true when the token expired with no refresh token. Only authorizing
+// the account again fixes it.
 func RefusedRefresh(err error) bool {
+	if errors.Is(err, errNoRefreshToken) {
+		return true
+	}
 	retrieveErr, ok := errors.AsType[*oauth2.RetrieveError](err)
 	return ok && retrieveErr.ErrorCode == "invalid_grant"
 }
@@ -356,6 +389,12 @@ func refreshFailure(err error) string {
 // and is not marked invalid.
 func (t *tokenStore) usableGrant(grant *gatewaytypes.MCPOAuthToken) bool {
 	return grant.URL == t.mcpURL && grant.InvalidatedAt == nil
+}
+
+// ExpiredWithoutRefreshToken reports whether token can no longer be used and cannot be refreshed, so that only
+// authorizing the account again replaces it. A user's token like this is removed, not sent (tokenStore.TokenSource).
+func ExpiredWithoutRefreshToken(token *oauth2.Token) bool {
+	return !token.Valid() && token.RefreshToken == ""
 }
 
 // grantToken is the OAuth token a stored token holds.
