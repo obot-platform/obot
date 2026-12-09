@@ -1,12 +1,13 @@
 package mcpcatalog
 
 import (
+	"bytes"
+	"encoding/json"
 	"slices"
 
 	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
-	"k8s.io/apimachinery/pkg/api/equality"
 )
 
 // reduceCatalogVMCP keeps deployed snapshots and intersects profile grants.
@@ -63,7 +64,12 @@ func reduceCatalogVMCP(existing *v1.VMCP, requested *types.VMCPManifest, removeC
 			return candidate.ValidateProfiles() != nil
 		})
 	}
-	if equality.Semantic.DeepEqual(existing.Spec, reduced.Spec) {
+	// Compare the stored JSON form: equality.Semantic treats nil and empty slices as equal, but
+	// a nil AllowedTools grants every tool and an empty one grants none. An encoding failure
+	// applies the reduction rather than risk dropping a revocation.
+	before, beforeErr := json.Marshal(existing.Spec)
+	after, afterErr := json.Marshal(reduced.Spec)
+	if beforeErr == nil && afterErr == nil && bytes.Equal(before, after) {
 		return nil
 	}
 	return reduced
