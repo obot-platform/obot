@@ -350,16 +350,44 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 		source, entryKey string
 	}
 	desiredRefs := make(map[kclient.ObjectKey]map[sourceEntryKey]bool)
+	desiredNames := make(map[sourceEntryKey]map[string]bool)
 	for _, obj := range objs {
 		if entry, ok := obj.(*v1.MCPServerCatalogEntry); ok {
 			key := kclient.ObjectKeyFromObject(entry)
+			ref := sourceEntryKey{entry.Spec.SourceURL, entry.Spec.Manifest.EntryKey}
 			if desiredRefs[key] == nil {
 				desiredRefs[key] = make(map[sourceEntryKey]bool)
 			}
-			desiredRefs[key][sourceEntryKey{entry.Spec.SourceURL, entry.Spec.Manifest.EntryKey}] = true
+			desiredRefs[key][ref] = true
+			if desiredNames[ref] == nil {
+				desiredNames[ref] = make(map[string]bool)
+			}
+			desiredNames[ref][entry.Name] = true
 		}
 	}
 	clearedAssignments := make(map[kclient.ObjectKey]bool)
+
+	// Git renaming an entry replaces its object, and the old object stays until a sync that parsed the whole source
+	// removes it, which a partial sync skips. Git now defining the source and key an assignment was approved for
+	// under another object name is positive evidence that this object was superseded, so its assignment is cleared at
+	// once and cannot keep counting as current. Only that evidence is used: an entry missing from a partial sync is
+	// not one, and keeps its assignment.
+	for i := range existingEntries.Items {
+		stored := &existingEntries.Items[i]
+		assignment := stored.Spec.TunnelAssignment
+		if assignment == nil || !stored.IsGitManaged() {
+			continue
+		}
+		names := desiredNames[sourceEntryKey{assignment.SourceURL, assignment.EntryKey}]
+		if len(names) == 0 || names[stored.Name] {
+			continue
+		}
+		key := kclient.ObjectKeyFromObject(stored)
+		if err := clearTunnelAssignment(ctx, c, key); err != nil {
+			return nil, nil, err
+		}
+		clearedAssignments[key] = true
+	}
 
 	for _, obj := range objs {
 		entry, ok := obj.(*v1.MCPServerCatalogEntry)

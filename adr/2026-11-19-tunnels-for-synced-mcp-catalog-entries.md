@@ -38,6 +38,8 @@ The assignment is tied to the entry's current state.
 Catalog sync names every entry from its display name, as it always has, and does not keep an entry's object ID across a rename.
 Renaming an entry in Git therefore replaces its catalog entry, and the saved assignment is removed with the old one, or cleared if servers keep it as a detached entry.
 The API finds the replacement by the same source URL and `entryKey`, so the operator applies the assignment again without changing the Terraform configuration.
+A sync that cannot parse a whole source skips removing missing entries, so after a rename the old and the new object can both exist for a while.
+The API then resolves the most recently created one, which is the replacement, and sync clears the superseded object's assignment as soon as it sees the rename, so it no longer blocks changes to the tunnel.
 Changing the source URL or entry key requires a new tunnel assignment. Sync updates the entry in place and clears an assignment that was saved for another source or key, so a stale approval cannot become current again if they return.
 The catalog records a revision for each source whenever the source is added, and an assignment is current only while the revision it was saved under still matches, so a source that is removed and added again never inherits an old approval.
 
@@ -51,7 +53,7 @@ The source URL must omit embedded credentials. Private sources use the existing 
 - `PUT` creates or replaces the tunnel assignment. It accepts `{"tunnelName":"mt1example","expectedURL":"https://inventory.internal.example/mcp"}` and returns the saved assignment.
 - `GET` returns the saved tunnel ID and approved URL, the current Git URL, and the assignment's validity and reason. It reports a changed URL as an invalid assignment. It returns `404` when the entry or assignment is absent.
 
-When setting a tunnel assignment, Obot requires exactly one matching synced entry, verifies that the expected URL matches its current Git-defined URL, and checks the selected tunnel's allowlist.
+When setting a tunnel assignment, Obot resolves the matching synced entry, verifies that the expected URL matches its current Git-defined URL, and checks the selected tunnel's allowlist.
 Removing `tunnelRequired` leaves a valid tunnel assignment in effect.
 
 ### Terraform

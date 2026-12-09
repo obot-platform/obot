@@ -40,13 +40,20 @@ func listEntries(t *testing.T, client kclient.Client) []v1.MCPServerCatalogEntry
 // assignTunnel saves an assignment on the entry for its current source and key, as the admin API does.
 func assignTunnel(t *testing.T, client kclient.Client, entry v1.MCPServerCatalogEntry) v1.MCPServerCatalogEntry {
 	t.Helper()
+	return assignTunnelWithRevision(t, client, entry, "a-revision")
+}
+
+// assignTunnelWithRevision is assignTunnel under the given revision of the entry's source, which makes the assignment
+// current when it is the revision the catalog records.
+func assignTunnelWithRevision(t *testing.T, client kclient.Client, entry v1.MCPServerCatalogEntry, revision string) v1.MCPServerCatalogEntry {
+	t.Helper()
 	entry.Spec.TunnelAssignment = &v1.CatalogEntryTunnelAssignment{
 		SourceURL:   entry.Spec.SourceURL,
 		EntryKey:    entry.Spec.Manifest.EntryKey,
 		TunnelName:  "mt1office",
 		ExpectedURL: "https://1.1.1.1/mcp",
 	}
-	entry.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = "a-revision"
+	entry.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = revision
 	require.NoError(t, client.Update(t.Context(), &entry))
 	return entry
 }
@@ -222,4 +229,59 @@ func TestCatalogSyncKeepsAssignmentWhenEntriesShareAnObjectName(t *testing.T) {
 			require.Contains(t, entries[0].Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
 		})
 	}
+}
+
+// TestCatalogSyncClearsSupersededAssignmentDuringPartialSync checks that when Git renames an entry while another file in
+// its source fails to parse, the assignment of the object the rename superseded is cleared at once. That sync cannot
+// remove the old object, and without this its assignment would keep counting as current, and keep blocking changes to
+// the tunnel, for as long as the parse error lasts.
+func TestCatalogSyncClearsSupersededAssignmentDuringPartialSync(t *testing.T) {
+	dir := t.TempDir()
+	writeRemoteEntry(t, dir, "inventory", "Inventory")
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+
+	syncCatalog(t, handler, client, catalog)
+	old := listEntries(t, client)[0]
+	old = assignTunnelWithRevision(t, client, old, catalog.TunnelSourceRevision(dir))
+	require.NotNil(t, catalog.CurrentTunnelAssignment(&old), "the assignment must be current for this test")
+
+	writeRemoteEntry(t, dir, "inventory", "Warehouse Inventory")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("name: [unclosed"), 0o600))
+	syncCatalog(t, handler, client, catalog)
+	require.NotEmpty(t, catalog.Status.SyncErrors, "the sync must be partial for this test")
+
+	entries := listEntries(t, client)
+	require.Len(t, entries, 2, "a partial sync removes nothing")
+	for _, entry := range entries {
+		require.Nil(t, entry.Spec.TunnelAssignment, "%s kept an assignment", entry.Name)
+		require.Nil(t, catalog.CurrentTunnelAssignment(&entry))
+	}
+}
+
+// TestCatalogSyncKeepsAssignmentOfEntryMissingFromPartialSync checks that a parse error alone never clears an
+// assignment: an entry whose file cannot be read this time is absent from the sync, which is no evidence that Git
+// stopped defining it.
+func TestCatalogSyncKeepsAssignmentOfEntryMissingFromPartialSync(t *testing.T) {
+	dir := t.TempDir()
+	writeRemoteEntry(t, dir, "inventory", "Inventory")
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+
+	syncCatalog(t, handler, client, catalog)
+	assigned := assignTunnelWithRevision(t, client, listEntries(t, client)[0], catalog.TunnelSourceRevision(dir))
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "entry.yaml"), []byte("name: [unclosed"), 0o600))
+	syncCatalog(t, handler, client, catalog)
+	require.NotEmpty(t, catalog.Status.SyncErrors)
+
+	entries := listEntries(t, client)
+	require.Len(t, entries, 1)
+	require.Equal(t, assigned.Name, entries[0].Name)
+	require.NotNil(t, entries[0].Spec.TunnelAssignment, "a parse error cleared an assignment")
+	require.NotNil(t, catalog.CurrentTunnelAssignment(&entries[0]))
 }
