@@ -27,43 +27,51 @@ func reduceCatalogVMCP(existing *v1.VMCP, requested *types.VMCPManifest, removeC
 		vmcpconfig.PruneRemovedComponentProfiles(existing.Spec.Manifest.Components, manifest)
 	}
 
-	// An invalid access policy cannot establish a reduction. Component removals
-	// still apply and their old grants have already been pruned.
-	if requested.ValidateProfiles() == nil {
-		profiles := make(map[string]types.VMCPProfile, len(requested.Profiles))
-		for _, profile := range requested.Profiles {
-			profiles[profile.ID] = profile
+	// Narrowing never needs the requested profiles to be valid: intersection only keeps subjects
+	// and deployed components that both versions grant, and the per-profile check below drops
+	// results that no longer validate. A requested ID defined twice grants nothing, since
+	// neither definition is authoritative. Component removals have already pruned old grants.
+	profiles := make(map[string]types.VMCPProfile, len(requested.Profiles))
+	duplicated := make(map[string]struct{})
+	for _, profile := range requested.Profiles {
+		if _, ok := profiles[profile.ID]; ok {
+			duplicated[profile.ID] = struct{}{}
 		}
-
-		var narrowed []types.VMCPProfile
-		for _, previous := range manifest.Profiles {
-			next, ok := profiles[previous.ID]
-			if !ok {
-				continue
-			}
-			previous.Subjects = intersectProfileSubjects(previous.Subjects, next.Subjects)
-			if len(previous.Subjects) == 0 {
-				continue
-			}
-			previous.Permissions = intersectProfilePermissions(previous, next, manifest.Components)
-			narrowed = append(narrowed, previous)
-		}
-		for i := range narrowed {
-			for id, grant := range narrowed[i].Permissions.AllowedComponents {
-				grant.AllowedTools = slices.DeleteFunc(slices.Clone(grant.AllowedTools), func(tool string) bool {
-					return manifest.ValidateToolReference(types.VMCPToolReference{ComponentID: id, Name: tool}) != nil
-				})
-				narrowed[i].Permissions.AllowedComponents[id] = grant
-			}
-		}
-		// Drop only the profiles that no longer validate; names and IDs come from the
-		// previous, already unique profiles.
-		manifest.Profiles = slices.DeleteFunc(narrowed, func(profile types.VMCPProfile) bool {
-			candidate := *manifest
-			candidate.Profiles = []types.VMCPProfile{profile}
-			return candidate.ValidateProfiles() != nil
-		})
+		profiles[profile.ID] = profile
 	}
+	for id := range duplicated {
+		delete(profiles, id)
+	}
+
+	var narrowed []types.VMCPProfile
+	for _, previous := range manifest.Profiles {
+		next, ok := profiles[previous.ID]
+		if !ok {
+			continue
+		}
+		previous.Subjects = intersectProfileSubjects(previous.Subjects, next.Subjects)
+		if len(previous.Subjects) == 0 {
+			continue
+		}
+		previous.Permissions = intersectProfilePermissions(previous, next, manifest.Components)
+		narrowed = append(narrowed, previous)
+	}
+	for i := range narrowed {
+		for id, grant := range narrowed[i].Permissions.AllowedComponents {
+			grant.AllowedTools = slices.DeleteFunc(slices.Clone(grant.AllowedTools), func(tool string) bool {
+				return manifest.ValidateToolReference(types.VMCPToolReference{ComponentID: id, Name: tool}) != nil
+			})
+			narrowed[i].Permissions.AllowedComponents[id] = grant
+		}
+	}
+	// Drop only the profiles that no longer validate; names and IDs come from the
+	// previous, already unique profiles.
+	manifest.Profiles = slices.DeleteFunc(narrowed, func(profile types.VMCPProfile) bool {
+		candidate := *manifest
+		candidate.Profiles = []types.VMCPProfile{profile}
+		return candidate.ValidateProfiles() != nil
+	})
+
 	// Compare the stored JSON form: equality.Semantic treats nil and empty slices as equal, but
 	// a nil AllowedTools grants every tool and an empty one grants none. An encoding failure
 	// applies the reduction rather than risk dropping a revocation.
