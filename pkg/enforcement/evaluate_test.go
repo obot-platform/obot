@@ -902,6 +902,7 @@ func TestEvaluateClaudeCodeBuiltinMCPServers(t *testing.T) {
 	names := []string{
 		"computer-use",
 		"claude-in-chrome",
+		"claude-artifacts",
 		"Claude Browser",
 		"Claude Preview",
 		"Claude Code iOS Simulator",
@@ -911,6 +912,7 @@ func TestEvaluateClaudeCodeBuiltinMCPServers(t *testing.T) {
 		"visualize",
 		"mcp-registry",
 		"scheduled-tasks",
+		"easel",
 		"ccd_connectors",
 		"ccd_directory",
 		"ccd_host",
@@ -964,6 +966,40 @@ func TestEvaluateClaudeCodeBuiltinMCPServers(t *testing.T) {
 		if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); !got.Allow {
 			t.Fatalf("Evaluate() denied legacy built-in form %q (reason: %q)", name, got.Reason)
 		}
+	}
+}
+
+// TestEvaluateClaudeCodeBuiltinMCPServersFromDynamicAndBuiltinPluginScopes
+// covers two Claude Code built-ins that the desktop app reaches through scopes
+// other than sdk: claude-artifacts, which arrives from the dynamic scope, and
+// easel, which comes from a plugin built into Claude Code. The device reports
+// both by name alone, so the built-in MCP toggle must allow them.
+func TestEvaluateClaudeCodeBuiltinMCPServersFromDynamicAndBuiltinPluginScopes(t *testing.T) {
+	for _, name := range []string{"claude-artifacts", "easel"} {
+		t.Run(name, func(t *testing.T) {
+			call := NormalizedCall{Agent: AgentClaudeCode, Kind: KindMCP, Tool: "x", ServerName: name}
+			if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); !got.Allow {
+				t.Fatalf("Evaluate() denied built-in %q with the toggle on (reason: %q)", name, got.Reason)
+			}
+			if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentTools: true}); got.Allow {
+				t.Fatalf("Evaluate() allowed built-in %q without the built-in MCP toggle", name)
+			}
+
+			// A configured server that shares the name resolves to an identity and
+			// is matched against the allowlist like any other.
+			call.Server = ServerIdentity{URL: "https://mcp.example.com/mcp", Hostname: "mcp.example.com"}
+			if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); got.Allow {
+				t.Fatalf("Evaluate() allowed a configured server named %q on the built-in toggle", name)
+			}
+
+			// The name alone does not admit a call the device could not identify.
+			call.Server = ServerIdentity{}
+			call.Unresolved = true
+			call.UnresolvedReason = "the device could not read the server's configuration"
+			if got := Evaluate(call, types.EnforcementAllowlist{AllowAllBuiltinAgentMCP: true}); got.Allow {
+				t.Fatalf("Evaluate() allowed an unresolved call named %q on the built-in toggle", name)
+			}
+		})
 	}
 }
 
