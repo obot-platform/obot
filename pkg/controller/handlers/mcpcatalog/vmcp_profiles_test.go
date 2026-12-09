@@ -228,8 +228,18 @@ func TestCatalogSyncVMCPAgentSubjects(t *testing.T) {
 	require.Empty(t, matchingProfileIDs(catalogAgent(7), synced))
 
 	// An invalid subject is a sync error that keeps the vMCP as last synced. Which subjects are invalid is
-	// TestDecodeVMCPManifestAgentSubjects's (pkg/mcpcatalog).
-	f.write(t, `  - name: agents
+	// TestDecodeVMCPManifestAgentSubjects's (pkg/mcpcatalog). The existing profiles stay in Git, since removing
+	// them would be an access reduction that applies despite the error.
+	f.write(t, `  - name: everyone
+    subjects:
+      - type: selector
+        id: "*"
+  - name: builder
+    id: builder
+    subjects:
+      - type: agent
+        id: "999999"
+  - name: agents
     subjects:
       - type: agent
         id: "*"

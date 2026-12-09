@@ -56,3 +56,60 @@ func TestReduceCatalogVMCPNarrowsAllToolsToNone(t *testing.T) {
 	require.NotNil(t, tools)
 	require.Empty(t, tools)
 }
+
+func TestReduceCatalogVMCPIgnoresOtherInvalidProfiles(t *testing.T) {
+	everyone := []types.Subject{{Type: types.SubjectTypeSelector, ID: types.SubjectWildcardID}}
+	user42 := []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}
+	allComponents := types.VMCPProfilePermissions{AllowAllComponents: true}
+	// The requested writers profile names a component that does not exist, so the requested
+	// profiles as a whole do not validate.
+	invalidWriters := types.VMCPProfile{ID: "writers", Name: "writers", Subjects: everyone, Permissions: types.VMCPProfilePermissions{
+		AllowedComponents: map[string]types.VMCPComponentSet{"typo": {}},
+	}}
+	tests := []struct {
+		name         string
+		requested    []types.VMCPProfile
+		wantSubjects []types.Subject
+	}{
+		{
+			name: "narrowed despite another invalid profile",
+			requested: []types.VMCPProfile{
+				{ID: "readers", Name: "readers", Subjects: user42, Permissions: allComponents},
+				invalidWriters,
+			},
+			wantSubjects: user42,
+		},
+		{
+			name: "duplicated ID grants nothing",
+			requested: []types.VMCPProfile{
+				{ID: "readers", Name: "readers", Subjects: everyone, Permissions: allComponents},
+				{ID: "readers", Name: "readers-again", Subjects: everyone, Permissions: allComponents},
+			},
+			wantSubjects: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			existing := &v1.VMCP{Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{
+				Components: []types.VMCPComponent{{ID: "x", Name: "X"}},
+				Profiles: []types.VMCPProfile{
+					{ID: "readers", Name: "readers", Subjects: everyone, Permissions: allComponents},
+				},
+			}}}
+			requested := &types.VMCPManifest{
+				Components: []types.VMCPComponent{{ID: "x", Name: "X"}},
+				Profiles:   tt.requested,
+			}
+
+			reduced := reduceCatalogVMCP(existing, requested, true)
+
+			require.NotNil(t, reduced)
+			if tt.wantSubjects == nil {
+				require.Empty(t, reduced.Spec.Manifest.Profiles)
+				return
+			}
+			require.Len(t, reduced.Spec.Manifest.Profiles, 1)
+			require.Equal(t, tt.wantSubjects, reduced.Spec.Manifest.Profiles[0].Subjects)
+		})
+	}
+}
