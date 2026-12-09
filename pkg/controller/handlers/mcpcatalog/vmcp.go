@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -100,8 +101,18 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			return nil, nil, nil, fmt.Errorf("failed to list Obot catalog entries: %w", err)
 		}
 		deletingEntries := make(map[string]struct{})
+		versionSkippedRefs = maps.Clone(versionSkippedRefs)
 		for i := range stored.Items {
 			entry := &stored.Items[i]
+			// A Git entry of this catalog that is outside the supported Obot version range is
+			// version-skipped under its obot:: ID too. Check before the exclusions below, which
+			// would otherwise report it as missing, including once it has been detached.
+			if entry.Spec.MCPCatalogName == catalog.Name && entry.Spec.SourceURL != "" && entry.Spec.Manifest.EntryKey != "" {
+				if _, skipped := versionSkippedRefs[sourceRef(mcp.SourceIDForURL(entry.Spec.SourceURL), entry.Spec.Manifest.EntryKey)]; skipped {
+					versionSkippedRefs[sourceRef(mcp.ObotCatalogSourceID, entry.Name)] = struct{}{}
+					continue
+				}
+			}
 			// Power User workspace entries are personal, and detached entries were removed from
 			// their source and only kept for running servers, so Git sources cannot reference them.
 			if _, removed := removedEntries[entry.Name]; removed || entry.Spec.PowerUserWorkspaceID != "" || entry.Spec.Detached {
