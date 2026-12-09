@@ -1390,9 +1390,9 @@ func TestGitOpsVMCPRejectsConnectionAfterCatalogEntryDeletion(t *testing.T) {
 
 	caller := principaltest.AsUser(&kuser.DefaultInfo{UID: "user"})
 	_, err := manager.ServerConfigForVMCP(t.Context(), vmcp.Name, caller)
-	require.ErrorContains(t, err, `vMCP component "Second" catalog entry is missing`)
+	require.ErrorContains(t, err, "vMCP is unavailable because a catalog entry it uses is missing")
 	_, err = CreateVMCPConnection(t.Context(), storage, vmcp, caller.GetUID())
-	require.ErrorContains(t, err, `vMCP component "Second" catalog entry is missing`)
+	require.ErrorContains(t, err, "vMCP is unavailable because a catalog entry it uses is missing")
 
 	var instances v1.VMCPInstanceList
 	require.NoError(t, storage.List(t.Context(), &instances))

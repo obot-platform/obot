@@ -146,6 +146,12 @@ func vmcpForUser(req api.Context, vmcp v1.VMCP) v1.VMCP {
 	}
 	manifest.Profiles = vmcpconfig.CallerProfiles(req.User, vmcp)
 
+	// A GitOps vMCP with a missing catalog entry refuses every connection, including ones that
+	// only use visible components, so check before hiding statuses.
+	sourceMissing := vmcp.Spec.SourceURL != "" && slices.ContainsFunc(vmcp.Status.Components, func(status v1.VMCPComponentStatus) bool {
+		return status.SourceMissing
+	})
+
 	// Component statuses are keyed by name. Readiness only reflects the visible components.
 	visible := make(map[string]struct{}, len(manifest.Components))
 	for _, component := range manifest.Components {
@@ -155,7 +161,7 @@ func vmcpForUser(req api.Context, vmcp v1.VMCP) v1.VMCP {
 		_, ok := visible[status.Name]
 		return !ok
 	})
-	vmcp.Status.Ready = len(vmcp.Status.Components) == len(manifest.Components) && !slices.ContainsFunc(vmcp.Status.Components, func(status v1.VMCPComponentStatus) bool {
+	vmcp.Status.Ready = !sourceMissing && len(vmcp.Status.Components) == len(manifest.Components) && !slices.ContainsFunc(vmcp.Status.Components, func(status v1.VMCPComponentStatus) bool {
 		return !status.Ready
 	})
 	return vmcp

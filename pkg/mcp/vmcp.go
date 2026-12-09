@@ -413,7 +413,8 @@ func checkVMCPComponentSources(vmcp *v1.VMCP) error {
 	}
 	for _, status := range vmcp.Status.Components {
 		if status.SourceMissing {
-			return types.NewErrHTTP(http.StatusServiceUnavailable, fmt.Sprintf("vMCP component %q catalog entry is missing", status.Name))
+			// Callers may not be allowed to see the component, so the message does not name it.
+			return types.NewErrHTTP(http.StatusServiceUnavailable, "vMCP is unavailable because a catalog entry it uses is missing")
 		}
 	}
 	return nil
