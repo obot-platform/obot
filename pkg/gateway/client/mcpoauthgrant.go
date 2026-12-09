@@ -79,6 +79,12 @@ func requirePreconfiguredOAuthOwner(owner string) error {
 // invalid is valid again. grantID identifies the new grant; the caller chooses it, so that it can record the grant
 // before writing it, and delete exactly it if the write must be undone (DeleteMCPOAuthGrants).
 func (c *Client) ReplaceMCPOAuthGrant(ctx context.Context, owner, mcpID, url, grantID, authorizedBy string, oauthConf *oauth2.Config, token *oauth2.Token) error {
+	return c.ReplaceMCPOAuthGrantForRoute(ctx, owner, mcpID, url, "", grantID, authorizedBy, oauthConf, token)
+}
+
+// ReplaceMCPOAuthGrantForRoute is ReplaceMCPOAuthGrant for a component whose route changed at least once: the grant is
+// bound to routeRevision, and only a connection on that route uses it.
+func (c *Client) ReplaceMCPOAuthGrantForRoute(ctx context.Context, owner, mcpID, url, routeRevision, grantID, authorizedBy string, oauthConf *oauth2.Config, token *oauth2.Token) error {
 	if err := requirePreconfiguredOAuthOwner(owner); err != nil {
 		return err
 	}
@@ -87,22 +93,23 @@ func (c *Client) ReplaceMCPOAuthGrant(ctx context.Context, owner, mcpID, url, gr
 	}
 	now := time.Now()
 	t := &types.MCPOAuthToken{
-		GrantID:      grantID,
-		UserID:       owner,
-		MCPID:        mcpID,
-		URL:          url,
-		AccessToken:  token.AccessToken,
-		TokenType:    token.TokenType,
-		RefreshToken: token.RefreshToken,
-		Expiry:       token.Expiry,
-		ExpiresIn:    token.ExpiresIn,
-		ClientID:     oauthConf.ClientID,
-		ClientSecret: oauthConf.ClientSecret,
-		Endpoint:     oauthConf.Endpoint,
-		RedirectURL:  oauthConf.RedirectURL,
-		Scopes:       strings.Join(oauthConf.Scopes, " "),
-		AuthorizedBy: authorizedBy,
-		AuthorizedAt: &now,
+		RouteRevision: routeRevision,
+		GrantID:       grantID,
+		UserID:        owner,
+		MCPID:         mcpID,
+		URL:           url,
+		AccessToken:   token.AccessToken,
+		TokenType:     token.TokenType,
+		RefreshToken:  token.RefreshToken,
+		Expiry:        token.Expiry,
+		ExpiresIn:     token.ExpiresIn,
+		ClientID:      oauthConf.ClientID,
+		ClientSecret:  oauthConf.ClientSecret,
+		Endpoint:      oauthConf.Endpoint,
+		RedirectURL:   oauthConf.RedirectURL,
+		Scopes:        strings.Join(oauthConf.Scopes, " "),
+		AuthorizedBy:  authorizedBy,
+		AuthorizedAt:  &now,
 	}
 	if err := c.encryptMCPOAuthToken(ctx, t); err != nil {
 		return fmt.Errorf("failed to encrypt token: %w", err)
@@ -120,7 +127,7 @@ func (c *Client) MCPOAuthGrantMetadata(ctx context.Context, owners, mcpIDs []str
 	}
 	var result []types.MCPOAuthGrantMetadata
 	if err := c.db.WithContext(ctx).Model(&types.MCPOAuthToken{}).
-		Select("MCPID", "UserID", "URL", "GrantID", "Scopes", "AuthorizedBy", "AuthorizedAt", "InvalidatedAt", "InvalidReason").
+		Select("RouteRevision", "MCPID", "UserID", "URL", "GrantID", "Scopes", "AuthorizedBy", "AuthorizedAt", "InvalidatedAt", "InvalidReason").
 		Where("mcp_id IN ? AND user_id IN ?", mcpIDs, owners).
 		Order("mcp_id").Order("user_id").
 		Scan(&result).Error; err != nil {
@@ -185,6 +192,12 @@ func (c *Client) MCPOAuthGrantDiscoveryRevision(ctx context.Context, keys []type
 // administrator who started it (initiatorUserID, their encoded principal) and to the definition of the component it
 // is for (definitionHash). The callback refuses anyone else, and a component whose definition changed.
 func (c *Client) CreateMCPOAuthGrantPendingState(ctx context.Context, owner, mcpID, mcpURL, tunnelName, initiatorUserID, definitionHash, state, verifier, resourceURL string, oauthConf *oauth2.Config) error {
+	return c.CreateMCPOAuthGrantPendingStateForRoute(ctx, owner, mcpID, mcpURL, tunnelName, "", initiatorUserID, definitionHash, state, verifier, resourceURL, oauthConf)
+}
+
+// CreateMCPOAuthGrantPendingStateForRoute is CreateMCPOAuthGrantPendingState for a component whose route changed at least once: the pending
+// authorization is bound to routeRevision.
+func (c *Client) CreateMCPOAuthGrantPendingStateForRoute(ctx context.Context, owner, mcpID, mcpURL, tunnelName, routeRevision, initiatorUserID, definitionHash, state, verifier, resourceURL string, oauthConf *oauth2.Config) error {
 	if err := requirePreconfiguredOAuthOwner(owner); err != nil {
 		return err
 	}
@@ -193,6 +206,7 @@ func (c *Client) CreateMCPOAuthGrantPendingState(ctx context.Context, owner, mcp
 	}
 	ps := newBoundMCPOAuthPendingState(owner, mcpID, mcpURL, tunnelName, initiatorUserID, state, verifier, resourceURL, oauthConf)
 	ps.GrantDefinitionHash = definitionHash
+	ps.RouteRevision = routeRevision
 	return c.createBoundMCPOAuthPendingState(ctx, ps)
 }
 
@@ -234,8 +248,8 @@ func (r *MCPOAuthRefresh) Token(ctx context.Context, url string) (*types.MCPOAut
 }
 
 // Save stores a refreshed token of the grant grantID, which must still be the one stored (RefreshMCPOAuthToken).
-func (r *MCPOAuthRefresh) Save(ctx context.Context, url, grantID string, oauthConf *oauth2.Config, token *oauth2.Token) error {
-	return r.client.saveMCPOAuthTokenIn(ctx, r.db, r.owner, r.mcpID, url, "", oauthConf, token, &grantID, "")
+func (r *MCPOAuthRefresh) Save(ctx context.Context, url, grantID, routeRevision string, oauthConf *oauth2.Config, token *oauth2.Token) error {
+	return r.client.saveMCPOAuthTokenIn(ctx, r.db, r.owner, r.mcpID, url, "", routeRevision, oauthConf, token, &grantID, nil, "", nil)
 }
 
 // Invalidate marks the grant grantID invalid, for everyone who uses it, with reason, which must never carry a token. A

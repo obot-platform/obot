@@ -1,6 +1,6 @@
 # 2026-11-19: Tunnel assignments for synced MCP catalog entries
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-19
 - **Supersedes:** None
 - **Superseded by:** None
@@ -36,7 +36,7 @@ Obot stores the tunnel ID and approved fixed URL together on the existing catalo
 Obot resolves the entry by catalog ID, exact configured source URL, and the explicit Git `entryKey`.
 Catalog sync keeps the entry's object ID across an eligible rename when that identity matches unambiguously, so Git updates and administrators operate on the same object.
 Changing the source URL or entry key requires a new tunnel assignment.
-Re-adding a source through the catalog API clears any saved tunnel assignment on its leftover entries before the source becomes addressable again.
+The catalog records a revision for each configured source and changes it whenever that source is added. A saved tunnel assignment records the revision it was saved under and is current only while it matches, so a source that is removed and added again never inherits an assignment from an earlier configuration of the same URL. The assignment API refuses to request reconciliation if the source changed while it was saving. Detaching an entry from Git clears its assignment.
 
 ### Admin API
 
@@ -103,9 +103,11 @@ A component that permits direct routing can connect subject to Obot’s outbound
 Assignment and snapshot writes detect version conflicts and revalidate against current state before retrying.
 Status distinguishes the saved tunnel assignment, the route adopted by each affected component, and tunnel connectivity.
 
-Upstream OAuth pending flows and grants are bound to the deployed route revision, including direct routes.
+Upstream OAuth pending flows and grants are bound to the deployed route revision, including direct routes. This covers a user's own grant, a user's account connected through an agent, and an administrator's preconfigured vMCP grant. A preconfigured grant whose route changed is reported invalid so an administrator authorizes it again, and an authorization started before a route change is refused when its callback arrives. A new revision is issued on every route change, so returning to an earlier route does not revive an earlier grant.
 Moving between direct access and a tunnel or between tunnels requires fresh upstream authorization.
 Callbacks and in-flight exchanges for a superseded route cannot publish grants usable by the new route.
+
+A component's connections use the route its backing server was last deployed with, which can briefly trail the vMCP snapshot. Status reports a preconfigured grant as invalid as soon as the snapshot changes route. A grant authorized for the new route is not used until the backing server runs on it, and no grant is ever used on a route it was not authorized for, so a rollout can make a component briefly unavailable but never sends a credential down the wrong route.
 
 ## Rationale
 

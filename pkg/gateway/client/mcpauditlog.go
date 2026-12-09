@@ -236,8 +236,8 @@ func (c *Client) insertMCPAuditLogs(ctx context.Context, logs []types.MCPAuditLo
 		return err
 	}
 
-	// Use a transaction to ensure atomicity
-	err = c.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// SQLite compares timestamp text against the UTC bounds used by scheduled exports.
+	err = c.db.WithContext(ctx).Session(&gorm.Session{NowFunc: auditLogWriteTime}).Transaction(func(tx *gorm.DB) error {
 		// Shared bodies go first so no committed row references a body that was not written.
 		if err := storeAuditBodies(tx, sharedBodies); err != nil {
 			return fmt.Errorf("failed to store shared audit log bodies: %w", err)
@@ -374,12 +374,16 @@ func (c *Client) InsertLocalAgentAuditLogs(ctx context.Context, logs []types.MCP
 		toInsert = append(toInsert, log)
 	}
 
-	return c.db.WithContext(ctx).
+	return c.db.WithContext(ctx).Session(&gorm.Session{NowFunc: auditLogWriteTime}).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "idempotency_key"}},
 			DoNothing: true,
 		}).
 		CreateInBatches(toInsert, 100).Error
+}
+
+func auditLogWriteTime() time.Time {
+	return time.Now().UTC()
 }
 
 // GetMCPAuditLogs retrieves a single, globally ordered page of audit rows from the selected

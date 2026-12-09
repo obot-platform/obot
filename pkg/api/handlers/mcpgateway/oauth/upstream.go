@@ -453,7 +453,10 @@ func reconcileCapturedRequirement(req api.Context, requestID string, requirement
 		return requirement.Completed, nil
 	}
 
-	grant, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), requirement.ConnectID, requirement.URL)
+	// The requirement recorded its route when it was captured, together with the TargetHash that covers it, and callers
+	// only reconcile a requirement that validateUpstreamRequirement found still matching the connection's route. So a
+	// grant authorized for another route is never found here, and challengeUnmet looks up by the same field.
+	grant, err := req.GatewayClient.GetMCPOAuthTokenForRoute(req.Context(), req.User.GetUID(), requirement.ConnectID, requirement.URL, requirement.RouteRevision)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
@@ -489,6 +492,9 @@ func (f *MCPOAuthHandlerFactory) pendingCapturedAuthURL(req api.Context, request
 		return "", err
 	}
 
+	if pending.RouteRevision != cfg.OAuthRouteRevision {
+		return "", types.NewErrBadRequest("upstream OAuth route changed; start a new authorization")
+	}
 	// Reuse the durable registration, state and PKCE verifier; never start another attempt.
 	conf := &oauth2.Config{
 		ClientID:    pending.ClientID,

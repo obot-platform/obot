@@ -37,6 +37,7 @@ var (
 		"GET /api/vmcps/{vmcp_id}/prompts":                                     "resolves the caller's connection to the vMCP",
 		"GET /api/vmcps/{vmcp_id}/prompts/{prompt_name}":                       "resolves the caller's connection to the vMCP",
 		"GET /api/system-mcp-servers/{id}/tools":                               "tool discovery launches the system server",
+		"GET /api/mcp-catalogs/{catalog_id}/entries/by-key/{entry_key}/tunnel": "tunnel assignments are managed by administrators and reveal private routing",
 	}
 
 	// Some handlers register their routes separately from the API and gateway routers.

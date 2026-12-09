@@ -54,6 +54,7 @@ type TokenRequest struct {
 }
 
 type MCPOAuthToken struct {
+	RouteRevision string
 	oauth2.Endpoint
 	ClientID     string
 	ClientSecret string
@@ -90,6 +91,8 @@ type MCPOAuthToken struct {
 // client credentials. It is read for vMCPs' preconfigured OAuth grants, to select one for a connection and to report
 // its state.
 type MCPOAuthGrantMetadata struct {
+	// RouteRevision is the route of the component the grant was authorized for (MCPOAuthToken.RouteRevision).
+	RouteRevision string
 	MCPID         string
 	UserID        string
 	URL           string
@@ -108,6 +111,7 @@ type MCPOAuthTokenKey struct {
 }
 
 type MCPOAuthPendingState struct {
+	RouteRevision     string
 	UpstreamChallenge string
 	HashedState       string `gorm:"primaryKey"`
 	State             string

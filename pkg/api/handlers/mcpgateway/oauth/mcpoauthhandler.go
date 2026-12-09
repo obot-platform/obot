@@ -52,6 +52,7 @@ type mcpOAuthHandler struct {
 	mcpID         string
 	mcpURL        string
 	tunnelName    string
+	routeRevision string
 	userID        string
 	// initiatorUserID is the requesting Obot user; it differs from userID when the
 	// token is owned by "system" (tool previews). See validateCapturedCallback.
@@ -84,6 +85,8 @@ func NewMCPOAuthHandlerFactory(baseURL string, sessionManager *mcp.SessionManage
 		tokenStore:                globalTokenStore,
 		secretBindingAllowedLabel: secretBindingAllowedLabel,
 	}
+
+	f.stateMgr.validateRoute = f.validatePendingRoute
 
 	if !forceDynamicClient && strings.HasPrefix(baseURL, "https://") {
 		f.cimdDocumentURL = system.OAuthClientIDMetadataURL(baseURL)
@@ -391,7 +394,7 @@ func (f *MCPOAuthHandlerFactory) staticOAuthPending(ctx context.Context, mcpServ
 		return false, nil
 	}
 
-	conf, token, err := f.tokenStore.ForUserAndMCP(oauthHandler.userID, oauthHandler.mcpID, oauthHandler.mcpURL).GetTokenConfig(ctx)
+	conf, token, err := f.tokenStore.ForUserAndMCP(oauthHandler.userID, oauthHandler.mcpID, oauthHandler.mcpURL, oauthHandler.routeRevision).GetTokenConfig(ctx)
 	if err != nil {
 		return false, fmt.Errorf("failed to check stored OAuth token for MCP server %s: %w", mcpServer.Name, err)
 	}
@@ -507,12 +510,12 @@ func (m *mcpOAuthHandler) NewState(ctx context.Context, conf *oauth2.Config, res
 	ch := make(chan mcp.CallbackPayload)
 
 	if m.preconfiguredOAuth != nil {
-		return state, ch, m.gatewayClient.CreateMCPOAuthGrantPendingState(ctx, m.userID, m.mcpID, m.mcpURL, m.tunnelName, m.preconfiguredOAuth.initiatorUserID, m.preconfiguredOAuth.definitionHash, state, verifier, resourceURL, conf)
+		return state, ch, m.gatewayClient.CreateMCPOAuthGrantPendingStateForRoute(ctx, m.userID, m.mcpID, m.mcpURL, m.tunnelName, m.routeRevision, m.preconfiguredOAuth.initiatorUserID, m.preconfiguredOAuth.definitionHash, state, verifier, resourceURL, conf)
 	}
 	if m.delegatedSetup != nil {
-		return state, ch, m.gatewayClient.CreateMCPOAuthDelegatedSetupPendingState(ctx, m.userID, m.mcpID, m.mcpURL, m.tunnelName, m.delegatedSetup.initiatorUserID, m.delegatedSetup.returnPath, state, verifier, resourceURL, conf)
+		return state, ch, m.gatewayClient.CreateMCPOAuthDelegatedSetupPendingStateForRoute(ctx, m.userID, m.mcpID, m.mcpURL, m.tunnelName, m.routeRevision, m.delegatedSetup.initiatorUserID, m.delegatedSetup.returnPath, state, verifier, resourceURL, conf)
 	}
-	return state, ch, m.stateMgr.store(ctx, m.userID, m.initiatorUserID, m.mcpID, m.mcpURL, m.tunnelName, m.oauthAuthRequestID, state, verifier, resourceURL, conf, m.upstreamChallenge)
+	return state, ch, m.stateMgr.storeForRoute(ctx, m.userID, m.initiatorUserID, m.mcpID, m.mcpURL, m.tunnelName, m.routeRevision, m.oauthAuthRequestID, state, verifier, resourceURL, conf, m.upstreamChallenge)
 }
 
 func (m *mcpOAuthHandler) Lookup(ctx context.Context) (string, string, error) {
@@ -542,6 +545,7 @@ func (m *mcpOAuthHandler) Lookup(ctx context.Context) (string, string, error) {
 // preflight checks and authorization started directly from a captured challenge.
 func (f *MCPOAuthHandlerFactory) prepareUpstreamOAuth(req api.Context, mcpServer v1.MCPServer, mcpServerConfig mcp.ServerConfig, userID, mcpID, oauthAppAuthRequestID string) (*mcpOAuthHandler, mcp.ClientOption, error) {
 	oauthHandler := f.newMCPOAuthHandler(req.GatewayClient, userID, mcpID, mcpServerConfig.URL, mcpServerConfig.TunnelName, oauthAppAuthRequestID, mcpServerConfig.MCPCatalogEntryName)
+	oauthHandler.routeRevision = mcpServerConfig.OAuthRouteRevision
 	oauthHandler.localLogin = mcpServerConfig.LocalhostCallbackEnabled
 	if req.User != nil {
 		oauthHandler.initiatorUserID = req.User.GetUID()
@@ -583,7 +587,7 @@ func (f *MCPOAuthHandlerFactory) prepareUpstreamOAuth(req api.Context, mcpServer
 		OAuthRedirectURL:              oauthHandler.redirectURL,
 		OAuthClientIDMetadataDocument: f.clientMetadataForRedirect(oauthHandler.redirectURL),
 		ClientName:                    obotOAuthClientName,
-		TokenStorage:                  f.tokenStore.ForUserAndMCP(userID, mcpID, mcpServerConfig.URL),
+		TokenStorage:                  f.tokenStore.ForUserAndMCP(userID, mcpID, mcpServerConfig.URL, mcpServerConfig.OAuthRouteRevision),
 		CallbackHandler:               oauthHandler,
 		ClientLookup:                  oauthHandler,
 	}, nil

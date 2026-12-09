@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"crypto/aes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -293,4 +294,144 @@ func TestDeleteMCPOAuthTokensTriggersServer(t *testing.T) {
 			require.Equal(t, []string{"mcp1", "mcp1"}, triggered)
 		})
 	}
+}
+
+func TestReplaceMCPOAuthTokenForRouteValidatesBeforeCommit(t *testing.T) {
+	assertReplaceMCPOAuthTokenForRouteValidatesBeforeCommit(t, newTestClient(t))
+}
+
+func assertReplaceMCPOAuthTokenForRouteValidatesBeforeCommit(t *testing.T, client *Client) {
+	t.Helper()
+	ctx := t.Context()
+	const url = "https://provider.test/mcp"
+	conf := &oauth2.Config{}
+	stale := errors.New("route changed")
+	reject := func() error {
+		// Storage uses the same connection pool as the gateway on a real server.
+		require.NoError(t, client.db.WithContext(ctx).Exec("SELECT 1").Error)
+		return stale
+	}
+
+	require.ErrorIs(t, client.ReplaceMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "", "old", "", conf, &oauth2.Token{AccessToken: "stale"}, "", reject), stale)
+	_, err := client.GetMCPOAuthToken(ctx, "user", "mcp", url)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+
+	require.NoError(t, client.ReplaceMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "", "new", "", conf, &oauth2.Token{AccessToken: "current"}, "", nil))
+	current, err := client.GetMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "new")
+	require.NoError(t, err)
+	require.ErrorIs(t, client.ReplaceMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "", "old", current.GrantID, conf, &oauth2.Token{AccessToken: "stale"}, "", reject), stale)
+	current, err = client.GetMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "new")
+	require.NoError(t, err)
+	require.Equal(t, "current", current.AccessToken)
+}
+
+func TestPruneMCPOAuthTokensForRoutePreservesConcurrentGrant(t *testing.T) {
+	assertPruneMCPOAuthTokensForRoutePreservesConcurrentGrant(t, newTestClient(t))
+}
+
+func assertPruneMCPOAuthTokensForRoutePreservesConcurrentGrant(t *testing.T, client *Client) {
+	t.Helper()
+	ctx := t.Context()
+	const url = "https://provider.test/mcp"
+	conf := &oauth2.Config{}
+	save := func(user, id, revision string) {
+		t.Helper()
+		require.NoError(t, client.ReplaceMCPOAuthTokenForRoute(ctx, user, id, url, "", revision, "", conf, &oauth2.Token{AccessToken: "token"}, "", nil))
+	}
+	save("legacy", "server", "")
+	save("superseded", "instance", "old")
+	save("active", "server", "current")
+	save("other", "another-server", "old")
+	require.NoError(t, client.PruneMCPOAuthTokensForRoute(ctx, []string{"server", "instance"}, func() (string, error) {
+		save("concurrent", "instance", "later")
+		return "current", nil
+	}))
+
+	_, err := client.GetMCPOAuthToken(ctx, "legacy", "server", url)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	_, err = client.GetMCPOAuthToken(ctx, "superseded", "instance", url)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	_, err = client.GetMCPOAuthTokenForRoute(ctx, "active", "server", url, "current")
+	require.NoError(t, err)
+	_, err = client.GetMCPOAuthTokenForRoute(ctx, "concurrent", "instance", url, "later")
+	require.NoError(t, err)
+	_, err = client.GetMCPOAuthTokenForRoute(ctx, "other", "another-server", url, "old")
+	require.NoError(t, err)
+}
+
+func TestDeleteMCPOAuthTokenForRoutePreservesCurrentGrant(t *testing.T) {
+	client := newTestClient(t)
+	ctx := t.Context()
+	const url = "https://provider.test/mcp"
+	conf := &oauth2.Config{}
+	require.NoError(t, client.ReplaceMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "", "current", "", conf, &oauth2.Token{AccessToken: "token"}, "", nil))
+	require.NoError(t, client.DeleteMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "stale"))
+	_, err := client.GetMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "current")
+	require.NoError(t, err)
+	require.NoError(t, client.DeleteMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "current"))
+	_, err = client.GetMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "current")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+}
+
+func TestReplaceMCPOAuthTokenForRouteStoresWhenThePreviousGrantIsGone(t *testing.T) {
+	assertReplaceMCPOAuthTokenForRouteStoresWhenThePreviousGrantIsGone(t, newTestClient(t))
+}
+
+// assertReplaceMCPOAuthTokenForRouteStoresWhenThePreviousGrantIsGone checks that an authorization that saw a grant
+// before its code exchange still completes if that grant was deleted meanwhile, and still refuses a superseded route.
+func assertReplaceMCPOAuthTokenForRouteStoresWhenThePreviousGrantIsGone(t *testing.T, client *Client) {
+	t.Helper()
+	ctx := t.Context()
+	const url = "https://provider.test/mcp"
+	conf := &oauth2.Config{}
+
+	require.NoError(t, client.ReplaceMCPOAuthTokenForRoute(ctx, "user", "mcp-previous-gone", url, "", "route", "", conf, &oauth2.Token{AccessToken: "first"}, "", nil))
+	seen, err := client.GetMCPOAuthTokenForRoute(ctx, "user", "mcp-previous-gone", url, "route")
+	require.NoError(t, err)
+	require.NoError(t, client.DeleteMCPOAuthTokenForRoute(ctx, "user", "mcp-previous-gone", url, "route"))
+
+	stale := errors.New("route changed")
+	require.ErrorIs(t, client.ReplaceMCPOAuthTokenForRoute(ctx, "user", "mcp-previous-gone", url, "", "route", seen.GrantID, conf, &oauth2.Token{AccessToken: "stale"}, "", func() error { return stale }), stale)
+	_, err = client.GetMCPOAuthToken(ctx, "user", "mcp-previous-gone", url)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+
+	require.NoError(t, client.ReplaceMCPOAuthTokenForRoute(ctx, "user", "mcp-previous-gone", url, "", "route", seen.GrantID, conf, &oauth2.Token{AccessToken: "second"}, "", nil))
+	stored, err := client.GetMCPOAuthTokenForRoute(ctx, "user", "mcp-previous-gone", url, "route")
+	require.NoError(t, err)
+	require.Equal(t, "second", stored.AccessToken)
+	require.NotEqual(t, seen.GrantID, stored.GrantID)
+}
+
+// TestReplaceMCPOAuthTokenForRouteReplacesAStaleRouteGrantWhenNoneIsExpected checks the save of a token store that has no
+// grant to expect and no live route check: a grant left by a superseded route must not block it until it is pruned.
+func TestReplaceMCPOAuthTokenForRouteReplacesAStaleRouteGrantWhenNoneIsExpected(t *testing.T) {
+	client := newTestClient(t)
+	ctx := t.Context()
+	const url = "https://provider.test/mcp"
+	conf := &oauth2.Config{}
+
+	require.NoError(t, client.ReplaceMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "", "route-one", "", conf, &oauth2.Token{AccessToken: "old"}, "", nil))
+	require.NoError(t, client.ReplaceMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "", "route-two", "", conf, &oauth2.Token{AccessToken: "new"}, "", nil))
+
+	current, err := client.GetMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "route-two")
+	require.NoError(t, err)
+	require.Equal(t, "new", current.AccessToken)
+	_, err = client.GetMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "route-one")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+}
+
+// TestRefreshOfAGrantThatMovedToAVersionedRouteIsReportedAsChanged checks that a refresh that races a re-authorization on
+// a new route reports the grant as changed, which callers stop on, instead of an error they retry.
+func TestRefreshOfAGrantThatMovedToAVersionedRouteIsReportedAsChanged(t *testing.T) {
+	client := newTestClient(t)
+	ctx := t.Context()
+	const url = "https://provider.test/mcp"
+	conf := &oauth2.Config{}
+
+	require.NoError(t, client.ReplaceMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "", "route-one", "", conf, &oauth2.Token{AccessToken: "token"}, "", nil))
+	grant, err := client.GetMCPOAuthTokenForRoute(ctx, "user", "mcp", url, "route-one")
+	require.NoError(t, err)
+
+	err = client.RefreshMCPOAuthTokenForRoute(ctx, "user", "mcp", url, grant.GrantID, "", conf, &oauth2.Token{AccessToken: "refreshed"})
+	require.ErrorIs(t, err, ErrMCPOAuthGrantChanged)
 }

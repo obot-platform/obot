@@ -38,11 +38,16 @@ var (
 	// may pass, such as the provider being unreachable or failing. The grant is left valid.
 	ErrOAuthGrantUnavailable = errors.New("the vMCP's preconfigured OAuth grant could not be refreshed")
 
+	// errOAuthRouteChanged reports that the upstream account stored for a connection was authorized for another route
+	// than the one the connection uses, so neither its token nor its refresh token may be used here. It is not a
+	// refusal by the provider: nothing is deleted, and the connection is replaced once its server runs on the new route.
+	errOAuthRouteChanged = errors.New("the upstream OAuth account was authorized for another route of the component")
+
 	errPreconfiguredOAuthWrite = errors.New("a vMCP's preconfigured OAuth grant is written only through an administrator's authorization")
 )
 
 type GlobalTokenStore interface {
-	ForUserAndMCP(userID, mcpID, mcpURL string) TokenStorage
+	ForUserAndMCP(userID, mcpID, mcpURL string, routeRevision ...string) TokenStorage
 }
 
 type TokenStorage interface {
@@ -60,6 +65,7 @@ type globalTokenStore struct {
 type tokenStore struct {
 	gatewayClient         *gateway.Client
 	userID, mcpID, mcpURL string
+	routeRevision         string
 }
 
 // storageBackedTokenSource implements the oauth2.TokenSource interface to store new tokens in the TokenStorage.
@@ -98,8 +104,13 @@ func NewGlobalTokenStore(gatewayClient *gateway.Client) GlobalTokenStore {
 	}
 }
 
-func (g *globalTokenStore) ForUserAndMCP(userID, mcpID, mcpURL string) TokenStorage {
+func (g *globalTokenStore) ForUserAndMCP(userID, mcpID, mcpURL string, routeRevision ...string) TokenStorage {
+	var revision string
+	if len(routeRevision) > 0 {
+		revision = routeRevision[0]
+	}
 	return &tokenStore{
+		routeRevision: revision,
 		gatewayClient: g.gatewayClient,
 		mcpID:         mcpID,
 		userID:        userID,
@@ -108,7 +119,7 @@ func (g *globalTokenStore) ForUserAndMCP(userID, mcpID, mcpURL string) TokenStor
 }
 
 func (t *tokenStore) GetTokenConfig(ctx context.Context) (*oauth2.Config, *oauth2.Token, error) {
-	mcpToken, err := t.gatewayClient.GetMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL)
+	mcpToken, err := t.gatewayClient.GetMCPOAuthTokenForRoute(ctx, t.userID, t.mcpID, t.mcpURL, t.routeRevision)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, nil
@@ -128,13 +139,16 @@ func (t *tokenStore) GetTokenConfig(ctx context.Context) (*oauth2.Config, *oauth
 func (t *tokenStore) RefreshTokenConfig(ctx context.Context, config *oauth2.Config, previous, token *oauth2.Token) error {
 	grantID, _ := previous.Extra("obot_grant_id").(string)
 
-	return t.gatewayClient.RefreshMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL, grantID, config, token)
+	return t.gatewayClient.RefreshMCPOAuthTokenForRoute(ctx, t.userID, t.mcpID, t.mcpURL, grantID, t.routeRevision, config, token)
 }
 
 func (t *tokenStore) SetTokenConfig(ctx context.Context, config *oauth2.Config, token *oauth2.Token) error {
 	if principal.IsPreconfiguredOAuthOwner(t.userID) {
 		// A vMCP's grant is stored only by its administrator's callback, bound to who authorized it.
 		return errPreconfiguredOAuthWrite
+	}
+	if t.routeRevision != "" {
+		return t.gatewayClient.ReplaceMCPOAuthTokenForRoute(ctx, t.userID, t.mcpID, t.mcpURL, "", t.routeRevision, "", config, token, "", nil)
 	}
 	return t.gatewayClient.ReplaceMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL, "", config, token)
 }
@@ -144,7 +158,7 @@ func (t *tokenStore) DeleteTokenConfig(ctx context.Context) error {
 		// A vMCP's grant is deleted only with its component or vMCP, or when an administrator revokes it.
 		return errPreconfiguredOAuthWrite
 	}
-	return t.gatewayClient.DeleteMCPOAuthTokenForURL(ctx, t.userID, t.mcpID, t.mcpURL)
+	return t.gatewayClient.DeleteMCPOAuthTokenForRoute(ctx, t.userID, t.mcpID, t.mcpURL, t.routeRevision)
 }
 
 func (t *tokenStore) TokenSource(ctx context.Context) (oauth2.TokenSource, error) {
@@ -182,6 +196,12 @@ func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
 		if err != nil {
 			return fmt.Errorf("failed to read the token: %w", err)
 		}
+		// The account may have been authorized again on another route since this connection read its token, such as when
+		// its component moved while the connection stayed open. Neither that account's token nor its refresh token may
+		// be sent down this route, and nothing is saved over it.
+		if current.RouteRevision != t.routeRevision || current.URL != t.mcpURL {
+			return errOAuthRouteChanged
+		}
 		token := grantToken(current)
 		if token.Valid() {
 			// Another request refreshed it while this one waited.
@@ -194,7 +214,7 @@ func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
 			// The refusal is returned as it is, so that the caller can tell a refused account (RefusedRefresh).
 			return err
 		}
-		if err := locked.Save(ctx, t.mcpURL, current.GrantID, conf, refreshed); err != nil {
+		if err := locked.Save(ctx, t.mcpURL, current.GrantID, t.routeRevision, conf, refreshed); err != nil {
 			return fmt.Errorf("failed to store token: %w", err)
 		}
 		result = refreshed
@@ -293,7 +313,7 @@ func (r *sharedGrantRefresher) Token() (*oauth2.Token, error) {
 		}
 
 		for attempt := 1; ; attempt++ {
-			err = locked.Save(ctx, t.mcpURL, current.GrantID, conf, refreshed)
+			err = locked.Save(ctx, t.mcpURL, current.GrantID, t.routeRevision, conf, refreshed)
 			if err == nil || errors.Is(err, gateway.ErrMCPOAuthGrantChanged) || attempt == sharedGrantSaveAttempts || ctx.Err() != nil {
 				break
 			}
@@ -352,10 +372,14 @@ func refreshFailure(err error) string {
 	return "token endpoint unreachable"
 }
 
-// usableGrant reports whether grant, a vMCP's preconfigured OAuth grant, is for the URL this store's connection reaches
-// and is not marked invalid.
+// usableGrant reports whether grant, a vMCP's preconfigured OAuth grant, is for the URL and route this store's
+// connection reaches and is not marked invalid. A grant authorized for another route of the component, direct or
+// through another tunnel, is never used: an administrator must authorize it again.
+// The connection's revision is the one its backing server was deployed with, which can trail the vMCP snapshot the
+// grant is reported against, so a grant authorized for a new route is refused until the server runs on it: the
+// component is briefly unavailable, and no grant is ever used on another route.
 func (t *tokenStore) usableGrant(grant *gatewaytypes.MCPOAuthToken) bool {
-	return grant.URL == t.mcpURL && grant.InvalidatedAt == nil
+	return grant.URL == t.mcpURL && grant.RouteRevision == t.routeRevision && grant.InvalidatedAt == nil
 }
 
 // grantToken is the OAuth token a stored token holds.

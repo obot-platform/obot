@@ -90,4 +90,14 @@ func TestReplaceMCPOAuthTokenConcurrentPostgres(t *testing.T) {
 			require.Equal(t, strings.Join(append([]string{a.scope}, test.scopes...), " "), stored.Scopes)
 		})
 	}
+
+	t.Run("validate route under grant lock", func(t *testing.T) {
+		assertReplaceMCPOAuthTokenForRouteValidatesBeforeCommit(t, first)
+	})
+	t.Run("store when the previous grant is gone", func(t *testing.T) {
+		assertReplaceMCPOAuthTokenForRouteStoresWhenThePreviousGrantIsGone(t, first)
+	})
+	t.Run("prune superseded routes", func(t *testing.T) {
+		assertPruneMCPOAuthTokensForRoutePreservesConcurrentGrant(t, second)
+	})
 }

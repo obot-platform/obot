@@ -1,0 +1,146 @@
+package handlers
+
+import (
+	"fmt"
+	"net/http"
+
+	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/api"
+	"github.com/obot-platform/obot/pkg/mcpcatalog"
+	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/util/retry"
+)
+
+type catalogTunnelAssignmentRequest struct {
+	TunnelName  string `json:"tunnelName"`
+	ExpectedURL string `json:"expectedURL"`
+}
+
+type catalogTunnelAssignmentResponse struct {
+	catalogTunnelAssignmentRequest
+	CurrentURL string `json:"currentURL"`
+	Valid      bool   `json:"valid"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+func resolveTunnelAssignmentEntry(req api.Context, catalog *v1.MCPCatalog) (*v1.MCPServerCatalogEntry, error) {
+	// Auditors can read catalog inventory. Assignment endpoints require mutation privileges.
+	if !req.UserIsAdmin() && !req.UserIsOwner() {
+		return nil, types.NewErrForbidden("catalog tunnel assignments require an administrator")
+	}
+
+	if err := req.Get(catalog, req.PathValue("catalog_id")); err != nil {
+		return nil, err
+	}
+	return mcpcatalog.ResolveSourceEntry(req.Context(), req.Storage, catalog, req.URL.Query().Get("sourceURL"), req.PathValue("entry_key"))
+}
+
+func (*MCPCatalogHandler) GetTunnelAssignment(req api.Context) error {
+	var catalog v1.MCPCatalog
+	entry, err := resolveTunnelAssignmentEntry(req, &catalog)
+	if err != nil {
+		return err
+	}
+	assignment := catalog.CurrentTunnelAssignment(entry)
+	if assignment == nil {
+		return types.NewErrNotFound("tunnel assignment not found")
+	}
+	response := catalogTunnelAssignmentResponse{
+		catalogTunnelAssignmentRequest: catalogTunnelAssignmentRequest{
+			TunnelName:  assignment.TunnelName,
+			ExpectedURL: assignment.ExpectedURL,
+		},
+		Valid: true,
+	}
+	if entry.Spec.Manifest.RemoteConfig != nil {
+		response.CurrentURL = entry.Spec.Manifest.RemoteConfig.FixedURL
+	}
+	if _, err := mcpcatalog.ManifestWithTunnel(req.Context(), req.Storage, entry.Spec.Manifest, assignment.TunnelName, assignment.ExpectedURL); err != nil {
+		response.Valid = false
+		response.Reason = err.Error()
+	}
+	return req.Write(response)
+}
+
+func (*MCPCatalogHandler) PutTunnelAssignment(req api.Context) error {
+	var input catalogTunnelAssignmentRequest
+	if err := req.Read(&input); err != nil {
+		return types.NewErrBadRequest("invalid tunnel assignment: %v", err)
+	}
+	if input.TunnelName == "" || input.ExpectedURL == "" {
+		return types.NewErrBadRequest("tunnelName and expectedURL are required")
+	}
+	var sourceRevision string
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var catalog v1.MCPCatalog
+		entry, err := resolveTunnelAssignmentEntry(req, &catalog)
+		if err != nil {
+			return err
+		}
+		if _, err := mcpcatalog.ManifestWithTunnel(req.Context(), req.Storage, entry.Spec.Manifest, input.TunnelName, input.ExpectedURL); err != nil {
+			return types.NewErrBadRequest("invalid tunnel assignment: %v", err)
+		}
+		assignment := v1.CatalogEntryTunnelAssignment{
+			SourceURL:   req.URL.Query().Get("sourceURL"),
+			EntryKey:    req.PathValue("entry_key"),
+			TunnelName:  input.TunnelName,
+			ExpectedURL: input.ExpectedURL,
+		}
+		sourceRevision = catalog.TunnelSourceRevision(assignment.SourceURL)
+		if current := catalog.CurrentTunnelAssignment(entry); current != nil && *current == assignment {
+			return nil
+		}
+		entry.Spec.TunnelAssignment = &assignment
+		if entry.Annotations == nil {
+			entry.Annotations = make(map[string]string)
+		}
+		entry.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = sourceRevision
+		return req.Update(entry)
+	}); err != nil {
+		return err
+	}
+	// Also request a sync on an identical retry in case the preceding write
+	// saved the assignment but failed to request reconciliation.
+	if err := requestMCPCatalogSync(req, &sourceRevision); err != nil {
+		return fmt.Errorf("failed to request sync for tunnel assignment: %w", err)
+	}
+	return req.Write(catalogTunnelAssignmentResponse{
+		catalogTunnelAssignmentRequest: input,
+		CurrentURL:                     input.ExpectedURL,
+		Valid:                          true,
+	})
+}
+
+func (*MCPCatalogHandler) DeleteTunnelAssignment(req api.Context) error {
+	var foundEntry bool
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		foundEntry = false
+		var catalog v1.MCPCatalog
+		entry, err := resolveTunnelAssignmentEntry(req, &catalog)
+		if err != nil {
+			if httpErr, ok := err.(*types.ErrHTTP); ok && httpErr.Code == http.StatusNotFound || apierrors.IsNotFound(err) {
+				return nil
+			}
+			return err
+		}
+		foundEntry = true
+		// Clear an assignment that is not current as well: nothing reads it, but it would become current again if the
+		// source revision it was saved under ever matched again, such as after a source edit made outside the API.
+		if entry.Spec.TunnelAssignment == nil {
+			return nil
+		}
+		entry.Spec.TunnelAssignment = nil
+		delete(entry.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+		return req.Update(entry)
+	}); err != nil {
+		return err
+	}
+	if foundEntry {
+		if err := requestMCPCatalogSync(req, nil); err != nil {
+			return fmt.Errorf("tunnel assignment cleared, but failed to request catalog sync: %w", err)
+		}
+	}
+	req.WriteHeader(http.StatusNoContent)
+	return nil
+}

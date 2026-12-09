@@ -14,6 +14,8 @@ import (
 	storageservices "github.com/obot-platform/obot/pkg/storage/services"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
+	"gorm.io/gorm"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -472,6 +474,62 @@ func TestEnsureMCPCatalogIDRecordsScopeForSnapshotBackedServers(t *testing.T) {
 			var updated v1.MCPServer
 			require.NoError(t, client.Get(t.Context(), router.Key(server.Namespace, server.Name), &updated))
 			assert.Equal(t, tt.expectedCatalogID, updated.Status.MCPCatalogID)
+		})
+	}
+}
+
+// TestPruneSupersededOAuthGrantsReadsTheRouteFromStorage checks that the prune never decides which grants are superseded
+// from a cache that still shows an earlier route: the grant a user authorized for the route storage already has must
+// survive, and only the grants of other routes go.
+func TestPruneSupersededOAuthGrantsReadsTheRouteFromStorage(t *testing.T) {
+	const upstream = "https://provider.test/mcp"
+	build := func(revision string) *v1.MCPServer {
+		server := newMCPServer("single-user-server")
+		server.Spec.VMCPInstanceID = "instance"
+		server.Spec.OAuthRouteRevision = revision
+		return server
+	}
+	stale, current := build("route-one"), build("route-two")
+
+	for _, tt := range []struct {
+		name        string
+		fromStorage bool
+		survives    bool
+	}{
+		{
+			name:        "route read from storage",
+			fromStorage: true,
+			survives:    true,
+		},
+		{
+			name:     "without a storage reader the cache is the fallback",
+			survives: false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			gateway := newTestGatewayClient(t)
+			conf := &oauth2.Config{}
+			require.NoError(t, gateway.ReplaceMCPOAuthTokenForRoute(t.Context(), "user", stale.Name, upstream, "", "route-two", "", conf, &oauth2.Token{AccessToken: "authorized"}, "", nil))
+
+			handler := &Handler{gatewayClient: gateway}
+			if tt.fromStorage {
+				handler.storage = newFakeClient(t, current.DeepCopy())
+			}
+			req := router.Request{
+				Client:    newFakeClient(t, stale.DeepCopy()),
+				Ctx:       t.Context(),
+				Object:    stale.DeepCopy(),
+				Namespace: stale.Namespace,
+				Name:      stale.Name,
+			}
+			require.NoError(t, handler.PruneSupersededOAuthGrants(req, &router.ResponseWrapper{}))
+
+			_, err := gateway.GetMCPOAuthTokenForRoute(t.Context(), "user", stale.Name, upstream, "route-two")
+			if tt.survives {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			}
 		})
 	}
 }

@@ -527,7 +527,7 @@ func (h *Handler) serve(req api.Context) error {
 			// manager selected for it, whoever's connection it is. Otherwise a user's uses the user's own token, and an
 			// agent's none (ServerConfig.OAuthTokenKey).
 			if tokenOwner, tokenMCPID, ok := serverConfig.OAuthTokenKey(); ok {
-				tokenStore := h.globalTokenStore.ForUserAndMCP(tokenOwner, tokenMCPID, serverConfig.URL)
+				tokenStore := h.globalTokenStore.ForUserAndMCP(tokenOwner, tokenMCPID, serverConfig.URL, serverConfig.OAuthRouteRevision)
 				tokenSource, err = tokenStore.TokenSource(context.WithValue(h.ctx, oauth2.HTTPClient, refreshClient))
 				if err == nil && (serverConfig.OAuthGrant != nil || pairToken) && tokenSource != nil {
 					// Many users and agents share a vMCP's grant, so it is refreshed, if it must be, before the request
