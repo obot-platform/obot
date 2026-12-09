@@ -260,6 +260,9 @@ func validateCatalogVMCPStaticConfiguration(manifest types.VMCPManifest, staticC
 func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL string, entriesByRef map[string]*v1.MCPServerCatalogEntry, versionSkippedRefs map[string]struct{}) error {
 	sourceID := mcp.SourceIDForURL(sourceURL)
 	vmcp.Spec.ComponentCatalogReferences = make(map[string]string)
+	// A version skip is reported only once every other component resolves, so it cannot hide a
+	// real resolution error that blocks pruning, such as a component whose source was removed.
+	var versionSkipped error
 	for index := range vmcp.Spec.Manifest.Components {
 		component := &vmcp.Spec.Manifest.Components[index]
 		refSourceID, entryKey, _, valid := parseSourceRef(sourceID, component.MCPServerCatalogEntryID)
@@ -269,7 +272,8 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 		reference := sourceRef(refSourceID, entryKey)
 		entry := entriesByRef[reference]
 		if _, skipped := versionSkippedRefs[reference]; entry == nil && skipped {
-			return fmt.Errorf("component %q: %w", component.MCPServerCatalogEntryID, errComponentVersionSkipped)
+			versionSkipped = fmt.Errorf("component %q: %w", component.MCPServerCatalogEntryID, errComponentVersionSkipped)
+			continue
 		}
 		if entry == nil {
 			return fmt.Errorf("component catalog entry %q was not found", component.MCPServerCatalogEntryID)
@@ -333,7 +337,7 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 		}
 		vmcp.Spec.ComponentCatalogReferences[component.ID] = reference
 	}
-	return nil
+	return versionSkipped
 }
 
 func existingComponents(vmcp *v1.VMCP) []types.VMCPComponent {
