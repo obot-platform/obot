@@ -34,7 +34,6 @@ var (
 			"POST   /api/vmcps",
 			"GET    /api/vmcps/{vmcp_id}",
 			"POST   /api/vmcps/{vmcp_id}/launch",
-			"POST   /api/vmcps/{vmcp_id}/check-oauth",
 			"GET    /api/vmcps/{vmcp_id}/oauth-url",
 			"DELETE /api/vmcps/{vmcp_id}/oauth",
 			"GET    /api/vmcps/{vmcp_id}/oauth-status",

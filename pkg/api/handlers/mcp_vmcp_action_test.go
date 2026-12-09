@@ -59,7 +59,7 @@ func TestLaunchServerVMCPUsesDeclaredComponentsOnly(t *testing.T) {
 		userID      = "2001"
 		componentID = "component-a"
 	)
-	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID, false)
+	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID)
 	manager, storage, _ := newVMCPActionSessionManager(t, vmcp, instance, component, unrelated)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/vmcps/"+vmcpID+"/launch", nil)
@@ -73,35 +73,13 @@ func TestLaunchServerVMCPUsesDeclaredComponentsOnly(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestCheckOAuthVMCPChecksDeclaredRemoteComponents(t *testing.T) {
-	const (
-		vmcpID      = "vmcp1oauth"
-		userID      = "2002"
-		componentID = "component-a"
-	)
-	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID, true)
-	manager, storage, _ := newVMCPActionSessionManager(t, vmcp, instance, component, unrelated)
-
-	req := httptest.NewRequest(http.MethodPost, "/api/vmcps/"+vmcpID+"/check-oauth", nil)
-	req.SetPathValue("vmcp_id", vmcpID)
-	recorder := httptest.NewRecorder()
-	err := (&MCPHandler{mcpSessionManager: manager}).CheckOAuth(api.Context{
-		ResponseWriter: recorder,
-		Request:        req,
-		Storage:        storage,
-		User:           testUser(userID),
-	})
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusPreconditionFailed, recorder.Code)
-}
-
 func TestGetOAuthURLVMCPResolvesAggregateConfiguration(t *testing.T) {
 	const (
 		vmcpID      = "vmcp1oauth-url"
 		userID      = "2003"
 		componentID = "component-a"
 	)
-	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID, false)
+	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID)
 	manager, storage, _ := newVMCPActionSessionManager(t, vmcp, instance, component, unrelated)
 	checker := newRecordingMCPAuthChecker("https://oauth.example/authorize")
 
@@ -136,7 +114,7 @@ func TestClearOAuthCredentialsVMCPUsesDeclaredRemoteComponents(t *testing.T) {
 		userID      = "2004"
 		componentID = "component-a"
 	)
-	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID, false)
+	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID)
 	manager, storage, gatewayClient := newVMCPActionSessionManager(t, vmcp, instance, component, unrelated)
 	trigger := &recordingMCPServerTrigger{}
 
@@ -165,7 +143,7 @@ func TestClearOAuthCredentialsVMCPComponentOnlyClearsThatComponent(t *testing.T)
 		componentID = "component-a"
 		otherID     = "component-b"
 	)
-	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID, false)
+	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID)
 	otherComponent := vmcp.Spec.Manifest.Components[0]
 	otherComponent.ID = otherID
 	otherComponent.Name = otherID
@@ -245,7 +223,7 @@ func TestClearOAuthCredentialsVMCPComponentClearsTokenFromPreviousURL(t *testing
 		userID      = "2006"
 		componentID = "component-a"
 	)
-	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID, false)
+	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID)
 	manager, storage, gatewayClient := newVMCPActionSessionManager(t, vmcp, instance, component, unrelated)
 
 	// The user authenticated before the component's URL changed. Token lookups
@@ -326,7 +304,7 @@ func (c *recordingMCPAuthChecker) CheckForMCPAuth(_ api.Context, server v1.MCPSe
 	return c.oauthURL, nil
 }
 
-func vmcpActionObjects(vmcpID, userID, componentID string, staticOAuth bool) (*v1.VMCP, *v1.VMCPInstance, *v1.MCPServer, *v1.MCPServer) {
+func vmcpActionObjects(vmcpID, userID, componentID string) (*v1.VMCP, *v1.VMCPInstance, *v1.MCPServer, *v1.MCPServer) {
 	vmcp := &v1.VMCP{
 		ObjectMeta: objectMetaForVMCPActionTest(vmcpID),
 		Spec: v1.VMCPSpec{
@@ -353,10 +331,6 @@ func vmcpActionObjects(vmcpID, userID, componentID string, staticOAuth bool) (*v
 			UserID:   userID,
 		},
 	}
-	remoteConfig := &types.RemoteRuntimeConfig{URL: "https://component.example.com/mcp"}
-	if staticOAuth {
-		remoteConfig.StaticOAuthRequired = true
-	}
 	component := &v1.MCPServer{
 		ObjectMeta: objectMetaForVMCPActionTest("ms1component-a"),
 		Spec: v1.MCPServerSpec{
@@ -365,7 +339,7 @@ func vmcpActionObjects(vmcpID, userID, componentID string, staticOAuth bool) (*v
 			Manifest: types.MCPServerManifest{
 				Name:         "component-a",
 				Runtime:      types.RuntimeRemote,
-				RemoteConfig: remoteConfig,
+				RemoteConfig: &types.RemoteRuntimeConfig{URL: "https://component.example.com/mcp"},
 			},
 		},
 	}
@@ -527,7 +501,7 @@ func objectMetaForVMCPActionTest(name string) metav1.ObjectMeta {
 }
 
 func TestSharedVMCPConnectionsPreserveSameUserConfiguration(t *testing.T) {
-	vmcp, first, server, _ := vmcpActionObjects("vmcp1shared", "1", "one", false)
+	vmcp, first, server, _ := vmcpActionObjects("vmcp1shared", "1", "one")
 	vmcp.Spec.Manifest.Components[0].ForceSingleUser = false
 	header := types.MCPConfig{Key: "TOKEN", Name: "X-Token", Required: true, Usage: types.Header}
 	vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig = &types.RemoteCatalogConfig{}

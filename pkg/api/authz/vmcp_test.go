@@ -521,19 +521,6 @@ func TestVMCPActionRouteAuthorization(t *testing.T) {
 			userID: "113",
 		},
 		{
-			name:    "profile-matched shared VMCP can check OAuth through VMCP route",
-			method:  http.MethodPost,
-			path:    "/api/vmcps/" + shared.Name + "/check-oauth",
-			userID:  "111",
-			allowed: true,
-		},
-		{
-			name:   "profile-unmatched shared VMCP cannot check OAuth through VMCP route",
-			method: http.MethodPost,
-			path:   "/api/vmcps/" + shared.Name + "/check-oauth",
-			userID: "113",
-		},
-		{
 			name:    "profile-matched shared VMCP can delete OAuth through VMCP route",
 			method:  http.MethodDelete,
 			path:    "/api/vmcps/" + shared.Name + "/oauth",
@@ -736,10 +723,6 @@ func TestVMCPActionsDoNotUseMCPServerRoutes(t *testing.T) {
 		{
 			method: http.MethodPost,
 			suffix: "/launch",
-		},
-		{
-			method: http.MethodPost,
-			suffix: "/check-oauth",
 		},
 		{
 			method: http.MethodDelete,

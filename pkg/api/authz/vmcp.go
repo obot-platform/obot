@@ -120,7 +120,7 @@ func (a *Authorizer) checkVMCP(req *http.Request, resources *Resources, u User) 
 
 	// Launch and per-user OAuth actions consume the vMCP; they do not manage its definition.
 	if req.Method == http.MethodGet ||
-		(req.Method == http.MethodPost && (req.URL.Path == "/api/vmcps/"+resources.VMCPID+"/launch" || req.URL.Path == "/api/vmcps/"+resources.VMCPID+"/check-oauth")) ||
+		(req.Method == http.MethodPost && req.URL.Path == "/api/vmcps/"+resources.VMCPID+"/launch") ||
 		(req.Method == http.MethodDelete && (req.URL.Path == "/api/vmcps/"+resources.VMCPID+"/oauth" || isVMCPComponentOAuthPath(req.URL.Path, resources.VMCPID))) {
 		if UserCanReadVMCP(u, &vmcp) {
 			resources.Authorizated.VMCP = &vmcp
