@@ -3,7 +3,6 @@
 package adminmcp
 
 import (
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -146,15 +145,13 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 		Key string `json:"key"`
 	}
 	owner.Post(t, "/api/api-keys", map[string]any{
-		"name":         "Obot Admin MCP denial test",
+		"name":         "Obot Admin MCP key test",
 		"mcpServerIds": []string{vmcp.ID},
 	}, &key)
 	require.NotEmpty(t, key.Key)
+	// A key reaches Obot Admin as it reaches any vMCP component, without API scope, and keeps its owner's role.
 	keyClient := connectMCP(t, endpoint, oauth2.NewClient(t.Context(), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: key.Key})))
-	tools, err = keyClient.ListTools(t.Context(), nil)
-	require.NoError(t, err)
-	require.Empty(t, tools.Tools)
-	requireToolUnavailable(t, keyClient, tool.Name)
+	requireCatalogListing(t, keyClient, tool.Name, entry.ID, builtin.ID)
 
 	const memberEmail = "member@integration.example.com"
 	owner.Post(t, "/api/local-auth/users", map[string]any{
@@ -181,6 +178,14 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	require.Len(t, tools.Tools, 1)
 	require.Equal(t, tool.Name, tools.Tools[0].Name)
 	requireCatalogListingDenied(t, memberClient, tool.Name)
+	// A Basic member's key cannot reach past the member's role.
+	member.Post(t, "/api/api-keys", map[string]any{
+		"name":         "Obot Admin MCP member key test",
+		"mcpServerIds": []string{vmcp.ID},
+	}, &key)
+	require.NotEmpty(t, key.Key)
+	memberKeyClient := connectMCP(t, endpoint, oauth2.NewClient(t.Context(), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: key.Key})))
+	requireCatalogListingDenied(t, memberKeyClient, tool.Name)
 
 	var user types.User
 	member.Get(t, "/api/me", &user)
@@ -263,12 +268,6 @@ func requireCatalogListingDenied(t *testing.T, session *mcp.ClientSession, name 
 	message, ok := result.Content[0].(*mcp.TextContent)
 	require.True(t, ok)
 	require.Equal(t, "administrative read access is required to list MCP catalog entries", message.Text)
-}
-
-func requireToolUnavailable(t *testing.T, session *mcp.ClientSession, name string) {
-	t.Helper()
-	_, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name})
-	require.ErrorContains(t, err, fmt.Sprintf("unknown tool %q", name))
 }
 
 func entryIDs(list types.MCPServerCatalogEntryList) []string {
