@@ -23,7 +23,7 @@ Then fetch each post's body from the same API (`/wp-json/wp/v2/posts?slug=<slug>
 
 The blog this skill produces is always a multi-feature roundup with one `## <Feature Name>` section per feature and a multi-CTA "Get started" close (see step 2). Use the reference posts for body voice and register. If one of them is a single-feature deep dive, use it for voice only, not structure. If either one opens with a problem-first hook or other framing instead of the release being out, do not copy its opener; the required opener pattern is in step 6. Also note anything a reference post said was coming next: if it ships in this release, the new post can say so.
 
-Author byline is **Craig Jellick** (`craig@obot.ai`). Write in the first-person plural ("we") throughout — these are company announcements, not personal essays. Reserve first-person singular for a specific personal-stake line only if the user supplies one.
+The post goes out under one person's byline (`<AUTHOR>` below). If the user hasn't said whose, ask; don't assume it is the person running the skill. Write in the first-person plural ("we") throughout — these are company announcements, not personal essays. Reserve first-person singular for a specific personal-stake line only if the user supplies one.
 
 ## Hard constraints
 
@@ -51,7 +51,7 @@ If no release exists yet, ask the user whether to run `draft-release` first, or 
 
 ### 2. Structure the roundup
 
-Every obot release blog this skill drafts uses the multi-feature roundup shape. Target ~1,800-2,100 words. The structure is:
+Every obot release blog this skill drafts uses the multi-feature roundup shape. Aim for about the length of the reference posts that are multi-feature roundups (you noted their word counts under "Voice reference"); if neither is, look further back for one that is. The structure is:
 
 - **Opener** (1-2 short paragraphs). Always lead with the plain fact that the release is out, then state concretely what it adds. There is one opener pattern, not a menu: start with `The Obot Platform <VERSION> release is out.` (or a very close variant), then short factual sentences naming the headline change and the other notable ones. No problem-first hook, no suspense, no marketing framing. See step 6 for the required pattern, the model opener, and the banned phrasings.
 - **One `## <Feature Name>` section per feature**, in the same order as the release notes' Big Updates. Each section gives the concrete problem, how the feature works, and (where relevant) a short code/config example.
@@ -65,7 +65,7 @@ There is no separate deep-dive shape. If one feature dominates the release, give
 
 This is the step that separates a blog from rephrased release notes. The release notes answer *what*. The blog needs *why* and *context*. For each feature being covered:
 
-- Re-read the PR(s) and any linked issues (remember: this repo does NOT use `closes #N`, so grep PR body/comments for issue numbers; see the related memory). The design discussions, alternatives considered, and user-reported problems live here.
+- Re-read the PR(s) and any linked issues (remember: this repo does NOT use `closes #N`, so grep PR body/comments for issue numbers, as `draft-release` step 3 describes). The design discussions, alternatives considered, and user-reported problems live here.
 - Look at the actual code or config surface the feature exposes. The blog should be able to describe what configuring this feature looks like in concrete terms ("you get a section for network egress policies", "you define the external domains the server should be allowed to reach"), not abstract terms.
 - Check `docs/` for any feature documentation written for this release. Pull concrete language from the docs where it's clearer than what's in the PR.
 - For security/compliance features, look for real-world context that explains why the feature matters now (an earlier obot post, for example, cited the Axios supply chain compromise). Use external context only when you can name it specifically — never write "recent attacks have shown..." without naming one.
@@ -114,6 +114,7 @@ Before writing prose, post a short plan:
 Blog plan for <VERSION>:
 
 Working title: <draft title>
+Author: <AUTHOR>
 Opening: leads with "The Obot Platform <VERSION> release is out." then <one line on the concrete facts the first paragraph will state>
 
 Sections:
@@ -155,7 +156,7 @@ Add a frontmatter block at the top of the markdown for the CMS to consume:
 ---
 title: <full title>
 category: Blog
-author: Craig Jellick
+author: <AUTHOR>
 date: <today, ISO format>
 version: <VERSION>
 ---
@@ -165,7 +166,7 @@ version: <VERSION>
 
 Write the post to `$CLAUDE_PROJECT_DIR/release-blog-<VERSION>.md` (the repo root of the current project). This is an intentionally untracked file for easy IDE review; do not commit it and do not touch `.gitignore`. Print:
 - The file path
-- The word count (target ~1,800-2,100)
+- The word count, next to the reference posts' word counts
 - A list of any `[POV: ...]` placeholders that still need the user's personal voice
 - A reminder that this is a draft markdown file for the CMS, written into the repo root for review — the skill has not published anything and the file should not be committed
 
@@ -198,17 +199,17 @@ It strips the YAML frontmatter so it doesn't render in the post body and emits H
 
 ```
 mcp__obot-wordpress__list_categories(search_query="Blog")  # → expect id 6
-mcp__obot-wordpress__list_users(context="view")             # → find Craig Jellick, expect id 9
+mcp__obot-wordpress__list_users(context="view")             # → find <AUTHOR>
 ```
 
-IDs may differ if the Wordpress site is reconfigured. Always look them up; don't hardcode.
+IDs may differ if the Wordpress site is reconfigured. Always look them up; don't hardcode. If no Wordpress user matches `<AUTHOR>`, or more than one does, ask the user which account to use rather than picking one.
 
 **8d. Create the draft.** Call `mcp__obot-wordpress__create_post` with:
 
 - `title`: the full title from the markdown frontmatter (`title:` line), unquoted.
 - `content`: the HTML from step 8b, pasted in as a single string.
 - `status`: `"draft"`. Never `"publish"` unless the user has explicitly confirmed publishing live.
-- `author_id`: the integer from `list_users` for Craig Jellick.
+- `author_id`: the integer from `list_users` for `<AUTHOR>`.
 - `categories`: the Blog category ID as a string (e.g. `"6"`), since the tool accepts a comma-separated list.
 
 The response returns a post `id` and a `link` like `https://obot.ai/?p=<id>`. Share both with the user and remind them to review and publish from the WP admin (Posts → Drafts).

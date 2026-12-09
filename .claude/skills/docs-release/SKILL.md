@@ -18,12 +18,9 @@ Background reading if anything below looks out of date: `docs/README.md` ("Relea
 
 Run make commands from the repo root. Docker must be running (`gen-docs-release` uses a `node` container) and `jq` must be installed (`remove-docs-version`).
 
-### 1. Branch from upstream main
+### 1. Branch from the latest main
 
-```bash
-git fetch upstream main
-git checkout -b docs-release-vX.Y upstream/main
-```
+Start a branch from the latest obot-platform/obot `main`.
 
 ### 2. Snapshot and drop
 
@@ -74,16 +71,6 @@ If the release notes link to docs pages, confirm each exists at the build root, 
 
 Show the user the change summary (`git status --short | grep -v versioned_docs/` plus the counts of added/removed snapshot files) and wait for approval before committing or pushing.
 
-Then:
-
-```bash
-git add -A docs
-git commit -m "chore: release vX.Y docs"
-git push origin docs-release-vX.Y     # origin is the user's fork
-gh pr create --repo obot-platform/obot --base main --head cjellick:docs-release-vX.Y \
-  --title "chore: release vX.Y docs" --body-file <file>
-```
-
-Never push to `obot-platform/obot`. The PR body should say which version was cut and dropped, list any redirects or test fixture changes and why, and state the verification run. Do not use closing keywords next to issue references.
+Then commit and open the PR as the root `CLAUDE.md` describes, titled `chore: release vX.Y docs`. The PR body should say which version was cut and dropped, list any redirects or test fixture changes and why, and state the verification run.
 
 The new version goes live at the root once the PR merges and the docs site deploys, so coordinate merge timing with publishing the GitHub release.

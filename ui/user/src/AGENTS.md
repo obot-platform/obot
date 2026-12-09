@@ -23,7 +23,7 @@ Vitest picks up `src/**/*.svelte.{test,spec}.{js,ts}` in the browser (client) pr
 
 Non-Svelte unit tests use `*.{test,spec}.{js,ts}` (server/node project). Prefer browser Svelte specs for UI work. SSR specs (`*.ssr.{test,spec}.{js,ts}`) are excluded from both projects today — do not add them unless the Vite config is updated.
 
-## Unbreakable rules (vitest-browser-svelte)
+## Rules for vitest-browser-svelte specs
 
 1. **Always use locators** — `page.getByRole` / `getByLabelText` / `getByText` / `getByCSS`. Never `container.querySelector`, `document.querySelector`, or `document.getElementById` for find/assert/click.
 2. **Always `await expect.element(...)`** for locator assertions (auto-retry). Plain `expect(...)` is fine for mocks, spies, and non-DOM values.
@@ -35,18 +35,16 @@ Non-Svelte unit tests use `*.{test,spec}.{js,ts}` (server/node project). Prefer 
 8. **Layout `children`** — use `createRawSnippet` when a component requires `children`; do not pass raw HTML strings as children props.
 9. **Overlays / off-viewport clicks** — prefer locator `.click()`. If driver.js or similar intercepts Playwright actionability, resolve with a locator then call native `HTMLElement.click()` (see `Layout.svelte.spec.ts`). Document why in a short comment.
 
-Optional: for large new surfaces, sketch coverage with `it.skip` / `describe` blocks first (foundation-first), then implement incrementally.
-
 ## Reference existing specs first
 
 Before writing a new test, open the closest matching spec and mirror its structure:
 
-| Pattern                                             | Reference                                                                           |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Admin route + `preparePageData` + form/dialog flows | `routes/admin/platform/page.svelte.spec.ts`, `/identity-access/page.svelte.spec.ts` |
-| Route that loads MCP data via MSW + store setup     | `routes/mcp-servers/page.svelte.spec.ts`                                            |
-| Shared layout / role-based navigation               | `lib/components/Layout.svelte.spec.ts`                                              |
-| Form component + validation + `worker.use`          | `lib/components/admin/CatalogServerForm.svelte.spec.ts`                             |
+| Pattern                                             | Reference                                                                                 |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Admin route + `preparePageData` + form/dialog flows | `routes/admin/platform/page.svelte.spec.ts`, `routes/identity-access/page.svelte.spec.ts` |
+| Route that loads MCP data via MSW + store setup     | `routes/mcp-servers/page.svelte.spec.ts`                                                  |
+| Shared layout / role-based navigation               | `lib/components/Layout.svelte.spec.ts`                                                    |
+| Form component + validation + `worker.use`          | `lib/components/admin/CatalogServerForm.svelte.spec.ts`                                   |
 
 Copy local helpers (`renderXPage`, `mockXApis`, fixture builders) from those files rather than inventing new harness styles.
 

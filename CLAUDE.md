@@ -118,36 +118,20 @@ Follow [`adr/README.md`](adr/README.md). Do not open new proposals in the retire
 - `/tools` - Development scripts (`dev.sh`, `devmode-kubeconfig`)
 - `/chart` - Helm chart for Kubernetes deployment
 
-### MCP Server Types and Runtimes
+### MCP Servers and vMCPs
 
 External user connections must go through a virtual MCP server (vMCP). Direct user connections to individual MCP servers are not supported. Internal vMCP-to-component connections are implementation details, not a standalone user connection or login flow.
 
-**Server Types:**
-- **Single-user**: No multitenancy - Obot deploys an instance per user. Stored as `MCPServerCatalogEntry` with runtime `npx`, `uvx`, or `containerized`
-- **Multi-user**: Supports multitenancy - one instance for all users. Stored as `MCPServer`
-- **Remote**: Runs outside Obot. Stored as `MCPServerCatalogEntry` with runtime `remote`
-- **Composite**: Points to tools from multiple other servers. Stored as `MCPServerCatalogEntry` with runtime `composite`
-
-**Runtimes:**
-- `npx`: NPM package (STDIO transport only)
-- `uvx`: PyPI package (STDIO transport only)
-- `containerized`: Docker container image (HTTP transport)
-- `remote`: Hosted MCP server elsewhere (HTTP transport)
-- `composite`: Pointer to tools from multiple servers
-
-**Key Concepts:**
-- `MCPServerCatalogEntry` - Server template/configuration that can be instantiated
-- `MCPServer` - Fully configured and running server
-- `MCPServerInstance` - Individual user's connection to a multi-user server (for auditing)
+- vMCP - the only resource that exposes newly created MCP endpoints. It holds one or more catalog components, each with a snapshot of its catalog entry (see `adr/2026-09-01-virtual-mcps.md`).
+- `MCPServerCatalogEntry` - Server template. Runtimes are defined in `apiclient/types/mcpserver.go`.
+- `MCPServer` - A running backing server. A component's server is either shared and owned by the vMCP, or dedicated to one user and owned by that user's `vMCPInstance`.
+- `MCPServerInstance` - A user's connection to a shared backing server, owned by the user's `vMCPInstance`.
+- Standalone single-user and multi-user servers, composite servers (runtime `composite`), and `serverUserType` remain only for migration compatibility.
 - All admin-configured servers belong to the `default` MCPCatalog
 
 ### MCP Registry API
 
 Obot serves the MCP Registry API (open standard) at `/v0.1` routes.
-
-### Obot Chat
-
-Users create Projects (configurations of MCP servers) and can add any MCPServers/MCPServerCatalogEntries they have access to. Each project supports multiple chat threads.
 
 ### Power User Workspaces
 
@@ -155,7 +139,7 @@ Users with Power User role (or higher) have their own PowerUserWorkspace for cre
 
 ### API Structure
 
-REST API handlers are in `/pkg/api/handlers/`. Each handler file corresponds to a resource type (agents, assistants, threads, credentials, etc.). The API server runs on port 8080 by default.
+REST API handlers are in `/pkg/api/handlers/`, mostly one file per resource type (for example `vmcp.go`, `mcpcatalogs.go`, `skills.go`). Routes are registered in `pkg/api/router/router.go`. The API server runs on port 8080 by default.
 
 ## Generated Go Code
 
@@ -167,7 +151,7 @@ Do not edit generated Go files by hand, such as `zz_generated.*.go` and `pkg/sto
 
 ## Go Linting Configuration
 
-Uses golangci-lint (version pinned by `GOLANGCI_LINT_VERSION` in the Makefile) with these linters enabled: errcheck, govet, ineffassign, revive, staticcheck, thelper, unused, whitespace. Formatters: goimports.
+Uses golangci-lint (version pinned by `GOLANGCI_LINT_VERSION` in the Makefile). The enabled linters and formatters are listed in `.golangci.yaml`.
 
 ## Module Structure
 

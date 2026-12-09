@@ -34,7 +34,7 @@ curl -s -X POST localhost:8080/api/vmcps -H 'content-type: application/json' \
 
 - MCP Tester (inspector) UI: `http://localhost:8080/mcp-servers/test/<vmcp id>` → Tools tab.
 - Protocol-level check: `POST localhost:8080/mcp-connect/<vmcp or vmcp instance id>` with a JSON-RPC `initialize`.
-- After adding a tool to a test server, an existing vMCP kept showing the old tool list, even after Refresh in the tester (cause not investigated). Creating a new catalog entry and vMCP (e.g. for the server on another port) showed the new tool.
+- If an existing vMCP still shows the old tool list after you change a test server's tools (Refresh in the tester may not help), create a new catalog entry and vMCP for it, for example with the server on another port.
 
 ## Driving the UI
 
