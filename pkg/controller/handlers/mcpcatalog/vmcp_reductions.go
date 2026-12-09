@@ -27,10 +27,10 @@ func reduceCatalogVMCP(existing *v1.VMCP, requested *types.VMCPManifest, removeC
 		vmcpconfig.PruneRemovedComponentProfiles(existing.Spec.Manifest.Components, manifest)
 	}
 
-	// Narrowing never needs the requested profiles to be valid: intersection only keeps subjects
-	// and deployed components that both versions grant, and the per-profile check below drops
-	// results that no longer validate. A requested ID defined twice grants nothing, since
-	// neither definition is authoritative. Component removals have already pruned old grants.
+	// Each profile is narrowed against its own Git definition, so a broken profile does not block
+	// revocations in the others. A profile whose Git definition is broken, or whose ID is defined
+	// twice, is left as deployed rather than guessing what was meant; the failed update reports it.
+	// A profile removed from Git is revoked. Component removals have already pruned old grants.
 	profiles := make(map[string]types.VMCPProfile, len(requested.Profiles))
 	duplicated := make(map[string]struct{})
 	for _, profile := range requested.Profiles {
@@ -39,9 +39,6 @@ func reduceCatalogVMCP(existing *v1.VMCP, requested *types.VMCPManifest, removeC
 		}
 		profiles[profile.ID] = profile
 	}
-	for id := range duplicated {
-		delete(profiles, id)
-	}
 
 	var narrowed []types.VMCPProfile
 	for _, previous := range manifest.Profiles {
@@ -49,6 +46,13 @@ func reduceCatalogVMCP(existing *v1.VMCP, requested *types.VMCPManifest, removeC
 		if !ok {
 			continue
 		}
+		candidate := *requested
+		candidate.Profiles = []types.VMCPProfile{next}
+		if _, ambiguous := duplicated[previous.ID]; ambiguous || candidate.ValidateProfiles() != nil {
+			narrowed = append(narrowed, previous)
+			continue
+		}
+
 		previous.Subjects = intersectProfileSubjects(previous.Subjects, next.Subjects)
 		if len(previous.Subjects) == 0 {
 			continue
