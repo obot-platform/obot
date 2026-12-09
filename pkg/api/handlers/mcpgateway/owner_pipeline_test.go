@@ -1,10 +1,12 @@
 package mcpgateway
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,7 +108,24 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		current.Store(component)
 	}
 	setSchema(map[string]any{"type": "object"})
-	upstream := httptest.NewServer(gomcp.NewStreamableHTTPHandler(func(*http.Request) *gomcp.Server { return current.Load() }, nil))
+	// served records the component sessions that served a request beyond the handshake: the client's. The owner's
+	// sessions that only watch the components for changes outlive the client's, while their catalogs are cached.
+	var served sync.Map
+	upstreamHandler := gomcp.NewStreamableHTTPHandler(func(*http.Request) *gomcp.Server { return current.Load() }, nil)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if sessionID := r.Header.Get("Mcp-Session-Id"); sessionID != "" && r.Method == http.MethodPost {
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var message struct {
+				Method string `json:"method"`
+			}
+			if json.Unmarshal(body, &message) == nil && message.Method != "notifications/initialized" {
+				served.Store(sessionID, true)
+			}
+		}
+		upstreamHandler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(upstream.Close)
 
 	resource := &v1.VMCP{
@@ -351,6 +371,10 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		listenerServer.Listener = listener
 		listenerServer.Start()
 		t.Cleanup(listenerServer.Close)
+		// Cleanups run last first, in the order the server shuts down: the composite's watch streams to its components
+		// pass through the listener, so they end before the listener waits for its connections, and the handler closes
+		// after it.
+		t.Cleanup(h.StopCompositeWatches)
 		r.Server = listenerServer
 		return r
 	}
@@ -591,11 +615,16 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	checkAgent(delegatedToken, delegatedOwner)
 
 	require.NoError(t, session.Close())
-	// The owner ends its component sessions after the client's, through its own listener.
+	// The owner ends the component sessions that served the client after the client's, through its own listener.
+	servedSessions := 0
+	served.Range(func(any, any) bool { servedSessions++; return true })
+	require.NotZero(t, servedSessions, "no component session served the client")
 	require.Eventually(t, func() bool {
 		for _, server := range upstreamServers {
-			for range server.Sessions() {
-				return false
+			for componentSession := range server.Sessions() {
+				if _, ok := served.Load(componentSession.ID()); ok {
+					return false
+				}
 			}
 		}
 		return true

@@ -77,6 +77,10 @@ func Run(ctx context.Context, c services.Config) error {
 		Addr:    address,
 		Handler: allowEverything.Handler(router),
 	}
+	// Shutdown runs this once its listeners are closed, and then waits for active connections. The composite's watch
+	// streams reach its components through this server and stay open until their catalogs go idle, so end them here;
+	// router.Close, which closes the composite, runs only after Shutdown returns.
+	s.RegisterOnShutdown(router.StopCompositeWatches)
 
 	listener, err := net.Listen("tcp", address)
 	if err != nil {

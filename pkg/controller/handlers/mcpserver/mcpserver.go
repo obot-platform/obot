@@ -372,7 +372,7 @@ func (h *Handler) SyncOAuthCredentialStatus(req router.Request, _ router.Respons
 
 func (h *Handler) SyncOAuthMetadata(req router.Request, _ router.Response) error {
 	server := req.Object.(*v1.MCPServer)
-	if server.Status.Idle {
+	if server.Status.Idle != nil && *server.Status.Idle {
 		// Server is idle, don't do anything.
 		return nil
 	}
@@ -506,8 +506,8 @@ func (h *Handler) ShutdownIdleServers(req router.Request, resp router.Response) 
 
 	if idleInterval < 0 {
 		// If the idleInterval is negative, then shutdown is disabled for this server.
-		if mcpServer.Status.Idle {
-			mcpServer.Status.Idle = false
+		if mcpServer.Status.Idle != nil {
+			mcpServer.Status.Idle = nil
 			if err := req.Client.Status().Update(req.Ctx, mcpServer); err != nil {
 				return fmt.Errorf("failed to update idle status for server %s: %w", mcpServer.Name, err)
 			}
@@ -516,20 +516,29 @@ func (h *Handler) ShutdownIdleServers(req router.Request, resp router.Response) 
 	}
 
 	if since := time.Since(mcpServer.Status.LastRequestTime.Time); since > idleInterval {
-		// If the server is already idle, then no need to shutdown.
-		if !mcpServer.Status.Idle {
+		// If the server is already stopped, then no need to shutdown.
+		if mcpServer.Status.Idle == nil || !*mcpServer.Status.Idle {
+			// Mark the shutdown as begun first, so the gateway refuses a watch that reconnects as the server stops.
+			// A failed stop leaves it false, and the retry stops the server again.
+			if mcpServer.Status.Idle == nil {
+				mcpServer.Status.Idle = new(false)
+				if err := req.Client.Status().Update(req.Ctx, mcpServer); err != nil {
+					return fmt.Errorf("failed to update idle status for server %s: %w", mcpServer.Name, err)
+				}
+			}
+
 			if err := h.mcpSessionManager.ShutdownIdleServer(req.Ctx, mcpServer.Name); err != nil {
 				return fmt.Errorf("failed to shutdown idle server %s: %w", mcpServer.Name, err)
 			}
 
-			mcpServer.Status.Idle = true
+			mcpServer.Status.Idle = new(true)
 			if err := req.Client.Status().Update(req.Ctx, mcpServer); err != nil {
 				return fmt.Errorf("failed to update idle status for server %s: %w", mcpServer.Name, err)
 			}
 		}
 	} else {
-		if mcpServer.Status.Idle {
-			mcpServer.Status.Idle = false
+		if mcpServer.Status.Idle != nil {
+			mcpServer.Status.Idle = nil
 			if err := req.Client.Status().Update(req.Ctx, mcpServer); err != nil {
 				return fmt.Errorf("failed to update idle status for server %s: %w", mcpServer.Name, err)
 			}

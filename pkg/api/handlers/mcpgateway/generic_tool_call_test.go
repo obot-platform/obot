@@ -734,7 +734,8 @@ func TestGenericToolCallColdDiscoveryReceivesAttribution(t *testing.T) {
 		}
 		mcpHandler.ServeHTTP(w, r)
 	}))
-	defer upstream.Close()
+	// Cleanups run last first, so the handlers close their watch streams before the upstream waits for them to end.
+	t.Cleanup(upstream.Close)
 	cfg := obotmcp.MMMCPConfig(obotmcp.ServerConfig{
 		Runtime:    types.RuntimeVMCP,
 		ToolSearch: true,
