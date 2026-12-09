@@ -105,39 +105,44 @@ func (*MCPTunnelHandler) Update(req api.Context) error {
 	}
 
 	var tunnel v1.MCPTunnel
-	if err := req.Get(&tunnel, req.PathValue("id")); err != nil {
-		return fmt.Errorf("failed to get MCP tunnel: %w", err)
-	}
-
-	referencingEntries, err := listMCPTunnelCatalogEntries(req, tunnel.Name)
-	if err != nil {
-		return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
-	}
-	disallowedReferences := disallowedMCPTunnelCatalogEntryReferences(referencingEntries, tunnel.Name, manifest)
-	assignments, err := listMCPTunnelAssignments(req, tunnel.Name)
-	if err != nil {
-		return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
-	}
-	for _, assignment := range assignments {
-		if !manifest.AllowsURL(assignment.target) {
-			disallowedReferences = append(disallowedReferences, fmt.Sprintf(
-				"%s saved assignment (target %q)",
-				formatMCPTunnelCatalogEntryReference(assignment.entry),
-				assignment.target,
-			))
+	if err := withTunnelPolicyLock(req, func() error {
+		if err := req.Get(&tunnel, req.PathValue("id")); err != nil {
+			return fmt.Errorf("failed to get MCP tunnel: %w", err)
 		}
-	}
-	if len(disallowedReferences) > 0 {
-		return types.NewErrBadRequest(
-			"MCP tunnel %q cannot be updated because allowedURLs would no longer allow targets used by MCP server catalog entries: %s",
-			mcpTunnelDisplayName(tunnel),
-			strings.Join(disallowedReferences, ", "),
-		)
-	}
 
-	tunnel.Spec.Manifest = manifest
-	if err := req.Update(&tunnel); err != nil {
-		return fmt.Errorf("failed to update MCP tunnel: %w", err)
+		referencingEntries, err := listMCPTunnelCatalogEntries(req, tunnel.Name)
+		if err != nil {
+			return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
+		}
+		disallowedReferences := disallowedMCPTunnelCatalogEntryReferences(referencingEntries, tunnel.Name, manifest)
+		assignments, err := listMCPTunnelAssignments(req, tunnel.Name)
+		if err != nil {
+			return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
+		}
+		for _, assignment := range assignments {
+			if !manifest.AllowsURL(assignment.target) {
+				disallowedReferences = append(disallowedReferences, fmt.Sprintf(
+					"%s saved assignment (target %q)",
+					formatMCPTunnelCatalogEntryReference(assignment.entry),
+					assignment.target,
+				))
+			}
+		}
+		if len(disallowedReferences) > 0 {
+			return types.NewErrBadRequest(
+				"MCP tunnel %q cannot be updated because allowedURLs would no longer allow targets used by MCP server catalog entries: %s",
+				mcpTunnelDisplayName(tunnel),
+				strings.Join(disallowedReferences, ", "),
+			)
+		}
+
+		tunnel.Spec.Manifest = manifest
+		if err := req.Update(&tunnel); err != nil {
+			return fmt.Errorf("failed to update MCP tunnel: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	converted, err := convertMCPTunnel(tunnel, "")
@@ -149,42 +154,57 @@ func (*MCPTunnelHandler) Update(req api.Context) error {
 
 func (h *MCPTunnelHandler) Delete(req api.Context) error {
 	var tunnel v1.MCPTunnel
-	if err := req.Get(&tunnel, req.PathValue("id")); err != nil {
-		return fmt.Errorf("failed to get MCP tunnel: %w", err)
-	}
+	var credentialID string
+	if err := withTunnelPolicyLock(req, func() error {
+		if err := req.Get(&tunnel, req.PathValue("id")); err != nil {
+			return fmt.Errorf("failed to get MCP tunnel: %w", err)
+		}
 
-	referencingEntries, err := listMCPTunnelCatalogEntries(req, tunnel.Name)
-	if err != nil {
-		return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
-	}
-	references := formatMCPTunnelCatalogEntryReferences(referencingEntries)
-	assignments, err := listMCPTunnelAssignments(req, tunnel.Name)
-	if err != nil {
-		return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
-	}
-	for _, assignment := range assignments {
-		references = append(references, formatMCPTunnelCatalogEntryReference(assignment.entry)+" saved assignment")
-	}
-	if len(references) > 0 {
-		return types.NewErrBadRequest(
-			"MCP tunnel %q cannot be deleted because it is used by MCP server catalog entries: %s",
-			mcpTunnelDisplayName(tunnel),
-			strings.Join(references, ", "),
-		)
-	}
-	credentialID := tunnel.Spec.CredentialID
-	if credentialID == "" {
-		credentialID, _ = tunnelpkg.CredentialID(tunnel.Spec.Credential)
-	}
+		referencingEntries, err := listMCPTunnelCatalogEntries(req, tunnel.Name)
+		if err != nil {
+			return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
+		}
+		references := formatMCPTunnelCatalogEntryReferences(referencingEntries)
+		assignments, err := listMCPTunnelAssignments(req, tunnel.Name)
+		if err != nil {
+			return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
+		}
+		for _, assignment := range assignments {
+			references = append(references, formatMCPTunnelCatalogEntryReference(assignment.entry)+" saved assignment")
+		}
+		if len(references) > 0 {
+			return types.NewErrBadRequest(
+				"MCP tunnel %q cannot be deleted because it is used by MCP server catalog entries: %s",
+				mcpTunnelDisplayName(tunnel),
+				strings.Join(references, ", "),
+			)
+		}
+		credentialID = tunnel.Spec.CredentialID
+		if credentialID == "" {
+			credentialID, _ = tunnelpkg.CredentialID(tunnel.Spec.Credential)
+		}
 
-	if err := req.Delete(&tunnel); err != nil {
-		return fmt.Errorf("failed to delete MCP tunnel: %w", err)
+		if err := req.Delete(&tunnel); err != nil {
+			return fmt.Errorf("failed to delete MCP tunnel: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if h.tunnels != nil {
 		h.tunnels.DisconnectCredential(tunnel.Name, credentialID)
 	}
 
 	return req.Write(map[string]string{"deleted": tunnel.Name})
+}
+
+// withTunnelPolicyLock runs fn under the lock that serializes a change to what a tunnel allows with the writes that
+// depend on it, such as saving an assignment to it. Without a gateway there is no other writer to serialize with.
+func withTunnelPolicyLock(req api.Context, fn func() error) error {
+	if req.GatewayClient == nil {
+		return fn()
+	}
+	return req.GatewayClient.WithTunnelPolicyLock(req.Context(), fn)
 }
 
 func mcpTunnelDisplayName(tunnel v1.MCPTunnel) string {

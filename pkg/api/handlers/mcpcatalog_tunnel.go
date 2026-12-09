@@ -81,11 +81,6 @@ func (*MCPCatalogHandler) PutTunnelAssignment(req api.Context) error {
 		if err != nil {
 			return err
 		}
-		if _, err := mcpcatalog.ManifestWithTunnel(req.Context(), req.Storage, entry.Spec.Manifest, input.TunnelName, input.ExpectedURL); tunnel.IsInvalidReference(err) {
-			return types.NewErrBadRequest("invalid tunnel assignment: %v", err)
-		} else if err != nil {
-			return fmt.Errorf("check the tunnel assignment: %w", err)
-		}
 		assignment := v1.CatalogEntryTunnelAssignment{
 			SourceURL:   req.URL.Query().Get("sourceURL"),
 			EntryKey:    req.PathValue("entry_key"),
@@ -93,15 +88,24 @@ func (*MCPCatalogHandler) PutTunnelAssignment(req api.Context) error {
 			ExpectedURL: input.ExpectedURL,
 		}
 		sourceRevision = catalog.TunnelSourceRevision(assignment.SourceURL)
-		if current := catalog.CurrentTunnelAssignment(entry); current != nil && *current == assignment {
-			return nil
-		}
-		entry.Spec.TunnelAssignment = &assignment
-		if entry.Annotations == nil {
-			entry.Annotations = make(map[string]string)
-		}
-		entry.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = sourceRevision
-		return req.Update(entry)
+		// The tunnel is checked and the assignment saved under the lock that tunnel updates and deletes also take, so
+		// the tunnel cannot be deleted, or narrowed past the URL, between the two.
+		return withTunnelPolicyLock(req, func() error {
+			if _, err := mcpcatalog.ManifestWithTunnel(req.Context(), req.Storage, entry.Spec.Manifest, input.TunnelName, input.ExpectedURL); tunnel.IsInvalidReference(err) {
+				return types.NewErrBadRequest("invalid tunnel assignment: %v", err)
+			} else if err != nil {
+				return fmt.Errorf("check the tunnel assignment: %w", err)
+			}
+			if current := catalog.CurrentTunnelAssignment(entry); current != nil && *current == assignment {
+				return nil
+			}
+			entry.Spec.TunnelAssignment = &assignment
+			if entry.Annotations == nil {
+				entry.Annotations = make(map[string]string)
+			}
+			entry.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = sourceRevision
+			return req.Update(entry)
+		})
 	}); err != nil {
 		return err
 	}
