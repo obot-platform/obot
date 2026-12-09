@@ -21,6 +21,13 @@ type MCPTunnelHandler struct {
 	tunnels mcpTunnelConnectionCloser
 }
 
+// mcpTunnelAssignment is a saved tunnel assignment that is current for its catalog entry, with the URL it was
+// approved for.
+type mcpTunnelAssignment struct {
+	entry  v1.MCPServerCatalogEntry
+	target string
+}
+
 func NewMCPTunnelHandler(tunnels mcpTunnelConnectionCloser) *MCPTunnelHandler {
 	return &MCPTunnelHandler{tunnels: tunnels}
 }
@@ -107,6 +114,19 @@ func (*MCPTunnelHandler) Update(req api.Context) error {
 		return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
 	}
 	disallowedReferences := disallowedMCPTunnelCatalogEntryReferences(referencingEntries, tunnel.Name, manifest)
+	assignments, err := listMCPTunnelAssignments(req, tunnel.Name)
+	if err != nil {
+		return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
+	}
+	for _, assignment := range assignments {
+		if !manifest.AllowsURL(assignment.target) {
+			disallowedReferences = append(disallowedReferences, fmt.Sprintf(
+				"%s saved assignment (target %q)",
+				formatMCPTunnelCatalogEntryReference(assignment.entry),
+				assignment.target,
+			))
+		}
+	}
 	if len(disallowedReferences) > 0 {
 		return types.NewErrBadRequest(
 			"MCP tunnel %q cannot be updated because allowedURLs would no longer allow targets used by MCP server catalog entries: %s",
@@ -138,6 +158,13 @@ func (h *MCPTunnelHandler) Delete(req api.Context) error {
 		return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
 	}
 	references := formatMCPTunnelCatalogEntryReferences(referencingEntries)
+	assignments, err := listMCPTunnelAssignments(req, tunnel.Name)
+	if err != nil {
+		return fmt.Errorf("failed to list MCP tunnel dependencies: %w", err)
+	}
+	for _, assignment := range assignments {
+		references = append(references, formatMCPTunnelCatalogEntryReference(assignment.entry)+" saved assignment")
+	}
 	if len(references) > 0 {
 		return types.NewErrBadRequest(
 			"MCP tunnel %q cannot be deleted because it is used by MCP server catalog entries: %s",
@@ -185,6 +212,42 @@ func listMCPTunnelCatalogEntries(req api.Context, tunnelName string) ([]v1.MCPSe
 		return strings.Compare(a.Name, b.Name)
 	})
 	return referencingEntries, nil
+}
+
+// listMCPTunnelAssignments finds the current saved assignments that name the tunnel. An assignment lives on the entry
+// outside its manifest, so the manifest's tunnel index does not find it. One that is not current, such as one saved
+// under an earlier configuration of its source, is not used anywhere and does not count.
+func listMCPTunnelAssignments(req api.Context, tunnelName string) ([]mcpTunnelAssignment, error) {
+	var catalogs v1.MCPCatalogList
+	if err := req.List(&catalogs); err != nil {
+		return nil, err
+	}
+	catalogsByName := make(map[string]*v1.MCPCatalog, len(catalogs.Items))
+	for i := range catalogs.Items {
+		catalogsByName[catalogs.Items[i].Name] = &catalogs.Items[i]
+	}
+
+	var entries v1.MCPServerCatalogEntryList
+	if err := req.List(&entries); err != nil {
+		return nil, err
+	}
+
+	var assignments []mcpTunnelAssignment
+	for _, entry := range entries.Items {
+		saved := entry.Spec.TunnelAssignment
+		if saved == nil || saved.TunnelName != tunnelName {
+			continue
+		}
+		if catalog := catalogsByName[entry.Spec.MCPCatalogName]; catalog == nil || catalog.CurrentTunnelAssignment(&entry) == nil {
+			continue
+		}
+		assignments = append(assignments, mcpTunnelAssignment{entry: entry, target: saved.ExpectedURL})
+	}
+
+	slices.SortFunc(assignments, func(a, b mcpTunnelAssignment) int {
+		return strings.Compare(a.entry.Name, b.entry.Name)
+	})
+	return assignments, nil
 }
 
 func formatMCPTunnelCatalogEntryReferences(referencingEntries []v1.MCPServerCatalogEntry) []string {
