@@ -4,11 +4,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"slices"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-const CatalogEntryTunnelSourceRevisionAnnotation = "obot.obot.ai/tunnel-source-revision"
+const (
+	CatalogEntryTunnelSourceRevisionAnnotation = "obot.obot.ai/tunnel-source-revision"
+)
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 
