@@ -228,6 +228,10 @@ func TestVMCPUpgradeAdoptsCatalogTunnelAssignment(t *testing.T) {
 	adopted := getComponents()[0]
 	require.Equal(t, configuredTunnel.Name, adopted.CatalogEntry.Manifest.RemoteConfig.TunnelName)
 	require.NotEqual(t, original.SourceDigest, adopted.SourceDigest)
+	require.NotEmpty(t, adopted.CatalogEntry.OAuthRouteRevision)
+
+	require.NoError(t, upgrade())
+	require.Equal(t, adopted.CatalogEntry.OAuthRouteRevision, getComponents()[0].CatalogEntry.OAuthRouteRevision)
 
 	entry.Spec.Manifest.RemoteConfig.FixedURL += "/changed"
 	require.NoError(t, storage.Update(t.Context(), entry))
@@ -242,6 +246,181 @@ func TestVMCPUpgradeAdoptsCatalogTunnelAssignment(t *testing.T) {
 	require.NoError(t, storage.Update(t.Context(), entry))
 	require.NoError(t, upgrade())
 	require.Empty(t, getComponents()[0].CatalogEntry.Manifest.RemoteConfig.TunnelName)
+}
+
+// TestVMCPUpgradeReturnsTunnelReadFailures checks that an assignment that could not be checked fails the upgrade
+// instead of blocking the component like an invalid assignment does.
+func TestVMCPUpgradeReturnsTunnelReadFailures(t *testing.T) {
+	tests := []struct {
+		name            string
+		withOther       bool
+		tunnelReadFails bool
+		wantBadRequest  bool
+		wantError       bool
+	}{
+		{
+			name:           "only component, missing tunnel",
+			wantBadRequest: true,
+			wantError:      true,
+		},
+		{
+			name:            "only component, tunnel read fails",
+			tunnelReadFails: true,
+			wantError:       true,
+		},
+		{
+			name:      "component blocked beside another, missing tunnel",
+			withOther: true,
+		},
+		{
+			name:            "component beside another, tunnel read fails",
+			withOther:       true,
+			tunnelReadFails: true,
+			wantError:       true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const (
+				source = "https://example.com/catalog"
+				target = "https://example.com/mcp"
+			)
+			entry := vmcpCatalogEntryForTest("entry")
+			entry.Spec.Editable = false
+			entry.Spec.SourceURL = source
+			entry.Spec.Manifest.EntryKey = "inventory"
+			entry.Spec.Manifest.RemoteConfig = &types.RemoteCatalogConfig{FixedURL: target}
+			other := vmcpCatalogEntryForTest("other")
+			other.Spec.Manifest.RemoteConfig = &types.RemoteCatalogConfig{FixedURL: "https://example.com/other"}
+			catalog := &v1.MCPCatalog{
+				Name:      entry.Spec.MCPCatalogName,
+				Namespace: entry.Namespace,
+				Spec:      v1.MCPCatalogSpec{SourceURLs: []string{source}},
+			}
+			storage := newVMCPTestStorage(catalog, entry, other)
+			readError := errors.New("storage unavailable")
+			storage.WithWatch = interceptor.NewClient(storage.WithWatch, interceptor.Funcs{
+				Get: func(ctx context.Context, client kclient.WithWatch, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+					if _, ok := obj.(*v1.MCPTunnel); ok && tt.tunnelReadFails {
+						return readError
+					}
+					return client.Get(ctx, key, obj, opts...)
+				},
+			})
+			handler := vmcpHandlerForTest(t, storage)
+			manifest := testVMCPManifest()
+			if tt.withOther {
+				manifest.Components = append(manifest.Components, types.VMCPComponent{Name: "other", MCPServerCatalogEntryID: other.Name})
+			}
+			created := callVMCPCreate(t, storage, newHandlerTestGateway(t), handler, manifest, testUserWithRole("admin", types.GroupAdmin))
+
+			// The assigned tunnel does not exist, so a successful read reports the assignment as invalid.
+			entry.Spec.TunnelAssignment = &v1.CatalogEntryTunnelAssignment{
+				SourceURL:   source,
+				EntryKey:    "inventory",
+				TunnelName:  "mt1office",
+				ExpectedURL: target,
+			}
+			require.NoError(t, storage.Update(t.Context(), entry))
+
+			req, _ := catalogEntryRequest(t, storage, nil, http.MethodPost, "/api/vmcps/"+created.ID+"/trigger-update", nil, map[string]string{"vmcp_id": created.ID})
+			err := handler.TriggerUpdate(req)
+			if !tt.wantError {
+				require.NoError(t, err)
+				return
+			}
+
+			require.Error(t, err)
+			var httpErr *types.ErrHTTP
+			require.Equal(t, tt.wantBadRequest, errors.As(err, &httpErr) && httpErr.Code == http.StatusBadRequest, "error: %v", err)
+			if tt.tunnelReadFails {
+				require.ErrorIs(t, err, readError)
+			}
+		})
+	}
+}
+
+func TestCatalogPreviewsClassifyTunnelAssignmentErrors(t *testing.T) {
+	tests := []struct {
+		name            string
+		tunnelReadFails bool
+		wantBadRequest  bool
+	}{
+		{
+			name:           "missing tunnel",
+			wantBadRequest: true,
+		},
+		{
+			name:            "tunnel read fails",
+			tunnelReadFails: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const (
+				source = "https://example.com/catalog"
+				target = "https://inventory.example/mcp"
+			)
+			catalog := &v1.MCPCatalog{
+				Name:      "catalog",
+				Namespace: system.DefaultNamespace,
+				Spec:      v1.MCPCatalogSpec{SourceURLs: []string{source}},
+			}
+			entry := &v1.MCPServerCatalogEntry{
+				Name:      "inventory",
+				Namespace: system.DefaultNamespace,
+				Spec: v1.MCPServerCatalogEntrySpec{
+					MCPCatalogName: catalog.Name,
+					SourceURL:      source,
+					Manifest: types.MCPServerCatalogEntryManifest{
+						EntryKey:     "inventory",
+						Runtime:      types.RuntimeRemote,
+						RemoteConfig: &types.RemoteCatalogConfig{FixedURL: target},
+					},
+					TunnelAssignment: &v1.CatalogEntryTunnelAssignment{
+						SourceURL:   source,
+						EntryKey:    "inventory",
+						TunnelName:  "mt1office",
+						ExpectedURL: target,
+					},
+				},
+			}
+			readError := errors.New("storage unavailable")
+			storage := fake.NewClientBuilder().WithScheme(storagescheme.Scheme).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Get: func(ctx context.Context, client kclient.WithWatch, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+						if _, ok := obj.(*v1.MCPTunnel); ok && tt.tunnelReadFails {
+							return readError
+						}
+						return client.Get(ctx, key, obj, opts...)
+					},
+				}).
+				WithObjects(catalog, entry).Build()
+			// The handlers must return before discovery, which needs the OAuth checker and session manager.
+			handler := &MCPCatalogHandler{}
+			values := map[string]string{"catalog_id": catalog.Name, "entry_id": entry.Name}
+			path := "/api/mcp-catalogs/catalog/entries/inventory/generate-tool-previews"
+
+			req, _ := catalogEntryRequest(t, storage, nil, http.MethodPost, path+"?dryRun=true", map[string]string{}, values)
+			requireTunnelAssignmentError(t, handler.GenerateToolPreviews(req), tt.wantBadRequest, readError)
+
+			req, _ = catalogEntryRequest(t, storage, nil, http.MethodPost, path+"/oauth-url?dryRun=true", map[string]string{}, values)
+			requireTunnelAssignmentError(t, handler.GenerateToolPreviewsOAuthURL(req), tt.wantBadRequest, readError)
+		})
+	}
+}
+
+func requireTunnelAssignmentError(t *testing.T, err error, wantBadRequest bool, readError error) {
+	t.Helper()
+
+	require.Error(t, err)
+	var httpErr *types.ErrHTTP
+	require.Equal(t, wantBadRequest, errors.As(err, &httpErr) && httpErr.Code == http.StatusBadRequest, "error: %v", err)
+	if !wantBadRequest {
+		require.ErrorIs(t, err, readError)
+	}
 }
 
 func TestCatalogPreviewsBlockUnassignedRequiredTunnel(t *testing.T) {

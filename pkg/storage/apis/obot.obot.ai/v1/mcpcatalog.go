@@ -8,6 +8,8 @@ import (
 	"slices"
 )
 
+const CatalogEntryTunnelSourceRevisionAnnotation = "obot.obot.ai/tunnel-source-revision"
+
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 
 type MCPCatalog struct {
@@ -47,8 +49,6 @@ func (in *MCPCatalog) GetColumns() [][]string {
 		{"Last Synced", "{{ago .Status.LastSyncTime}}"},
 	}
 }
-
-const CatalogEntryTunnelSourceRevisionAnnotation = "obot.obot.ai/tunnel-source-revision"
 
 func tunnelSourceRevisionKey(source string) string {
 	digest := sha256.Sum256([]byte(source))

@@ -139,7 +139,7 @@ func (f *MCPOAuthHandlerFactory) checkForMCPAuth(req api.Context, mcpServer v1.M
 					continue
 				}
 
-				completed, err := reconcileCapturedRequirement(req, request.Name, requirement, cfg.OAuthRouteRevision)
+				completed, err := reconcileCapturedRequirement(req, request.Name, requirement)
 				if err != nil {
 					return "", err
 				}

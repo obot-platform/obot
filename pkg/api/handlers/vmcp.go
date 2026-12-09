@@ -19,6 +19,7 @@ import (
 	"github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
@@ -366,6 +367,8 @@ func (h *VMCPHandler) TriggerUpdate(req api.Context) error {
 		}
 		previous := slices.Clone(vmcp.Spec.Manifest.Components)
 		clear(blocked)
+		// loadComponentSnapshots also versions the OAuth route of every component it refreshes, and keeps the
+		// previous snapshot, with its revision, for one it blocks.
 		if err := h.loadComponentSnapshots(req, &vmcp.Spec.Manifest, vmcp.Spec.UserID, previous, false, blocked); err != nil {
 			return err
 		}
@@ -375,9 +378,6 @@ func (h *VMCPHandler) TriggerUpdate(req api.Context) error {
 					return err
 				}
 			}
-		}
-		for i := range vmcp.Spec.Manifest.Components {
-			vmcpconfig.VersionOAuthRoute(&vmcp.Spec.Manifest.Components[i].CatalogEntry, previous[i].CatalogEntry)
 		}
 		if err := vmcp.Spec.Manifest.Validate(); err != nil {
 			return types.NewErrBadRequest("invalid VMCP manifest: %v", err)
@@ -604,6 +604,13 @@ func (h *VMCPHandler) loadComponentSnapshots(req api.Context, manifest *types.VM
 		if refresh {
 			effective, err = mcpcatalog.EffectiveManifest(req.Context(), req.Storage, &entry, &entry)
 			if err != nil {
+				// Only an invalid assignment blocks a component. A check that could not be made, such as a failed tunnel
+				// read, says nothing about the assignment: blocking would leave the component on its old route behind a
+				// success response with nothing to retry it, so the error fails the request instead.
+				if !tunnel.IsInvalidReference(err) {
+					return fmt.Errorf("check the tunnel assignment of component %q: %w", entry.Name, err)
+				}
+
 				err := types.NewErrBadRequest("component %q tunnel assignment: %v", entry.Name, err)
 				if previous == nil || blocked == nil {
 					return err

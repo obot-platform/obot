@@ -942,9 +942,13 @@ func (h *MCPCatalogHandler) GenerateToolPreviews(req api.Context) error {
 	if catalogName == "" {
 		catalogName = entry.Spec.PowerUserWorkspaceID
 	}
+	// An invalid assignment is the caller's to fix, so it is a 400. A check that could not be made is ours: it must not
+	// read as an assignment error, and must not reach the preview with an unchecked manifest.
 	effectiveManifest, err := mcpcatalog.EffectiveManifest(req.Context(), req.Storage, &entry, &entry)
-	if err != nil {
+	if tunnel.IsInvalidReference(err) {
 		return types.NewErrBadRequest("invalid tunnel assignment: %v", err)
+	} else if err != nil {
+		return fmt.Errorf("check the tunnel assignment: %w", err)
 	}
 
 	validationOptions, err := ValidationOptionsWithResourceMaximums(req, h.sessionManager)
@@ -1072,9 +1076,13 @@ func (h *MCPCatalogHandler) GenerateToolPreviewsOAuthURL(req api.Context) error 
 	if catalogName == "" {
 		catalogName = entry.Spec.PowerUserWorkspaceID
 	}
+	// An invalid assignment is the caller's to fix, so it is a 400. A check that could not be made is ours: it must not
+	// read as an assignment error, and must not reach the preview with an unchecked manifest.
 	effectiveManifest, err := mcpcatalog.EffectiveManifest(req.Context(), req.Storage, &entry, &entry)
-	if err != nil {
+	if tunnel.IsInvalidReference(err) {
 		return types.NewErrBadRequest("invalid tunnel assignment: %v", err)
+	} else if err != nil {
+		return fmt.Errorf("check the tunnel assignment: %w", err)
 	}
 
 	validationOptions, err := ValidationOptionsWithResourceMaximums(req, h.sessionManager)

@@ -484,6 +484,57 @@ func TestCapturedOAuthRecoversSavedTokenAfterNotificationFailure(t *testing.T) {
 	require.False(t, request.Spec.UpstreamOAuth[0].Failed)
 }
 
+func TestCapturedOAuthReconcileUsesRequirementRouteRevision(t *testing.T) {
+	tests := []struct {
+		name          string
+		routeRevision string
+		completed     bool
+	}{
+		{
+			name:          "grant on the requirement's route",
+			routeRevision: "route-one",
+			completed:     true,
+		},
+		{
+			name:          "grant on another route",
+			routeRevision: "route-two",
+			completed:     false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requirement := v1.UpstreamOAuthRequirement{
+				Component:     "ms1component",
+				ConnectID:     "ms1component",
+				URL:           "https://provider.test/mcp",
+				TargetHash:    "target",
+				RouteRevision: tt.routeRevision,
+				Started:       true,
+			}
+			request := &v1.OAuthAuthRequest{
+				Name:      "oar1route",
+				Namespace: system.DefaultNamespace,
+				Spec: v1.OAuthAuthRequestSpec{
+					UserID:          42,
+					ConsentApproved: true,
+					UpstreamOAuth:   []v1.UpstreamOAuthRequirement{requirement},
+				},
+			}
+			req := vmcpComponentRequest(vmcpConsentStorage(request), "vmcpi1test", requirement.Component)
+			gateway := vmcpConsentGateway(t)
+			req.GatewayClient = gateway
+
+			key := upstreamRequirementKey(requirement)
+			require.NoError(t, gateway.ReplaceMCPOAuthTokenForRoute(t.Context(), "42", requirement.ConnectID, requirement.URL, request.Name, "route-one", "", &oauth2.Config{}, &oauth2.Token{AccessToken: "saved"}, key, nil))
+
+			completed, err := reconcileCapturedRequirement(req, request.Name, requirement)
+			require.NoError(t, err)
+			require.Equal(t, tt.completed, completed)
+		})
+	}
+}
+
 func TestTokenConfigurationDoesNotCrossMCPResources(t *testing.T) {
 	gateway := vmcpConsentGateway(t)
 	conf := &oauth2.Config{

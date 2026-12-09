@@ -207,7 +207,7 @@ func (f *MCPOAuthHandlerFactory) pendingCapturedAuth(req api.Context, requestID,
 			continue
 		}
 
-		if completed, err := reconcileCapturedRequirement(req, request.Name, requirement, cfg.OAuthRouteRevision); err != nil {
+		if completed, err := reconcileCapturedRequirement(req, request.Name, requirement); err != nil {
 			return nil, err
 		} else if completed {
 			continue
@@ -448,16 +448,15 @@ func (f *MCPOAuthHandlerFactory) completeCapturedCallback(req api.Context, pendi
 }
 
 // The token records the callback outcome atomically, so a failed progress write can be retried without exchanging the code again.
-func reconcileCapturedRequirement(req api.Context, requestID string, requirement v1.UpstreamOAuthRequirement, revisions ...string) (bool, error) {
+func reconcileCapturedRequirement(req api.Context, requestID string, requirement v1.UpstreamOAuthRequirement) (bool, error) {
 	if requirement.Completed || !requirement.Started {
 		return requirement.Completed, nil
 	}
 
-	var revision string
-	if len(revisions) > 0 {
-		revision = revisions[0]
-	}
-	grant, err := req.GatewayClient.GetMCPOAuthTokenForRoute(req.Context(), req.User.GetUID(), requirement.ConnectID, requirement.URL, revision)
+	// The requirement recorded its route when it was captured, together with the TargetHash that covers it, and callers
+	// only reconcile a requirement that validateUpstreamRequirement found still matching the connection's route. So a
+	// grant authorized for another route is never found here, and challengeUnmet looks up by the same field.
+	grant, err := req.GatewayClient.GetMCPOAuthTokenForRoute(req.Context(), req.User.GetUID(), requirement.ConnectID, requirement.URL, requirement.RouteRevision)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
