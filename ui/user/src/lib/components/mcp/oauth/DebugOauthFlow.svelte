@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { m } from '$lib/i18n';
 	import type {
-		MCPCatalogServer,
 		OAuthDebuggerAuthorizationURL,
-		OAuthDebuggerRegisterClientResponse
+		OAuthDebuggerRegisterClientResponse,
+		OAuthDebuggerTarget
 	} from '$lib/services';
 	import AdminService from '$lib/services/admin';
 	import { profile } from '$lib/stores';
@@ -13,13 +13,13 @@
 	import { twMerge } from 'tailwind-merge';
 
 	interface Props {
-		mcpServer: MCPCatalogServer;
+		target: OAuthDebuggerTarget;
 		classes?: {
 			footer?: string;
 		};
 	}
 
-	let { mcpServer, classes }: Props = $props();
+	let { target, classes }: Props = $props();
 	const DEBUG_FLOW_STEPS = {
 		metadataDiscovery: 'metadataDiscovery',
 		clientRegistration: 'clientRegistration',
@@ -82,7 +82,9 @@
 	function fetchClientRegistration() {
 		expanded.metadataDiscovery = false;
 		loading.clientRegistration = true;
-		AdminService.registerMcpServerOAuthDebuggerClient(mcpServer, { dontLogErrors: true })
+		AdminService.registerMcpServerOAuthDebuggerClient(target.path, target.body, {
+			dontLogErrors: true
+		})
 			.then((result) => {
 				results.clientRegistration = result;
 			})
@@ -99,8 +101,9 @@
 		expanded.clientRegistration = false;
 		loading.preparingAuthorization = true;
 		AdminService.getMCPServerOAuthDebuggerAuthorizationURL(
-			mcpServer,
+			target.path,
 			{
+				...target.body,
 				state: clientRegistration.state
 			},
 			{ dontLogErrors: true }
@@ -128,8 +131,9 @@
 		expanded.authorizationCode = false;
 		loading.tokenRequest = true;
 		AdminService.exchangeMCPServerOAuthDebuggerToken(
-			mcpServer,
+			target.path,
 			{
+				...target.body,
 				code: authorizationCode,
 				state: (results.clientRegistration as OAuthDebuggerRegisterClientResponse).state as string
 			},
@@ -188,14 +192,16 @@
 	}
 
 	function validateMetadata() {
-		if (!mcpServer.oauthMetadata) {
+		if (target.oauthMetadataError) {
+			errors.metadataDiscovery = target.oauthMetadataError;
+		} else if (!target.oauthMetadata) {
 			errors.metadataDiscovery = m.mcps_oauth_metadata_none_returned();
-		} else if (!mcpServer.oauthMetadata.authorizationServerMetadata) {
+		} else if (!target.oauthMetadata.authorizationServerMetadata) {
 			// Discovery records authorization server metadata only for servers that require OAuth,
 			// so its absence means this server uses another auth method (or none).
 			errors.metadataDiscovery = m.mcps_oauth_metadata_oauth_not_supported();
 		} else {
-			results.metadataDiscovery = mcpServer.oauthMetadata;
+			results.metadataDiscovery = target.oauthMetadata;
 		}
 		expanded.metadataDiscovery = true;
 		loading.metadataDiscovery = false;
@@ -207,7 +213,7 @@
 
 	const stepLoading = $derived(Object.values(loading).some(Boolean));
 	const clientRegistrationTitle = $derived(
-		mcpServer.oauthMetadata?.clientIdMetadataDocumentSupported
+		target.oauthMetadata?.clientIdMetadataDocumentSupported
 			? m.mcps_oauth_debug_oauth_client_id_metadata_document()
 			: m.mcps_oauth_client_registration()
 	);
@@ -226,7 +232,7 @@
 		errors={errors.metadataDiscovery}
 		hasResults={Boolean(results.metadataDiscovery)}
 	>
-		<OAuthMetadataDebug compact metadata={mcpServer.oauthMetadata} />
+		<OAuthMetadataDebug compact metadata={target.oauthMetadata} />
 	</DebugOauthSection>
 
 	<DebugOauthSection

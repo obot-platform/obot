@@ -14,7 +14,8 @@ import {
 	ModelAlias,
 	type AccessControlRuleSubject,
 	type MCPResourceRequirements,
-	type BannerType
+	type BannerType,
+	type OAuthMetadata
 } from '../user/types';
 
 /**
@@ -1108,6 +1109,12 @@ export interface OAuthClient {
 	registration_client_uri?: string;
 	registration_access_token?: string;
 }
+// The configuration of a temporary instance of a catalog entry. The entry OAuth debugger steps
+// rebuild the instance from it on every request, so every request carries it.
+export interface OAuthDebuggerEntryConfig {
+	config?: Record<string, string>;
+	url?: string;
+}
 export interface OAuthDebuggerRegisterClientResponse {
 	state: string;
 	client: OAuthClient;
@@ -1119,6 +1126,14 @@ export interface OAuthDebuggerAuthorizationURLRequest {
 export interface OAuthDebuggerAuthorizationURL {
 	oauthURL: string;
 	state?: string;
+}
+// What the OAuth debugger runs against: the base path of its step routes, the metadata to start
+// from (or the error discovering it) and a body merged into every step request.
+export interface OAuthDebuggerTarget {
+	body?: OAuthDebuggerEntryConfig;
+	oauthMetadata?: OAuthMetadata;
+	oauthMetadataError?: string;
+	path: string;
 }
 export interface OAuthDebuggerTokenRequest {
 	code: string;

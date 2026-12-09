@@ -1,43 +1,69 @@
 <script lang="ts">
 	import { m } from '$lib/i18n';
-	import { type MCPCatalogEntry, type MCPCatalogServer } from '$lib/services';
-	import { isMultiUserCatalogEntry } from '$lib/services/user/mcp';
-	import { mcpServersAndEntries } from '$lib/stores';
+	import {
+		AdminService,
+		type MCPCatalogEntry,
+		type MCPCatalogServer,
+		type OAuthDebuggerTarget
+	} from '$lib/services';
+	import { getTemporaryInstanceBody, getTemporaryInstanceForm } from '$lib/services/user/mcp';
 	import { profile } from '$lib/stores';
-	import Select from '../Select.svelte';
+	import CatalogConfigureForm, { type LaunchFormData } from '../mcp/CatalogConfigureForm.svelte';
 	import DebugOauthFlow from '../mcp/oauth/DebugOauthFlow.svelte';
 	import { slide } from 'svelte/transition';
 
 	interface Props {
 		entry?: MCPCatalogEntry | MCPCatalogServer;
 		server?: MCPCatalogServer;
-		servers?: MCPCatalogServer[];
+		id?: string;
+		entity?: 'workspace' | 'catalog';
 	}
 
-	let { entry, server: restrictedSingleDeployment, servers }: Props = $props();
+	let { entry, server: restrictedSingleDeployment, id, entity = 'catalog' }: Props = $props();
 
-	let selectedDebugOauthDeployment = $state<MCPCatalogServer | undefined>();
+	let isAdminReadonly = $derived(profile.current?.isAdminReadonly?.());
 
-	let selectableDeployments = $derived(
-		servers
-			? servers
-			: mcpServersAndEntries.current.userConfiguredServers.filter((deployment) => {
-					if (isMultiUserCatalogEntry(entry)) {
-						return deployment.catalogEntryID === entry?.id;
-					}
+	// The configuration stays in memory only: it is sent with every debugger step and never stored.
+	let configDialog = $state<ReturnType<typeof CatalogConfigureForm>>();
+	let configureForm = $state<LaunchFormData>();
+	let needsForm = $state(false);
+	let starting = $state(false);
+	let target = $state<OAuthDebuggerTarget>();
+	// Bumped on every start so the debugger restarts from the new configuration.
+	let run = $state(0);
 
-					// single-tenant entry: just get deployments tied to the user
-					return (
-						deployment.catalogEntryID === entry?.id && deployment.userID === profile.current?.id
-					);
-				})
-	);
-	let deploymentOptions = $derived(
-		selectableDeployments.map((server) => ({
-			id: server.id,
-			label: `${server.id}: ${server.alias || server.manifest.name}`
-		}))
-	);
+	function handleStart() {
+		if (!entry) return;
+		({ form: configureForm, needsForm } = getTemporaryInstanceForm(entry.manifest));
+		if (needsForm) {
+			configDialog?.open();
+		} else {
+			startDebugging();
+		}
+	}
+
+	async function startDebugging() {
+		if (!entry || !id) return;
+		const path = AdminService.oauthDebuggerEntryPath(entity, id, entry.id);
+		const body = getTemporaryInstanceBody(configureForm);
+		starting = true;
+		try {
+			const oauthMetadata = await AdminService.discoverOAuthDebuggerEntryMetadata(path, body, {
+				dontLogErrors: true
+			});
+			target = { path, body, oauthMetadata };
+		} catch (err) {
+			target = {
+				path,
+				body,
+				oauthMetadataError: err instanceof Error ? err.message : m.mcps_unknown_error()
+			};
+		} finally {
+			starting = false;
+			run++;
+			configDialog?.close();
+		}
+	}
 </script>
 
 {#if entry && 'isCatalogEntry' in entry && !restrictedSingleDeployment}
@@ -45,51 +71,63 @@
 		<div class="paper">
 			<h1 class="text-lg font-semibold">{m.mcps_servers_debug_oauth_flow()}</h1>
 
-			<div class="flex flex-col gap-2">
-				<label for="debug-oauth-deployment-selector" class="text-sm font-light"
-					>{m.mcps_servers_deployment()}</label
-				>
-				<Select
-					id="debug-oauth-deployment-selector"
-					classes={{
-						root: 'w-full'
-					}}
-					options={deploymentOptions}
-					selected={selectedDebugOauthDeployment?.id}
-					onSelect={(option) => {
-						const match = selectableDeployments.find((server) => server.id === option.id);
-						if (match) {
-							selectedDebugOauthDeployment = match;
-						}
-					}}
-					placeholder={m.mcps_servers_select_deployment()}
-				/>
+			<div class="notification-info flex items-center gap-2">
+				<p class="text-xs">{m.mcps_servers_debug_oauth_explainer()}</p>
 			</div>
 
-			{#if deploymentOptions.length === 0}
-				<div class="notification-info flex items-center gap-2">
-					<p class="text-xs">{m.mcps_servers_deploy_server_to_debug()}</p>
+			{#if isAdminReadonly}
+				<p class="text-muted-content text-sm">{m.mcps_servers_debug_oauth_readonly()}</p>
+			{:else if target}
+				<div class="flex justify-end">
+					<button
+						class="btn btn-secondary text-sm"
+						disabled={starting}
+						onclick={() => (needsForm ? configDialog?.open() : startDebugging())}
+					>
+						{m.mcps_servers_debug_oauth_change_configuration()}
+					</button>
 				</div>
-			{/if}
-
-			{#if selectedDebugOauthDeployment}
-				<div
-					in:slide={{ axis: 'y', duration: 150 }}
-					class="bg-base-200 dark:bg-base-100 shadow-inner p-2 rounded-md"
-				>
-					<div class="flex flex-col bg-base-100 dark:bg-base-300 rounded-md pt-4">
-						<DebugOauthFlow mcpServer={selectedDebugOauthDeployment} />
+				{#key run}
+					<div
+						in:slide={{ axis: 'y', duration: 150 }}
+						class="bg-base-200 dark:bg-base-100 shadow-inner p-2 rounded-md"
+					>
+						<div class="flex flex-col bg-base-100 dark:bg-base-300 rounded-md pt-4">
+							<DebugOauthFlow {target} />
+						</div>
 					</div>
+				{/key}
+			{:else}
+				<div>
+					<button class="btn btn-primary text-sm" disabled={starting} onclick={handleStart}>
+						{m.mcps_servers_debug_oauth_start()}
+					</button>
 				</div>
 			{/if}
 		</div>
+
+		<CatalogConfigureForm
+			bind:this={configDialog}
+			bind:form={configureForm}
+			icon={entry.manifest.icon}
+			name={entry.manifest.name}
+			onSave={startDebugging}
+			submitText={m.mcps_servers_debug_oauth_start()}
+			loading={starting}
+			isNew={false}
+		/>
 	{/if}
 {:else if (entry && !('isCatalogEntry' in entry)) || restrictedSingleDeployment}
 	{@const mcpServer = restrictedSingleDeployment ?? (entry as MCPCatalogServer)}
 	{#if mcpServer?.manifest.runtime === 'remote'}
 		<div class="flex flex-col bg-base-100 dark:bg-base-300 rounded-md pt-4">
 			<h1 class="text-lg font-semibold px-4 pb-2">{m.mcps_servers_debug_oauth_flow()}</h1>
-			<DebugOauthFlow {mcpServer} />
+			<DebugOauthFlow
+				target={{
+					path: AdminService.oauthDebuggerPath(mcpServer),
+					oauthMetadata: mcpServer.oauthMetadata
+				}}
+			/>
 		</div>
 	{/if}
 {/if}

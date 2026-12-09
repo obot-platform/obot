@@ -1,3 +1,4 @@
+import type { LaunchFormData } from '$lib/components/mcp/CatalogConfigureForm.svelte';
 import { encodeUtf8ToBase64 } from '$lib/format';
 import { m } from '$lib/i18n';
 import { mcpServersAndEntries, profile } from '$lib/stores';
@@ -144,6 +145,37 @@ export function getManifestConfiguration(
 		headers: (manifest.config ?? [])
 			.filter((field) => field.usage === 'header' && !field.userAllowed)
 			.map(({ usage: _usage, ...field }) => ({ ...field, value: field.value ?? '' }))
+	};
+}
+
+// The configuration form for a temporary instance of a catalog entry (tool previews, OAuth
+// debugging), with every value left for the user to fill in. needsForm is false when there is
+// nothing to fill in.
+export function getTemporaryInstanceForm(
+	manifest?: MCPCatalogEntryServerManifest | MCPServer | SystemMCPServerCatalogEntryManifest
+): { form: LaunchFormData; needsForm: boolean } {
+	const remoteConfig = manifest && 'remoteConfig' in manifest ? manifest.remoteConfig : undefined;
+	const hostname = remoteConfig && 'hostname' in remoteConfig && remoteConfig.hostname;
+	const { env, headers } = getManifestConfiguration(manifest);
+	const form: LaunchFormData = {
+		name: '',
+		envs: env.map((env) => ({ ...env, value: '' })),
+		headers: headers.map((header) => ({ ...header, value: '' })),
+		...(hostname ? { hostname, url: '' } : {})
+	};
+	return { form, needsForm: Boolean(env.length || headers.length || hostname) };
+}
+
+// The {config, url} body that builds a temporary instance from a filled-in form.
+export function getTemporaryInstanceBody(form?: LaunchFormData): {
+	config: Record<string, string>;
+	url?: string;
+} {
+	return {
+		url: form?.url,
+		config: Object.fromEntries(
+			[...(form?.headers ?? []), ...(form?.envs ?? [])].map((field) => [field.key, field.value])
+		)
 	};
 }
 
