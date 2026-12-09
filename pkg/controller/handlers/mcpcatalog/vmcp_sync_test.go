@@ -845,6 +845,84 @@ func TestCatalogSyncVersionSkipDoesNotHideMissingComponent(t *testing.T) {
 	require.True(t, barExists())
 }
 
+func TestCatalogSyncVersionSkipsObotReferenceToSkippedEntry(t *testing.T) {
+	originalTag := version.Tag
+	t.Cleanup(func() { version.Tag = originalTag })
+
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	const future = `- entryKey: future
+  name: Future
+  minObotVersion: v0.21.0
+  runtime: npx
+  npxConfig: {package: future}
+`
+	writeEntries := func(content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "entries.yaml"), []byte(content), 0o600))
+	}
+	writeEntries(future + `- entryKey: other
+  name: Other
+  runtime: npx
+  npxConfig: {package: other}
+`)
+	version.Tag = "v0.21.0"
+	objects, _, err := handler.readMCPCatalog(t.Context(), catalog.Name, dir, "")
+	require.NoError(t, err)
+	index := slices.IndexFunc(objects, func(obj kclient.Object) bool {
+		entry, ok := obj.(*v1.MCPServerCatalogEntry)
+		return ok && entry.Spec.Manifest.Name == "Future"
+	})
+	require.GreaterOrEqual(t, index, 0)
+	futureID := objects[index].GetName()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(fmt.Sprintf(`type: vmcp
+entryKey: bundle
+displayName: Bundle
+components:
+  - id: future
+    mcpServerCatalogEntryKey: obot::%s
+`, futureID)), 0o600))
+	sync := func() map[string]string {
+		t.Helper()
+		require.NoError(t, handler.SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
+		current := &v1.MCPCatalog{}
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), current))
+		return current.Status.SyncErrors
+	}
+	entryNames := func() map[string]bool {
+		t.Helper()
+		var entries v1.MCPServerCatalogEntryList
+		require.NoError(t, client.List(t.Context(), &entries))
+		detached := make(map[string]bool, len(entries.Items))
+		for _, entry := range entries.Items {
+			detached[entry.Spec.Manifest.Name] = entry.Spec.Detached
+		}
+		return detached
+	}
+
+	require.Empty(t, sync())
+	var vmcps v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &vmcps))
+	require.Len(t, vmcps.Items, 1)
+	deployed := vmcps.Items[0].Spec.Manifest
+
+	// Out of range, the obot:: reference is version-skipped like a sourceID::key one: no sync
+	// error, the vMCP is kept, its entry is detached, and an unrelated removal is still pruned.
+	// The second sync covers the entry once it is already detached.
+	version.Tag = "v0.20.0"
+	writeEntries(future)
+	for range 2 {
+		require.Empty(t, sync())
+		require.Equal(t, map[string]bool{"Future": true}, entryNames())
+		require.NoError(t, client.List(t.Context(), &vmcps))
+		require.Len(t, vmcps.Items, 1)
+		require.Equal(t, deployed, vmcps.Items[0].Spec.Manifest)
+	}
+}
+
 func TestCatalogSyncDeletesUnreferencedVersionSkippedEntries(t *testing.T) {
 	originalTag := version.Tag
 	t.Cleanup(func() { version.Tag = originalTag })
