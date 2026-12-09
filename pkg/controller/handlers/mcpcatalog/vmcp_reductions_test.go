@@ -28,3 +28,31 @@ func TestReduceCatalogVMCPDropsOnlyInvalidProfiles(t *testing.T) {
 	require.Equal(t, "readers", reduced.Spec.Manifest.Profiles[0].ID)
 	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, reduced.Spec.Manifest.Profiles[0].Subjects)
 }
+
+func TestReduceCatalogVMCPNarrowsAllToolsToNone(t *testing.T) {
+	everyone := []types.Subject{{Type: types.SubjectTypeSelector, ID: types.SubjectWildcardID}}
+	existing := &v1.VMCP{Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{
+		Components: []types.VMCPComponent{{ID: "x", Name: "X"}},
+		Profiles: []types.VMCPProfile{
+			{ID: "readers", Name: "readers", Subjects: everyone, Permissions: types.VMCPProfilePermissions{
+				AllowedComponents: map[string]types.VMCPComponentSet{"x": {}},
+			}},
+		},
+	}}}
+	requested := &types.VMCPManifest{
+		Components: []types.VMCPComponent{{ID: "x", Name: "X"}},
+		Profiles: []types.VMCPProfile{
+			{ID: "readers", Name: "readers", Subjects: everyone, Permissions: types.VMCPProfilePermissions{
+				AllowedComponents: map[string]types.VMCPComponentSet{"x": {AllowedTools: []string{}}},
+			}},
+		},
+	}
+
+	reduced := reduceCatalogVMCP(existing, requested, true)
+
+	// A nil AllowedTools grants every tool, so narrowing it to an empty list must not look unchanged.
+	require.NotNil(t, reduced)
+	tools := reduced.Spec.Manifest.Profiles[0].Permissions.AllowedComponents["x"].AllowedTools
+	require.NotNil(t, tools)
+	require.Empty(t, tools)
+}
