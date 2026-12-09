@@ -260,13 +260,6 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 		}
 	}
 
-	// Filter after applying grants so component positions still match the readiness results.
-	if _, apiKey := principal.APIKeyAttributionFromUser(user); apiKey {
-		components = slices.DeleteFunc(components, func(component ComponentServer) bool {
-			return componentsByID[component.ComponentID].CatalogEntry.Manifest.Runtime == types.RuntimeBuiltin
-		})
-	}
-
 	// Always retain the selected connection through the aggregate loopback.
 	connectID := instance.Name
 	// Match filters against the parent vMCP so every instance inherits them.

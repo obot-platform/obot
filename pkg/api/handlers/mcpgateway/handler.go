@@ -952,9 +952,7 @@ func rewriteProxyRequest(r *httputil.ProxyRequest, upstreamURL *url.URL) {
 }
 
 func (h *Handler) serveAdminMCP(req api.Context, config mcp.ServerConfig, scopedComponent bool) {
-	_, apiKey := principal.APIKeyAttributionFromUser(req.User)
-	if !scopedComponent || !config.ComponentMCPServer || apiKey ||
-		config.MCPCatalogEntryName != adminmcp.EntryID {
+	if !scopedComponent || !config.ComponentMCPServer || config.MCPCatalogEntryName != adminmcp.EntryID {
 		http.Error(req.ResponseWriter, "Obot Admin requires a vMCP component connection", http.StatusForbidden)
 		return
 	}

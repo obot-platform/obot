@@ -26,8 +26,11 @@ The vMCP profile controls access to the component and its tools. The first
 release exposes one read-only tool that lists entries in the default MCP
 catalog. It uses the same administrative read permissions and entry visibility
 as the catalog API's admin view. Calling the tool requires both a vMCP grant for
-the tool and a current role of Admin, Owner, Read-Only Admin, or auditor. Obot
-records the call in the existing MCP audit log.
+the tool and a current role of Admin, Owner, Read-Only Admin, or auditor. The
+role is read from the user's stored role on every call, so an API key's scopes
+can neither raise nor lower it; as for any vMCP component, a key reaches the tool
+when it may connect to the vMCP. Obot records
+the call in the existing MCP audit log.
 
 ### Catalog discovery and storage
 

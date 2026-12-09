@@ -9,7 +9,6 @@ import (
 	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/mcp"
-	"github.com/obot-platform/obot/pkg/principal"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apiserver/pkg/authentication/user"
 )
@@ -19,7 +18,6 @@ func TestAdminMCPGatewayDispatch(t *testing.T) {
 		name       string
 		role       string
 		wrongEntry bool
-		apiKey     bool
 		direct     bool
 		standalone bool
 		wantStatus int
@@ -57,19 +55,10 @@ func TestAdminMCPGatewayDispatch(t *testing.T) {
 			role:       types.GroupBasic,
 			wantStatus: http.StatusNoContent,
 		},
-		{
-			name:       "owner API key",
-			role:       types.GroupOwner,
-			apiKey:     true,
-			wantStatus: http.StatusForbidden,
-		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			caller := &user.DefaultInfo{
 				Extra: map[string][]string{"obot_groups": {test.role}},
-			}
-			if test.apiKey {
-				caller.Extra[principal.APIKeyIDExtra] = []string{"1"}
 			}
 			config := mcp.ServerConfig{
 				ComponentMCPServer:  !test.standalone,

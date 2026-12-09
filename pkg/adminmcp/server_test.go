@@ -3,14 +3,18 @@ package adminmcp
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apiserver/pkg/authentication/user"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -91,4 +95,71 @@ func TestEnsureCatalogEntryRetriesAfterRuleFailure(t *testing.T) {
 	require.NoError(t, EnsureCatalogEntry(ctx, client))
 	require.NoError(t, client.Get(ctx, entryKey, &v1.MCPServerCatalogEntry{}))
 	require.NoError(t, client.Get(ctx, ruleKey, &v1.AccessControlRule{}))
+}
+
+// The tool's role comes from obot_groups, which authentication fills from the user's stored role, so an API key's
+// scopes can never raise it.
+func TestListCatalogEntriesRole(t *testing.T) {
+	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).
+		WithIndex(&v1.MCPServerCatalogEntry{}, "spec.mcpCatalogName", func(obj kclient.Object) []string {
+			return []string{obj.(*v1.MCPServerCatalogEntry).Spec.MCPCatalogName}
+		}).
+		WithObjects(&v1.MCPCatalog{Name: system.DefaultCatalog, Namespace: system.DefaultNamespace}).
+		Build()
+	require.NoError(t, EnsureCatalogEntry(t.Context(), storage))
+	// What the vMCP component hop token carries in Groups, whatever the original credential was.
+	hopGroups := []string{types.GroupMCP, types.GroupCompositeMCP, types.GroupAuthenticated}
+
+	for _, test := range []struct {
+		name       string
+		obotGroups []string
+		apiKey     bool
+		wantErr    bool
+	}{
+		{
+			name:       "owner session",
+			obotGroups: types.RoleOwner.Groups(),
+		},
+		{
+			name:       "owner API key",
+			obotGroups: types.RoleOwner.Groups(),
+			apiKey:     true,
+		},
+		{
+			name:       "basic session",
+			obotGroups: types.RoleBasic.Groups(),
+			wantErr:    true,
+		},
+		{
+			name:       "basic API key",
+			obotGroups: types.RoleBasic.Groups(),
+			apiKey:     true,
+			wantErr:    true,
+		},
+		{
+			name:    "agent without a role",
+			apiKey:  true,
+			wantErr: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			caller := &user.DefaultInfo{Groups: hopGroups, Extra: map[string][]string{}}
+			if test.obotGroups != nil {
+				caller.Extra["obot_groups"] = test.obotGroups
+			}
+			if test.apiKey {
+				caller.Extra[principal.APIKeyIDExtra] = []string{"1"}
+			}
+			req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage)
+
+			_, result, err := listCatalogEntries(req.Context(), nil, struct{}{})
+			if test.wantErr {
+				require.EqualError(t, err, "administrative read access is required to list MCP catalog entries")
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, result.Items, 1)
+			require.Equal(t, EntryID, result.Items[0].ID)
+		})
+	}
 }
