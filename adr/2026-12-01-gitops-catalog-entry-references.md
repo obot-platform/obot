@@ -54,8 +54,9 @@ components:
     mcpServerCatalogEntryKey: obot::default-internal-search-k7q9m
 ```
 
-The catalog entry ID is the path segment after `/mcp-servers/c/` in its details
-URL and is also available from the API.
+The catalog entry details page has a copy icon for the full `obot::<id>`
+reference. The ID is also the path segment after `/mcp-servers/c/` in the
+details URL and is available from the API.
 
 Failed automatic updates retain the last working snapshot and report the
 failure; new vMCPs remain undeployed. Valid access reductions and confirmed Git

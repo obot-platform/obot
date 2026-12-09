@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import CopyButton from '$lib/components/CopyButton.svelte';
 	import Layout from '$lib/components/Layout.svelte';
 	import McpServerEntryForm from '$lib/components/admin/McpServerEntryForm.svelte';
 	import McpDeprecatedNotice from '$lib/components/mcp/McpDeprecatedNotice.svelte';
@@ -30,6 +31,12 @@
 	let serverScopeEntity = $derived(workspaceId ? ('workspace' as const) : ('catalog' as const));
 	let serverScopeID = $derived(workspaceId || DEFAULT_MCP_CATALOG_ID);
 	let preview = $derived(isConnectorsNavigation(page.url));
+	// GitOps vMCPs can reference catalog entries by ID, except workspace and detached entries.
+	let gitOpsReference = $derived(
+		profile.current.hasAdminAccess?.() && catalogEntry && !workspaceId && !catalogEntry.detached
+			? `obot::${catalogEntry.id}`
+			: undefined
+	);
 
 	async function acceptOwnership() {
 		if (!catalogEntry) return;
@@ -94,7 +101,17 @@
 			id={serverScopeID}
 			entity={serverScopeEntity}
 			limitViews={preview ? ['overview', 'tools'] : undefined}
-		/>
+		>
+			{#snippet titleActions()}
+				<CopyButton
+					text={gitOpsReference}
+					tooltipText={m.mcps_copy_gitops_reference_tooltip()}
+					tooltipPlacement="bottom"
+					noButtonText
+					classes={{ button: 'btn btn-square btn-ghost btn-sm text-muted-content' }}
+				/>
+			{/snippet}
+		</McpServerEntryForm>
 	</div>
 </Layout>
 

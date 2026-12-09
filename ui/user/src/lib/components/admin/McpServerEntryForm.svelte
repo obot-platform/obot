@@ -63,6 +63,7 @@
 		ExternalLink,
 		X
 	} from '@lucide/svelte';
+	import type { Snippet } from 'svelte';
 	import { onMount, untrack } from 'svelte';
 	import { twMerge } from 'tailwind-merge';
 
@@ -87,6 +88,8 @@
 		allowMultiUserServerConfigurationEdit?: boolean;
 		connectOnly?: boolean;
 		hideTitleBarAction?: boolean;
+		// Rendered right after the server name in the title bar.
+		titleActions?: Snippet;
 	}
 
 	let {
@@ -109,7 +112,8 @@
 		configuredServers,
 		allowMultiUserServerConfigurationEdit,
 		connectOnly,
-		hideTitleBarAction = false
+		hideTitleBarAction = false,
+		titleActions
 	}: Props = $props();
 
 	let entry = $state(untrack(() => initialEntry));
@@ -700,6 +704,7 @@
 						{getMCPDisplayName(entry)}
 					{/if}
 				</h1>
+				{@render titleActions?.()}
 				<div class="pill-rounded">
 					{getMcpValueLabel(getServerTypeLabel(entry))}
 				</div>
