@@ -3,10 +3,12 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
@@ -33,9 +35,16 @@ type oauthDebuggerRouteScope struct {
 }
 
 // oauthDebuggerAuthServer is a minimal OAuth authorization server that supports dynamic
-// client registration and the authorization code token exchange.
+// client registration and the authorization code token exchange. It also serves an MCP endpoint at /mcp
+// and the discovery documents that lead from it to the authorization server.
 type oauthDebuggerAuthServer struct {
 	*httptest.Server
+
+	// withoutOAuth makes /mcp initialize without an OAuth challenge.
+	withoutOAuth atomic.Bool
+	// invalidResourceMetadata makes the protected resource metadata unparseable.
+	invalidResourceMetadata atomic.Bool
+	registrations           atomic.Int32
 
 	lock       sync.Mutex
 	tokenForms []url.Values
@@ -47,8 +56,8 @@ type oauthDebuggerRequestHarness struct {
 	gatewayClient *gatewayclient.Client
 }
 
-func (s oauthDebuggerRouteScope) setPathValues(req *http.Request, serverID string) {
-	req.SetPathValue("mcp_server_id", serverID)
+func (s oauthDebuggerRouteScope) setPathValues(req *http.Request, idKey, id string) {
+	req.SetPathValue(idKey, id)
 	if s.catalogID != "" {
 		req.SetPathValue("catalog_id", s.catalogID)
 	}
@@ -62,7 +71,40 @@ func newOAuthDebuggerAuthServer(t *testing.T) *oauthDebuggerAuthServer {
 
 	s := &oauthDebuggerAuthServer{}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, _ *http.Request) {
+		if s.withoutOAuth.Load() {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+			return
+		}
+		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource/mcp"`, s.URL))
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if s.invalidResourceMetadata.Load() {
+			_, _ = w.Write([]byte(`{`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"resource":              s.URL + "/mcp",
+			"authorization_servers": []string{s.URL},
+		})
+	})
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(mcp.AuthorizationServerMetadata{
+			Issuer:                            s.URL,
+			AuthorizationEndpoint:             s.URL + "/authorize",
+			TokenEndpoint:                     s.URL + "/token",
+			RegistrationEndpoint:              s.URL + "/register",
+			ResponseTypesSupported:            []string{"code"},
+			GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
+			TokenEndpointAuthMethodsSupported: []string{"client_secret_post"},
+		})
+	})
 	mux.HandleFunc("POST /register", func(w http.ResponseWriter, _ *http.Request) {
+		s.registrations.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -160,6 +202,12 @@ func newOAuthDebuggerRequestHarness(t *testing.T, objects ...kclient.Object) oau
 
 func (h oauthDebuggerRequestHarness) do(t *testing.T, handler func(*MCPHandler, api.Context) error, userID, serverID string, scope oauthDebuggerRouteScope, body any) (*httptest.ResponseRecorder, error) {
 	t.Helper()
+	return h.doAt(t, handler, userID, "mcp_server_id", serverID, scope, body)
+}
+
+// doAt calls handler with the route's ID path value, such as mcp_server_id or entry_id, set to id.
+func (h oauthDebuggerRequestHarness) doAt(t *testing.T, handler func(*MCPHandler, api.Context) error, userID, idKey, id string, scope oauthDebuggerRouteScope, body any) (*httptest.ResponseRecorder, error) {
+	t.Helper()
 
 	var reqBody bytes.Buffer
 	if body != nil {
@@ -167,7 +215,7 @@ func (h oauthDebuggerRequestHarness) do(t *testing.T, handler func(*MCPHandler, 
 	}
 	req := httptest.NewRequest(http.MethodPost, "/", &reqBody)
 	req.Header.Set("Content-Type", "application/json")
-	scope.setPathValues(req, serverID)
+	scope.setPathValues(req, idKey, id)
 
 	recorder := httptest.NewRecorder()
 	err := handler(h.handler, api.Context{

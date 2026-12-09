@@ -263,6 +263,7 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		"github.com/obot-platform/obot/apiclient/types.OAuthClientManifest":                       schema_obot_platform_obot_apiclient_types_OAuthClientManifest(ref),
 		"github.com/obot-platform/obot/apiclient/types.OAuthDebuggerAuthorizationURL":             schema_obot_platform_obot_apiclient_types_OAuthDebuggerAuthorizationURL(ref),
 		"github.com/obot-platform/obot/apiclient/types.OAuthDebuggerAuthorizationURLRequest":      schema_obot_platform_obot_apiclient_types_OAuthDebuggerAuthorizationURLRequest(ref),
+		"github.com/obot-platform/obot/apiclient/types.OAuthDebuggerEntryRequest":                 schema_obot_platform_obot_apiclient_types_OAuthDebuggerEntryRequest(ref),
 		"github.com/obot-platform/obot/apiclient/types.OAuthDebuggerTokenRequest":                 schema_obot_platform_obot_apiclient_types_OAuthDebuggerTokenRequest(ref),
 		"github.com/obot-platform/obot/apiclient/types.OAuthMetadata":                             schema_obot_platform_obot_apiclient_types_OAuthMetadata(ref),
 		"github.com/obot-platform/obot/apiclient/types.OAuthToken":                                schema_obot_platform_obot_apiclient_types_OAuthToken(ref),
@@ -13485,6 +13486,51 @@ func schema_obot_platform_obot_apiclient_types_OAuthDebuggerAuthorizationURLRequ
 					},
 				},
 				Required: []string{"state"},
+			},
+		},
+	}
+}
+
+func schema_obot_platform_obot_apiclient_types_OAuthDebuggerEntryRequest(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "OAuthDebuggerEntryRequest is the body of every OAuth debugger step for a catalog entry. The debugger keeps no configuration between steps, so each step carries the configuration to debug with.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"config": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"object"},
+							AdditionalProperties: &spec.SchemaOrBool{
+								Allows: true,
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"url": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"state": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"code": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+				},
 			},
 		},
 	}

@@ -19,6 +19,7 @@ import (
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 type oauthTestClientCredLookup struct {
@@ -1460,4 +1461,29 @@ func TestStorageBackedTokenSourceRetriesSaveAfterRotation(t *testing.T) {
 	require.Equal(t, 1, calls, "retry the save without consuming the old refresh token again")
 	require.Equal(t, 3, storage.setCalls)
 	require.Same(t, token, storage.lastToken)
+}
+
+// TestOAuthMetadataStatusCarriesEveryField guards the conversion shared by MCP server metadata sync and the
+// OAuth debugger: a dropped field would silently break CIMD or dynamic client registration.
+func TestOAuthMetadataStatusCarriesEveryField(t *testing.T) {
+	status := OAuthMetadataStatus(OAuthMetadata{
+		ProtectedResourceMetadataURL:      "https://mcp.example.com/.well-known/oauth-protected-resource",
+		ResourceURL:                       "https://mcp.example.com/mcp",
+		AuthorizationServerMetadataURL:    "https://auth.example.com/.well-known/oauth-authorization-server",
+		ProtectedResourceMetadata:         json.RawMessage(`{"resource":"https://mcp.example.com/mcp"}`),
+		AuthorizationServerMetadata:       json.RawMessage(`{"issuer":"https://auth.example.com"}`),
+		ClientRegistration:                json.RawMessage(`{"client_name":"Obot"}`),
+		DynamicClientRegistration:         true,
+		ClientIDMetadataDocumentSupported: true,
+	})
+
+	require.Equal(t, &v1.OAuthMetadata{
+		ProtectedResourceURL:              "https://mcp.example.com/.well-known/oauth-protected-resource",
+		AuthorizationServerURL:            "https://auth.example.com/.well-known/oauth-authorization-server",
+		ProtectedResourceMetadata:         runtime.RawExtension{Raw: json.RawMessage(`{"resource":"https://mcp.example.com/mcp"}`)},
+		AuthorizationServerMetadata:       runtime.RawExtension{Raw: json.RawMessage(`{"issuer":"https://auth.example.com"}`)},
+		ClientRegistration:                runtime.RawExtension{Raw: json.RawMessage(`{"client_name":"Obot"}`)},
+		DynamicClientRegistration:         true,
+		ClientIDMetadataDocumentSupported: true,
+	}, status)
 }

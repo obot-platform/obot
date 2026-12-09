@@ -129,3 +129,12 @@ type OAuthDebuggerTokenRequest struct {
 	Code  string `json:"code"`
 	State string `json:"state"`
 }
+
+// OAuthDebuggerEntryRequest is the body of every OAuth debugger step for a catalog entry. The debugger keeps
+// no configuration between steps, so each step carries the configuration to debug with.
+type OAuthDebuggerEntryRequest struct {
+	Config map[string]string `json:"config,omitempty"`
+	URL    string            `json:"url,omitempty"`
+	State  string            `json:"state,omitempty"`
+	Code   string            `json:"code,omitempty"`
+}
