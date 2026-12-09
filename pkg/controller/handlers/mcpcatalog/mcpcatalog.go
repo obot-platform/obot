@@ -89,6 +89,11 @@ type userInfo struct {
 // the controller schedules the next periodic sync once it starts.
 type discardResponse struct{}
 
+// sourceEntryKey identifies the entry Git defines for a key within one source.
+type sourceEntryKey struct {
+	source, entryKey string
+}
+
 func New(defaultCatalogPath, defaultSystemCatalogPath, imageRegistry string, gatewayClient *gclient.Client, accessControlRuleHelper *accesscontrolrule.Helper, mcpSessionManager *mcp.SessionManager, maxRepoSizeMB int) *Handler {
 	remoteURLValidationConfig := mcpSessionManager.RemoteMCPURLValidationConfig()
 	validationOptions := mcpSessionManager.ValidationOptions()
@@ -152,6 +157,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 
 	toAdd := make([]kclient.Object, 0)
 	versionSkippedRefs := make(map[string]struct{})
+	duplicateKeys := make(map[sourceEntryKey]struct{})
 	mcpCatalog.Status.SyncErrors = make(map[string]string)
 
 	for _, sourceURL := range mcpCatalog.Spec.SourceURLs {
@@ -165,8 +171,9 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			mcpCatalog.Status.SyncErrors[sourceURL] = err.Error()
 			continue
 		}
-		objs, skippedRefs, err := h.readMCPCatalog(req.Ctx, mcpCatalog.Name, sourceURL, token, validationOptions)
+		objs, skippedRefs, duplicates, err := h.readMCPCatalogEntries(req.Ctx, mcpCatalog.Name, sourceURL, token, validationOptions)
 		maps.Copy(versionSkippedRefs, skippedRefs)
+		maps.Copy(duplicateKeys, duplicates)
 		if err != nil {
 			slog.Warn("Catalog source is incomplete; skipping invalid entries and retaining missing entries", "source", sourceURL, "error", err)
 			mcpCatalog.Status.SyncErrors[sourceURL] = err.Error()
@@ -178,7 +185,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		toAdd = append(toAdd, objs...)
 	}
 
-	toAdd, conflictErrors, err := filterConflictingCatalogEntries(req.Ctx, req.Client, mcpCatalog.Namespace, toAdd)
+	toAdd, conflictErrors, err := filterConflictingCatalogEntries(req.Ctx, req.Client, mcpCatalog.Namespace, toAdd, duplicateKeys)
 	if err != nil {
 		return fmt.Errorf("failed to check catalog entry conflicts: %w", err)
 	}
@@ -331,7 +338,7 @@ func addSyncError(syncErrors map[string]string, sourceURL, errMsg string) {
 	}
 }
 
-func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, namespace string, objs []kclient.Object) ([]kclient.Object, map[string]string, error) {
+func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, namespace string, objs []kclient.Object, duplicateKeys map[sourceEntryKey]struct{}) ([]kclient.Object, map[string]string, error) {
 	result := make([]kclient.Object, 0, len(objs))
 	errsBySourceURL := make(map[string]string)
 	var existingEntries v1.MCPServerCatalogEntryList
@@ -344,21 +351,15 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 		existingByName[kclient.ObjectKeyFromObject(entry)] = *entry
 	}
 
-	// Several desired entries can share one object name, because an entry is named from its display name alone. A
-	// saved assignment is only stale when none of them is the source and key it was approved for.
-	type sourceEntryKey struct {
-		source, entryKey string
-	}
-	desiredRefs := make(map[kclient.ObjectKey]map[sourceEntryKey]bool)
+	// Several desired entries can share one object name, because an entry is named from its display name alone, and
+	// apply writes them in order, so the object ends up as the last of them. That is the only entry a saved
+	// assignment can still belong to.
+	appliedLast := make(map[kclient.ObjectKey]sourceEntryKey)
 	desiredNames := make(map[sourceEntryKey]map[string]bool)
 	for _, obj := range objs {
 		if entry, ok := obj.(*v1.MCPServerCatalogEntry); ok {
-			key := kclient.ObjectKeyFromObject(entry)
 			ref := sourceEntryKey{entry.Spec.SourceURL, entry.Spec.Manifest.EntryKey}
-			if desiredRefs[key] == nil {
-				desiredRefs[key] = make(map[sourceEntryKey]bool)
-			}
-			desiredRefs[key][ref] = true
+			appliedLast[kclient.ObjectKeyFromObject(entry)] = ref
 			if desiredNames[ref] == nil {
 				desiredNames[ref] = make(map[string]bool)
 			}
@@ -378,7 +379,13 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 		if assignment == nil || !stored.IsGitManaged() {
 			continue
 		}
-		names := desiredNames[sourceEntryKey{assignment.SourceURL, assignment.EntryKey}]
+		ref := sourceEntryKey{assignment.SourceURL, assignment.EntryKey}
+		// A key the source defines twice is not defined by Git at all: the reader kept one entry for it by file
+		// order, which says nothing about which one was meant, so it is no evidence that this object was superseded.
+		if _, duplicated := duplicateKeys[ref]; duplicated {
+			continue
+		}
+		names := desiredNames[ref]
 		if len(names) == 0 || names[stored.Name] {
 			continue
 		}
@@ -420,10 +427,11 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 		// An entry is named from its display name, so Git can reuse an existing object for an entry of another source
 		// or key, such as when an administrator moves the source. The object is updated in place, as always, but its
 		// assignment was approved for the old source and key: it already stops counting as current, and clearing it
-		// keeps it from counting again if they ever return. An assignment that still matches one of the entries that
-		// share this object is kept, even when another of them is the one this sync applies last.
+		// keeps it from counting again if they ever return. When entries share this object, only the one this sync
+		// applies last is the entry it reflects afterwards: an assignment approved for another would stop counting, and
+		// come back if that entry later went away.
 		if assignment := existing.Spec.TunnelAssignment; assignment != nil && !clearedAssignments[key] &&
-			!desiredRefs[key][sourceEntryKey{assignment.SourceURL, assignment.EntryKey}] {
+			appliedLast[key] != (sourceEntryKey{assignment.SourceURL, assignment.EntryKey}) {
 			if err := clearTunnelAssignment(ctx, c, key); err != nil {
 				return nil, nil, err
 			}
@@ -721,6 +729,13 @@ func (h *Handler) readSystemMCPCatalog(ctx context.Context, catalogName, sourceU
 // readMCPCatalog returns the catalog entries and vMCPs read from a source, and the source references
 // of entries skipped because the running Obot version is outside their supported range.
 func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, token string, options ...mcp.ValidationOptions) ([]kclient.Object, map[string]struct{}, error) {
+	objs, versionSkippedRefs, _, err := h.readMCPCatalogEntries(ctx, catalogName, sourceURL, token, options...)
+	return objs, versionSkippedRefs, err
+}
+
+// readMCPCatalogEntries is readMCPCatalog that also returns the keys the source defines more than once. It keeps the
+// first entry for such a key and rejects the others, so which entry the key means is not something Git decided.
+func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, sourceURL, token string, options ...mcp.ValidationOptions) ([]kclient.Object, map[string]struct{}, map[sourceEntryKey]struct{}, error) {
 	validationOptions := h.remoteURLValidationConfig
 	if len(options) > 0 {
 		validationOptions = options[0]
@@ -730,6 +745,7 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 	objs := make([]kclient.Object, 0, len(items))
 	errs := []error{err}
 	uniqueEntryKeys := make(map[string]struct{})
+	duplicateKeys := make(map[sourceEntryKey]struct{})
 	uniqueVMCPKeys := make(map[string]struct{})
 	versionSkippedRefs := make(map[string]struct{})
 	for _, item := range items {
@@ -821,6 +837,7 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 
 		if entry.EntryKey != "" {
 			if _, ok := uniqueEntryKeys[entry.EntryKey]; ok {
+				duplicateKeys[sourceEntryKey{sourceURL, entry.EntryKey}] = struct{}{}
 				errs = append(errs, fmt.Errorf("duplicate source entry key %q also used by catalog entry %q", entry.EntryKey, catalogEntryName))
 				continue
 			}
@@ -879,7 +896,7 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 		objs = append(objs, &catalogEntry)
 	}
 
-	return objs, versionSkippedRefs, errors.Join(errs...)
+	return objs, versionSkippedRefs, duplicateKeys, errors.Join(errs...)
 }
 
 // inObotVersionRange reports whether a catalog item applies to the running Obot version. Only the

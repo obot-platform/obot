@@ -285,3 +285,77 @@ func TestCatalogSyncKeepsAssignmentOfEntryMissingFromPartialSync(t *testing.T) {
 	require.NotNil(t, entries[0].Spec.TunnelAssignment, "a parse error cleared an assignment")
 	require.NotNil(t, catalog.CurrentTunnelAssignment(&entries[0]))
 }
+
+// TestCatalogSyncKeepsAssignmentWhenAKeyIsDefinedTwice checks that an entry key committed to Git twice by mistake does
+// not clear the assignment of the entry that already had it. The reader keeps the first of the two by file order,
+// which is not Git saying the key was renamed, so the original must not be treated as superseded, and fixing Git must
+// not leave the assignment gone.
+func TestCatalogSyncKeepsAssignmentWhenAKeyIsDefinedTwice(t *testing.T) {
+	dir := t.TempDir()
+	writeRemoteEntryFile(t, dir, "inventory.yaml", "inventory", "Inventory")
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+
+	syncCatalog(t, handler, client, catalog)
+	assigned := assignTunnelWithRevision(t, client, listEntries(t, client)[0], catalog.TunnelSourceRevision(dir))
+	assignmentOf := func() *v1.CatalogEntryTunnelAssignment {
+		t.Helper()
+		for _, entry := range listEntries(t, client) {
+			if entry.Name == assigned.Name {
+				return entry.Spec.TunnelAssignment
+			}
+		}
+		t.Fatalf("entry %s is gone", assigned.Name)
+		return nil
+	}
+
+	// A copy of the file, with a new name and the key left as it was, that sorts before the original.
+	writeRemoteEntryFile(t, dir, "a-new.yaml", "inventory", "Brand New")
+	syncCatalog(t, handler, client, catalog)
+	require.NotEmpty(t, catalog.Status.SyncErrors, "the duplicated key must be reported")
+	require.NotNil(t, assignmentOf(), "a duplicated key cleared the assignment of the original entry")
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "a-new.yaml")))
+	syncCatalog(t, handler, client, catalog)
+	require.Empty(t, catalog.Status.SyncErrors)
+	require.NotNil(t, assignmentOf(), "the assignment did not survive Git being fixed")
+}
+
+// TestCatalogSyncClearsAssignmentNotOnTheEntryAppliedLast checks that when a second entry takes over a shared object,
+// an assignment approved for the entry that no longer is the object is cleared, and does not count again if the
+// second entry goes away. Apply writes entries in order, so the object ends up as the last of them.
+func TestCatalogSyncClearsAssignmentNotOnTheEntryAppliedLast(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	writeRemoteEntry(t, first, "inventory", "Shared Name")
+	writeRemoteEntry(t, second, "inventory", "Shared Name")
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{first}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+
+	syncCatalog(t, handler, client, catalog)
+	shared := assignTunnelWithRevision(t, client, listEntries(t, client)[0], catalog.TunnelSourceRevision(first))
+	require.NotNil(t, catalog.CurrentTunnelAssignment(&shared), "the assignment must be current for this test")
+	entryOf := func() v1.MCPServerCatalogEntry {
+		t.Helper()
+		entries := listEntries(t, client)
+		require.Len(t, entries, 1)
+		return entries[0]
+	}
+
+	catalog.Spec.SourceURLs = []string{first, second}
+	require.NoError(t, client.Update(t.Context(), catalog))
+	syncCatalog(t, handler, client, catalog)
+	got := entryOf()
+	require.Equal(t, second, got.Spec.SourceURL, "the last entry must be the one the object reflects")
+	require.Nil(t, got.Spec.TunnelAssignment, "an assignment approved for an entry the object no longer is was kept")
+
+	catalog.Spec.SourceURLs = []string{first}
+	require.NoError(t, client.Update(t.Context(), catalog))
+	syncCatalog(t, handler, client, catalog)
+	got = entryOf()
+	require.Equal(t, first, got.Spec.SourceURL)
+	require.Nil(t, catalog.CurrentTunnelAssignment(&got), "the old approval counts again")
+}

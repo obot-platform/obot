@@ -40,6 +40,8 @@ Renaming an entry in Git therefore replaces its catalog entry, and the saved ass
 The API finds the replacement by the same source URL and `entryKey`, so the operator applies the assignment again without changing the Terraform configuration.
 A sync that cannot parse a whole source skips removing missing entries, so after a rename the old and the new object can both exist for a while.
 The API then resolves the most recently created one, which is the replacement, and sync clears the superseded object's assignment as soon as it sees the rename, so it no longer blocks changes to the tunnel.
+If the entry is renamed and then renamed back while the source still fails to parse, the most recently created object is the interim one, so an assignment applied in that window is cleared by the next sync. Applying it again after the source is fixed restores it.
+A key that a source defines twice is not treated as evidence of a rename, so a mistaken duplicate does not clear an assignment.
 Changing the source URL or entry key requires a new tunnel assignment. Sync updates the entry in place and clears an assignment that was saved for another source or key, so a stale approval cannot become current again if they return.
 The catalog records a revision for each source whenever the source is added, and an assignment is current only while the revision it was saved under still matches, so a source that is removed and added again never inherits an old approval.
 
