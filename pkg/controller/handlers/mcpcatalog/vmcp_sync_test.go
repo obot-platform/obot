@@ -1060,18 +1060,26 @@ components:
 	}
 }
 
-func TestReconcileRemovedVMCPsFromUnconfiguredSource(t *testing.T) {
+func TestReconcileRemovedVMCPsSparesFailedSources(t *testing.T) {
 	tests := []struct {
 		name              string
+		vmcpSourceURL     string
 		incompleteSources map[string]string
 		wantDeleted       bool
 	}{
 		{
-			name:        "all sources read",
-			wantDeleted: true,
+			name:          "unconfigured source, all sources read",
+			vmcpSourceURL: "github.com/obot-platform/old-catalog",
+			wantDeleted:   true,
 		},
 		{
-			name:              "a source failed to read",
+			name:              "unconfigured source, a source failed to read",
+			vmcpSourceURL:     "github.com/obot-platform/old-catalog",
+			incompleteSources: map[string]string{"github.com/obot-platform/catalog": "clone failed"},
+		},
+		{
+			name:              "respelled source failed to read",
+			vmcpSourceURL:     "https://github.com/obot-platform/catalog/",
 			incompleteSources: map[string]string{"github.com/obot-platform/catalog": "clone failed"},
 		},
 	}
@@ -1087,7 +1095,7 @@ func TestReconcileRemovedVMCPsFromUnconfiguredSource(t *testing.T) {
 					Name:       catalog.Name,
 					UID:        catalog.UID,
 				}},
-				Spec: v1.VMCPSpec{SourceURL: "github.com/obot-platform/old-catalog"},
+				Spec: v1.VMCPSpec{SourceURL: tt.vmcpSourceURL},
 			}
 			c := newCatalogFakeClient(catalog, vmcp)
 
