@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -783,6 +784,63 @@ func TestCatalogSyncDoesNotCreateVMCPsWithVersionSkippedComponents(t *testing.T)
 	var vmcps v1.VMCPList
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Empty(t, vmcps.Items)
+}
+
+func TestCatalogSyncVersionSkipDoesNotHideMissingComponent(t *testing.T) {
+	originalTag := version.Tag
+	t.Cleanup(func() { version.Tag = originalTag })
+
+	vmcpDir, otherDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(otherDir, "catalog.yaml"), []byte(`- entryKey: bar
+  name: Bar
+  runtime: npx
+  npxConfig: {package: bar}
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(vmcpDir, "catalog.yaml"), []byte(fmt.Sprintf(`- entryKey: future
+  name: Future
+  minObotVersion: v0.21.0
+  runtime: npx
+  npxConfig: {package: future}
+- type: vmcp
+  entryKey: bundle
+  displayName: Bundle
+  components:
+    - id: future
+      mcpServerCatalogEntryKey: future
+    - id: bar
+      mcpServerCatalogEntryKey: %s
+`, sourceRef(mcp.SourceIDForURL(otherDir), "bar"))), 0o600))
+
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{vmcpDir, otherDir}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	sync := func(sourceURLs ...string) map[string]string {
+		t.Helper()
+		current := &v1.MCPCatalog{}
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), current))
+		current.Spec.SourceURLs = sourceURLs
+		require.NoError(t, client.Update(t.Context(), current))
+		require.NoError(t, handler.SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), current))
+		return current.Status.SyncErrors
+	}
+	barExists := func() bool {
+		t.Helper()
+		var entries v1.MCPServerCatalogEntryList
+		require.NoError(t, client.List(t.Context(), &entries))
+		return slices.ContainsFunc(entries.Items, func(entry v1.MCPServerCatalogEntry) bool { return entry.Spec.Manifest.Name == "Bar" })
+	}
+
+	version.Tag = "v0.21.0"
+	require.Empty(t, sync(vmcpDir, otherDir))
+	require.True(t, barExists())
+
+	// The first component is version-skipped and the second one's source was removed. The missing
+	// component must be reported, which keeps its entry rather than silently pruning it.
+	version.Tag = "v0.20.0"
+	require.Contains(t, sync(vmcpDir)[vmcpDir], "was not found")
+	require.True(t, barExists())
 }
 
 func TestCatalogSyncDeletesUnreferencedVersionSkippedEntries(t *testing.T) {
