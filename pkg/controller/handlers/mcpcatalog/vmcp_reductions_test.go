@@ -57,35 +57,51 @@ func TestReduceCatalogVMCPNarrowsAllToolsToNone(t *testing.T) {
 	require.Empty(t, tools)
 }
 
-func TestReduceCatalogVMCPIgnoresOtherInvalidProfiles(t *testing.T) {
+func TestReduceCatalogVMCPNarrowsEachProfileSeparately(t *testing.T) {
 	everyone := []types.Subject{{Type: types.SubjectTypeSelector, ID: types.SubjectWildcardID}}
 	user42 := []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}
 	allComponents := types.VMCPProfilePermissions{AllowAllComponents: true}
-	// The requested writers profile names a component that does not exist, so the requested
-	// profiles as a whole do not validate.
-	invalidWriters := types.VMCPProfile{ID: "writers", Name: "writers", Subjects: everyone, Permissions: types.VMCPProfilePermissions{
+	// The requested writers profile names a component that does not exist.
+	brokenWriters := types.VMCPProfile{ID: "writers", Name: "writers", Subjects: everyone, Permissions: types.VMCPProfilePermissions{
 		AllowedComponents: map[string]types.VMCPComponentSet{"typo": {}},
 	}}
 	tests := []struct {
-		name         string
-		requested    []types.VMCPProfile
-		wantSubjects []types.Subject
+		name      string
+		requested []types.VMCPProfile
+		// wantReaders is the deployed readers profile's subjects after the reduction; nil means
+		// the profile was revoked.
+		wantReaders []types.Subject
 	}{
 		{
-			name: "narrowed despite another invalid profile",
+			name: "narrowed despite another broken profile",
 			requested: []types.VMCPProfile{
 				{ID: "readers", Name: "readers", Subjects: user42, Permissions: allComponents},
-				invalidWriters,
+				brokenWriters,
 			},
-			wantSubjects: user42,
+			wantReaders: user42,
 		},
 		{
-			name: "duplicated ID grants nothing",
+			name: "broken profile left as deployed",
 			requested: []types.VMCPProfile{
-				{ID: "readers", Name: "readers", Subjects: everyone, Permissions: allComponents},
-				{ID: "readers", Name: "readers-again", Subjects: everyone, Permissions: allComponents},
+				{ID: "readers", Name: "readers", Subjects: []types.Subject{
+					{Type: types.SubjectTypeObotGroup, ID: "eng"},
+					{Type: types.SubjectTypeUser, ID: ""},
+				}, Permissions: allComponents},
 			},
-			wantSubjects: nil,
+			wantReaders: everyone,
+		},
+		{
+			name: "duplicated ID left as deployed",
+			requested: []types.VMCPProfile{
+				{ID: "readers", Name: "readers", Subjects: user42, Permissions: allComponents},
+				{ID: "readers", Name: "readers-again", Subjects: user42, Permissions: allComponents},
+			},
+			wantReaders: everyone,
+		},
+		{
+			name:        "profile removed from Git is revoked",
+			requested:   []types.VMCPProfile{brokenWriters},
+			wantReaders: nil,
 		},
 	}
 	for _, tt := range tests {
@@ -101,15 +117,17 @@ func TestReduceCatalogVMCPIgnoresOtherInvalidProfiles(t *testing.T) {
 				Profiles:   tt.requested,
 			}
 
-			reduced := reduceCatalogVMCP(existing, requested, true)
+			profiles := existing.Spec.Manifest.Profiles
+			if reduced := reduceCatalogVMCP(existing, requested, true); reduced != nil {
+				profiles = reduced.Spec.Manifest.Profiles
+			}
 
-			require.NotNil(t, reduced)
-			if tt.wantSubjects == nil {
-				require.Empty(t, reduced.Spec.Manifest.Profiles)
+			if tt.wantReaders == nil {
+				require.Empty(t, profiles)
 				return
 			}
-			require.Len(t, reduced.Spec.Manifest.Profiles, 1)
-			require.Equal(t, tt.wantSubjects, reduced.Spec.Manifest.Profiles[0].Subjects)
+			require.Len(t, profiles, 1)
+			require.Equal(t, tt.wantReaders, profiles[0].Subjects)
 		})
 	}
 }

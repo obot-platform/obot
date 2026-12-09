@@ -61,6 +61,8 @@ details URL and is available from the API.
 Failed automatic updates retain the last working snapshot and report the
 failure; new vMCPs remain undeployed. Valid access reductions and confirmed Git
 removal of definitions or components still apply despite update failures.
+Reductions apply per profile: a profile whose Git definition is invalid is left
+as deployed and reported, without blocking reductions in other profiles.
 Confirm removals from successful, sufficiently complete source reads; failed or
 incomplete reads do not establish deletion.
 
