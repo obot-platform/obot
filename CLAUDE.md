@@ -123,7 +123,7 @@ Follow [`adr/README.md`](adr/README.md). Do not open new proposals in the retire
 External user connections must go through a virtual MCP server (vMCP). Direct user connections to individual MCP servers are not supported. Internal vMCP-to-component connections are implementation details, not a standalone user connection or login flow.
 
 - vMCP - the only resource that exposes newly created MCP endpoints. It holds one or more catalog components, each with a snapshot of its catalog entry (see `adr/2026-09-01-virtual-mcps.md`).
-- `MCPServerCatalogEntry` - Server template. Runtimes are defined in `apiclient/types/mcpserver.go`; `npx` and `uvx` use STDIO, `containerized` and `remote` use HTTP.
+- `MCPServerCatalogEntry` - Server template. Runtimes are defined in `apiclient/types/mcpserver.go`.
 - `MCPServer` - A running backing server. A component's server is either shared and owned by the vMCP, or dedicated to one user and owned by that user's `vMCPInstance`.
 - `MCPServerInstance` - A user's connection to a shared backing server, owned by the user's `vMCPInstance`.
 - Standalone single-user and multi-user servers, composite servers (runtime `composite`), and `serverUserType` remain only for migration compatibility.

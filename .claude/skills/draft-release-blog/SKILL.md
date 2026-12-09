@@ -51,7 +51,7 @@ If no release exists yet, ask the user whether to run `draft-release` first, or 
 
 ### 2. Structure the roundup
 
-Every obot release blog this skill drafts uses the multi-feature roundup shape. Aim for about the length of the two reference posts (you noted their word counts under "Voice reference"). The structure is:
+Every obot release blog this skill drafts uses the multi-feature roundup shape. Aim for about the length of the reference posts that are multi-feature roundups (you noted their word counts under "Voice reference"); if neither is, look further back for one that is. The structure is:
 
 - **Opener** (1-2 short paragraphs). Always lead with the plain fact that the release is out, then state concretely what it adds. There is one opener pattern, not a menu: start with `The Obot Platform <VERSION> release is out.` (or a very close variant), then short factual sentences naming the headline change and the other notable ones. No problem-first hook, no suspense, no marketing framing. See step 6 for the required pattern, the model opener, and the banned phrasings.
 - **One `## <Feature Name>` section per feature**, in the same order as the release notes' Big Updates. Each section gives the concrete problem, how the feature works, and (where relevant) a short code/config example.
