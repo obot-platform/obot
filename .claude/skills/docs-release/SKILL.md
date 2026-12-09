@@ -20,7 +20,7 @@ Run make commands from the repo root. Docker must be running (`gen-docs-release`
 
 ### 1. Branch from the latest main
 
-Create a `docs-release-vX.Y` branch from the latest obot-platform/obot `main`.
+Start a branch from the latest obot-platform/obot `main`.
 
 ### 2. Snapshot and drop
 
