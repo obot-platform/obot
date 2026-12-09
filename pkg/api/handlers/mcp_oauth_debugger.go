@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -70,7 +71,7 @@ func (m *MCPHandler) RegisterOAuthDebuggerClient(req api.Context) error {
 	staticClient := clientID != ""
 	var registered types.OAuthClient
 	if staticClient {
-		registered = oauthDebuggerStaticClient(clientID, clientSecret, authServer)
+		registered = oauthDebuggerStaticClient(clientID, authServer)
 	} else if useCIMD {
 		clientID = system.OAuthClientIDMetadataURL(m.serverURL)
 		clientSecret = ""
@@ -148,7 +149,7 @@ func (m *MCPHandler) GetOAuthDebuggerAuthorizationURL(req api.Context) error {
 		return types.NewErrBadRequest("state is required")
 	}
 
-	storedClient, err := req.GatewayClient.GetMCPOAuthPendingState(req.Context(), input.State)
+	storedClient, err := getOAuthDebuggerPendingState(req, input.State)
 	if err != nil {
 		return err
 	}
@@ -187,7 +188,7 @@ func (m *MCPHandler) ExchangeOAuthDebuggerToken(req api.Context) error {
 		return types.NewErrBadRequest("state is required")
 	}
 
-	pendingState, err := req.GatewayClient.GetMCPOAuthPendingState(req.Context(), input.State)
+	pendingState, err := getOAuthDebuggerPendingState(req, input.State)
 	if err != nil {
 		return err
 	}
@@ -223,6 +224,15 @@ func (m *MCPHandler) ExchangeOAuthDebuggerToken(req api.Context) error {
 		TokenType:    token.TokenType,
 		ExpiresIn:    expiresIn,
 	})
+}
+
+// getOAuthDebuggerPendingState reports an unknown, expired or already exchanged state as not found.
+func getOAuthDebuggerPendingState(req api.Context, state string) (*gwtypes.MCPOAuthPendingState, error) {
+	pendingState, err := req.GatewayClient.GetMCPOAuthPendingState(req.Context(), state)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, types.NewErrNotFound("OAuth debugger authorization state not found")
+	}
+	return pendingState, err
 }
 
 func quarterToken(token string) string {
@@ -274,6 +284,10 @@ func (m *MCPHandler) oauthDebuggerMetadata(server v1.MCPServer) (mcp.Authorizati
 	}
 	if authServer.TokenEndpoint == "" {
 		return authServer, mcp.ClientRegistrationMetadata{}, "", types.NewErrBadRequest("OAuth metadata does not include token_endpoint")
+	}
+	// The debugger shows the authorization URL as a link, so it must not carry a script or other scheme.
+	if u, err := url.Parse(authServer.AuthorizationEndpoint); err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return authServer, mcp.ClientRegistrationMetadata{}, "", types.NewErrBadRequest("OAuth metadata authorization_endpoint must be an http or https URL")
 	}
 
 	var registration mcp.ClientRegistrationMetadata
@@ -360,10 +374,11 @@ func (m *MCPHandler) oauthDebuggerCIMDClient(authServer mcp.AuthorizationServerM
 	}
 }
 
-func oauthDebuggerStaticClient(clientID, clientSecret string, authServer mcp.AuthorizationServerMetadata) types.OAuthClient {
+// oauthDebuggerStaticClient describes a configured static client to the debugger. Its secret stays server-side:
+// static OAuth secrets are write-only everywhere else.
+func oauthDebuggerStaticClient(clientID string, authServer mcp.AuthorizationServerMetadata) types.OAuthClient {
 	client := types.OAuthClient{
 		ClientID:     clientID,
-		ClientSecret: clientSecret,
 		Static:       true,
 		AuthorizeURL: authServer.AuthorizationEndpoint,
 		TokenURL:     authServer.TokenEndpoint,
