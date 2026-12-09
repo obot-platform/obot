@@ -16,6 +16,10 @@ const (
 	// pkg/localauth. It runs in-process instead of as a daemon from the provider registry.
 	LocalAuthProvider = "local-auth-provider"
 
+	// RecoveryAuthProvider is the built-in provider of support recovery sessions, implemented in pkg/recovery. It has
+	// no AuthProvider resource, is never configured, and its only sign-in is the recovery grant exchange.
+	RecoveryAuthProvider = "obot-recovery"
+
 	// BootstrapName is the reserved name used for the bootstrap user and auth provider.
 	BootstrapName = "bootstrap"
 

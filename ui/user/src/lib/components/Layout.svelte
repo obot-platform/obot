@@ -57,22 +57,27 @@
 		type Layout as LayoutState
 	} from '$lib/context/layout.svelte';
 	import { m } from '$lib/i18n';
+	import { navigateTo } from '$lib/navigation';
 	import { localState } from '$lib/runes/localState.svelte';
-	import { Group } from '$lib/services';
+	import { Group, UserService } from '$lib/services';
 	import {
 		license as licenseStore,
 		profile,
 		responsive,
 		version,
-		appNotification as appNotificationStore
+		appNotification as appNotificationStore,
+		userDeviceSettings
 	} from '$lib/stores';
 	import { adminConfigStore } from '$lib/stores/adminConfig.svelte';
 	import { canRegisterCommunity } from '$lib/stores/license.svelte';
+	import recoveryNotice from '$lib/stores/recoveryNotice.svelte';
+	import { formatLogTimestamp } from '$lib/time';
 	import { resolve } from '$lib/url';
 	import { validateVersionUserLimit } from '$lib/utils';
 	import AppNotificationBanner from './AppNotificationBanner.svelte';
 	import DotDotDot from './DotDotDot.svelte';
 	import InfoTooltip from './InfoTooltip.svelte';
+	import WarningBanner from './WarningBanner.svelte';
 	import SetupSplashDialog from './admin/SetupSplashDialog.svelte';
 	import CommunitySignupBanner from './admin/license/CommunitySignupBanner.svelte';
 	import LicenseViolationBanner from './admin/license/LicenseViolationBanner.svelte';
@@ -96,7 +101,9 @@
 		X,
 		Logs,
 		Settings2,
-		ChevronRight
+		ChevronRight,
+		LifeBuoy,
+		ShieldAlert
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { fade, slide, type TransitionConfig } from 'svelte/transition';
@@ -175,7 +182,7 @@
 		classes,
 		children,
 		onRenderSubContent,
-		hideSidebar,
+		hideSidebar: hideSidebarProp,
 		whiteBackground,
 		main,
 		rightNavActions,
@@ -191,10 +198,16 @@
 		banner,
 		layoutContext,
 		disableResize,
-		hideProfileButton,
+		hideProfileButton: hideProfileButtonProp,
 		alwaysShowHeaderTitle,
 		titleContent
 	}: Props = $props();
+	// A support recovery session may only use the auth providers view, so it gets no navigation and no
+	// profile menu. Its banner comes first in the chain below: it can't be dismissed, and its Finish
+	// recovery button is the only way out.
+	let recovering = $derived(!!profile.current.isRecoveryUser?.());
+	let hideSidebar = $derived(hideSidebarProp || recovering);
+	let hideProfileButton = $derived(hideProfileButtonProp || recovering);
 	let nav = $state<HTMLDivElement>();
 	let sidebarScroll = $state<HTMLDivElement>();
 	let pathname = $derived(page.url.pathname);
@@ -379,6 +392,28 @@
 		}
 	});
 
+	// Only Owners, Admins and Auditors may read the recovery notice, and only while support recovery is
+	// on. Owners carry the admin group too.
+	$effect(() => {
+		if (
+			version.current.recoveryEnabled &&
+			profile.current.loaded &&
+			(profile.current.isAdmin?.() || profile.current.groups.includes(Group.AUDITOR))
+		) {
+			recoveryNotice.initialize();
+		}
+	});
+
+	async function finishRecovery() {
+		try {
+			await UserService.endRecoverySession();
+		} catch {
+			// The request has already reported the failure. Signing out now would leave the session open.
+			return;
+		}
+		navigateTo('/oauth2/sign_out?rd=/');
+	}
+
 	untrack(() => (layoutContext?.initLayout ?? defaultInitLayout)());
 	const layout = untrack(() => (layoutContext?.getLayout ?? defaultGetLayout)());
 
@@ -522,6 +557,17 @@
 		}
 	}
 
+	// Holds the exchange time of the last recovery notice dismissed, so a later exchange is announced
+	// again.
+	const RECOVERY_NOTICE_KEY = '@obot/dismiss-recovery-notice';
+	let recoveryNoticeDismissedFor = localState<string>(RECOVERY_NOTICE_KEY, '');
+	let shownRecoveryNotice = $derived(
+		recoveryNoticeDismissedFor.isReady &&
+			recoveryNotice.current?.exchangedAt !== recoveryNoticeDismissedFor.current
+			? recoveryNotice.current
+			: undefined
+	);
+
 	let showAppNotificationBanner = $derived.by(() => {
 		const appNotification = appNotificationStore.current;
 		if (!appNotification?.banner?.enabled) return false;
@@ -615,24 +661,23 @@
 			{...main?.props}
 		>
 			<div class="sticky top-0 left-0 z-50 w-full">
-				{#if banner}
+				{#if recovering}
+					<!-- Finish recovery ends the recovery session, then signs out of anything else in this browser. -->
+					<WarningBanner
+						icon={LifeBuoy}
+						text={m.identity_access_recovery_session_banner({ email: profile.current.email })}
+					>
+						<button class="btn btn-xs btn-warning shrink-0" type="button" onclick={finishRecovery}>
+							{m.identity_access_recovery_finish()}
+						</button>
+					</WarningBanner>
+				{:else if banner}
 					{@render banner()}
 				{:else if (hasLicenseEntitlementViolations || isNearUserLimit) && !profile.current.isAdminReadonly?.()}
-					<LicenseViolationBanner warnUserLimit={isNearUserLimit}>
-						{#snippet fallback()}
-							{#if showAppNotificationBanner}
-								<AppNotificationBanner
-									data={appNotificationStore.current?.banner}
-									onDismiss={handleDismissBanner}
-								/>
-							{/if}
-						{/snippet}
-					</LicenseViolationBanner>
-				{:else if showAppNotificationBanner}
-					<AppNotificationBanner
-						data={appNotificationStore.current?.banner}
-						onDismiss={handleDismissBanner}
-					/>
+					<!-- The fallback shows when the license banner has nothing to show, such as once it's dismissed. -->
+					<LicenseViolationBanner warnUserLimit={isNearUserLimit} fallback={noticeBanner} />
+				{:else if shownRecoveryNotice || showAppNotificationBanner}
+					{@render noticeBanner()}
 				{:else if expiringSCIMToken}
 					<SCIMTokenExpiryBanner
 						providerName={expiringSCIMToken.providerName}
@@ -685,7 +730,9 @@
 						{/if}
 					{/snippet}
 					{#snippet rightMenu()}
-						{#if overrideRightMenu}
+						{#if recovering}
+							<!-- No profile menu: Finish recovery in the banner is the way out. -->
+						{:else if overrideRightMenu}
 							{@render overrideRightMenu()}
 						{:else if !hideProfileButton}
 							<div class="flex h-16 shrink-0 items-center">
@@ -750,6 +797,33 @@
 </div>
 
 <SetupSplashDialog />
+
+{#snippet noticeBanner()}
+	{#if shownRecoveryNotice}
+		{@const { exchangedAt, subject, actor, reason } = shownRecoveryNotice}
+		{@const date = formatLogTimestamp(exchangedAt, userDeviceSettings.timeFormat)}
+		<WarningBanner
+			icon={ShieldAlert}
+			text={reason
+				? m.platform_recovery_notice_banner({ date, subject, actor, reason })
+				: m.platform_recovery_notice_banner_no_reason({ date, subject, actor })}
+		>
+			<button
+				class="btn btn-circle btn-ghost btn-xs w-fit h-fit p-0.5"
+				onclick={() => (recoveryNoticeDismissedFor.current = exchangedAt)}
+				type="button"
+				aria-label={m.platform_recovery_notice_dismiss()}
+			>
+				<X class="size-3" />
+			</button>
+		</WarningBanner>
+	{:else if showAppNotificationBanner}
+		<AppNotificationBanner
+			data={appNotificationStore.current?.banner}
+			onDismiss={handleDismissBanner}
+		/>
+	{/if}
+{/snippet}
 
 {#snippet layoutHeaderContent()}
 	{#if showBackButton}

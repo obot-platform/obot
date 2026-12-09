@@ -116,6 +116,12 @@ Number of hours the initial owner setup link remains valid.
 
 **Default:** `168`
 
+### `OBOT_SERVER_RECOVERY_PUBLIC_KEYS` {#obot_server_recovery_public_keys}
+
+Comma-separated Ed25519 or ML-DSA-44 public keys, each base64-encoded DER (SPKI), that verify [support recovery links](../security/support-recovery.md). With authentication enabled, setting it turns on support recovery, and Obot won't start if any key is invalid.
+
+**Default:** not set
+
 ### `OBOT_SERVER_UNAUTHENTICATED_RATE_LIMIT` {#obot_server_unauthenticated_rate_limit}
 
 Rate limit for unauthenticated requests (requests per second). Unauthenticated requests are tracked by source IP address.

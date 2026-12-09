@@ -434,6 +434,16 @@ func TestConfigureAuthProviderReplacesOutgoingProvider(t *testing.T) {
 		Name:    replacementProvider.Name,
 		Secrets: map[string]string{"CLIENT_SECRET": "replacement-secret"},
 	}))
+	now := time.Now()
+	require.NoError(t, gatewayClient.RedeemRecoveryGrant(t.Context(), gatewaytypes.RecoveryGrant{
+		JTI:       "grant-1",
+		Audience:  "https://obot.example.com",
+		Subject:   "admin@example.com",
+		Actor:     "support@example.com",
+		Reason:    "locked out",
+		IssuedAt:  now,
+		ExpiresAt: now.Add(time.Hour),
+	}, "token-hash", now.Add(time.Hour)))
 	licenseProvider, err := license.NewProvider(t.Context(), nil, license.Config{})
 	require.NoError(t, err)
 	handler := New(gatewayClient, dispatcher.New(nil, client, gatewayClient, licenseProvider, "", "", ""), licenseProvider, "", client)
@@ -448,6 +458,10 @@ func TestConfigureAuthProviderReplacesOutgoingProvider(t *testing.T) {
 
 	// Being the outgoing provider is what makes this allowed; without it the conflict check rejects.
 	assert.Empty(t, change.Status.Error)
+
+	// Applying the switch ends the support recovery session.
+	_, err = gatewayClient.GetRecoveryGrant(t.Context(), "token-hash")
+	require.ErrorIs(t, err, gatewayclient.ErrRecoverySessionNotFound)
 
 	replacementCredential, err := gatewayClient.RevealCredential(t.Context(), []string{replacementProvider.Name}, replacementProvider.Name)
 	require.NoError(t, err)

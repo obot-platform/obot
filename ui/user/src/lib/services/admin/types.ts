@@ -1363,6 +1363,19 @@ export interface StorageCredentials {
 	};
 }
 
+// Support recovery
+
+// The most recent support recovery exchange of the last 14 days, shown to Owners, Admins and Auditors.
+export interface RecoveryNotice {
+	exchangedAt: string;
+	// The email the recovery grant was issued for.
+	subject: string;
+	// The support operator who issued the grant.
+	actor: string;
+	// The support ticket the grant was issued for.
+	reason: string;
+}
+
 // System MCP catalogs
 
 export interface SystemMCPCatalogManifest {

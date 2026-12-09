@@ -763,6 +763,8 @@ func countUsersTowardLimit(tx *gorm.DB) (int64, error) {
 		// and no auth provider (identities from real sign-ins always have one), because any user can rename themself
 		// to "bootstrap".
 		Where("NOT EXISTS (SELECT 1 FROM identities WHERE identities.user_id = users.id AND identities.auth_provider_name = '' AND identities.auth_provider_namespace = '' AND identities.hashed_provider_user_id = ?)", hash.String(system.BootstrapName)).
+		// Nor do support recovery users, which sign-in creates without a limit.
+		Where("NOT EXISTS (SELECT 1 FROM identities WHERE identities.user_id = users.id AND identities.auth_provider_namespace = ? AND identities.auth_provider_name = ?)", system.DefaultNamespace, system.RecoveryAuthProvider).
 		Where("CAST(users.id AS TEXT) NOT IN (?)", tx.Model(&types.ClaudeEnvironment{}).
 			Select("claude_tag_user_id").Where("claude_tag_user_id <> ''")).
 		Count(&userCount).Error

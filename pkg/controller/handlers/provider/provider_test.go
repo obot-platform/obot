@@ -125,6 +125,37 @@ func TestAppendProvidersSkipsInvalidGroupIDPrefix(t *testing.T) {
 	}
 }
 
+// TestAppendProvidersSkipsTheRecoveryProviderName checks that a registry can't ship an auth provider under the name
+// support recovery identities are recorded with.
+func TestAppendProvidersSkipsTheRecoveryProviderName(t *testing.T) {
+	providers := []providerFromFile[types.AuthProviderManifest]{
+		{
+			Name: "valid",
+			Manifest: types.AuthProviderManifest{
+				CommonProviderMetadata: types.CommonProviderMetadata{
+					Command: "bin/valid",
+				},
+			},
+		},
+		{
+			Name: system.RecoveryAuthProvider,
+			Manifest: types.AuthProviderManifest{
+				CommonProviderMetadata: types.CommonProviderMetadata{
+					Command: "bin/recovery",
+				},
+			},
+		},
+	}
+
+	objects := appendProviders("/registry", providers)
+	if len(objects) != 1 {
+		t.Fatalf("providers = %d, want 1", len(objects))
+	}
+	if name := objects[0].GetName(); name != "valid" {
+		t.Fatalf("provider = %q, want valid", name)
+	}
+}
+
 func TestValidateUniqueAuthProviderGroupIDPrefixes(t *testing.T) {
 	tests := []struct {
 		name      string

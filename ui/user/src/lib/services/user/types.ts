@@ -1116,6 +1116,8 @@ export interface OrgUser {
 	disabledReason?: OrgUserDisabledReason;
 	/** What controls the user's status: Obot, or an identity provider through SCIM. */
 	managementSource?: OrgUserManagementSource;
+	/** Set in user lists only for a support recovery user, to `RECOVERY_AUTH_PROVIDER`. */
+	currentAuthProvider?: string;
 }
 export type OrgUserStatus = 'active' | 'disabled' | 'deleted';
 export type OrgUserDisabledReason = 'scim_inactive' | 'scim_unprovisioned' | 'scim_deleted';
@@ -1161,6 +1163,8 @@ export interface Profile {
 	isAdminReadonly?: () => boolean;
 	isOwner?: () => boolean;
 	isBootstrapUser?: () => boolean;
+	/** A support recovery session, which may only use the auth providers view. */
+	isRecoveryUser?: () => boolean;
 	unauthorized?: boolean;
 	/** The server refused the session because the account is not active. */
 	accountInactive?: boolean;
@@ -1242,6 +1246,8 @@ export interface Version {
 	deviceLimit?: number;
 	licenseEntitlementViolations?: LicenseEntitlementViolation[];
 	billingEnabled?: boolean;
+	/** Support recovery keys are configured, so recovery links work and the recovery routes exist. */
+	recoveryEnabled?: boolean;
 	upgradeAvailable?: boolean;
 	engine?: 'docker' | 'kubernetes' | 'local';
 	mcpNetworkPolicyEnabled?: boolean;

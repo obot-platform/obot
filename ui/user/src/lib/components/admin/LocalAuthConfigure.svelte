@@ -12,7 +12,7 @@
 	import { m } from '$lib/i18n';
 	import Loading from '$lib/icons/Loading.svelte';
 	import { AdminService, type AuthProvider, type LocalAuthUser } from '$lib/services';
-	import { darkMode } from '$lib/stores';
+	import { darkMode, profile } from '$lib/stores';
 	import {
 		ArrowLeft,
 		CircleAlert,
@@ -59,6 +59,10 @@
 		additionalActions,
 		switchingProvider
 	}: Props = $props();
+
+	// A support recovery session may only reset passwords, and only while Local serves sign-ins. Its
+	// resets always force a password change, so it gets no toggle.
+	const recovery = $derived(!!profile.current.isRecoveryUser?.());
 
 	const DOMAINS_KEY = 'OBOT_AUTH_PROVIDER_EMAIL_DOMAINS';
 
@@ -115,8 +119,11 @@
 	);
 
 	const canAddUser = $derived(
-		!bootstrap || users.length - deleteUsers.size + newUsers.length === 0
+		!recovery && (!bootstrap || users.length - deleteUsers.size + newUsers.length === 0)
 	);
+	// The server refuses Local's users to a support recovery session unless Local is the configured
+	// provider. Asking anyway would only show the 403.
+	const canListUsers = $derived(!recovery || !!provider?.configured);
 
 	function resetDialogState() {
 		domains = values?.[DOMAINS_KEY] ?? '*';
@@ -150,7 +157,10 @@
 		} else {
 			resetDialogState();
 			configured = !!(provider?.configured || provider?.staged);
-			step = bootstrap || (switchingProvider && configured) ? 'users' : 'config';
+			step =
+				canListUsers && (bootstrap || recovery || (switchingProvider && configured))
+					? 'users'
+					: 'config';
 			dialog?.open();
 			if (step === 'users') showUsers();
 		}
@@ -164,7 +174,7 @@
 
 	async function handleDialogClose() {
 		try {
-			onClose?.((await AdminService.listLocalAuthUsers()).length);
+			onClose?.(canListUsers ? (await AdminService.listLocalAuthUsers()).length : 0);
 		} catch {
 			onClose?.(0);
 		}
@@ -188,7 +198,9 @@
 				return;
 			}
 			configured = true;
-			if (switchingProvider) {
+			// A support recovery session can't create the user that a switch to Local signs in with, so
+			// staging closes the dialog, and the provider view resumes the staged switch at sign-in.
+			if (switchingProvider && !recovery) {
 				step = 'users';
 				await showUsers();
 			} else {
@@ -587,7 +599,7 @@
 				{m.identity_access_auth_providers_local_auth_provider_note()}
 			</div>
 
-			{#if !switchingProvider}
+			{#if !switchingProvider && !recovery}
 				<div class="notification-info text-xs">
 					{m.identity_access_auth_providers_local_auth_add_user_prefix()}<a
 						class="link link-primary"
@@ -684,7 +696,7 @@
 
 				{#if loadingUsers}
 					<div class="flex justify-center py-4"><Loading class="size-5" /></div>
-				{:else if users.length === 0 && newUsers.length === 0 && !draftingNewUser}
+				{:else if canAddUser && users.length === 0 && newUsers.length === 0 && !draftingNewUser}
 					<p class="text-muted-content py-2 text-center text-xs font-light">
 						{m.identity_access_auth_providers_local_auth_no_users_prefix()}
 						{@render addNewUserButton(
@@ -769,17 +781,19 @@
 												>
 													<KeyRound class="size-4" />
 												</IconButton>
-												<IconButton
-													variant="danger"
-													tooltip={{
-														text: m.identity_access_auth_providers_local_auth_delete_user(),
-														disablePortal: true
-													}}
-													disabled={saving}
-													onclick={() => markDeleted(user)}
-												>
-													<Trash2 class="size-4" />
-												</IconButton>
+												{#if !recovery}
+													<IconButton
+														variant="danger"
+														tooltip={{
+															text: m.identity_access_auth_providers_local_auth_delete_user(),
+															disablePortal: true
+														}}
+														disabled={saving}
+														onclick={() => markDeleted(user)}
+													>
+														<Trash2 class="size-4" />
+													</IconButton>
+												{/if}
 											{/if}
 										</div>
 									{/if}
@@ -815,15 +829,17 @@
 											</span>
 										</label>
 
-										<label class="flex items-center gap-2 text-sm font-light">
-											<input
-												class="checkbox checkbox-sm"
-												type="checkbox"
-												disabled={saving}
-												bind:checked={draftReset.requirePasswordChange}
-											/>
-											{m.identity_access_auth_providers_local_auth_require_change()}
-										</label>
+										{#if !recovery}
+											<label class="flex items-center gap-2 text-sm font-light">
+												<input
+													class="checkbox checkbox-sm"
+													type="checkbox"
+													disabled={saving}
+													bind:checked={draftReset.requirePasswordChange}
+												/>
+												{m.identity_access_auth_providers_local_auth_require_change()}
+											</label>
+										{/if}
 
 										{#if draftError}
 											<p

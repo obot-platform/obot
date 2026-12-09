@@ -120,31 +120,31 @@ func (pm *Manager) AuthenticateRequest(req *http.Request) (*authenticator.Respon
 		return nil, false, ErrInvalidSession
 	}
 
-	proxy, err := pm.createProxy(req.Context(), system.DefaultNamespace+"/"+configuredProvider)
+	resp, ok, err := pm.authenticateWith(req, system.DefaultNamespace+"/"+configuredProvider)
+	if err == nil {
+		return resp, ok, nil
+	}
+
+	// During a verification, try the staged provider. It owns the session, and the configured one may be broken.
+	if staged := pm.stagedVerificationProvider(req); staged != "" {
+		stagedResp, stagedOK, stagedErr := pm.authenticateWith(req, staged)
+		// A staged ErrInvalidSession clears the cookie, so keep it only if the configured provider rejected it too.
+		if stagedOK || errors.Is(err, ErrInvalidSession) {
+			return stagedResp, stagedOK, stagedErr
+		}
+	}
+
+	return nil, false, err
+}
+
+// authenticateWith authenticates req through provider, "namespace/name".
+func (pm *Manager) authenticateWith(req *http.Request, provider string) (*authenticator.Response, bool, error) {
+	proxy, err := pm.createProxy(req.Context(), provider)
 	if err != nil {
 		return nil, false, err
 	}
 
-	resp, ok, err := proxy.authenticateRequest(req)
-	if ok || !errors.Is(err, ErrInvalidSession) {
-		return resp, ok, err
-	}
-
-	// A verification login is served by the staged provider, so the active one cannot validate its
-	// session. Fall back only for the browser holding the verification.
-	staged, stagedErr := pm.dispatcher.GetStagedAuthProvider(req.Context())
-	if stagedErr != nil || staged == "" {
-		return resp, ok, err
-	}
-	if loginable, loginErr := pm.dispatcher.LoginableAuthProvider(req.Context(), req, staged); loginErr != nil || !loginable {
-		return resp, ok, err
-	}
-	stagedProxy, stagedErr := pm.createProxy(req.Context(), system.DefaultNamespace+"/"+staged)
-	if stagedErr != nil {
-		return resp, ok, err
-	}
-
-	return stagedProxy.authenticateRequest(req)
+	return proxy.authenticateRequest(req)
 }
 
 func overridesVerificationPin(r *http.Request, verification string) bool {

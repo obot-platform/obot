@@ -43,6 +43,7 @@ type VersionHandlerOptions struct {
 	MCPNetworkPolicyEnabled   bool
 	MCPDefaultDenyAllEgress   bool
 	AuthEnabled               bool
+	RecoveryEnabled           bool
 	ClaudeEnvironmentsEnabled bool
 	HideK8sDetails            bool
 	UpgradeStatusReader       UpgradeStatusReader
@@ -111,6 +112,7 @@ func (v *VersionHandler) getVersionResponse(ctx context.Context) (map[string]any
 		"latestVersion":    upgradeStatus.LatestVersion,
 		"obot":             version.Get().String(),
 		"authEnabled":      v.AuthEnabled,
+		"recoveryEnabled":  v.RecoveryEnabled,
 		"sessionStore":     v.sessionStore,
 		"enterprise":       granted.Enterprise,
 		"community":        granted.Community,

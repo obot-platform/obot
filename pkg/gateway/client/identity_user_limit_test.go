@@ -235,6 +235,36 @@ func TestEnsureIdentityWithRoleDoesNotCountBootstrapUser(t *testing.T) {
 	requireIdentityUserLimitForbiddenError(t, err)
 }
 
+func TestEnsureIdentityWithRoleDoesNotCountRecoveryUser(t *testing.T) {
+	const maximum = 2
+	c := newIdentityUserLimitTestClient(t)
+	userLimit := UserLimit{Maximum: maximum}
+
+	const subject = "support@obot.example"
+	if _, err := c.EnsureIdentityWithRole(t.Context(), &gatewaytypes.Identity{
+		AuthProviderNamespace: system.DefaultNamespace,
+		AuthProviderName:      system.RecoveryAuthProvider,
+		ProviderUserID:        subject,
+		ProviderUsername:      system.RecoveryAuthProvider + ":" + subject,
+		Email:                 subject,
+	}, "", apitypes.RoleBasic, userLimit); err != nil {
+		t.Fatalf("creating recovery user: %v", err)
+	}
+	for i := 1; i <= maximum; i++ {
+		username := fmt.Sprintf("user-%d", i)
+		if _, err := ensureUserLimitTestIdentity(t.Context(), c, username, username+"@example.com", userLimit); err != nil {
+			t.Fatalf("creating user %d: %v", i, err)
+		}
+	}
+
+	if got := countIdentityUserLimitTestUsers(t, c, true); got != maximum {
+		t.Fatalf("users counted toward limit = %d, want %d", got, maximum)
+	}
+
+	_, err := ensureUserLimitTestIdentity(t.Context(), c, "user-3", "user-3@example.com", userLimit)
+	requireIdentityUserLimitForbiddenError(t, err)
+}
+
 // The bootstrap user is left out of the user count by its identity, not its username, so a real user who renamed
 // themself to "bootstrap" still counts toward the limit.
 func TestUserRenamedToBootstrapCountsTowardLimit(t *testing.T) {

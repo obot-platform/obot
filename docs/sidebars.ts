@@ -281,6 +281,11 @@ const sidebars = {
 				},
 				{
 					"type": "doc",
+					"id": "security/support-recovery",
+					"label": "Support recovery links"
+				},
+				{
+					"type": "doc",
 					"id": "security/agent-identities",
 					"label": "Agent identities"
 				},

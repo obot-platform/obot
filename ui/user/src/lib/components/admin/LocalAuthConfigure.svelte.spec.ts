@@ -1,10 +1,12 @@
-import { LOCAL_AUTH_MIN_PASSWORD_LENGTH } from '$lib/constants';
+import { LOCAL_AUTH_MIN_PASSWORD_LENGTH, RECOVERY_AUTH_PROVIDER } from '$lib/constants';
 import type { AuthProvider, LocalAuthUser } from '$lib/services';
+import { profile } from '$lib/stores';
 import { renderOpenDialog } from '../../../tests/helpers/openDialog';
+import { createMockProfile } from '../../../tests/helpers/pageData';
 import { worker } from '../../../tests/mocks/worker';
 import LocalAuthConfigure from './LocalAuthConfigure.svelte';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 
 const localProvider: AuthProvider = {
@@ -270,6 +272,81 @@ describe('LocalAuthConfigure.svelte', () => {
 			await vi.waitFor(() => {
 				expect(onClose).toHaveBeenCalledWith(1);
 			});
+		});
+	});
+
+	describe('during a support recovery session', () => {
+		beforeEach(() => {
+			profile.initialize({
+				...createMockProfile([]),
+				currentAuthProvider: RECOVERY_AUTH_PROVIDER,
+				isRecoveryUser: () => true
+			});
+		});
+
+		afterEach(() => {
+			profile.initialize();
+		});
+
+		it('only resets passwords, and every reset requires a change at next sign-in', async () => {
+			mockLocalUsers({ existing: [createdUser('owner@example.com')] });
+			let resetBody: unknown;
+			const resetPassword = vi.fn(async ({ request }: { request: Request }) => {
+				resetBody = await request.json();
+				return new HttpResponse(null, { status: 204 });
+			});
+			worker.use(http.post('/api/local-auth/users/:id/password', resetPassword));
+			const dialog = await renderOpenDialog(LocalAuthConfigure, {
+				provider: localProvider,
+				values: { OBOT_AUTH_PROVIDER_EMAIL_DOMAINS: '*' },
+				onConfigure: vi.fn(async () => undefined)
+			});
+
+			await expect.element(dialog.getByText('owner@example.com', { exact: true })).toBeVisible();
+			await expect
+				.element(dialog.getByRole('button', { name: 'Add New User', exact: true }))
+				.not.toBeInTheDocument();
+			await expect
+				.element(dialog.getByRole('button', { name: 'Delete user', exact: true }))
+				.not.toBeInTheDocument();
+
+			await dialog.getByRole('button', { name: 'Reset password', exact: true }).click();
+			await dialog.getByLabelText(/New password/).fill(validPassword);
+			await expect
+				.element(dialog.getByRole('checkbox', { name: /Require the user to change this password/ }))
+				.not.toBeInTheDocument();
+			await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+
+			await vi.waitFor(() =>
+				expect(resetBody).toEqual({ password: validPassword, requirePasswordChange: true })
+			);
+			expect(resetPassword).toHaveBeenCalledTimes(1);
+		});
+
+		it("doesn't ask for Local's users while Local is only staged", async () => {
+			const listUsers = vi.fn(() => HttpResponse.json({ items: [] }));
+			worker.use(http.get('/api/local-auth/users', listUsers));
+			const onConfigure = vi.fn(async () => undefined);
+			const onClose = vi.fn();
+			const dialog = await renderOpenDialog(LocalAuthConfigure, {
+				provider: { ...localProvider, configured: false, staged: true },
+				switchingProvider: true,
+				onConfigure,
+				onClose
+			});
+			const dialogElement = dialog.element();
+
+			await expect
+				.element(dialog.getByText('Allowed Email Domains', { exact: true }))
+				.toBeVisible();
+			await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+
+			await vi.waitFor(() => {
+				expect(onConfigure).toHaveBeenCalledWith({ OBOT_AUTH_PROVIDER_EMAIL_DOMAINS: '*' });
+				expect(onClose).toHaveBeenCalledWith(0);
+			});
+			await expect.element(dialogElement).not.toHaveAttribute('open');
+			expect(listUsers).not.toHaveBeenCalled();
 		});
 	});
 });

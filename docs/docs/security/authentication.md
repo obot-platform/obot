@@ -15,6 +15,8 @@ Obot login and upstream MCP OAuth are separate authorizations. The [authenticati
 
 Before switching providers, read the [provider-switch procedure](../configuration/auth-providers.md#switching-between-auth-providers). Identities are provider-scoped; a new provider login is not an automatic transfer of the user's existing resources.
 
+If the configured provider breaks and nobody can sign in, [support recovery links](./support-recovery.md) let your installation's operator restore sign-in.
+
 After enabling authentication, open **Identity & Access** to manage users, roles, API keys, agent identities, and providers.
 
 ## Users {#user-management-users}

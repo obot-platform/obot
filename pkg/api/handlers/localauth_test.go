@@ -108,7 +108,7 @@ func newLocalSetupFixture(t *testing.T) *localSetupFixture {
 		storage:     storageClient,
 		roleChanges: storageClient,
 		provider:    provider,
-		handler:     NewLocalAuthHandler(provider),
+		handler:     NewLocalAuthHandler(provider, getter),
 		setup:       setup.NewHandler("https://obot.example.com", boot, getter, provider),
 		bootstrap:   boot,
 		getter:      getter,
@@ -376,6 +376,67 @@ func TestLocalAuthUserRoleProtections(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A support recovery session may list Local users and reset an Owner's password only while Local serves sign-ins, and
+// its reset requires a change at the next sign-in even when the request asks for none.
+func TestLocalAuthRecoveryReset(t *testing.T) {
+	passwordHash, err := localauth.HashPassword(localSetupPassword)
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name       string
+		configured string
+		wantCode   int
+	}{
+		{
+			name:       "local serves sign-ins",
+			configured: system.LocalAuthProvider,
+		},
+		{
+			name:       "another provider serves sign-ins",
+			configured: "github-auth-provider",
+			wantCode:   http.StatusForbidden,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newLocalSetupFixture(t)
+			f.getter.name = tt.configured
+			localUser, err := f.gateway.CreateLocalAuthUser(t.Context(), "owner@example.com", passwordHash, false)
+			require.NoError(t, err)
+			f.identity(t, localUser.Email, system.LocalAuthProvider, apitypes.RoleOwner)
+
+			asRecovery := func(request *http.Request) api.Context {
+				return api.Context{
+					Request:        request,
+					ResponseWriter: httptest.NewRecorder(),
+					GatewayClient:  f.gateway,
+					User:           &kuser.DefaultInfo{Extra: map[string][]string{"auth_provider_name": {system.RecoveryAuthProvider}}},
+				}
+			}
+			listErr := f.handler.List(asRecovery(httptest.NewRequest(http.MethodGet, "/api/local-auth/users", nil)))
+			request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"password":"replacement-password","requirePasswordChange":false}`))
+			request.SetPathValue("id", strconv.FormatUint(uint64(localUser.ID), 10))
+			resetErr := f.handler.SetPassword(asRecovery(request))
+
+			stored, err := f.gateway.LocalAuthUserByID(t.Context(), localUser.ID)
+			require.NoError(t, err)
+			if tt.wantCode != 0 {
+				for _, err := range []error{listErr, resetErr} {
+					var httpErr *apitypes.ErrHTTP
+					require.ErrorAs(t, err, &httpErr)
+					require.Equal(t, tt.wantCode, httpErr.Code)
+				}
+				require.Equal(t, passwordHash, stored.PasswordHash)
+				return
+			}
+
+			require.NoError(t, listErr)
+			require.NoError(t, resetErr)
+			require.NoError(t, localauth.VerifyPassword(stored.PasswordHash, "replacement-password"))
+			require.True(t, stored.RequirePasswordChange)
+		})
 	}
 }
 

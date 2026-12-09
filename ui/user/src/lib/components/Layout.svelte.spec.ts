@@ -1,7 +1,8 @@
 import { page as appPage } from '$app/state';
-import { COMMUNITY_SIGNUP_BANNER_COPY } from '$lib/constants';
+import { COMMUNITY_SIGNUP_BANNER_COPY, RECOVERY_AUTH_PROVIDER } from '$lib/constants';
+import * as navigation from '$lib/navigation';
 import { Group } from '$lib/services';
-import type { AuthProvider, License } from '$lib/services/admin/types';
+import type { AuthProvider, License, RecoveryNotice } from '$lib/services/admin/types';
 import type { Profile, Version } from '$lib/services/user/types';
 import {
 	defaultModelAliases,
@@ -12,6 +13,7 @@ import {
 	version
 } from '$lib/stores';
 import { adminConfigStore } from '$lib/stores/adminConfig.svelte';
+import recoveryNotice from '$lib/stores/recoveryNotice.svelte';
 import { getLicenseResponse, getProfileResponse, getVersionResponse } from '../../tests/mocks/data';
 import { worker } from '../../tests/mocks/worker';
 import Layout from './Layout.svelte';
@@ -20,6 +22,8 @@ import { createRawSnippet, tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page } from 'vitest/browser';
+
+vi.mock(import('$lib/navigation'), { spy: true });
 
 const children = createRawSnippet(() => ({ render: () => '<div></div>' }));
 
@@ -219,6 +223,176 @@ describe('Layout.svelte', () => {
 				await expectNoLink('/admin/product-analytics');
 			});
 		});
+	});
+
+	describe('during a support recovery session', () => {
+		const recoveryUser: Partial<Profile> = {
+			email: 'owner@example.com',
+			currentAuthProvider: RECOVERY_AUTH_PROVIDER,
+			isRecoveryUser: () => true
+		};
+
+		it('shows the session banner first and hides the sidebar', async () => {
+			await renderLayout(
+				[Group.USER],
+				{
+					billingEnabled: true,
+					licenseEntitlementViolations: [{ type: 'memoryLimit', namespace: '', name: '' }]
+				},
+				{},
+				recoveryUser
+			);
+
+			await expect
+				.element(page.getByText(/Signed in for support recovery as owner@example\.com/))
+				.toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Finish recovery', exact: true }))
+				.toBeVisible();
+			await expect
+				.element(page.getByText(/This environment is over its plan/))
+				.not.toBeInTheDocument();
+			await expectNoLink('/identity-access');
+		});
+
+		it('has no profile menu', async () => {
+			await renderLayout([Group.USER], {}, {}, recoveryUser);
+
+			await expect
+				.element(page.getByRole('button', { name: 'Finish recovery', exact: true }))
+				.toBeVisible();
+			await expect.element(page.getByCSS('#btn-navbar-profile')).not.toBeInTheDocument();
+		});
+
+		it('keeps the profile menu outside of recovery', async () => {
+			await renderLayout([Group.USER]);
+
+			await expect.element(page.getByCSS('#btn-navbar-profile')).toBeInTheDocument();
+		});
+
+		it('ends the recovery session, then signs out, on Finish recovery', async () => {
+			const signOut = vi.fn(() => new HttpResponse(null, { status: 204 }));
+			worker.use(http.post('/api/recovery/sign-out', signOut));
+			vi.mocked(navigation.navigateTo).mockImplementation(() => {});
+			await renderLayout([Group.USER], {}, {}, recoveryUser);
+
+			await page.getByRole('button', { name: 'Finish recovery', exact: true }).click();
+
+			await vi.waitFor(() =>
+				expect(navigation.navigateTo).toHaveBeenCalledWith('/oauth2/sign_out?rd=/')
+			);
+			expect(signOut).toHaveBeenCalledOnce();
+		});
+
+		it('stays on the page when ending the recovery session fails', async () => {
+			const signOut = vi.fn(() => new HttpResponse('boom', { status: 500 }));
+			worker.use(http.post('/api/recovery/sign-out', signOut));
+			vi.mocked(navigation.navigateTo)
+				.mockClear()
+				.mockImplementation(() => {});
+			await renderLayout([Group.USER], {}, {}, recoveryUser);
+
+			await page.getByRole('button', { name: 'Finish recovery', exact: true }).click();
+
+			await vi.waitFor(() => expect(signOut).toHaveBeenCalledOnce());
+			await tick();
+			expect(navigation.navigateTo).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('support recovery notice', () => {
+		async function withNoticeSpy(
+			fn: (initializeNotice: ReturnType<typeof vi.spyOn>) => Promise<void>
+		) {
+			worker.use(http.get('/api/recovery/notice', () => HttpResponse.json({})));
+			// The store fetches once per page load, so watch the request for it rather than the fetch.
+			const initializeNotice = vi.spyOn(recoveryNotice, 'initialize');
+			try {
+				await fn(initializeNotice);
+			} finally {
+				initializeNotice.mockRestore();
+			}
+		}
+
+		it("isn't fetched while support recovery is off", () =>
+			withNoticeSpy(async (initializeNotice) => {
+				await renderLayout([Group.OWNER, Group.ADMIN], { recoveryEnabled: false });
+
+				await expect.element(page.getByCSS('#btn-navbar-profile')).toBeInTheDocument();
+				expect(initializeNotice).not.toHaveBeenCalled();
+			}));
+
+		it("isn't fetched for users who can't read it", () =>
+			withNoticeSpy(async (initializeNotice) => {
+				await renderLayout([Group.POWERUSER, Group.POWERUSER_PLUS], { recoveryEnabled: true });
+
+				await expect.element(page.getByCSS('#btn-navbar-profile')).toBeInTheDocument();
+				expect(initializeNotice).not.toHaveBeenCalled();
+			}));
+
+		it('is fetched for Auditors while support recovery is on', () =>
+			withNoticeSpy(async (initializeNotice) => {
+				await renderLayout([Group.USER, Group.AUDITOR], { recoveryEnabled: true });
+
+				await vi.waitFor(() => expect(initializeNotice).toHaveBeenCalledOnce());
+			}));
+
+		async function withNotice(notice: Partial<RecoveryNotice>, fn: () => Promise<void>) {
+			const initializeNotice = vi.spyOn(recoveryNotice, 'initialize').mockResolvedValue();
+			recoveryNotice.current = {
+				exchangedAt: '2026-12-01T15:00:00Z',
+				subject: 'admin@example.com',
+				actor: 'support@obot.ai',
+				reason: 'TICKET-1',
+				...notice
+			};
+			try {
+				await renderLayout([Group.OWNER, Group.ADMIN], { recoveryEnabled: true });
+				await fn();
+			} finally {
+				recoveryNotice.current = undefined;
+				initializeNotice.mockRestore();
+			}
+		}
+
+		it('says who recovery signed in as, who issued it and why', () =>
+			withNotice({}, async () => {
+				await expect
+					.element(
+						page.getByText(
+							/to sign in as admin@example\.com\. Issued by support@obot\.ai\. Reason: TICKET-1$/
+						)
+					)
+					.toBeVisible();
+			}));
+
+		it('leaves out the reason when the grant gave none', () =>
+			withNotice({ reason: '' }, async () => {
+				await expect
+					.element(
+						page.getByText(/to sign in as admin@example\.com\. Issued by support@obot\.ai\.$/)
+					)
+					.toBeVisible();
+			}));
+
+		it('stays dismissed until a later exchange', () =>
+			withNotice({}, async () => {
+				const text = page.getByText(/to sign in as admin@example\.com/);
+				await expect.element(text).toBeVisible();
+
+				// Native DOM click: Playwright actionability fails on the driver.js overlay.
+				const dismiss = await page
+					.getByRole('button', { name: 'Dismiss the support recovery notice' })
+					.element();
+				(dismiss as HTMLElement).click();
+				await expect.element(text).not.toBeInTheDocument();
+
+				recoveryNotice.current = {
+					...recoveryNotice.current!,
+					exchangedAt: '2026-12-02T15:00:00Z'
+				};
+				await expect.element(text).toBeVisible();
+			}));
 	});
 
 	describe('plan limits banner', () => {

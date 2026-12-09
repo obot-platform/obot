@@ -28,6 +28,8 @@
 	let usersView = $state<ReturnType<typeof UsersView>>();
 	let isAdminReadonly = $derived(profile.current.isAdminReadonly?.());
 	let hasAdminAccess = $derived(profile.current.hasAdminAccess?.());
+	// A support recovery session gets the Auth Providers tab alone, without the SCIM sub-tab.
+	let recovering = $derived(profile.current.isRecoveryUser?.());
 	let showCreateApiKey = $derived(page.url.searchParams.has('new'));
 	// The Auth Providers tab shows the auth providers, or SCIM.
 	let showSCIM = $derived(isSCIMView(page.url.searchParams));
@@ -70,7 +72,15 @@
 					content: authProviders
 				}
 			]
-		: [{ label: m.identity_access_api_keys_tab(), value: 'api-keys', content: apiKeys }]}
+		: recovering
+			? [
+					{
+						label: m.identity_access_auth_providers_tab(),
+						value: 'auth-providers',
+						content: authProviders
+					}
+				]
+			: [{ label: m.identity_access_api_keys_tab(), value: 'api-keys', content: apiKeys }]}
 />
 
 {#snippet navActions(view: string)}
@@ -132,16 +142,18 @@
 
 {#snippet authProviders()}
 	<div class="flex flex-col gap-4">
-		<nav class="flex" aria-label={m.identity_access_auth_providers_nav()}>
-			<div class="tabs tabs-box bg-base-100 shadow-sm dark:bg-base-300">
-				{@render subview(
-					m.identity_access_auth_providers_tab_providers(),
-					AUTH_PROVIDERS_VIEW_PATH,
-					!showSCIM
-				)}
-				{@render subview(m.identity_access_scim_tab(), SCIM_VIEW_PATH, showSCIM)}
-			</div>
-		</nav>
+		{#if !recovering}
+			<nav class="flex" aria-label={m.identity_access_auth_providers_nav()}>
+				<div class="tabs tabs-box bg-base-100 shadow-sm dark:bg-base-300">
+					{@render subview(
+						m.identity_access_auth_providers_tab_providers(),
+						AUTH_PROVIDERS_VIEW_PATH,
+						!showSCIM
+					)}
+					{@render subview(m.identity_access_scim_tab(), SCIM_VIEW_PATH, showSCIM)}
+				</div>
+			</nav>
+		{/if}
 		{#if showSCIM}
 			<ScimView
 				review={data.scimReview}

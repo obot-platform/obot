@@ -15,6 +15,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
+	"github.com/obot-platform/obot/pkg/principal"
 	"github.com/obot-platform/obot/pkg/storage"
 	"github.com/obot-platform/obot/pkg/system"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -234,6 +235,10 @@ func (r *Context) UserIsPowerUser() bool {
 
 func (r *Context) UserIsPowerUserPlus() bool {
 	return slices.Contains(r.User.GetGroups(), types.GroupPowerUserPlus)
+}
+
+func (r *Context) UserIsRecovery() bool {
+	return principal.IsRecoverySession(r.User)
 }
 
 func (r *Context) UserIsAuthenticated() bool {

@@ -11,6 +11,7 @@ import (
 	"github.com/obot-platform/obot/pkg/api/authz"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/principal"
+	"github.com/obot-platform/obot/pkg/system"
 	"k8s.io/apiserver/pkg/authentication/authenticator"
 	"k8s.io/apiserver/pkg/authentication/user"
 )
@@ -71,6 +72,15 @@ func TestAdmissionCheck(t *testing.T) {
 				principal.KindExtra:       {string(types2.PrincipalKindUser)},
 			}),
 			wantDenied: types2.UserStatusDeleted,
+		},
+		{
+			name: "disabled support recovery user",
+			resp: principalWith("7", nil, map[string][]string{
+				"auth_provider_name":      {system.RecoveryAuthProvider},
+				principal.UserStatusExtra: {string(types2.UserStatusDisabled)},
+				principal.KindExtra:       {string(types2.PrincipalKindUser)},
+			}),
+			wantDenied: types2.UserStatusDisabled,
 		},
 		{
 			name:       "user principal whose authenticator reported no status",
@@ -260,6 +270,26 @@ func TestAdmissionCheckRestriction(t *testing.T) {
 			name:        "anonymous while restricted",
 			resp:        principalWith("anonymous", []string{authz.UnauthenticatedGroup}, nil),
 			restriction: restriction(true),
+		},
+		{
+			name: "a support recovery session while restricted",
+			resp: principalWith("7", nil, map[string][]string{
+				"auth_provider_name":      {system.RecoveryAuthProvider},
+				principal.UserStatusExtra: {string(types2.UserStatusActive)},
+				principal.KindExtra:       {string(types2.PrincipalKindUser)},
+			}),
+			restriction: restriction(true),
+		},
+		{
+			// Only the recovery authenticator leaves out the namespace, so a real provider's sign-in isn't exempt.
+			name: "a member of a provider named like recovery while restricted",
+			resp: principalWith("7", []string{types2.GroupBasic, types2.GroupAuthenticated}, map[string][]string{
+				"auth_provider_name":      {system.RecoveryAuthProvider},
+				"auth_provider_namespace": {system.DefaultNamespace},
+				principal.UserStatusExtra: {string(types2.UserStatusActive)},
+			}),
+			restriction: restriction(true),
+			wantRefused: true,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
