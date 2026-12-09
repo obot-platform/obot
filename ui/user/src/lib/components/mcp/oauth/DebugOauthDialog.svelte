@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '$lib/i18n';
-	import type { MCPCatalogServer } from '$lib/services';
+	import { AdminService, type MCPCatalogServer } from '$lib/services';
 	import { getMCPDisplayName } from '$lib/services/user/mcp';
 	import ResponsiveDialog from '../../ResponsiveDialog.svelte';
 	import DebugOauthFlow from './DebugOauthFlow.svelte';
@@ -39,6 +39,12 @@
 		</div>
 	{/snippet}
 	{#if serverToDebug}
-		<DebugOauthFlow mcpServer={serverToDebug} classes={{ footer: 'sticky bottom-0 left-0' }} />
+		<DebugOauthFlow
+			target={{
+				path: AdminService.oauthDebuggerPath(serverToDebug),
+				oauthMetadata: serverToDebug.oauthMetadata
+			}}
+			classes={{ footer: 'sticky bottom-0 left-0' }}
+		/>
 	{/if}
 </ResponsiveDialog>
