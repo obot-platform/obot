@@ -705,9 +705,9 @@ profiles:
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Len(t, vmcps.Items, 1)
 
-	// On an older version, the out-of-range entry is removed without a sync error, so unrelated
+	// On an older version, the out-of-range entry is left out without a sync error, so unrelated
 	// removals from the catalog are still reconciled. The existing vMCP that depends on it is kept
-	// as it is, with its servers and configuration.
+	// as it is, with its servers and configuration, and the entry is detached so it keeps serving.
 	// A profile change in the same sync is not applied to the skipped vMCP either.
 	version.Tag = "v0.20.0"
 	writeEntries(future)
@@ -717,16 +717,21 @@ profiles:
         id: "42"`, 1)), 0o600))
 	require.Empty(t, sync().Status.SyncErrors)
 	require.NoError(t, client.List(t.Context(), &entries))
-	require.Empty(t, entries.Items)
+	require.Len(t, entries.Items, 1)
+	require.Equal(t, "Future", entries.Items[0].Spec.Manifest.Name)
+	require.True(t, entries.Items[0].Spec.Detached)
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Len(t, vmcps.Items, 1)
 	require.Nil(t, vmcps.Items[0].DeletionTimestamp)
 	require.Equal(t, deployed, vmcps.Items[0].Spec.Manifest)
 	retained := vmcps.Items[0]
 
-	// Back in range, the kept vMCP is synced again.
+	// Back in range, the entry is reattached and the kept vMCP is synced again.
 	version.Tag = "v0.21.0"
 	require.Empty(t, sync().Status.SyncErrors)
+	require.NoError(t, client.List(t.Context(), &entries))
+	require.Len(t, entries.Items, 1)
+	require.False(t, entries.Items[0].Spec.Detached)
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Len(t, vmcps.Items, 1)
 	require.Equal(t, retained.Name, vmcps.Items[0].Name)
@@ -778,6 +783,46 @@ func TestCatalogSyncDoesNotCreateVMCPsWithVersionSkippedComponents(t *testing.T)
 	var vmcps v1.VMCPList
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Empty(t, vmcps.Items)
+}
+
+func TestCatalogSyncDeletesUnreferencedVersionSkippedEntries(t *testing.T) {
+	originalTag := version.Tag
+	t.Cleanup(func() { version.Tag = originalTag })
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog.yaml"), []byte(`- entryKey: future
+  name: Future
+  minObotVersion: v0.21.0
+  runtime: npx
+  npxConfig: {package: future}
+`), 0o600))
+
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	sync := func() {
+		t.Helper()
+		current := &v1.MCPCatalog{}
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), current))
+		current.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+		require.NoError(t, client.Update(t.Context(), current))
+		require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: current}, &parseTestResponse{}))
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), current))
+		require.Empty(t, current.Status.SyncErrors)
+	}
+
+	version.Tag = "v0.21.0"
+	sync()
+	var entries v1.MCPServerCatalogEntryList
+	require.NoError(t, client.List(t.Context(), &entries))
+	require.Len(t, entries.Items, 1)
+
+	// Nothing uses the entry, so it is removed once it is outside the supported version range.
+	version.Tag = "v0.20.0"
+	sync()
+	require.NoError(t, client.List(t.Context(), &entries))
+	require.Empty(t, entries.Items)
 }
 
 func TestCatalogSyncVMCPObotEntryLifecycle(t *testing.T) {

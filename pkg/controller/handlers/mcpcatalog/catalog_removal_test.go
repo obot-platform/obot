@@ -44,7 +44,7 @@ func TestRemovedEntryWithServerBecomesDetached(t *testing.T) {
 	secondServer.Name = "ms2context7"
 	c := newCatalogFakeClient(entry, server, secondServer)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil, nil))
 
 	var updated v1.MCPServerCatalogEntry
 	require.NoError(t, c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &updated))
@@ -73,7 +73,7 @@ func TestUnreferencedRemovedEntryIsDeleted(t *testing.T) {
 	entry := managedCatalogEntry(t, catalog, "default-context7-12345678")
 	c := newCatalogFakeClient(entry)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil, nil))
 
 	var deleted v1.MCPServerCatalogEntry
 	err := c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &deleted)
@@ -96,7 +96,7 @@ func TestEntriesFromRemovedSourceAreDeleted(t *testing.T) {
 	catalog.Spec.SourceURLs = nil
 	c := newCatalogFakeClient(managed, other, server)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil, nil))
 
 	for _, entry := range []*v1.MCPServerCatalogEntry{managed, other} {
 		var deleted v1.MCPServerCatalogEntry
@@ -113,7 +113,7 @@ func TestEditableEntryIsPreserved(t *testing.T) {
 	catalog.Spec.SourceURLs = nil
 	c := newCatalogFakeClient(entry)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil, nil))
 
 	var preserved v1.MCPServerCatalogEntry
 	require.NoError(t, c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &preserved))
@@ -127,7 +127,7 @@ func TestEntryFromRemovedSourceWithoutApplyLabelsIsDeleted(t *testing.T) {
 	catalog.Spec.SourceURLs = nil
 	c := newCatalogFakeClient(entry)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil, nil))
 
 	var deleted v1.MCPServerCatalogEntry
 	err := c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &deleted)
@@ -142,7 +142,7 @@ func TestEntrySuppliedByRemainingSourceIsNotDeleted(t *testing.T) {
 	desired.Spec.SourceURL = catalog.Spec.SourceURLs[0]
 	c := newCatalogFakeClient(entry)
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, []kclient.Object{desired}))
+	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, []kclient.Object{desired}, nil))
 
 	var existing v1.MCPServerCatalogEntry
 	require.NoError(t, c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &existing))
@@ -263,7 +263,7 @@ func TestReconcileRemovedEntriesListsServersOnce(t *testing.T) {
 	}
 	c := &serverListCountingClient{Client: newCatalogFakeClient(referenced, unused, server)}
 
-	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil))
+	require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil, nil))
 	assert.Equal(t, 1, c.serverListCalls)
 
 	var converted v1.MCPServerCatalogEntry
@@ -274,6 +274,57 @@ func TestReconcileRemovedEntriesListsServersOnce(t *testing.T) {
 	var deleted v1.MCPServerCatalogEntry
 	err := c.Get(t.Context(), kclient.ObjectKeyFromObject(unused), &deleted)
 	require.True(t, apierrors.IsNotFound(err))
+}
+
+func TestReconcileRemovedEntriesDetachesEntriesOfRetainedVMCPs(t *testing.T) {
+	tests := []struct {
+		name         string
+		retained     map[string]struct{}
+		wantDetached bool
+	}{
+		{
+			name:         "retained vMCP",
+			retained:     map[string]struct{}{"vmcp": {}},
+			wantDetached: true,
+		},
+		{
+			name:         "vMCP not retained",
+			retained:     map[string]struct{}{"other": {}},
+			wantDetached: false,
+		},
+		{
+			name:         "no retained vMCPs",
+			retained:     nil,
+			wantDetached: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			catalog := testCatalog()
+			entry := managedCatalogEntry(t, catalog, "default-future-12345678")
+			vmcp := &v1.VMCP{
+				Name: "vmcp", Namespace: catalog.Namespace,
+				Spec: v1.VMCPSpec{
+					Manifest: types.VMCPManifest{
+						Components: []types.VMCPComponent{{ID: "future", MCPServerCatalogEntryID: entry.Name}},
+					},
+				},
+			}
+			c := newCatalogFakeClient(entry, vmcp)
+
+			require.NoError(t, reconcileRemovedEntries(t.Context(), c, catalog, nil, tt.retained))
+
+			var got v1.MCPServerCatalogEntry
+			err := c.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &got)
+			if !tt.wantDetached {
+				require.True(t, apierrors.IsNotFound(err))
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, got.Spec.Detached)
+		})
+	}
 }
 
 func TestDetachCatalogEntryIgnoresNotFound(t *testing.T) {
