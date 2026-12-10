@@ -42,6 +42,16 @@ var (
 				mcp.AddTool(server, definition, searchCatalogEntries)
 			},
 		},
+		{
+			definition: &mcp.Tool{
+				Name:        "get_mcp_catalog_entry",
+				Description: "Get one default-catalog MCP entry by ID, with its manifest (secret values blanked), tools and status. If toolPreviewAvailable is false, the tool preview has not been generated yet.",
+				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+			},
+			register: func(server *mcp.Server, definition *mcp.Tool) {
+				mcp.AddTool(server, definition, getCatalogEntry)
+			},
+		},
 	}
 )
 
@@ -213,4 +223,60 @@ func searchCatalogEntries(ctx context.Context, _ *mcp.CallToolRequest, in search
 		})
 	}
 	return nil, result, nil
+}
+
+type getInput struct {
+	ID string `json:"id" jsonschema:"catalog entry ID from search_mcp_catalog_entries"`
+}
+
+type toolSummary struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+type catalogEntryDetails struct {
+	entry
+	Manifest                  types.MCPServerCatalogEntryManifest `json:"manifest"`
+	UnsupportedTools          []string                            `json:"unsupportedTools,omitempty"`
+	OAuthCredentialConfigured bool                                `json:"oauthCredentialConfigured"`
+	ToolPreviewAvailable      bool                                `json:"toolPreviewAvailable"`
+	Tools                     []toolSummary                       `json:"tools"`
+}
+
+func getCatalogEntry(ctx context.Context, _ *mcp.CallToolRequest, in getInput) (*mcp.CallToolResult, catalogEntryDetails, error) {
+	access := callerAccess(ctx)
+	item, err := operations.GetDefaultCatalogEntryForAdmin(ctx, access.storage, access.caller, in.ID)
+	if err != nil {
+		return nil, catalogEntryDetails{}, toolError(err, "failed to get MCP catalog entry")
+	}
+
+	m := item.Spec.Manifest
+	details := catalogEntryDetails{
+		entry: entry{
+			ID:          item.Name,
+			CatalogID:   item.Spec.MCPCatalogName,
+			Name:        m.Name,
+			Description: m.ShortDescription,
+			Runtime:     m.Runtime,
+			SourceURL:   item.Spec.SourceURL,
+			EntryKey:    m.EntryKey,
+		},
+		UnsupportedTools:          item.Spec.UnsupportedTools,
+		OAuthCredentialConfigured: item.Status.OAuthCredentialConfigured,
+		ToolPreviewAvailable:      m.ToolPreview != nil,
+		Tools:                     []toolSummary{},
+	}
+	for _, t := range m.ToolPreview {
+		details.Tools = append(details.Tools, toolSummary{Name: t.Name, Description: t.Description})
+	}
+	// Clone before masking so the stored object is untouched.
+	m.ToolPreview = nil
+	m.Config = slices.Clone(m.Config)
+	for i := range m.Config {
+		if m.Config[i].Sensitive {
+			m.Config[i].Value = ""
+		}
+	}
+	details.Manifest = m
+	return nil, details, nil
 }

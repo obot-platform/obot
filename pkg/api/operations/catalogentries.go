@@ -11,6 +11,7 @@ import (
 	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	kuser "k8s.io/apiserver/pkg/authentication/user"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -54,6 +55,24 @@ func ListDefaultCatalogEntriesForAdmin(ctx context.Context, storage kclient.Read
 	}
 	entries, _, err := listCatalogEntries(ctx, storage, caller, system.DefaultCatalog, "", true, nil)
 	return entries, err
+}
+
+// GetDefaultCatalogEntryForAdmin returns one entry of the default catalog; anything else reads as not found.
+func GetDefaultCatalogEntryForAdmin(ctx context.Context, storage kclient.Reader, caller kuser.Info, id string) (v1.MCPServerCatalogEntry, error) {
+	if err := RequireAdminRead(caller, "read MCP catalog entries"); err != nil {
+		return v1.MCPServerCatalogEntry{}, err
+	}
+	var entry v1.MCPServerCatalogEntry
+	if err := storage.Get(ctx, kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: id}, &entry); err != nil {
+		if apierrors.IsNotFound(err) {
+			return entry, types.NewErrNotFound("MCP catalog entry %s not found", id)
+		}
+		return entry, err
+	}
+	if !entry.DeletionTimestamp.IsZero() || entry.Spec.MCPCatalogName != system.DefaultCatalog {
+		return v1.MCPServerCatalogEntry{}, types.NewErrNotFound("MCP catalog entry %s not found", id)
+	}
+	return entry, nil
 }
 
 func listCatalogEntries(ctx context.Context, storage kclient.Reader, caller kuser.Info, catalogName, workspaceID string, bypassAccessRules bool, rules *accesscontrolrule.Helper) ([]v1.MCPServerCatalogEntry, string, error) {

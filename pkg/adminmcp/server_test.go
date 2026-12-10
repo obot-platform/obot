@@ -33,8 +33,11 @@ func TestEnsureCatalogEntry(t *testing.T) {
 	require.Equal(t, types.RuntimeBuiltin, entry.Spec.Manifest.Runtime)
 	require.False(t, entry.Spec.Editable)
 	require.Empty(t, entry.Spec.SourceURL)
-	require.Len(t, entry.Spec.Manifest.ToolPreview, 1)
-	require.Equal(t, "search_mcp_catalog_entries", entry.Spec.Manifest.ToolPreview[0].Name)
+	var previewNames []string
+	for _, p := range entry.Spec.Manifest.ToolPreview {
+		previewNames = append(previewNames, p.Name)
+	}
+	require.Equal(t, []string{"search_mcp_catalog_entries", "get_mcp_catalog_entry"}, previewNames)
 	require.Equal(t, description, entry.Spec.Manifest.ShortDescription)
 
 	// Startup leaves a current entry alone.
@@ -252,4 +255,52 @@ func TestSearchCatalogEntries(t *testing.T) {
 			require.ElementsMatch(t, test.want, ids)
 		})
 	}
+}
+
+func TestGetCatalogEntry(t *testing.T) {
+	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).
+		WithObjects(
+			&v1.MCPServerCatalogEntry{
+				ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: system.DefaultNamespace},
+				Spec: v1.MCPServerCatalogEntrySpec{
+					MCPCatalogName:   system.DefaultCatalog,
+					UnsupportedTools: []string{"x"},
+					Manifest: types.MCPServerCatalogEntryManifest{
+						Name: "GitHub",
+						Config: []types.MCPConfig{
+							{Key: "API_KEY", Sensitive: true, Value: "s3cret"},
+							{Key: "REGION", Value: "us"},
+						},
+						ToolPreview: []types.MCPServerTool{{Name: "create_issue", Description: "Create"}},
+					},
+				},
+				Status: v1.MCPServerCatalogEntryStatus{OAuthCredentialConfigured: true},
+			},
+			&v1.MCPServerCatalogEntry{
+				ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: system.DefaultNamespace},
+				Spec:       v1.MCPServerCatalogEntrySpec{MCPCatalogName: system.DefaultCatalog},
+			},
+		).Build()
+	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage)
+
+	_, got, err := getCatalogEntry(req.Context(), nil, getInput{ID: "github"})
+	require.NoError(t, err)
+	require.Equal(t, "", got.Manifest.Config[0].Value)
+	require.Equal(t, "us", got.Manifest.Config[1].Value)
+	require.Nil(t, got.Manifest.ToolPreview)
+	require.True(t, got.ToolPreviewAvailable)
+	require.Equal(t, []toolSummary{{Name: "create_issue", Description: "Create"}}, got.Tools)
+	require.Equal(t, []string{"x"}, got.UnsupportedTools)
+	require.True(t, got.OAuthCredentialConfigured)
+
+	var stored v1.MCPServerCatalogEntry
+	require.NoError(t, storage.Get(req.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: "github"}, &stored))
+	require.Equal(t, "s3cret", stored.Spec.Manifest.Config[0].Value)
+	require.NotNil(t, stored.Spec.Manifest.ToolPreview)
+
+	_, got, err = getCatalogEntry(req.Context(), nil, getInput{ID: "bare"})
+	require.NoError(t, err)
+	require.False(t, got.ToolPreviewAvailable)
+	require.Empty(t, got.Tools)
 }

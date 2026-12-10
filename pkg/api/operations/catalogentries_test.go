@@ -11,6 +11,7 @@ import (
 	"github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kuser "k8s.io/apiserver/pkg/authentication/user"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -90,6 +91,64 @@ func TestListDefaultCatalogEntries(t *testing.T) {
 				names = append(names, entry.Name)
 			}
 			require.ElementsMatch(t, test.want, names)
+		})
+	}
+}
+
+func TestGetDefaultCatalogEntryForAdmin(t *testing.T) {
+	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).
+		WithObjects(
+			&v1.MCPServerCatalogEntry{
+				ObjectMeta: metav1.ObjectMeta{Name: "default-entry", Namespace: system.DefaultNamespace},
+				Spec:       v1.MCPServerCatalogEntrySpec{MCPCatalogName: system.DefaultCatalog},
+			},
+			&v1.MCPServerCatalogEntry{
+				ObjectMeta: metav1.ObjectMeta{Name: "workspace-entry", Namespace: system.DefaultNamespace},
+				Spec:       v1.MCPServerCatalogEntrySpec{PowerUserWorkspaceID: "workspace"},
+			},
+		).Build()
+
+	for _, test := range []struct {
+		name     string
+		role     types.Role
+		id       string
+		wantCode int
+	}{
+		{
+			name: "default entry",
+			role: types.RoleAdmin,
+			id:   "default-entry",
+		},
+		{
+			name:     "workspace entry",
+			role:     types.RoleAdmin,
+			id:       "workspace-entry",
+			wantCode: http.StatusNotFound,
+		},
+		{
+			name:     "missing entry",
+			role:     types.RoleAdmin,
+			id:       "missing",
+			wantCode: http.StatusNotFound,
+		},
+		{
+			name:     "basic caller",
+			role:     types.RoleBasic,
+			id:       "default-entry",
+			wantCode: http.StatusForbidden,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			caller := &kuser.DefaultInfo{Extra: map[string][]string{"obot_groups": test.role.RoleGroups()}}
+			got, err := operations.GetDefaultCatalogEntryForAdmin(t.Context(), storage, caller, test.id)
+			if test.wantCode != 0 {
+				var httpErr *types.ErrHTTP
+				require.ErrorAs(t, err, &httpErr)
+				require.Equal(t, test.wantCode, httpErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.id, got.Name)
 		})
 	}
 }
