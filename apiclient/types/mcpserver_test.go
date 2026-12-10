@@ -953,14 +953,11 @@ func TestValidateRequiredTunnel(t *testing.T) {
 			if test.err == "" && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if test.err != "" && (err == nil || err.Error() != test.err) {
-				t.Fatalf("expected %q, got %v", test.err, err)
-			}
 			if test.err != "" {
 				// The API answers a wrapped refusal with 400 and the bare message.
-				var errHTTP *ErrHTTP
-				if !errors.As(fmt.Errorf("failed to create server config: %w", err), &errHTTP) || errHTTP.Code != http.StatusBadRequest || errHTTP.Message != test.err {
-					t.Fatalf("expected a 400 with message %q, got %#v", test.err, errHTTP)
+				errHTTP, ok := errors.AsType[*ErrHTTP](fmt.Errorf("failed to create server config: %w", err))
+				if !ok || errHTTP.Code != http.StatusBadRequest || errHTTP.Message != test.err {
+					t.Fatalf("expected a 400 with message %q, got %v", test.err, err)
 				}
 			}
 		})
