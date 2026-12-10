@@ -747,6 +747,22 @@ func TestPreconfiguredOAuthStartRefusals(t *testing.T) {
 			component: agentGrantRemote,
 			code:      http.StatusNotFound,
 		},
+		{
+			// A tunnel-required component with no tunnel assigned must never be reached directly, not even by discovery.
+			name:   "tunnel required without a tunnel",
+			caller: administrator("1"),
+			change: func(t *testing.T, f *agentGrantFixture) {
+				t.Helper()
+				f.update(t, func(vmcp *v1.VMCP) {
+					remote := vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig
+					remote.TunnelRequired = true
+					remote.TunnelName = ""
+				})
+			},
+			component: agentGrantRemote,
+			code:      http.StatusBadRequest,
+			wantErr:   "tunnel assignment required",
+		},
 		// Which users reach the start is pkg/api/authz's to decide (TestVMCPPreconfiguredOAuthAuthorization): only
 		// administrators and owners. The start still refuses any caller that is not a user, since a grant records the
 		// user who authorized it.
