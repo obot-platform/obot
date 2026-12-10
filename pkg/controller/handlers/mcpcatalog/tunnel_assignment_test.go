@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/obot-platform/nah/pkg/router"
+	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/stretchr/testify/require"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -358,4 +359,74 @@ func TestCatalogSyncClearsAssignmentNotOnTheEntryAppliedLast(t *testing.T) {
 	got = entryOf()
 	require.Equal(t, first, got.Spec.SourceURL)
 	require.Nil(t, catalog.CurrentTunnelAssignment(&got), "the old approval counts again")
+}
+
+// TestCatalogSyncKeepsAssignmentWhenItsReplacementIsNotApplied checks that Git renaming an entry into a name an
+// Obot-managed entry already has does not clear the original's assignment. The replacement is dropped as a conflict, so
+// the original stays the only object for its key, and clearing it would make every sync wipe what is applied again.
+func TestCatalogSyncKeepsAssignmentWhenItsReplacementIsNotApplied(t *testing.T) {
+	dir := t.TempDir()
+	writeRemoteEntry(t, dir, "inventory", "Inventory")
+	writeRemoteEntryFile(t, dir, "other.yaml", "other", "Warehouse Inventory")
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+
+	syncCatalog(t, handler, client, catalog)
+	var assigned, taken v1.MCPServerCatalogEntry
+	for _, listed := range listEntries(t, client) {
+		if listed.Spec.Manifest.EntryKey == "inventory" {
+			assigned = listed
+		} else {
+			taken = listed
+		}
+	}
+	assigned = assignTunnelWithRevision(t, client, assigned, catalog.TunnelSourceRevision(dir))
+	// An administrator takes over the other entry, so Git no longer manages it.
+	taken.Spec.Editable = true
+	require.NoError(t, client.Update(t.Context(), &taken))
+	require.NoError(t, os.Remove(filepath.Join(dir, "other.yaml")))
+
+	writeRemoteEntry(t, dir, "inventory", "Warehouse Inventory")
+	syncCatalog(t, handler, client, catalog)
+	require.NotEmpty(t, catalog.Status.SyncErrors, "the replacement must be reported as a conflict")
+
+	for _, listed := range listEntries(t, client) {
+		if listed.Name == assigned.Name {
+			require.NotNil(t, listed.Spec.TunnelAssignment, "an assignment was cleared for a replacement that was never applied")
+			return
+		}
+	}
+	t.Fatal("the original entry is gone")
+}
+
+func TestClearSupersededTunnelAssignmentsIgnoresEntriesThatAreNotApplied(t *testing.T) {
+	const source = "https://example.com/catalog"
+	entry := func(name, key string) *v1.MCPServerCatalogEntry {
+		return &v1.MCPServerCatalogEntry{
+			Name:      name,
+			Namespace: "default",
+			Spec: v1.MCPServerCatalogEntrySpec{
+				SourceURL: source,
+				Manifest:  types.MCPServerCatalogEntryManifest{EntryKey: key},
+			},
+		}
+	}
+	stored := entry("shared", "first")
+	stored.Spec.TunnelAssignment = &v1.CatalogEntryTunnelAssignment{SourceURL: source, EntryKey: "first"}
+	client := newCatalogFakeClient(testCatalog(), stored)
+	assignmentKept := func() bool {
+		t.Helper()
+		var got v1.MCPServerCatalogEntry
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(stored), &got))
+		return got.Spec.TunnelAssignment != nil
+	}
+
+	// The entry that would take the shared object was dropped before this runs, so only the first is applied.
+	require.NoError(t, clearSupersededTunnelAssignments(t.Context(), client, "default", []kclient.Object{entry("shared", "first")}, nil))
+	require.True(t, assignmentKept(), "an assignment was cleared for an entry that was not applied")
+
+	require.NoError(t, clearSupersededTunnelAssignments(t.Context(), client, "default", []kclient.Object{entry("shared", "first"), entry("shared", "second")}, nil))
+	require.False(t, assignmentKept(), "an assignment was kept for an entry the object no longer is")
 }

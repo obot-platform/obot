@@ -185,7 +185,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		toAdd = append(toAdd, objs...)
 	}
 
-	toAdd, conflictErrors, err := filterConflictingCatalogEntries(req.Ctx, req.Client, mcpCatalog.Namespace, toAdd, duplicateKeys)
+	toAdd, conflictErrors, err := filterConflictingCatalogEntries(req.Ctx, req.Client, mcpCatalog.Namespace, toAdd)
 	if err != nil {
 		return fmt.Errorf("failed to check catalog entry conflicts: %w", err)
 	}
@@ -205,6 +205,10 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	}
 	for sourceURL, errMsg := range vmcpErrors {
 		addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, errMsg)
+	}
+
+	if err := clearSupersededTunnelAssignments(req.Ctx, req.Client, mcpCatalog.Namespace, toAdd, duplicateKeys); err != nil {
+		return fmt.Errorf("failed to clear superseded tunnel assignments: %w", err)
 	}
 
 	if err := req.Client.Status().Update(req.Ctx, mcpCatalog); err != nil {
@@ -338,7 +342,7 @@ func addSyncError(syncErrors map[string]string, sourceURL, errMsg string) {
 	}
 }
 
-func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, namespace string, objs []kclient.Object, duplicateKeys map[sourceEntryKey]struct{}) ([]kclient.Object, map[string]string, error) {
+func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, namespace string, objs []kclient.Object) ([]kclient.Object, map[string]string, error) {
 	result := make([]kclient.Object, 0, len(objs))
 	errsBySourceURL := make(map[string]string)
 	var existingEntries v1.MCPServerCatalogEntryList
@@ -349,51 +353,6 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 	for i := range existingEntries.Items {
 		entry := &existingEntries.Items[i]
 		existingByName[kclient.ObjectKeyFromObject(entry)] = *entry
-	}
-
-	// Several desired entries can share one object name, because an entry is named from its display name alone, and
-	// apply writes them in order, so the object ends up as the last of them. That is the only entry a saved
-	// assignment can still belong to.
-	appliedLast := make(map[kclient.ObjectKey]sourceEntryKey)
-	desiredNames := make(map[sourceEntryKey]map[string]bool)
-	for _, obj := range objs {
-		if entry, ok := obj.(*v1.MCPServerCatalogEntry); ok {
-			ref := sourceEntryKey{entry.Spec.SourceURL, entry.Spec.Manifest.EntryKey}
-			appliedLast[kclient.ObjectKeyFromObject(entry)] = ref
-			if desiredNames[ref] == nil {
-				desiredNames[ref] = make(map[string]bool)
-			}
-			desiredNames[ref][entry.Name] = true
-		}
-	}
-	clearedAssignments := make(map[kclient.ObjectKey]bool)
-
-	// Git renaming an entry replaces its object, and the old object stays until a sync that parsed the whole source
-	// removes it, which a partial sync skips. Git now defining the source and key an assignment was approved for
-	// under another object name is positive evidence that this object was superseded, so its assignment is cleared at
-	// once and cannot keep counting as current. Only that evidence is used: an entry missing from a partial sync is
-	// not one, and keeps its assignment.
-	for i := range existingEntries.Items {
-		stored := &existingEntries.Items[i]
-		assignment := stored.Spec.TunnelAssignment
-		if assignment == nil || !stored.IsGitManaged() {
-			continue
-		}
-		ref := sourceEntryKey{assignment.SourceURL, assignment.EntryKey}
-		// A key the source defines twice is not defined by Git at all: the reader kept one entry for it by file
-		// order, which says nothing about which one was meant, so it is no evidence that this object was superseded.
-		if _, duplicated := duplicateKeys[ref]; duplicated {
-			continue
-		}
-		names := desiredNames[ref]
-		if len(names) == 0 || names[stored.Name] {
-			continue
-		}
-		key := kclient.ObjectKeyFromObject(stored)
-		if err := clearTunnelAssignment(ctx, c, key); err != nil {
-			return nil, nil, err
-		}
-		clearedAssignments[key] = true
 	}
 
 	for _, obj := range objs {
@@ -424,23 +383,63 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 			addSyncError(errsBySourceURL, entry.Spec.SourceURL, fmt.Sprintf("catalog entry %q conflicts with an Obot-managed entry of the same identity", entry.Spec.Manifest.Name))
 			continue
 		}
-		// An entry is named from its display name, so Git can reuse an existing object for an entry of another source
-		// or key, such as when an administrator moves the source. The object is updated in place, as always, but its
-		// assignment was approved for the old source and key: it already stops counting as current, and clearing it
-		// keeps it from counting again if they ever return. When entries share this object, only the one this sync
-		// applies last is the entry it reflects afterwards: an assignment approved for another would stop counting, and
-		// come back if that entry later went away.
-		if assignment := existing.Spec.TunnelAssignment; assignment != nil && !clearedAssignments[key] &&
-			appliedLast[key] != (sourceEntryKey{assignment.SourceURL, assignment.EntryKey}) {
-			if err := clearTunnelAssignment(ctx, c, key); err != nil {
-				return nil, nil, err
-			}
-			clearedAssignments[key] = true
-		}
 		result = append(result, obj)
 	}
 
 	return result, errsBySourceURL, nil
+}
+
+// clearSupersededTunnelAssignments clears the saved tunnel assignment of every stored entry that the entries about to be
+// applied no longer correspond to. It takes the final list, after conflicting and failed entries were dropped, because
+// an entry that is never applied is no evidence about the stored one.
+//
+// An entry is named from its display name alone, so entries can share an object name, and apply writes them in order:
+// the object ends up as the last of them, which is the only entry a saved assignment can still belong to. An
+// assignment approved for another would stop counting as current, and come back if that entry later went away. Git
+// also renames an entry by replacing its object, and the old object stays until a sync that parsed the whole source
+// removes it, which a partial sync skips. Git now defining an assignment's source and key under another object name
+// is positive evidence that the object was superseded. Only that evidence is used: an entry missing from a partial
+// sync is not one, and keeps its assignment.
+func clearSupersededTunnelAssignments(ctx context.Context, c kclient.Client, namespace string, objs []kclient.Object, duplicateKeys map[sourceEntryKey]struct{}) error {
+	appliedLast := make(map[kclient.ObjectKey]sourceEntryKey)
+	desiredNames := make(map[sourceEntryKey]map[string]bool)
+	for _, obj := range objs {
+		if entry, ok := obj.(*v1.MCPServerCatalogEntry); ok {
+			ref := sourceEntryKey{entry.Spec.SourceURL, entry.Spec.Manifest.EntryKey}
+			appliedLast[kclient.ObjectKeyFromObject(entry)] = ref
+			if desiredNames[ref] == nil {
+				desiredNames[ref] = make(map[string]bool)
+			}
+			desiredNames[ref][entry.Name] = true
+		}
+	}
+
+	var existingEntries v1.MCPServerCatalogEntryList
+	if err := c.List(ctx, &existingEntries, kclient.InNamespace(namespace)); err != nil {
+		return err
+	}
+	for i := range existingEntries.Items {
+		stored := &existingEntries.Items[i]
+		assignment := stored.Spec.TunnelAssignment
+		if assignment == nil || !stored.IsGitManaged() {
+			continue
+		}
+		ref := sourceEntryKey{assignment.SourceURL, assignment.EntryKey}
+		key := kclient.ObjectKeyFromObject(stored)
+		if last, applied := appliedLast[key]; applied {
+			if last == ref {
+				continue
+			}
+		} else if _, duplicated := duplicateKeys[ref]; duplicated || len(desiredNames[ref]) == 0 {
+			// A key the source defines twice is not defined by Git at all: the reader kept one entry for it by file
+			// order, which says nothing about which one was meant.
+			continue
+		}
+		if err := clearTunnelAssignment(ctx, c, key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // clearTunnelAssignment removes the saved tunnel assignment from the entry, with the revision it was saved under.

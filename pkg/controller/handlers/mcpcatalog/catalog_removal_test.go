@@ -160,7 +160,7 @@ func TestFilterConflictingCatalogEntriesReportsObotManagedConflict(t *testing.T)
 	desired.Spec.Manifest.Name = "Context7"
 	c := newCatalogFakeClient(existing)
 
-	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), c, "default", []kclient.Object{desired}, nil)
+	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), c, "default", []kclient.Object{desired})
 	require.NoError(t, err)
 	assert.Empty(t, filtered)
 	assert.Contains(t, errs[desired.Spec.SourceURL], "conflicts with an Obot-managed entry")
@@ -178,7 +178,7 @@ func TestFilterConflictingCatalogEntriesChecksExactEntryAfterStaleList(t *testin
 	desired.Spec.Manifest.Name = "Context7"
 	c := &staleCatalogEntryListClient{Client: newCatalogFakeClient(existing)}
 
-	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), c, "default", []kclient.Object{desired}, nil)
+	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), c, "default", []kclient.Object{desired})
 	require.NoError(t, err)
 	assert.Empty(t, filtered)
 	assert.Contains(t, errs[desired.Spec.SourceURL], "conflicts with an Obot-managed entry")
@@ -205,7 +205,7 @@ func TestFilterConflictingCatalogEntriesAllowsDetachedEntryReattachment(t *testi
 	existing.OwnerReferences = nil
 	c := newCatalogFakeClient(existing)
 
-	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), c, catalog.Namespace, []kclient.Object{desired}, nil)
+	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), c, catalog.Namespace, []kclient.Object{desired})
 	require.NoError(t, err)
 	assert.Empty(t, errs)
 	require.Len(t, filtered, 1)
@@ -230,7 +230,7 @@ func TestFilterConflictingCatalogEntriesAllowsGitManagedEntry(t *testing.T) {
 	desired.OwnerReferences = nil
 	c := newCatalogFakeClient(existing)
 
-	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), c, catalog.Namespace, []kclient.Object{desired}, nil)
+	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), c, catalog.Namespace, []kclient.Object{desired})
 	require.NoError(t, err)
 	assert.Empty(t, errs)
 	require.Len(t, filtered, 1)
@@ -243,7 +243,7 @@ func TestFilterConflictingCatalogEntriesPreservesDuplicateOrder(t *testing.T) {
 	second.Spec.SourceURL = "second"
 	c := newCatalogFakeClient()
 
-	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), c, "default", []kclient.Object{first, second}, nil)
+	filtered, errs, err := filterConflictingCatalogEntries(t.Context(), c, "default", []kclient.Object{first, second})
 	require.NoError(t, err)
 	assert.Empty(t, errs)
 	require.Len(t, filtered, 2)
