@@ -91,24 +91,23 @@ func (*MCPCatalogHandler) PutTunnelAssignment(req api.Context) error {
 			ExpectedURL: input.ExpectedURL,
 		}
 		sourceRevision = catalog.TunnelSourceRevision(assignment.SourceURL)
-		// The tunnel is checked and the assignment saved under the lock that tunnel updates and deletes also take, so
-		// the tunnel cannot be deleted, or narrowed past the URL, between the two.
-		return withTunnelPolicyLock(req, func() error {
-			if _, err := mcpcatalog.ManifestWithTunnel(req.Context(), req.Storage, entry.Spec.Manifest, input.TunnelName, input.ExpectedURL); tunnel.IsInvalidReference(err) {
-				return types.NewErrBadRequest("invalid tunnel assignment: %v", err)
-			} else if err != nil {
-				return fmt.Errorf("check the tunnel assignment: %w", err)
-			}
-			if current := catalog.CurrentTunnelAssignment(entry); current != nil && *current == assignment {
-				return nil
-			}
-			entry.Spec.TunnelAssignment = &assignment
-			if entry.Annotations == nil {
-				entry.Annotations = make(map[string]string)
-			}
-			entry.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = sourceRevision
-			return req.Update(entry)
-		})
+		if _, err := mcpcatalog.ManifestWithTunnel(req.Context(), req.Storage, entry.Spec.Manifest, input.TunnelName, input.ExpectedURL); tunnel.IsInvalidReference(err) {
+			return types.NewErrBadRequest("invalid tunnel assignment: %v", err)
+		} else if err != nil {
+			return fmt.Errorf("check the tunnel assignment: %w", err)
+		}
+		if current := catalog.CurrentTunnelAssignment(entry); current != nil && *current == assignment {
+			return nil
+		}
+		entry.Spec.TunnelAssignment = &assignment
+		if entry.Annotations == nil {
+			entry.Annotations = make(map[string]string)
+		}
+		entry.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = sourceRevision
+		// Storage admission checks the assignment again under the tunnel policy lock that tunnel updates and deletes
+		// take, so the tunnel cannot be deleted, or narrowed past the URL, between the check above and this write.
+		// Taking that lock here would deadlock admission.
+		return req.Update(entry)
 	}); err != nil {
 		return err
 	}
