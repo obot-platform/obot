@@ -149,6 +149,8 @@ type catalogEntryDetails struct {
 
 type userItem struct {
 	ID            string     `json:"id"`
+	SubjectType   string     `json:"subjectType"`
+	Disabled      bool       `json:"disabled"`
 	DisplayName   string     `json:"displayName,omitempty"`
 	Username      string     `json:"username,omitempty"`
 	Email         string     `json:"email,omitempty"`
@@ -365,7 +367,12 @@ func getCatalogEntry(ctx context.Context, _ *mcp.CallToolRequest, in getInput) (
 		return nil, catalogEntryDetails{}, toolError(err, "failed to get MCP catalog entry")
 	}
 
+	// Match the REST single-entry view: show deploy inputs referenced only as ${VAR}, and drop the schema snapshot.
+	// Clone first so the added items do not alias the stored object.
 	m := item.Spec.Manifest
+	m.Config = slices.Clone(m.Config)
+	operations.AddExtractedEnvVarsToCatalogEntryManifest(&m)
+	m.OpenAPIConfig = operations.WithoutOpenAPISchema(m.OpenAPIConfig)
 	details := catalogEntryDetails{
 		ID:                        item.Name,
 		CatalogID:                 item.Spec.MCPCatalogName,
@@ -384,7 +391,6 @@ func getCatalogEntry(ctx context.Context, _ *mcp.CallToolRequest, in getInput) (
 	}
 	// Clone before masking so the stored object is untouched.
 	m.ToolPreview = nil
-	m.Config = slices.Clone(m.Config)
 	for i := range m.Config {
 		if m.Config[i].Sensitive {
 			m.Config[i].Value = ""
@@ -405,13 +411,13 @@ func searchUsers(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*
 	}
 	result := userList{Items: make([]userItem, 0, len(users))}
 	for _, u := range users {
-		result.Items = append(result.Items, userItem{ID: u.ID, DisplayName: u.DisplayName, Username: u.Username, Email: u.Email, EffectiveRole: u.EffectiveRole})
+		result.Items = append(result.Items, userItem{ID: u.ID, SubjectType: string(types.SubjectTypeUser), Disabled: u.Status == types.UserStatusDisabled, DisplayName: u.DisplayName, Username: u.Username, Email: u.Email, EffectiveRole: u.EffectiveRole})
 	}
 	return nil, result, nil
 }
 
 // searchGroups reads the provider locator from the handler, since the caller's auth provider may not survive the vMCP hop.
-func searchGroups(providers operations.AuthProviderLocator) func(context.Context, *mcp.CallToolRequest, searchInput) (*mcp.CallToolResult, groupList, error) {
+func searchGroups(providers operations.AuthProviderLocator) mcp.ToolHandlerFor[searchInput, groupList] {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*mcp.CallToolResult, groupList, error) {
 		access := callerAccess(ctx)
 		if access.groups == nil || providers == nil {
@@ -496,10 +502,11 @@ func getVMCP(ctx context.Context, _ *mcp.CallToolRequest, in getInput) (*mcp.Cal
 		}
 		for _, p := range c.Configuration {
 			out.Configuration = append(out.Configuration, policyItem{
-				Key:                    p.Key,
-				Policy:                 p.Policy,
-				SecretBinding:          p.SecretBinding,
-				ValueSuppliedOutOfBand: p.Policy == types.VMCPConfigurationPolicyFixed,
+				Key:           p.Key,
+				Policy:        p.Policy,
+				SecretBinding: p.SecretBinding,
+				// A secret-bound fixed policy copies into Git as is; only a plain fixed one needs its value supplied separately.
+				ValueSuppliedOutOfBand: p.Policy == types.VMCPConfigurationPolicyFixed && p.SecretBinding == nil,
 			})
 		}
 		details.Components = append(details.Components, out)

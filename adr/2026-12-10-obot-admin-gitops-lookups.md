@@ -38,7 +38,14 @@ administrative read access, as in the first release.
   hits the cap.
 
 Each tool calls a function in `pkg/api/operations` that performs the admin
-check, so the REST handlers and the built-in server share one implementation.
+check. The admin user view and the catalog-entry manifest normalization
+(extracted `${VAR}` config items, OpenAPI schema omitted) are shared with the
+REST handlers. The REST group and vMCP handlers keep their own reads; sharing
+those is a possible follow-up.
+
+`search_vmcps` cannot return a vMCP's `entryKey`: Git sync hashes it into the
+object name and does not store it (`pkg/controller/handlers/mcpcatalog`). The
+agent finds it in the repository.
 
 ## Rationale
 

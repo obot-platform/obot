@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
@@ -286,6 +287,26 @@ func TestGetCatalogEntry(t *testing.T) {
 				Status: v1.MCPServerCatalogEntryStatus{OAuthCredentialConfigured: true},
 			},
 			&v1.MCPServerCatalogEntry{
+				Name: "npx", Namespace: system.DefaultNamespace,
+				Spec: v1.MCPServerCatalogEntrySpec{
+					MCPCatalogName: system.DefaultCatalog,
+					Manifest: types.MCPServerCatalogEntryManifest{
+						Runtime:   types.RuntimeNPX,
+						NPXConfig: &types.NPXRuntimeConfig{Package: "pkg", Args: []string{"--token=${EXTRA_TOKEN}"}},
+					},
+				},
+			},
+			&v1.MCPServerCatalogEntry{
+				Name: "api", Namespace: system.DefaultNamespace,
+				Spec: v1.MCPServerCatalogEntrySpec{
+					MCPCatalogName: system.DefaultCatalog,
+					Manifest: types.MCPServerCatalogEntryManifest{
+						Runtime:       types.RuntimeOpenAPI,
+						OpenAPIConfig: &types.OpenAPIRuntimeConfig{BaseURL: "https://api.example", Schema: &types.OpenAPISchema{Raw: json.RawMessage(`"HUGE"`)}},
+					},
+				},
+			},
+			&v1.MCPServerCatalogEntry{
 				Name: "bare", Namespace: system.DefaultNamespace,
 				Spec: v1.MCPServerCatalogEntrySpec{MCPCatalogName: system.DefaultCatalog},
 			},
@@ -308,6 +329,19 @@ func TestGetCatalogEntry(t *testing.T) {
 	require.Equal(t, "s3cret", stored.Spec.Manifest.Config[0].Value)
 	require.NotNil(t, stored.Spec.Manifest.ToolPreview)
 
+	// Like the REST view: undeclared ${VAR} references become config items and the OpenAPI schema is omitted.
+	_, got, err = getCatalogEntry(req.Context(), nil, getInput{ID: "npx"})
+	require.NoError(t, err)
+	require.Len(t, got.Manifest.Config, 1)
+	require.Equal(t, "EXTRA_TOKEN", got.Manifest.Config[0].Key)
+
+	_, got, err = getCatalogEntry(req.Context(), nil, getInput{ID: "api"})
+	require.NoError(t, err)
+	require.Equal(t, "https://api.example", got.Manifest.OpenAPIConfig.BaseURL)
+	require.Nil(t, got.Manifest.OpenAPIConfig.Schema)
+	require.NoError(t, storage.Get(req.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: "api"}, &stored))
+	require.NotNil(t, stored.Spec.Manifest.OpenAPIConfig.Schema)
+
 	_, got, err = getCatalogEntry(req.Context(), nil, getInput{ID: "bare"})
 	require.NoError(t, err)
 	require.False(t, got.ToolPreviewAvailable)
@@ -315,7 +349,11 @@ func TestGetCatalogEntry(t *testing.T) {
 }
 
 func (fakeUsers) Users(context.Context, gatewaytypes.UserQuery) ([]gatewaytypes.User, error) {
-	return []gatewaytypes.User{{ID: 1, Email: "alice@example.com", DisplayName: "Alice", Role: types.RoleBasic}}, nil
+	disabledAt := time.Now()
+	return []gatewaytypes.User{
+		{ID: 1, Email: "alice@example.com", DisplayName: "Alice", Role: types.RoleBasic},
+		{ID: 2, Email: "bob@example.com", DisplayName: "Bob", Role: types.RoleBasic, DisabledAt: &disabledAt},
+	}, nil
 }
 
 func (fakeUsers) GetUserGroupMemberships(context.Context, []uint) (map[uint][]string, error) {
@@ -323,7 +361,7 @@ func (fakeUsers) GetUserGroupMemberships(context.Context, []uint) (map[uint][]st
 }
 
 func (fakeUsers) ResolveUserEffectiveRolesBulk(context.Context, []gatewaytypes.User, map[uint][]string) (map[uint]types.Role, error) {
-	return map[uint]types.Role{1: types.RoleAdmin}, nil
+	return map[uint]types.Role{1: types.RoleAdmin, 2: types.RoleBasic}, nil
 }
 
 func (fakeUsers) SCIMManagedUsers(context.Context, []uint) (map[uint]struct{}, error) {
@@ -338,9 +376,12 @@ func TestSearchUsersTool(t *testing.T) {
 	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleAdmin.Groups()}}
 	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, fakeUsers{}, nil)
 
-	_, got, err := searchUsers(req.Context(), nil, searchInput{Query: "alice"})
+	_, got, err := searchUsers(req.Context(), nil, searchInput{})
 	require.NoError(t, err)
-	require.Equal(t, userList{Items: []userItem{{ID: "1", DisplayName: "Alice", Email: "alice@example.com", EffectiveRole: types.RoleAdmin}}}, got)
+	require.Equal(t, userList{Items: []userItem{
+		{ID: "1", SubjectType: "user", DisplayName: "Alice", Email: "alice@example.com", EffectiveRole: types.RoleAdmin},
+		{ID: "2", SubjectType: "user", DisplayName: "Bob", Email: "bob@example.com", EffectiveRole: types.RoleBasic, Disabled: true},
+	}}, got)
 
 	// Without a gateway the tool errors instead of panicking.
 	req = WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, nil, nil)
@@ -455,9 +496,11 @@ func TestGetVMCP(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(out), "catalogEntry")
 	require.NotContains(t, string(out), `"value"`)
+	require.NotContains(t, string(out), `"x"`)
 	require.Len(t, got.Components, 1)
 	require.Equal(t, "src::github", got.Components[0].CatalogReference)
-	want := map[string]bool{"TOKEN": true, "ORG": true, "BOUND": true, "USER": false}
+	want := map[string]bool{"TOKEN": true, "ORG": true, "BOUND": false, "USER": false}
+	require.Len(t, got.Components[0].Configuration, len(want))
 	for _, c := range got.Components[0].Configuration {
 		require.Equal(t, want[c.Key], c.ValueSuppliedOutOfBand, c.Key)
 	}
