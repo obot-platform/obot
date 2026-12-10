@@ -105,8 +105,8 @@ func (f *MCPOAuthHandlerFactory) StartPreconfiguredOAuth(req api.Context, vmcpID
 	}
 	// The server below is built from the definition, not through the connection path that enforces this, so a component
 	// that requires a tunnel must be refused here, before discovery can reach its URL directly.
-	if err, ok := errors.AsType[*types.ErrHTTP](component.CatalogEntry.Manifest.RemoteConfig.ValidateRequiredTunnel()); ok {
-		return none, types.NewErrBadRequest("component %q: %s", componentID, err.Message)
+	if err := component.CatalogEntry.Manifest.RemoteConfig.ValidateRequiredTunnel(); err != nil {
+		return none, err
 	}
 	target, err := f.preconfiguredOAuthTargetURL(req.Context(), vmcp, component)
 	if err != nil {
