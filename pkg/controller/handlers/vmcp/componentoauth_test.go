@@ -323,6 +323,23 @@ func TestProbeComponentOAuthReprobesChanges(t *testing.T) {
 	require.Nil(t, stored.Status.ComponentOAuth)
 }
 
+// TestProbeComponentOAuthSkipsComponentsMissingARequiredTunnel checks that a component whose catalog entry requires a
+// tunnel it does not have is never contacted, and is probed once a tunnel is assigned.
+func TestProbeComponentOAuthSkipsComponentsMissingARequiredTunnel(t *testing.T) {
+	vmcp := probeTestVMCP()
+	vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelRequired = true
+	h := newProbeHarness(t, vmcp)
+	probed, _, stored := h.run()
+	require.NotContains(t, probed, probeFixedURL)
+	require.NotContains(t, stored.Status.ComponentOAuth, "fixed")
+
+	h.update(func(vmcp *v1.VMCP) {
+		vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelName = "mt1office"
+	})
+	probed, _, _ = h.run()
+	require.Contains(t, probed, probeFixedURL)
+}
+
 // TestProbeComponentOAuthCapsProbesPerReconcile checks that one reconcile probes at most componentOAuthProbeConcurrency
 // URLs, and requeues the vMCP soon for those left over, which the next reconcile probes.
 func TestProbeComponentOAuthCapsProbesPerReconcile(t *testing.T) {
