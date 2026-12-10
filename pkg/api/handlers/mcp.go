@@ -1341,7 +1341,9 @@ func (m *MCPHandler) vmcpComponentOAuthTargets(req api.Context, vmcpID, catalogI
 			serverName:  component.Name,
 			connectID:   serverConfig.Components[i].ConnectID(),
 		}
-		if component.Spec.Manifest.Runtime == types.RuntimeRemote && component.Spec.Manifest.RemoteConfig != nil {
+		// A component that requires a tunnel it does not have is refused a config, and no token can exist for it, so it is
+		// listed without a URL rather than failing the other components' targets.
+		if component.Spec.Manifest.Runtime == types.RuntimeRemote && component.Spec.Manifest.RemoteConfig != nil && component.Spec.Manifest.RemoteConfig.ValidateRequiredTunnel() == nil {
 			componentServer, componentConfig, err := m.mcpSessionManager.ServerForAction(req.Context(), target.connectID, req.User)
 			if err != nil {
 				return nil, fmt.Errorf("failed to get config for vMCP component server %s: %w", component.Name, err)

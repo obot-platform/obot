@@ -217,6 +217,63 @@ func TestClearOAuthCredentialsVMCPComponentOnlyClearsThatComponent(t *testing.T)
 	assert.Equal(t, http.StatusNotFound, httpErr.Code)
 }
 
+// TestVMCPOAuthEndpointsSkipComponentsMissingARequiredTunnel checks that a component that requires a tunnel it does
+// not have, whose connection is refused, does not fail the OAuth status or reset of the vMCP's other components.
+func TestVMCPOAuthEndpointsSkipComponentsMissingARequiredTunnel(t *testing.T) {
+	const (
+		vmcpID      = "vmcp1tunnel-required-oauth"
+		userID      = "2006"
+		componentID = "component-a"
+		tunneledID  = "component-tunneled"
+	)
+	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID)
+	tunneledComponent := vmcp.Spec.Manifest.Components[0]
+	tunneledComponent.ID = tunneledID
+	tunneledComponent.Name = tunneledID
+	tunneledComponent.MCPServerCatalogEntryID = "entry-tunneled"
+	vmcp.Spec.Manifest.Components = append(vmcp.Spec.Manifest.Components, tunneledComponent)
+	tunneled := component.DeepCopy()
+	tunneled.Name = "ms1component-tunneled"
+	tunneled.Spec.VMCPComponentID = tunneledID
+	tunneled.Spec.Manifest.Name = tunneledID
+	tunneled.Spec.Manifest.RemoteConfig = &types.RemoteRuntimeConfig{URL: "http://10.0.0.5/mcp", TunnelRequired: true}
+	syncedVMCPInstance(instance, vmcp)
+	manager, storage, gatewayClient := newVMCPActionSessionManager(t, vmcp, instance, component, tunneled, unrelated)
+
+	require.NoError(t, gatewayClient.ReplaceMCPOAuthToken(t.Context(), userID, component.Name, component.Spec.Manifest.RemoteConfig.URL, "", &oauth2.Config{}, &oauth2.Token{AccessToken: "token"}))
+
+	statusReq := httptest.NewRequest(http.MethodGet, "/api/vmcps/"+vmcpID+"/oauth-status", nil)
+	statusReq.SetPathValue("vmcp_id", vmcpID)
+	statusRecorder := httptest.NewRecorder()
+	require.NoError(t, (&MCPHandler{mcpSessionManager: manager}).GetVMCPOAuthStatus(api.Context{
+		ResponseWriter: statusRecorder,
+		Request:        statusReq,
+		Storage:        storage,
+		GatewayClient:  gatewayClient,
+		User:           testUser(userID),
+	}))
+	var status vmcpOAuthStatus
+	require.NoError(t, json.Unmarshal(statusRecorder.Body.Bytes(), &status))
+	assert.Equal(t, []string{componentID}, status.AuthenticatedComponents)
+
+	trigger := &recordingMCPServerTrigger{}
+	clearReq := httptest.NewRequest(http.MethodDelete, "/api/vmcps/"+vmcpID+"/oauth", nil)
+	clearReq.SetPathValue("vmcp_id", vmcpID)
+	clearRecorder := httptest.NewRecorder()
+	require.NoError(t, (&MCPHandler{
+		mcpSessionManager: manager,
+		controllerBackend: trigger,
+	}).ClearOAuthCredentials(api.Context{
+		ResponseWriter: clearRecorder,
+		Request:        clearReq,
+		Storage:        storage,
+		GatewayClient:  gatewayClient,
+		User:           testUser(userID),
+	}))
+	assert.Equal(t, http.StatusNoContent, clearRecorder.Code)
+	assert.Equal(t, []string{component.Name}, trigger.keys)
+}
+
 func TestClearOAuthCredentialsVMCPComponentClearsTokenFromPreviousURL(t *testing.T) {
 	const (
 		vmcpID      = "vmcp1clear-moved-oauth"
