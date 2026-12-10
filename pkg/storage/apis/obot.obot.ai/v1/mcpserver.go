@@ -13,6 +13,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+const (
+	// MCPServerOAuthRouteAnnotation records the route ("direct" or a tunnel name) of a remote server whose OAuth
+	// grants are current, so a later route change can delete the grants obtained through the old route.
+	MCPServerOAuthRouteAnnotation = "obot.ai/oauth-route"
+)
+
 var (
 	_ fields.Fields = (*MCPServer)(nil)
 	_ DeleteRefs    = (*MCPServer)(nil)

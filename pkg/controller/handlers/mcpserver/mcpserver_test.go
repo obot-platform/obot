@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -12,11 +13,17 @@ import (
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	storagescheme "github.com/obot-platform/obot/pkg/storage/scheme"
 	storageservices "github.com/obot-platform/obot/pkg/storage/services"
+	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+)
+
+const (
+	oauthRouteTestURL = "https://remote.example.com/mcp"
 )
 
 func newFakeClient(t *testing.T, objects ...kclient.Object) kclient.WithWatch {
@@ -31,6 +38,9 @@ func newFakeClient(t *testing.T, objects ...kclient.Object) kclient.WithWatch {
 				return nil
 			}
 			return []string{policy.Spec.MCPServerName}
+		}).
+		WithIndex(&v1.MCPServerInstance{}, "spec.mcpServerName", func(obj kclient.Object) []string {
+			return []string{obj.(*v1.MCPServerInstance).Spec.MCPServerName}
 		}).
 		WithObjects(objects...).
 		Build()
@@ -503,4 +513,175 @@ func TestSyncOAuthMetadataClearsMetadataWhenATunnelIsRequired(t *testing.T) {
 	var updated v1.MCPServer
 	require.NoError(t, client.Get(t.Context(), router.Key(server.Namespace, server.Name), &updated))
 	assert.Equal(t, &v1.OAuthMetadata{}, updated.Status.OAuthMetadata)
+}
+
+func newRemoteServer(name, tunnel, annotation string) *v1.MCPServer {
+	server := newMCPServer(name)
+	server.Spec.Manifest.Runtime = types.RuntimeRemote
+	server.Spec.Manifest.RemoteConfig = &types.RemoteRuntimeConfig{URL: oauthRouteTestURL, TunnelName: tunnel}
+	if annotation != "" {
+		server.Annotations = map[string]string{v1.MCPServerOAuthRouteAnnotation: annotation}
+	}
+	return server
+}
+
+func seedOAuthToken(t *testing.T, gateway *gatewayclient.Client, userID, mcpID string) {
+	t.Helper()
+	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), userID, mcpID, oauthRouteTestURL, "", &oauth2.Config{ClientID: "client"},
+		&oauth2.Token{AccessToken: "token", Expiry: time.Now().Add(time.Hour)}))
+}
+
+func hasOAuthToken(t *testing.T, gateway *gatewayclient.Client, userID, mcpID string) bool {
+	t.Helper()
+	token, err := gateway.GetMCPOAuthToken(t.Context(), userID, mcpID, oauthRouteTestURL)
+	if err != nil {
+		return false
+	}
+	return token != nil
+}
+
+// clearOAuthGrants runs the handler against the server stored in client and returns the stored result.
+func clearOAuthGrants(ctx context.Context, t *testing.T, gateway *gatewayclient.Client, client kclient.WithWatch, name string) (*v1.MCPServer, error) {
+	t.Helper()
+	var server v1.MCPServer
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: "default", Name: name}, &server))
+	err := (&Handler{gatewayClient: gateway}).ClearOAuthGrantsOnRouteChange(router.Request{
+		Client:    client,
+		Ctx:       ctx,
+		Object:    &server,
+		Namespace: server.Namespace,
+		Name:      server.Name,
+	}, &router.ResponseWrapper{})
+	var stored v1.MCPServer
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: "default", Name: name}, &stored))
+	return &stored, err
+}
+
+func setTunnel(t *testing.T, client kclient.Client, name, tunnel string) {
+	t.Helper()
+	var server v1.MCPServer
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: "default", Name: name}, &server))
+	server.Spec.Manifest.RemoteConfig.TunnelName = tunnel
+	require.NoError(t, client.Update(t.Context(), &server))
+}
+
+func TestClearOAuthGrantsRecordsRouteWithoutClearing(t *testing.T) {
+	gateway := newTestGatewayClient(t)
+	client := newFakeClient(t, newRemoteServer("server", "t1", ""))
+	seedOAuthToken(t, gateway, "user", "server")
+
+	stored, err := clearOAuthGrants(t.Context(), t, gateway, client, "server")
+	require.NoError(t, err)
+
+	assert.Equal(t, "t1", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+	assert.True(t, hasOAuthToken(t, gateway, "user", "server"))
+}
+
+func TestClearOAuthGrantsOnTunnelChange(t *testing.T) {
+	gateway := newTestGatewayClient(t)
+	server := newRemoteServer("server", "t1", "direct")
+	server.Spec.VMCPID = "vmcp"
+	server.Spec.VMCPComponentID = "component"
+	instance := &v1.MCPServerInstance{ObjectMeta: newMCPServer("instance").ObjectMeta}
+	instance.Spec.MCPServerName = "server"
+	otherInstance := &v1.MCPServerInstance{ObjectMeta: newMCPServer("other-instance").ObjectMeta}
+	otherInstance.Spec.MCPServerName = "other-server"
+	client := newFakeClient(t, server, instance, otherInstance)
+
+	preconfigured := vmcpconfig.PreconfiguredOAuthMCPID("vmcp", "component")
+	otherPreconfigured := vmcpconfig.PreconfiguredOAuthMCPID("vmcp", "other-component")
+	seedOAuthToken(t, gateway, "user", "server")
+	seedOAuthToken(t, gateway, "user", "instance")
+	seedOAuthToken(t, gateway, "owner", preconfigured)
+	seedOAuthToken(t, gateway, "user", "other-instance")
+	seedOAuthToken(t, gateway, "owner", otherPreconfigured)
+
+	stored, err := clearOAuthGrants(t.Context(), t, gateway, client, "server")
+	require.NoError(t, err)
+
+	assert.Equal(t, "t1", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+	assert.False(t, hasOAuthToken(t, gateway, "user", "server"))
+	assert.False(t, hasOAuthToken(t, gateway, "user", "instance"))
+	assert.False(t, hasOAuthToken(t, gateway, "owner", preconfigured))
+	assert.True(t, hasOAuthToken(t, gateway, "user", "other-instance"))
+	assert.True(t, hasOAuthToken(t, gateway, "owner", otherPreconfigured))
+}
+
+func TestClearOAuthGrantsSkipsUnchangedRoute(t *testing.T) {
+	tests := []struct {
+		name       string
+		tunnel     string
+		annotation string
+	}{
+		{
+			name:       "direct",
+			tunnel:     "",
+			annotation: "direct",
+		},
+		{
+			name:       "tunnel",
+			tunnel:     "t1",
+			annotation: "t1",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gateway := newTestGatewayClient(t)
+			client := newFakeClient(t, newRemoteServer("server", tt.tunnel, tt.annotation))
+			seedOAuthToken(t, gateway, "user", "server")
+
+			stored, err := clearOAuthGrants(t.Context(), t, gateway, client, "server")
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.annotation, stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+			assert.True(t, hasOAuthToken(t, gateway, "user", "server"))
+		})
+	}
+}
+
+func TestClearOAuthGrantsSkipsNonRemoteServer(t *testing.T) {
+	gateway := newTestGatewayClient(t)
+	client := newFakeClient(t, newMCPServer("server"))
+
+	stored, err := clearOAuthGrants(t.Context(), t, gateway, client, "server")
+	require.NoError(t, err)
+
+	assert.NotContains(t, stored.Annotations, v1.MCPServerOAuthRouteAnnotation)
+}
+
+func TestClearOAuthGrantsOnReturnToEarlierTunnel(t *testing.T) {
+	gateway := newTestGatewayClient(t)
+	client := newFakeClient(t, newRemoteServer("server", "t2", "t1"))
+
+	seedOAuthToken(t, gateway, "user", "server")
+	stored, err := clearOAuthGrants(t.Context(), t, gateway, client, "server")
+	require.NoError(t, err)
+	assert.Equal(t, "t2", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+	assert.False(t, hasOAuthToken(t, gateway, "user", "server"))
+
+	setTunnel(t, client, "server", "t1")
+	seedOAuthToken(t, gateway, "user", "server")
+	stored, err = clearOAuthGrants(t.Context(), t, gateway, client, "server")
+	require.NoError(t, err)
+	assert.Equal(t, "t1", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+	assert.False(t, hasOAuthToken(t, gateway, "user", "server"))
+}
+
+func TestClearOAuthGrantsKeepsAnnotationWhenDeleteFails(t *testing.T) {
+	gateway := newTestGatewayClient(t)
+	client := newFakeClient(t, newRemoteServer("server", "t1", "direct"))
+	seedOAuthToken(t, gateway, "user", "server")
+
+	// A canceled context fails the gateway delete.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	stored, err := clearOAuthGrants(ctx, t, gateway, client, "server")
+	require.Error(t, err)
+	assert.Equal(t, "direct", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+	assert.True(t, hasOAuthToken(t, gateway, "user", "server"))
+
+	stored, err = clearOAuthGrants(t.Context(), t, gateway, client, "server")
+	require.NoError(t, err)
+	assert.Equal(t, "t1", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+	assert.False(t, hasOAuthToken(t, gateway, "user", "server"))
 }

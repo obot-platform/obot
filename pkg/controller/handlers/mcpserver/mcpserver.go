@@ -16,6 +16,7 @@ import (
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
+	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	"gorm.io/gorm"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -581,4 +582,53 @@ func clearOAuthStatusIfSet(req router.Request, server *v1.MCPServer) error {
 		return req.Client.Status().Update(req.Ctx, server)
 	}
 	return nil
+}
+
+// ClearOAuthGrantsOnRouteChange deletes a remote server's stored OAuth grants when its tunnel changes, since they were
+// obtained through the previous route. URL changes need nothing here: tokens are stored per URL.
+func (h *Handler) ClearOAuthGrantsOnRouteChange(req router.Request, _ router.Response) error {
+	server := req.Object.(*v1.MCPServer)
+	if server.Spec.Manifest.Runtime != types.RuntimeRemote || server.Spec.Manifest.RemoteConfig == nil {
+		return nil
+	}
+
+	route := cmp.Or(server.Spec.Manifest.RemoteConfig.TunnelName, "direct")
+	recorded, ok := server.Annotations[v1.MCPServerOAuthRouteAnnotation]
+	if recorded == route {
+		return nil
+	}
+
+	// A server without the annotation predates it or is new, so its grants are taken to match its current route.
+	if ok {
+		mcpIDs := []string{server.Name}
+
+		var instances v1.MCPServerInstanceList
+		if err := req.List(&instances, &kclient.ListOptions{
+			FieldSelector: fields.OneTermEqualSelector("spec.mcpServerName", server.Name),
+			Namespace:     server.Namespace,
+		}); err != nil {
+			return fmt.Errorf("failed to list MCP server instances: %w", err)
+		}
+		for _, instance := range instances.Items {
+			mcpIDs = append(mcpIDs, instance.Name)
+		}
+
+		// Only a shared vMCP component's server has a preconfigured grant; a per-user one sets VMCPInstanceID.
+		if server.Spec.VMCPID != "" && server.Spec.VMCPInstanceID == "" {
+			mcpIDs = append(mcpIDs, vmcpconfig.PreconfiguredOAuthMCPID(server.Spec.VMCPID, server.Spec.VMCPComponentID))
+		}
+
+		for _, mcpID := range mcpIDs {
+			if err := h.gatewayClient.DeleteMCPOAuthTokenForAllUsers(req.Ctx, mcpID); err != nil {
+				return fmt.Errorf("failed to delete OAuth grants for %q: %w", mcpID, err)
+			}
+		}
+	}
+
+	// Recorded only after the deletes succeed, so a failed delete is retried on the next reconcile.
+	if server.Annotations == nil {
+		server.Annotations = map[string]string{}
+	}
+	server.Annotations[v1.MCPServerOAuthRouteAnnotation] = route
+	return req.Client.Update(req.Ctx, server)
 }
