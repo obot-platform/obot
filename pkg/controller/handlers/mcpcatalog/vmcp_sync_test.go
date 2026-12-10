@@ -28,6 +28,15 @@ type vmcpApplyFailureClient struct {
 	failName string
 }
 
+// obotEntryVMCPFixture syncs a vMCP whose only component references an Obot-managed entry.
+type obotEntryVMCPFixture struct {
+	dir     string
+	catalog *v1.MCPCatalog
+	entry   *v1.MCPServerCatalogEntry
+	client  kclient.WithWatch
+	handler *Handler
+}
+
 func TestCatalogSyncVMCPFromDirectory(t *testing.T) {
 	dir := t.TempDir()
 	entry := `type: entry
@@ -457,7 +466,7 @@ func TestCatalogSyncDoesNotOverwriteUnmanagedVMCP(t *testing.T) {
 		},
 	}
 
-	objects, _, syncErrors, err := (&Handler{}).prepareCatalogVMCPs(t.Context(), newCatalogFakeClient(existing), catalog, []kclient.Object{desired}, nil, nil, nil, nil)
+	objects, _, syncErrors, err := (&Handler{}).prepareCatalogVMCPs(t.Context(), newCatalogFakeClient(existing), catalog, []kclient.Object{desired}, nil, nil, nil)
 	require.NoError(t, err)
 	require.Empty(t, objects)
 	require.Contains(t, syncErrors["source"], "conflicts")
@@ -573,7 +582,8 @@ func TestCatalogVMCPComponentReferenceMatching(t *testing.T) {
 				MCPServerCatalogEntryID: "search",
 			}}}}}
 			entry := &v1.MCPServerCatalogEntry{Name: "renamed-entry"}
-			require.NoError(t, resolveCatalogVMCPComponents(desired, existing, "source", map[string]*v1.MCPServerCatalogEntry{"source::search": entry}, nil))
+			_, err := resolveCatalogVMCPComponents(desired, existing, "source", map[string]*v1.MCPServerCatalogEntry{"source::search": entry}, nil)
+			require.NoError(t, err)
 			component := desired.Spec.Manifest.Components[0]
 			if source == "source" {
 				require.Equal(t, "stable-id", component.ID)
@@ -630,7 +640,7 @@ func TestCatalogVMCPComponentMatching(t *testing.T) {
 				Name:                    "Renamed",
 				MCPServerCatalogEntryID: "search",
 			}}}}}
-			err := resolveCatalogVMCPComponents(desired, existing, "source", map[string]*v1.MCPServerCatalogEntry{"source::search": entry}, nil)
+			_, err := resolveCatalogVMCPComponents(desired, existing, "source", map[string]*v1.MCPServerCatalogEntry{"source::search": entry}, nil)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				return
@@ -709,7 +719,7 @@ profiles:
 	// On an older version, the out-of-range entry is left out without a sync error, so unrelated
 	// removals from the catalog are still reconciled. The existing vMCP that depends on it is kept
 	// with its servers, configuration and snapshots, and the entry is detached so it keeps serving.
-	// A profile narrowed in the same sync still applies, as for any failed update.
+	// Git's other changes in the same sync still apply while the component keeps its deployed snapshot.
 	version.Tag = "v0.20.0"
 	writeEntries(future)
 	deployed := vmcps.Items[0].Spec.Manifest
@@ -1035,7 +1045,7 @@ profiles:
 	require.Equal(t, "search-v2", second.Spec.Manifest.Components[0].CatalogEntry.Manifest.NPXConfig.Package)
 	require.NotEqual(t, first.Spec.Manifest.Components[0].SourceDigest, second.Spec.Manifest.Components[0].SourceDigest)
 
-	// A failed entry update must not roll back or widen the deployed access.
+	// An entry update that fails validation refuses the whole vMCP update.
 	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(entry), entry))
 	entry.Spec.Manifest.Config = []types.MCPConfig{
 		{
@@ -1078,29 +1088,161 @@ profiles:
 
 	write("incomplete.yaml", "invalid: [")
 	require.NotEmpty(t, sync()[dir])
-	incomplete := get("bundle")
-	require.Len(t, incomplete.Spec.Manifest.Components, 2)
-	require.Len(t, incomplete.Spec.Manifest.Profiles, 1)
-	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, incomplete.Spec.Manifest.Profiles[0].Subjects)
-	require.Equal(t, []string{"find"}, incomplete.Spec.Manifest.Profiles[0].Permissions.AllowedComponents["search"].AllowedTools)
+	require.Equal(t, second.Spec.Manifest, get("bundle").Spec.Manifest)
 	removed := get("remove")
 	require.True(t, removed.DeletionTimestamp.IsZero())
 
 	require.NoError(t, os.Remove(filepath.Join(dir, "incomplete.yaml")))
 	require.Contains(t, sync()[dir], "required configuration")
-	reduced := get("bundle")
-	require.Equal(t, second.Spec.Manifest.Components[:1], reduced.Spec.Manifest.Components)
-	require.Len(t, reduced.Spec.Manifest.Profiles, 1)
-	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, reduced.Spec.Manifest.Profiles[0].Subjects)
-	require.Equal(t, []string{"find"}, reduced.Spec.Manifest.Profiles[0].Permissions.AllowedComponents["search"].AllowedTools)
+	require.Equal(t, second.Spec.Manifest, get("bundle").Spec.Manifest)
 	removed = get("remove")
 	require.False(t, removed.DeletionTimestamp.IsZero())
 
+	// Once the entry is deleted, its component keeps the deployed snapshot and Git's other changes apply.
 	require.NoError(t, client.Delete(t.Context(), entry))
 	require.Contains(t, sync()[dir], "was not found")
 	retained := get("bundle")
-	require.Equal(t, reduced.Spec.Manifest, retained.Spec.Manifest)
+	require.Equal(t, second.Spec.Manifest.Components[:1], retained.Spec.Manifest.Components)
+	require.Len(t, retained.Spec.Manifest.Profiles, 2)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, retained.Spec.Manifest.Profiles[0].Subjects)
+	require.Equal(t, []string{"find"}, retained.Spec.Manifest.Profiles[0].Permissions.AllowedComponents["search"].AllowedTools)
+	require.Equal(t, "new-grant", retained.Spec.Manifest.Profiles[1].Name)
 	require.True(t, retained.DeletionTimestamp.IsZero())
+}
+
+func newObotEntryVMCPFixture(t *testing.T) *obotEntryVMCPFixture {
+	t.Helper()
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	entry := &v1.MCPServerCatalogEntry{
+		Name:      "default-search-abcde",
+		Namespace: catalog.Namespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: catalog.Name,
+			Editable:       true,
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Name:      "Search",
+				Runtime:   types.RuntimeNPX,
+				NPXConfig: &types.NPXRuntimeConfig{Package: "search-v1"},
+			},
+		},
+	}
+	f := &obotEntryVMCPFixture{
+		dir:     dir,
+		catalog: catalog,
+		entry:   entry,
+		client:  newCatalogFakeClient(catalog, entry),
+		handler: newParseTestHandler(t),
+	}
+	f.write(t, `components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+profiles:
+  - name: readers
+    subjects:
+      - type: selector
+        id: "*"
+    vmcpPermissions:
+      allowAllComponents: true
+`)
+	require.Empty(t, f.sync(t))
+	return f
+}
+
+// write replaces the vMCP definition; body holds everything after displayName.
+func (f *obotEntryVMCPFixture) write(t *testing.T, body string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "bundle.yaml"), []byte("type: vmcp\nentryKey: bundle\ndisplayName: Bundle\n"+body), 0o600))
+}
+
+func (f *obotEntryVMCPFixture) sync(t *testing.T) string {
+	t.Helper()
+	key := kclient.ObjectKeyFromObject(f.catalog)
+	require.NoError(t, f.handler.SyncNow(t.Context(), f.client, key))
+	var current v1.MCPCatalog
+	require.NoError(t, f.client.Get(t.Context(), key, &current))
+	return current.Status.SyncErrors[f.dir]
+}
+
+func (f *obotEntryVMCPFixture) vmcp(t *testing.T) v1.VMCP {
+	t.Helper()
+	var stored v1.VMCP
+	name := catalogvalidation.VMCPName(f.catalog.Name, f.dir, "bundle", "")
+	require.NoError(t, f.client.Get(t.Context(), kclient.ObjectKey{Namespace: f.catalog.Namespace, Name: name}, &stored))
+	return stored
+}
+
+func TestCatalogSyncKeepsDeployedSnapshotForUnresolvedComponent(t *testing.T) {
+	f := newObotEntryVMCPFixture(t)
+	deployed := f.vmcp(t)
+
+	// The deleted entry's component keeps its snapshot; the rest of the Git definition applies.
+	require.NoError(t, f.client.Delete(t.Context(), f.entry))
+	f.write(t, `description: updated
+components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+profiles:
+  - name: readers
+    subjects:
+      - type: user
+        id: "42"
+    vmcpPermissions:
+      allowAllComponents: true
+  - name: writers
+    subjects:
+      - type: user
+        id: "99"
+    vmcpPermissions:
+      allowAllComponents: true
+`)
+	require.Contains(t, f.sync(t), `component catalog entry "obot::default-search-abcde" was not found`)
+	got := f.vmcp(t)
+	require.Equal(t, deployed.Spec.Manifest.Components, got.Spec.Manifest.Components)
+	require.Equal(t, "updated", got.Spec.Manifest.Description)
+	require.Len(t, got.Spec.Manifest.Profiles, 2)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, got.Spec.Manifest.Profiles[0].Subjects)
+	require.Equal(t, "writers", got.Spec.Manifest.Profiles[1].Name)
+}
+
+func TestCatalogSyncDoesNotKeepSnapshotWhenReferenceChanges(t *testing.T) {
+	tests := []struct {
+		name       string
+		components string
+	}{
+		{
+			name: "reference changed",
+			components: `  - id: search
+    mcpServerCatalogEntryKey: obot::default-missing-zzzzz
+`,
+		},
+		{
+			name: "new component",
+			components: `  - id: search
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+  - id: extra
+    name: Extra
+    mcpServerCatalogEntryKey: obot::default-missing-zzzzz
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newObotEntryVMCPFixture(t)
+			deployed := f.vmcp(t)
+			f.write(t, "components:\n"+tt.components+`profiles:
+  - name: readers
+    subjects:
+      - type: user
+        id: "42"
+    vmcpPermissions:
+      allowAllComponents: true
+`)
+			require.Contains(t, f.sync(t), "default-missing-zzzzz")
+			require.Equal(t, deployed.Spec.Manifest, f.vmcp(t).Spec.Manifest)
+		})
+	}
 }
 
 func TestCatalogSyncVMCPObotReferenceUsesEntriesFromCurrentSync(t *testing.T) {

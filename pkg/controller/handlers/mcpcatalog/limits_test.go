@@ -95,7 +95,7 @@ func TestApplyWithinLimits(t *testing.T) {
 				failWith: tt.failWith,
 			}
 
-			refused, err := applyWithinLimits(t.Context(), app, &v1.MCPCatalog{}, objs, nil)
+			refused, err := applyWithinLimits(t.Context(), app, &v1.MCPCatalog{}, objs)
 			require.ErrorIs(t, err, tt.wantErr)
 			require.Equal(t, tt.wantApplied, app.applied)
 			if len(tt.wantRefused) == 0 {
@@ -105,20 +105,4 @@ func TestApplyWithinLimits(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestApplyWithinLimitsContinuesAfterReductionRefused(t *testing.T) {
-	refused := &v1.VMCP{
-		Name: "refused",
-		Spec: v1.VMCPSpec{
-			SourceURL: "https://example.com/catalog",
-		},
-	}
-	later := &v1.VMCP{Name: "later"}
-	app := &limitedApply{refuse: []string{refused.Name}}
-	errs, err := applyWithinLimits(t.Context(), app, &v1.MCPCatalog{}, []kclient.Object{refused, later},
-		map[string]*v1.VMCP{refused.Name: refused.DeepCopy()})
-	require.NoError(t, err)
-	require.Contains(t, errs[refused.Spec.SourceURL], "vMCP refused reductions")
-	require.Equal(t, []string{later.Name}, app.applied)
 }

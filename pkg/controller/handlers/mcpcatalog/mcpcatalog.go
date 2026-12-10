@@ -210,8 +210,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			removedEntries[entry.Name] = struct{}{}
 		}
 	}
-	onRefusal := make(map[string]*v1.VMCP)
-	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, incompleteSources, onRefusal, removedEntries)
+	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, incompleteSources, removedEntries)
 	if err != nil {
 		return err
 	}
@@ -233,7 +232,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	// delete a freshly detached entry
 	app := apply.New(req.Client).WithOwnerSubContext(fmt.Sprintf("catalog-%s", mcpCatalog.Name)).WithNoPrune()
 	applyObjects := func() error {
-		refused, err := applyWithinLimits(req.Ctx, app, mcpCatalog, toAdd, onRefusal)
+		refused, err := applyWithinLimits(req.Ctx, app, mcpCatalog, toAdd)
 		if err != nil {
 			return err
 		}
@@ -307,7 +306,7 @@ func (h *Handler) SyncNow(ctx context.Context, client kclient.WithWatch, key kcl
 // applyWithinLimits applies the catalog's objects. Storage refuses a vMCP that takes compute past the entitlements'
 // limits. It returns why vMCPs were left out, by source. A vMCP left out keeps its current version, since the apply
 // doesn't prune.
-func applyWithinLimits(ctx context.Context, app apply.Apply, catalog *v1.MCPCatalog, objs []kclient.Object, onRefusal map[string]*v1.VMCP) (map[string]string, error) {
+func applyWithinLimits(ctx context.Context, app apply.Apply, catalog *v1.MCPCatalog, objs []kclient.Object) (map[string]string, error) {
 	err := app.Apply(ctx, catalog, objs...)
 	if _, ok := mcp.ComputeLimitRefusal(err); !ok {
 		return nil, err
@@ -334,14 +333,6 @@ func applyWithinLimits(ctx context.Context, app apply.Apply, catalog *v1.MCPCata
 		err := app.Apply(ctx, catalog, vmcp)
 		if refusal, ok := mcp.ComputeLimitRefusal(err); ok {
 			addSyncError(refused, vmcp.Spec.SourceURL, fmt.Sprintf("vMCP %s: %s", vmcp.Name, refusal))
-			if reduced := onRefusal[vmcp.Name]; reduced != nil {
-				err := app.Apply(ctx, catalog, reduced)
-				if reason, ok := mcp.ComputeLimitRefusal(err); ok {
-					addSyncError(refused, vmcp.Spec.SourceURL, fmt.Sprintf("vMCP %s reductions: %s", vmcp.Name, reason))
-				} else if err != nil {
-					return nil, err
-				}
-			}
 		} else if err != nil {
 			return nil, err
 		}
