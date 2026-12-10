@@ -733,3 +733,23 @@ func TestCatalogSyncDoesNotProjectAssignmentOntoAnotherEntryKey(t *testing.T) {
 	require.Empty(t, f.catalog.Status.SyncErrors)
 	require.Empty(t, f.vmcpTunnel(t))
 }
+
+// TestCatalogSyncRemovesEntriesWhenOnlyRoutesFail checks that an invalid route does not make the source look incomplete:
+// an entry removed from Git in the same sync is deleted, while the vMCP keeps its previous snapshot.
+func TestCatalogSyncRemovesEntriesWhenOnlyRoutesFail(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	writeRemoteEntryFile(t, f.dir, "removed.yaml", "removed", "Removed")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+	require.Len(t, listEntries(t, f.client), 2)
+
+	f.setAllowedURLs(t, "https://2.2.2.2/*")
+	require.NoError(t, os.Remove(filepath.Join(f.dir, "removed.yaml")))
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Contains(t, f.catalog.Status.SyncErrors[f.dir], `vMCP "Bundle"`)
+	entries := listEntries(t, f.client)
+	require.Len(t, entries, 1)
+	require.Equal(t, "inventory", entries[0].Spec.Manifest.EntryKey)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
