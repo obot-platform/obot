@@ -72,6 +72,26 @@ var (
 				mcp.AddTool(server, definition, searchGroups(providers))
 			},
 		},
+		{
+			definition: &mcp.Tool{
+				Name:        "search_vmcps",
+				Description: "Search vMCPs by display name or description. Shows whether each is managed from Git and which components and profiles it has.",
+				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+			},
+			register: func(server *mcp.Server, definition *mcp.Tool, providers operations.AuthProviderLocator) {
+				mcp.AddTool(server, definition, searchVMCPs)
+			},
+		},
+		{
+			definition: &mcp.Tool{
+				Name:        "get_vmcp",
+				Description: "Get one vMCP by ID with its components, configuration policies (values are never shown) and profiles.",
+				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+			},
+			register: func(server *mcp.Server, definition *mcp.Tool, providers operations.AuthProviderLocator) {
+				mcp.AddTool(server, definition, getVMCP)
+			},
+		},
 	}
 )
 
@@ -362,4 +382,129 @@ func searchGroups(providers operations.AuthProviderLocator) func(context.Context
 		}
 		return nil, result, nil
 	}
+}
+
+type vmcpItem struct {
+	ID             string   `json:"id"`
+	DisplayName    string   `json:"displayName"`
+	Description    string   `json:"description,omitempty"`
+	GitManaged     bool     `json:"gitManaged"`
+	SourceURL      string   `json:"sourceURL,omitempty"`
+	Personal       bool     `json:"personal"`
+	ComponentNames []string `json:"componentNames"`
+	ProfileNames   []string `json:"profileNames"`
+}
+
+type vmcpList struct {
+	Items []vmcpItem `json:"items"`
+}
+
+func searchVMCPs(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*mcp.CallToolResult, vmcpList, error) {
+	access := callerAccess(ctx)
+	vmcps, err := operations.ListVMCPsForAdmin(ctx, access.storage, access.caller)
+	if err != nil {
+		return nil, vmcpList{}, toolError(err, "failed to list vMCPs")
+	}
+	result := vmcpList{Items: make([]vmcpItem, 0, len(vmcps))}
+	for _, v := range vmcps {
+		m := v.Spec.Manifest
+		if !matches(in.Query, m.DisplayName, m.Description) {
+			continue
+		}
+		item := vmcpItem{
+			ID:             v.Name,
+			DisplayName:    m.DisplayName,
+			Description:    m.Description,
+			GitManaged:     v.Spec.SourceURL != "",
+			SourceURL:      v.Spec.SourceURL,
+			Personal:       v.Spec.UserID != "",
+			ComponentNames: []string{},
+			ProfileNames:   []string{},
+		}
+		for _, c := range m.Components {
+			item.ComponentNames = append(item.ComponentNames, c.Name)
+		}
+		for _, p := range m.Profiles {
+			item.ProfileNames = append(item.ProfileNames, p.Name)
+		}
+		result.Items = append(result.Items, item)
+	}
+	return nil, result, nil
+}
+
+// policyItem deliberately has no value field: fixed values live in credentials and must never be shown.
+type policyItem struct {
+	Key                    string                            `json:"key"`
+	Policy                 types.VMCPConfigurationPolicyType `json:"policy,omitempty"`
+	SecretBinding          *types.MCPSecretBinding           `json:"secretBinding,omitempty"`
+	ValueSuppliedOutOfBand bool                              `json:"valueSuppliedOutOfBand"`
+}
+
+// vmcpComponent omits the stored catalog-entry snapshot, which can hold config values.
+type vmcpComponent struct {
+	ID                      string               `json:"id,omitempty"`
+	Name                    string               `json:"name"`
+	MCPCatalogID            string               `json:"mcpCatalogID"`
+	MCPServerCatalogEntryID string               `json:"mcpServerCatalogEntryID"`
+	CatalogReference        string               `json:"catalogReference,omitempty"`
+	Configuration           []policyItem         `json:"configuration"`
+	ForceSingleUser         bool                 `json:"forceSingleUser,omitempty"`
+	ToolPrefix              string               `json:"toolPrefix,omitempty"`
+	ToolOverrides           []types.ToolOverride `json:"toolOverrides,omitempty"`
+}
+
+type vmcpDetails struct {
+	ID          string              `json:"id"`
+	DisplayName string              `json:"displayName"`
+	Description string              `json:"description,omitempty"`
+	ToolSearch  bool                `json:"toolSearch"`
+	SourceURL   string              `json:"sourceURL,omitempty"`
+	Personal    bool                `json:"personal"`
+	Components  []vmcpComponent     `json:"components"`
+	Profiles    []types.VMCPProfile `json:"profiles"`
+}
+
+func getVMCP(ctx context.Context, _ *mcp.CallToolRequest, in getInput) (*mcp.CallToolResult, vmcpDetails, error) {
+	access := callerAccess(ctx)
+	v, err := operations.GetVMCPForAdmin(ctx, access.storage, access.caller, in.ID)
+	if err != nil {
+		return nil, vmcpDetails{}, toolError(err, "failed to get vMCP")
+	}
+	m := v.Spec.Manifest
+	details := vmcpDetails{
+		ID:          v.Name,
+		DisplayName: m.DisplayName,
+		Description: m.Description,
+		ToolSearch:  m.ToolSearch,
+		SourceURL:   v.Spec.SourceURL,
+		Personal:    v.Spec.UserID != "",
+		Components:  make([]vmcpComponent, 0, len(m.Components)),
+		Profiles:    m.Profiles,
+	}
+	if details.Profiles == nil {
+		details.Profiles = []types.VMCPProfile{}
+	}
+	for _, c := range m.Components {
+		out := vmcpComponent{
+			ID:                      c.ID,
+			Name:                    c.Name,
+			MCPCatalogID:            c.MCPCatalogID,
+			MCPServerCatalogEntryID: c.MCPServerCatalogEntryID,
+			CatalogReference:        v.Spec.ComponentCatalogReferences[c.ID],
+			Configuration:           make([]policyItem, 0, len(c.Configuration)),
+			ForceSingleUser:         c.ForceSingleUser,
+			ToolPrefix:              c.ToolPrefix,
+			ToolOverrides:           c.ToolOverrides,
+		}
+		for _, p := range c.Configuration {
+			out.Configuration = append(out.Configuration, policyItem{
+				Key:                    p.Key,
+				Policy:                 p.Policy,
+				SecretBinding:          p.SecretBinding,
+				ValueSuppliedOutOfBand: p.Policy == types.VMCPConfigurationPolicyFixed,
+			})
+		}
+		details.Components = append(details.Components, out)
+	}
+	return nil, details, nil
 }

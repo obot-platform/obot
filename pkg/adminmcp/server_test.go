@@ -2,6 +2,7 @@ package adminmcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -40,7 +41,7 @@ func TestEnsureCatalogEntry(t *testing.T) {
 	for _, p := range entry.Spec.Manifest.ToolPreview {
 		previewNames = append(previewNames, p.Name)
 	}
-	require.Equal(t, []string{"search_mcp_catalog_entries", "get_mcp_catalog_entry", "search_users", "search_groups"}, previewNames)
+	require.Equal(t, []string{"search_mcp_catalog_entries", "get_mcp_catalog_entry", "search_users", "search_groups", "search_vmcps", "get_vmcp"}, previewNames)
 	require.Equal(t, description, entry.Spec.Manifest.ShortDescription)
 
 	// Startup leaves a current entry alone.
@@ -372,4 +373,97 @@ func TestSearchGroupsTool(t *testing.T) {
 	req = WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, nil, nil)
 	_, _, err = searchGroups(fakeProviders{})(req.Context(), nil, searchInput{})
 	require.EqualError(t, err, "failed to search groups")
+}
+
+func TestSearchVMCPs(t *testing.T) {
+	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
+		&v1.VMCP{
+			ObjectMeta: metav1.ObjectMeta{Name: "git", Namespace: system.DefaultNamespace},
+			Spec: v1.VMCPSpec{
+				SourceURL: "https://git.example/vmcps",
+				Manifest: types.VMCPManifest{
+					DisplayName: "Engineering",
+					Components:  []types.VMCPComponent{{Name: "GitHub"}},
+					Profiles:    []types.VMCPProfile{{Name: "devs"}},
+				},
+			},
+		},
+		&v1.VMCP{
+			ObjectMeta: metav1.ObjectMeta{Name: "mine", Namespace: system.DefaultNamespace},
+			Spec:       v1.VMCPSpec{UserID: "7", Manifest: types.VMCPManifest{DisplayName: "Scratch"}},
+		},
+	).Build()
+	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil, nil)
+
+	_, got, err := searchVMCPs(req.Context(), nil, searchInput{Query: "eng"})
+	require.NoError(t, err)
+	require.Equal(t, []vmcpItem{{
+		ID:             "git",
+		DisplayName:    "Engineering",
+		GitManaged:     true,
+		SourceURL:      "https://git.example/vmcps",
+		ComponentNames: []string{"GitHub"},
+		ProfileNames:   []string{"devs"},
+	}}, got.Items)
+
+	_, got, err = searchVMCPs(req.Context(), nil, searchInput{})
+	require.NoError(t, err)
+	require.Len(t, got.Items, 2)
+	for _, item := range got.Items {
+		require.Equal(t, item.ID == "mine", item.Personal)
+	}
+}
+
+func TestGetVMCP(t *testing.T) {
+	profile := types.VMCPProfile{
+		ID:       "vp1a",
+		Name:     "devs",
+		Subjects: []types.Subject{{Type: types.SubjectTypeGroup, ID: "g1"}},
+		Permissions: types.VMCPProfilePermissions{
+			AllowedComponents: map[string]types.VMCPComponentSet{"c1": {AllowedTools: []string{"create_issue"}}},
+		},
+	}
+	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(&v1.VMCP{
+		ObjectMeta: metav1.ObjectMeta{Name: "v", Namespace: system.DefaultNamespace},
+		Spec: v1.VMCPSpec{
+			ComponentCatalogReferences: map[string]string{"c1": "src::github"},
+			Manifest: types.VMCPManifest{
+				DisplayName: "V",
+				Components: []types.VMCPComponent{{
+					ID:   "c1",
+					Name: "GitHub",
+					CatalogEntry: types.MCPServerCatalogEntrySnapshot{Manifest: types.MCPServerCatalogEntryManifest{
+						Config: []types.MCPConfig{{Key: "TOKEN", Sensitive: true}},
+					}},
+					Configuration: []types.VMCPConfigurationPolicy{
+						{Key: "TOKEN", Policy: types.VMCPConfigurationPolicyFixed, Value: "x"},
+						{Key: "ORG", Policy: types.VMCPConfigurationPolicyFixed},
+						{Key: "BOUND", Policy: types.VMCPConfigurationPolicyFixed, SecretBinding: &types.MCPSecretBinding{Name: "s", Key: "k"}},
+						{Key: "USER", Policy: types.VMCPConfigurationPolicyUserAllowed},
+					},
+				}},
+				Profiles: []types.VMCPProfile{profile},
+			},
+		},
+	}).Build()
+	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil, nil)
+
+	_, got, err := getVMCP(req.Context(), nil, getInput{ID: "v"})
+	require.NoError(t, err)
+	out, err := json.Marshal(got)
+	require.NoError(t, err)
+	require.NotContains(t, string(out), "catalogEntry")
+	require.NotContains(t, string(out), `"value"`)
+	require.Len(t, got.Components, 1)
+	require.Equal(t, "src::github", got.Components[0].CatalogReference)
+	want := map[string]bool{"TOKEN": true, "ORG": true, "BOUND": true, "USER": false}
+	for _, c := range got.Components[0].Configuration {
+		require.Equal(t, want[c.Key], c.ValueSuppliedOutOfBand, c.Key)
+	}
+	require.Equal(t, []types.VMCPProfile{profile}, got.Profiles)
+
+	_, _, err = getVMCP(req.Context(), nil, getInput{ID: "nope"})
+	require.ErrorContains(t, err, "not found")
 }
