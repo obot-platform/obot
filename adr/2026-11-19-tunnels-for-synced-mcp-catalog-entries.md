@@ -104,9 +104,13 @@ A component that permits direct routing can connect subject to Obot’s outbound
 Assignment and snapshot writes detect version conflicts and revalidate against current state before retrying.
 Status distinguishes the saved tunnel assignment, the route adopted by each affected component, and tunnel connectivity.
 
-Upstream OAuth pending flows and grants are bound to the deployed route revision, including direct routes.
-Moving between direct access and a tunnel or between tunnels requires fresh upstream authorization.
-Callbacks and in-flight exchanges for a superseded route cannot publish grants usable by the new route.
+When a server's deployed tunnel changes, whether direct to tunnel, tunnel to direct, or tunnel to tunnel, Obot deletes the server's stored OAuth grants.
+This covers users' own grants, their connections' grants through a multi-user server, and the vMCP's preconfigured grant for that component.
+Users and administrators then authorize again.
+A URL change already requires new authorization because grants are stored per URL.
+A preconfigured authorization started before the change is refused at its callback, because its definition hash covers the component's remote config.
+Accepted limitation: a user authorization started on the old route whose callback completes after the clear is stored and used on the new route.
+This needs an administrator to change the route while a user is mid-authorization.
 
 ## Rationale
 
@@ -118,6 +122,8 @@ An administrator can still assign an allowed tunnel to that entry, for example t
 Storing the tunnel assignment on the catalog entry ties its lifetime to that entry.
 The stable lookup lets Terraform address a renamed entry through the same API identity while catalog sync preserves the administrator-approved fields.
 The tunnel allowlist controls where the tunnel can send requests, while the approved URL records which destination the operator intended for this entry.
+
+Binding every grant to a route revision was rejected as permanent complexity on every OAuth save for a window that only an administrator's route change opens.
 
 ## Consequences
 
