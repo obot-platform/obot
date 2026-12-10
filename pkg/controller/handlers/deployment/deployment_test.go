@@ -11,6 +11,7 @@ import (
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -86,4 +87,66 @@ func TestUpdateMCPServerStatusUsesCurrentResourceMaximums(t *testing.T) {
 	require.NoError(t, storageClient.Get(t.Context(), router.Key(server.Namespace, server.Name), &updated))
 	require.Equal(t, newHash, updated.Status.K8sSettingsHash)
 	require.False(t, updated.Status.NeedsK8sUpdate)
+}
+
+func TestUpdateMCPServerStatusTracksSystemDeployment(t *testing.T) {
+	ctx := t.Context()
+	server := &v1.SystemMCPServer{
+		Name:      system.SystemMCPServerPrefix + system.MCPWebhookValidationPrefix + "-filter",
+		Namespace: system.DefaultNamespace,
+	}
+	storageClient := fake.NewClientBuilder().
+		WithScheme(storagescheme.Scheme).
+		WithStatusSubresource(server).
+		WithObjects(server).
+		Build()
+	handler := &Handler{
+		mcpDeploymentNamespace: "obot-mcp",
+		mcpNamespace:           system.DefaultNamespace,
+		storageClient:          storageClient,
+	}
+	deployment := &appsv1.Deployment{
+		Name:        server.Name,
+		Namespace:   handler.mcpDeploymentNamespace,
+		Labels:      map[string]string{"app": server.Name},
+		Annotations: map[string]string{"obot.ai/k8s-settings-hash": "deployed-settings"},
+		Spec:        appsv1.DeploymentSpec{Replicas: new(int32(1))},
+		Status: appsv1.DeploymentStatus{
+			AvailableReplicas: 1,
+			ReadyReplicas:     1,
+			Conditions: []appsv1.DeploymentCondition{{
+				Type:   appsv1.DeploymentAvailable,
+				Status: corev1.ConditionTrue,
+				Reason: "MinimumReplicasAvailable",
+			}},
+		},
+	}
+
+	req := router.Request{Ctx: ctx, Object: deployment, Name: deployment.Name, Namespace: deployment.Namespace}
+	require.NoError(t, handler.UpdateMCPServerStatus(req, nil))
+	var updated v1.SystemMCPServer
+	key := router.Key(server.Namespace, server.Name)
+	require.NoError(t, storageClient.Get(ctx, key, &updated))
+	require.Equal(t, v1.SystemMCPServerStatus{
+		DeploymentStatus:            "Available",
+		DeploymentAvailableReplicas: new(int32(1)),
+		DeploymentReadyReplicas:     new(int32(1)),
+		DeploymentReplicas:          new(int32(1)),
+		DeploymentConditions: []v1.DeploymentCondition{{
+			Type:   appsv1.DeploymentAvailable,
+			Status: corev1.ConditionTrue,
+			Reason: "MinimumReplicasAvailable",
+		}},
+		K8sSettingsHash: "deployed-settings",
+	}, updated.Status)
+
+	version := updated.ResourceVersion
+	require.NoError(t, handler.UpdateMCPServerStatus(req, nil))
+	require.NoError(t, storageClient.Get(ctx, key, &updated))
+	require.Equal(t, version, updated.ResourceVersion)
+
+	req.Object = nil
+	require.NoError(t, handler.UpdateMCPServerStatus(req, nil))
+	require.NoError(t, storageClient.Get(ctx, key, &updated))
+	require.Equal(t, v1.SystemMCPServerStatus{DeploymentStatus: "Shutdown"}, updated.Status)
 }
