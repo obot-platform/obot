@@ -24,7 +24,7 @@ a coding agent. The agent connects using the existing browser OAuth flow.
 
 The vMCP profile controls access to the component and its tools. The first
 release exposes one read-only tool that lists entries in the default MCP
-catalog. It uses the same administrative read permissions and entry visibility
+catalog; later releases add more read-only tools. It uses the same administrative read permissions and entry visibility
 as the catalog API's admin view. Calling the tool requires both a vMCP grant for
 the tool and a current role of Admin, Owner, Read-Only Admin, or auditor. The
 role is read from the user's stored role on every call, so an API key's scopes
@@ -97,4 +97,5 @@ modes, and GitOps authoring are outside this release.
 ## References
 
 - [vMCP architecture](2026-09-01-virtual-mcps.md)
+- [Obot Admin lookups for GitOps vMCP authoring](2026-12-10-obot-admin-gitops-lookups.md)
 - [Draft implementation reference · #8580](https://github.com/obot-platform/obot/pull/8580)
