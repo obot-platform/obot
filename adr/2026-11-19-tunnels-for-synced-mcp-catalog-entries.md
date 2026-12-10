@@ -108,8 +108,9 @@ Assignment and snapshot writes detect version conflicts and revalidate against c
 Status distinguishes the saved tunnel assignment, the route adopted by each affected component, and tunnel connectivity.
 
 When a server's deployed tunnel changes, whether direct to tunnel, tunnel to direct, or tunnel to tunnel, Obot deletes the server's stored OAuth grants.
-This covers users' own grants, their connections' grants through a multi-user server, and the vMCP's preconfigured grant for that component.
-Grants are cleared when the controller reconciles the server's route change, so there is a short window between the change and the clear.
+This covers users' own grants and their connections' grants through a multi-user server.
+When a shared vMCP's remote component changes route, Obot also deletes the vMCP's preconfigured grant for that component, whether the component is served by one shared server or by a server per user.
+Grants are cleared when the controller reconciles the route change (the server's, or the vMCP's for its preconfigured grants), so there is a short window between the change and the clear.
 Users and administrators then authorize again.
 A URL change already requires new authorization because grants are stored per URL.
 A preconfigured authorization started before the change is refused at its callback, because its definition hash covers the component's remote config.
@@ -131,7 +132,7 @@ Binding every grant to a route revision was rejected as permanent complexity on 
 
 ## Consequences
 
-Obot blocks tunnel deletion or allowlist narrowing while a saved tunnel assignment or serving snapshot still depends on the affected route, including snapshots whose source entry has been removed.
+Obot blocks tunnel deletion or allowlist narrowing while any of these still uses the affected route: a catalog entry's manifest, an entry's current saved tunnel assignment, a vMCP's component snapshot (including one whose source entry has been removed), a snapshot a connection retains, or a remote MCP server.
 These checks also apply when assignments, snapshots, and tunnel policies change concurrently.
 Operators may need to clear the tunnel assignment, update or retire affected snapshots, and then remove the tunnel in a separate Terraform apply.
 
