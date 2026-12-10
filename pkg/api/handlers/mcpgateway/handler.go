@@ -208,7 +208,7 @@ func compositeLoopbackURLs(serverURL, mcpServerName string, transform func(strin
 	return audienceURL, transform(audienceURL)
 }
 
-func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, globalTokenStore mcp.GlobalTokenStore, tokenService *persistent.TokenService, auditLogCollector proxyAuditCollector, serverURL, dsn, secretBindingAllowedLabel string, tunnelManager *tunnel.Manager, authorizationURLs func(api.Context) ([]mmmcp.AuthorizationURL, error), guardrailEngine *guardrails.Engine) (*Handler, error) {
+func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, globalTokenStore mcp.GlobalTokenStore, tokenService *persistent.TokenService, auditLogCollector proxyAuditCollector, serverURL, dsn, secretBindingAllowedLabel string, tunnelManager *tunnel.Manager, authorizationURLs func(api.Context) ([]mmmcp.AuthorizationURL, error), guardrailEngine *guardrails.Engine, authProviders operations.AuthProviderLocator) (*Handler, error) {
 	ctx, cancel := context.WithCancel(ctx)
 
 	var componentAuth componenthttp.OAuthHandlerProvider
@@ -249,7 +249,7 @@ func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, glob
 		tokenService:              tokenService,
 		auditLogCollector:         auditLogCollector,
 		composite:                 composite,
-		adminMCP:                  adminmcp.NewHandler(),
+		adminMCP:                  adminmcp.NewHandler(authProviders),
 		hookRunner:                mcp.NewHookRunner(mcpSessionManager),
 		guardrails:                guardrailEngine,
 		tunnelManager:             tunnelManager,
@@ -963,10 +963,11 @@ func (h *Handler) serveAdminMCP(req api.Context, config mcp.ServerConfig) {
 	// The outer vMCP request applies hooks and records the audit entry.
 	// Pass a nil interface, not a nil *Client, so the tool can tell the gateway is unavailable.
 	var users operations.UserDirectory
+	var groups operations.GroupDirectory
 	if req.GatewayClient != nil {
-		users = req.GatewayClient
+		users, groups = req.GatewayClient, req.GatewayClient
 	}
-	h.adminMCP.ServeHTTP(req.ResponseWriter, adminmcp.WithRequestAccess(req.Request, req.User, req.Storage, users))
+	h.adminMCP.ServeHTTP(req.ResponseWriter, adminmcp.WithRequestAccess(req.Request, req.User, req.Storage, users, groups))
 }
 
 // deploymentError is what a client is told when its server can't be deployed. A plan without room for the server is

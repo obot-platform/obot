@@ -458,7 +458,7 @@ func newAgentFlowFixture(t *testing.T) *agentFlowFixture {
 		&rest.Config{Host: "http://kubernetes.invalid"}, cluster, cluster, storageClient, gateway, system.DefaultNamespace, nil, grants, nil)
 	require.NoError(t, err)
 	factory := NewMCPOAuthHandlerFactory("http://obot.example", manager, storageClient, gateway, tokens, "", true, grants)
-	proxy, err := mcpgateway.NewHandler(t.Context(), manager, tokens, nil, nil, "http://obot.example", "", "", nil, nil, nil)
+	proxy, err := mcpgateway.NewHandler(t.Context(), manager, tokens, nil, nil, "http://obot.example", "", "", nil, nil, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = proxy.Close() })
 

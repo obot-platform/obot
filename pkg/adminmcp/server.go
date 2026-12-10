@@ -38,7 +38,7 @@ var (
 				Description: "Search entries in the default MCP catalog by name, description, or entry key.",
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 			},
-			register: func(server *mcp.Server, definition *mcp.Tool) {
+			register: func(server *mcp.Server, definition *mcp.Tool, providers operations.AuthProviderLocator) {
 				mcp.AddTool(server, definition, searchCatalogEntries)
 			},
 		},
@@ -48,7 +48,7 @@ var (
 				Description: "Get one default-catalog MCP entry by ID, with its manifest (secret values blanked), tools and status. If toolPreviewAvailable is false, the tool preview has not been generated yet.",
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 			},
-			register: func(server *mcp.Server, definition *mcp.Tool) {
+			register: func(server *mcp.Server, definition *mcp.Tool, providers operations.AuthProviderLocator) {
 				mcp.AddTool(server, definition, getCatalogEntry)
 			},
 		},
@@ -58,8 +58,18 @@ var (
 				Description: "Search users by display name, username, or email. Returns each user's effective role, including roles from groups.",
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 			},
-			register: func(server *mcp.Server, definition *mcp.Tool) {
+			register: func(server *mcp.Server, definition *mcp.Tool, providers operations.AuthProviderLocator) {
 				mcp.AddTool(server, definition, searchUsers)
+			},
+		},
+		{
+			definition: &mcp.Tool{
+				Name:        "search_groups",
+				Description: "Search the configured auth provider's groups by name. Returns at most 500; truncated is true when more matched.",
+				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+			},
+			register: func(server *mcp.Server, definition *mcp.Tool, providers operations.AuthProviderLocator) {
+				mcp.AddTool(server, definition, searchGroups(providers))
 			},
 		},
 	}
@@ -72,7 +82,8 @@ type searchInput struct {
 type tool struct {
 	definition *mcp.Tool
 	// register adds the tool with its typed handler, which differs per tool and so cannot be stored as a plain field.
-	register func(*mcp.Server, *mcp.Tool)
+	// providers locates the configured auth provider for tools that need it.
+	register func(*mcp.Server, *mcp.Tool, operations.AuthProviderLocator)
 }
 
 type entry struct {
@@ -95,6 +106,7 @@ type requestAccess struct {
 	caller  kuser.Info
 	storage kclient.Reader
 	users   operations.UserDirectory
+	groups  operations.GroupDirectory
 }
 
 // EnsureCatalogEntry creates the Obot-owned entry, or updates its stored manifest to match this release. The default
@@ -170,10 +182,10 @@ func ToolPreview() []types.MCPServerTool {
 	return preview
 }
 
-func NewHandler() http.Handler {
+func NewHandler(providers operations.AuthProviderLocator) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: displayName, Version: version.Get().String()}, nil)
 	for _, tool := range tools {
-		tool.register(server, tool.definition)
+		tool.register(server, tool.definition, providers)
 	}
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless:    true,
@@ -184,11 +196,12 @@ func NewHandler() http.Handler {
 }
 
 // WithRequestAccess carries the authenticated loopback caller to the tool's authorization check.
-func WithRequestAccess(r *http.Request, caller kuser.Info, storage kclient.Reader, users operations.UserDirectory) *http.Request {
+func WithRequestAccess(r *http.Request, caller kuser.Info, storage kclient.Reader, users operations.UserDirectory, groups operations.GroupDirectory) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), requestAccessKey{}, requestAccess{
 		caller:  caller,
 		storage: storage,
 		users:   users,
+		groups:  groups,
 	}))
 }
 
@@ -319,4 +332,34 @@ func searchUsers(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*
 		result.Items = append(result.Items, userItem{ID: u.ID, DisplayName: u.DisplayName, Username: u.Username, Email: u.Email, EffectiveRole: u.EffectiveRole})
 	}
 	return nil, result, nil
+}
+
+type groupItem struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	SubjectType string `json:"subjectType"`
+}
+
+type groupList struct {
+	Items     []groupItem `json:"items"`
+	Truncated bool        `json:"truncated"`
+}
+
+// searchGroups reads the provider locator from the handler, since the caller's auth provider may not survive the vMCP hop.
+func searchGroups(providers operations.AuthProviderLocator) func(context.Context, *mcp.CallToolRequest, searchInput) (*mcp.CallToolResult, groupList, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*mcp.CallToolResult, groupList, error) {
+		access := callerAccess(ctx)
+		if access.groups == nil || providers == nil {
+			return nil, groupList{}, errors.New("failed to search groups")
+		}
+		groups, truncated, err := operations.SearchGroupsForAdmin(ctx, access.groups, providers, access.caller, in.Query)
+		if err != nil {
+			return nil, groupList{}, toolError(err, "failed to search groups")
+		}
+		result := groupList{Items: make([]groupItem, 0, len(groups)), Truncated: truncated}
+		for _, g := range groups {
+			result.Items = append(result.Items, groupItem{ID: g.ID, Name: g.Name, SubjectType: string(types.SubjectTypeGroup)})
+		}
+		return nil, result, nil
+	}
 }

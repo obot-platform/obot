@@ -294,7 +294,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			&rest.Config{Host: "http://kubernetes.invalid"}, kube, kube, storage, gateway, system.DefaultNamespace, r.tunnel, vmcpaccess.NewPreconfiguredOAuthStore(gateway, nil, nil), nil)
 		require.NoError(t, err)
 		t.Cleanup(sessions.Close)
-		h, err := NewHandler(ctx, sessions, mcp.NewGlobalTokenStore(gateway), tokens, r.collector, base, filepath.Join(t.TempDir(), "catalog.db"), "", r.tunnel, nil, guardrails.New(&guardrailStore{}, nil))
+		h, err := NewHandler(ctx, sessions, mcp.NewGlobalTokenStore(gateway), tokens, r.collector, base, filepath.Join(t.TempDir(), "catalog.db"), "", r.tunnel, nil, guardrails.New(&guardrailStore{}, nil), nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, h.Close()) })
 		h.hookRunner = &scriptedMCPHookRunner{run: func(input mcp.SessionMessageHook, _ string) (mcp.SessionMessageHook, bool, error) {

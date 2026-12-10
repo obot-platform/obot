@@ -5,9 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -38,7 +40,7 @@ func TestEnsureCatalogEntry(t *testing.T) {
 	for _, p := range entry.Spec.Manifest.ToolPreview {
 		previewNames = append(previewNames, p.Name)
 	}
-	require.Equal(t, []string{"search_mcp_catalog_entries", "get_mcp_catalog_entry", "search_users"}, previewNames)
+	require.Equal(t, []string{"search_mcp_catalog_entries", "get_mcp_catalog_entry", "search_users", "search_groups"}, previewNames)
 	require.Equal(t, description, entry.Spec.Manifest.ShortDescription)
 
 	// Startup leaves a current entry alone.
@@ -179,7 +181,7 @@ func TestSearchCatalogEntriesRole(t *testing.T) {
 			if test.apiKey {
 				caller.Extra[principal.APIKeyIDExtra] = []string{"1"}
 			}
-			req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil)
+			req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil, nil)
 
 			_, result, err := searchCatalogEntries(req.Context(), nil, searchInput{})
 			if test.wantErr {
@@ -219,7 +221,7 @@ func TestSearchCatalogEntries(t *testing.T) {
 		Build()
 	require.NoError(t, EnsureCatalogEntry(t.Context(), storage))
 	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
-	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil)
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil, nil)
 
 	for _, test := range []struct {
 		name  string
@@ -283,7 +285,7 @@ func TestGetCatalogEntry(t *testing.T) {
 			},
 		).Build()
 	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
-	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil)
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil, nil)
 
 	_, got, err := getCatalogEntry(req.Context(), nil, getInput{ID: "github"})
 	require.NoError(t, err)
@@ -330,14 +332,44 @@ func (fakeUsers) RecoveryUsers(context.Context) (map[uint]struct{}, error) {
 
 func TestSearchUsersTool(t *testing.T) {
 	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleAdmin.Groups()}}
-	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, fakeUsers{})
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, fakeUsers{}, nil)
 
 	_, got, err := searchUsers(req.Context(), nil, searchInput{Query: "alice"})
 	require.NoError(t, err)
 	require.Equal(t, userList{Items: []userItem{{ID: "1", DisplayName: "Alice", Email: "alice@example.com", EffectiveRole: types.RoleAdmin}}}, got)
 
 	// Without a gateway the tool errors instead of panicking.
-	req = WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, nil)
+	req = WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, nil, nil)
 	_, _, err = searchUsers(req.Context(), nil, searchInput{})
 	require.EqualError(t, err, "failed to search users")
+}
+
+type fakeProviders struct{ name string }
+
+func (f fakeProviders) GetConfiguredAuthProvider(context.Context) (string, error) { return f.name, nil }
+
+func (fakeProviders) URLForAuthProvider(context.Context, string, string) (url.URL, error) {
+	return url.URL{}, nil
+}
+
+type fakeGroups struct{}
+
+func (fakeGroups) ListAuthGroups(context.Context, string, string, string, gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {
+	return gclient.ListAuthGroupsResult{Groups: []gatewaytypes.Group{{ID: "github/1", Name: "eng"}}}, nil
+}
+
+func TestSearchGroupsTool(t *testing.T) {
+	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleAdmin.Groups()}}
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, nil, fakeGroups{})
+
+	_, got, err := searchGroups(fakeProviders{name: "p"})(req.Context(), nil, searchInput{Query: "eng"})
+	require.NoError(t, err)
+	require.Equal(t, groupList{Items: []groupItem{{ID: "github/1", Name: "eng", SubjectType: "group"}}}, got)
+
+	// Without a gateway or provider locator the tool errors instead of panicking.
+	_, _, err = searchGroups(nil)(req.Context(), nil, searchInput{})
+	require.EqualError(t, err, "failed to search groups")
+	req = WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, nil, nil)
+	_, _, err = searchGroups(fakeProviders{})(req.Context(), nil, searchInput{})
+	require.EqualError(t, err, "failed to search groups")
 }

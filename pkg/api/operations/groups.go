@@ -1,0 +1,66 @@
+package operations
+
+import (
+	"context"
+	"net/url"
+
+	"github.com/obot-platform/obot/pkg/gateway/client"
+	"github.com/obot-platform/obot/pkg/gateway/types"
+	"github.com/obot-platform/obot/pkg/system"
+	kuser "k8s.io/apiserver/pkg/authentication/user"
+)
+
+// MaxGroupSearchResults caps how many groups a search returns, so a broad query cannot page a whole directory.
+const MaxGroupSearchResults = 500
+
+// AuthProviderLocator resolves the configured auth provider from server state; *dispatcher.Dispatcher satisfies it.
+type AuthProviderLocator interface {
+	GetConfiguredAuthProvider(ctx context.Context) (string, error)
+	URLForAuthProvider(ctx context.Context, namespace, name string) (url.URL, error)
+}
+
+// GroupDirectory is the part of the gateway client that lists auth provider groups.
+type GroupDirectory interface {
+	ListAuthGroups(ctx context.Context, authProviderURL, authProviderNamespace, authProviderName string, opts client.ListAuthGroupsOptions) (client.ListAuthGroupsResult, error)
+}
+
+// SearchGroupsForAdmin returns up to MaxGroupSearchResults groups of the configured auth provider whose name matches
+// query, and reports whether more remained. No auth provider yields no groups.
+func SearchGroupsForAdmin(ctx context.Context, groups GroupDirectory, providers AuthProviderLocator, caller kuser.Info, query string) ([]types.Group, bool, error) {
+	if err := RequireAdminRead(caller, "search groups"); err != nil {
+		return nil, false, err
+	}
+	name, err := providers.GetConfiguredAuthProvider(ctx)
+	if err != nil || name == "" {
+		return nil, false, err
+	}
+	providerURL, err := providers.URLForAuthProvider(ctx, system.DefaultNamespace, name)
+	if err != nil {
+		return nil, false, err
+	}
+
+	var found []types.Group
+	cursor := ""
+	for {
+		page, err := groups.ListAuthGroups(ctx, providerURL.String(), system.DefaultNamespace, name, client.ListAuthGroupsOptions{
+			NameFilter: query,
+			Limit:      client.MaxGroupPageSize,
+			Cursor:     cursor,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		found = append(found, page.Groups...)
+		if len(found) > MaxGroupSearchResults {
+			return found[:MaxGroupSearchResults], true, nil
+		}
+		if page.NextCursor == "" {
+			return found, false, nil
+		}
+		if len(found) == MaxGroupSearchResults {
+			// The page ended exactly at the cap, but the provider has more.
+			return found, true, nil
+		}
+		cursor = page.NextCursor
+	}
+}
