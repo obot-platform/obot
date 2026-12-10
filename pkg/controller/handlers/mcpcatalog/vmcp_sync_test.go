@@ -1045,7 +1045,8 @@ profiles:
 	require.Equal(t, "search-v2", second.Spec.Manifest.Components[0].CatalogEntry.Manifest.NPXConfig.Package)
 	require.NotEqual(t, first.Spec.Manifest.Components[0].SourceDigest, second.Spec.Manifest.Components[0].SourceDigest)
 
-	// An entry update that fails validation refuses the whole vMCP update.
+	// An entry update that fails validation keeps the component's deployed snapshot, and the
+	// rest of the Git definition applies.
 	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(entry), entry))
 	entry.Spec.Manifest.Config = []types.MCPConfig{
 		{
@@ -1094,7 +1095,10 @@ profiles:
 
 	require.NoError(t, os.Remove(filepath.Join(dir, "incomplete.yaml")))
 	require.Contains(t, sync()[dir], "required configuration")
-	require.Equal(t, second.Spec.Manifest, get("bundle").Spec.Manifest)
+	applied := get("bundle")
+	require.Equal(t, second.Spec.Manifest.Components[:1], applied.Spec.Manifest.Components)
+	require.Len(t, applied.Spec.Manifest.Profiles, 2)
+	require.Equal(t, "new-grant", applied.Spec.Manifest.Profiles[1].Name)
 	removed = get("remove")
 	require.False(t, removed.DeletionTimestamp.IsZero())
 
@@ -1204,6 +1208,37 @@ profiles:
 	require.Len(t, got.Spec.Manifest.Profiles, 2)
 	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, got.Spec.Manifest.Profiles[0].Subjects)
 	require.Equal(t, "writers", got.Spec.Manifest.Profiles[1].Name)
+}
+
+func TestCatalogSyncSnapshotFallbackDoesNotHideGitErrors(t *testing.T) {
+	f := newObotEntryVMCPFixture(t)
+	deployed := f.vmcp(t)
+
+	require.NoError(t, f.client.Get(t.Context(), kclient.ObjectKeyFromObject(f.entry), f.entry))
+	f.entry.Spec.Manifest.Config = []types.MCPConfig{
+		{
+			Key:      "TOKEN",
+			Usage:    types.Env,
+			Required: true,
+		},
+	}
+	require.NoError(t, f.client.Update(t.Context(), f.entry))
+	f.write(t, `components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+profiles:
+  - name: readers
+    subjects:
+      - type: user
+        id: "42"
+    vmcpPermissions:
+      allowedComponents:
+        missing: {}
+`)
+	errs := f.sync(t)
+	require.Contains(t, errs, "required configuration")
+	require.Contains(t, errs, `unknown tool component "missing"`)
+	require.Equal(t, deployed.Spec.Manifest, f.vmcp(t).Spec.Manifest)
 }
 
 func TestCatalogSyncDoesNotKeepSnapshotWhenReferenceChanges(t *testing.T) {
