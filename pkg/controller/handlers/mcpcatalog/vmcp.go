@@ -175,7 +175,21 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			kept, err = resolveCatalogVMCPComponents(vmcp, existing, sourceURL, entriesByRef, versionSkippedRefs)
 		}
 		if err == nil {
+			// Validation rewrites the manifest, so keep the resolved one for a retry.
+			resolved := vmcp.DeepCopy()
 			err = h.validateAndStoreCatalogVMCP(ctx, vmcp, existing, agentIDs)
+			// An entry edit, such as a new required configuration, must not hold back Git's
+			// changes while the deployed snapshots still validate.
+			if err != nil {
+				if fallback := deployedSnapshotFallback(resolved, existing); fallback != nil {
+					if retryErr := h.validateAndStoreCatalogVMCP(ctx, fallback, existing, agentIDs); retryErr != nil {
+						err = fmt.Errorf("%w; with deployed component snapshots: %w", err, retryErr)
+					} else {
+						kept = append(kept, err)
+						vmcp, err = fallback, nil
+					}
+				}
+			}
 		}
 		if err != nil {
 			if errors.Is(err, errComponentVersionSkipped) {
@@ -366,6 +380,24 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 		vmcp.Spec.ComponentCatalogReferences[component.ID] = reference
 	}
 	return kept, versionSkipped
+}
+
+// deployedSnapshotFallback returns a copy of vmcp whose components with a changed snapshot are
+// replaced by their deployed ones, or nil when no component qualifies.
+func deployedSnapshotFallback(vmcp, existing *v1.VMCP) *v1.VMCP {
+	fallback := vmcp.DeepCopy()
+	var replaced bool
+	for index, component := range fallback.Spec.Manifest.Components {
+		deployed, ok := deployedComponent(existing, component.ID, fallback.Spec.ComponentCatalogReferences[component.ID])
+		if ok && deployed.SourceDigest != component.SourceDigest {
+			fallback.Spec.Manifest.Components[index] = deployed
+			replaced = true
+		}
+	}
+	if !replaced {
+		return nil
+	}
+	return fallback
 }
 
 // deployedComponent returns the deployed component a failed component can fall back to. Only a
