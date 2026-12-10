@@ -220,7 +220,11 @@ func componentOAuthTargets(vmcp v1.VMCP) map[string]componentOAuthTarget {
 	result := map[string]componentOAuthTarget{}
 	for _, component := range vmcpconfig.PreconfigurableComponents(vmcp) {
 		remote := component.CatalogEntry.Manifest.RemoteConfig
-		if component.ID == "" || remote == nil || !vmcpconfig.ComponentOAuthProbed(component) || types.ValidateRequiredTunnel(remote.TunnelRequired, remote.TunnelName) != nil {
+		if component.ID == "" || remote == nil || !vmcpconfig.ComponentOAuthProbed(component) {
+			continue
+		}
+		// Probing would contact the URL directly, without the required tunnel.
+		if types.ValidateRequiredTunnel(remote.TunnelRequired, remote.TunnelName) != nil {
 			continue
 		}
 		result[component.ID] = componentOAuthTarget{

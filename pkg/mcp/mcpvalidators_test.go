@@ -2055,6 +2055,10 @@ func TestGitCatalogTunnelRequired(t *testing.T) {
 	require.ErrorContains(t, validate(true), "requires a literal fixedURL")
 	manifest.RemoteConfig.Hostname = ""
 
+	manifest.RemoteConfig.URLTemplate = "https://example.com/${PATH}"
+	require.ErrorContains(t, validate(true), "requires a literal fixedURL")
+	manifest.RemoteConfig.URLTemplate = ""
+
 	manifest.RemoteConfig.TunnelName = "mt1office"
 	require.ErrorContains(t, validate(true), "cannot be set on catalog-synced entries")
 }

@@ -925,10 +925,25 @@ func TestValidateRequiredTunnel(t *testing.T) {
 		tunnel   string
 		err      string
 	}{
-		{name: "not required"},
-		{name: "required and missing", required: true, err: "MCP tunnel assignment required"},
-		{name: "required and blank", required: true, tunnel: "  ", err: "MCP tunnel assignment required"},
-		{name: "required and set", required: true, tunnel: "mt1"},
+		{
+			name: "not required",
+		},
+		{
+			name:     "required and missing",
+			required: true,
+			err:      "MCP tunnel assignment required",
+		},
+		{
+			name:     "required and blank",
+			required: true,
+			tunnel:   "  ",
+			err:      "MCP tunnel assignment required",
+		},
+		{
+			name:     "required and set",
+			required: true,
+			tunnel:   "mt1",
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			err := ValidateRequiredTunnel(test.required, test.tunnel)

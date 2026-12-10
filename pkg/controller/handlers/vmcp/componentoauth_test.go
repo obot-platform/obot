@@ -326,10 +326,16 @@ func TestProbeComponentOAuthReprobesChanges(t *testing.T) {
 // TestProbeComponentOAuthSkipsComponentsMissingARequiredTunnel checks that a component whose catalog entry requires a
 // tunnel it does not have is never contacted, and is probed once a tunnel is assigned.
 func TestProbeComponentOAuthSkipsComponentsMissingARequiredTunnel(t *testing.T) {
-	vmcp := probeTestVMCP()
-	vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelRequired = true
-	h := newProbeHarness(t, vmcp)
+	h := newProbeHarness(t, probeTestVMCP())
 	probed, _, stored := h.run()
+	require.Contains(t, probed, probeFixedURL)
+	require.Contains(t, stored.Status.ComponentOAuth, "fixed")
+
+	// Requiring a tunnel the component lacks stops probing it and drops its existing record.
+	h.update(func(vmcp *v1.VMCP) {
+		vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelRequired = true
+	})
+	probed, _, stored = h.run()
 	require.NotContains(t, probed, probeFixedURL)
 	require.NotContains(t, stored.Status.ComponentOAuth, "fixed")
 

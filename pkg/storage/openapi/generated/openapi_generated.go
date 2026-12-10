@@ -16754,8 +16754,9 @@ func schema_obot_platform_obot_apiclient_types_RemoteCatalogConfig(ref common.Re
 					},
 					"urlTemplate": {
 						SchemaProps: spec.SchemaProps{
-							Type:   []string{"string"},
-							Format: "",
+							Description: "Optional: connections are refused until TunnelName is set",
+							Type:        []string{"string"},
+							Format:      "",
 						},
 					},
 					"hostname": {
@@ -16820,9 +16821,10 @@ func schema_obot_platform_obot_apiclient_types_RemoteRuntimeConfig(ref common.Re
 					},
 					"isTemplate": {
 						SchemaProps: spec.SchemaProps{
-							Default: false,
-							Type:    []string{"boolean"},
-							Format:  "",
+							Description: "Optional: connections are refused until TunnelName is set",
+							Default:     false,
+							Type:        []string{"boolean"},
+							Format:      "",
 						},
 					},
 					"urlTemplate": {

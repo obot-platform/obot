@@ -71,12 +71,12 @@ type ContainerizedRuntimeConfig struct {
 type RemoteRuntimeConfig struct {
 	LocalhostCallbackEnabled bool   `json:"localhostCallbackEnabled,omitempty"`
 	LocalhostCallbackPath    string `json:"localhostCallbackPath,omitempty"`
-	URL                      string `json:"url"`                  // Required: Full URL to remote MCP server
-	TunnelName               string `json:"tunnelName,omitempty"` // Optional: MCPTunnel used to reach the remote MCP server
-	TunnelRequired           bool   `json:"tunnelRequired,omitempty"`
-	IsTemplate               bool   `json:"isTemplate"`            // Optional: Whether the URL is a template
-	URLTemplate              string `json:"urlTemplate,omitempty"` // URL template for user URLs
-	Hostname                 string `json:"hostname,omitempty"`    // Optional: Hostname constraint the URL conforms to
+	URL                      string `json:"url"`                      // Required: Full URL to remote MCP server
+	TunnelName               string `json:"tunnelName,omitempty"`     // Optional: MCPTunnel used to reach the remote MCP server
+	TunnelRequired           bool   `json:"tunnelRequired,omitempty"` // Optional: connections are refused until TunnelName is set
+	IsTemplate               bool   `json:"isTemplate"`               // Optional: Whether the URL is a template
+	URLTemplate              string `json:"urlTemplate,omitempty"`    // URL template for user URLs
+	Hostname                 string `json:"hostname,omitempty"`       // Optional: Hostname constraint the URL conforms to
 	// Deprecated: retained only to migrate stored server configuration to Config.
 	DeprecatedHeaders   []MCPHeader `json:"headers,omitempty"`
 	StaticOAuthRequired bool        `json:"staticOAuthRequired,omitempty"` // Indicates static OAuth is required
@@ -86,9 +86,9 @@ type RemoteRuntimeConfig struct {
 type RemoteCatalogConfig struct {
 	LocalhostCallbackEnabled bool   `json:"localhostCallbackEnabled,omitempty"`
 	LocalhostCallbackPath    string `json:"localhostCallbackPath,omitempty"`
-	FixedURL                 string `json:"fixedURL,omitempty"`   // Fixed URL for all instances
-	TunnelName               string `json:"tunnelName,omitempty"` // Optional: MCPTunnel used to reach the remote MCP server
-	TunnelRequired           bool   `json:"tunnelRequired,omitempty"`
+	FixedURL                 string `json:"fixedURL,omitempty"`            // Fixed URL for all instances
+	TunnelName               string `json:"tunnelName,omitempty"`          // Optional: MCPTunnel used to reach the remote MCP server
+	TunnelRequired           bool   `json:"tunnelRequired,omitempty"`      // Optional: connections are refused until TunnelName is set
 	URLTemplate              string `json:"urlTemplate,omitempty"`         // URL template for user URLs
 	Hostname                 string `json:"hostname,omitempty"`            // Required hostname for user URLs
 	StaticOAuthRequired      bool   `json:"staticOAuthRequired,omitempty"` // Indicates static OAuth configuration is required
