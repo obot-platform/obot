@@ -908,9 +908,6 @@ func (h *MCPCatalogHandler) GenerateToolPreviews(req api.Context) error {
 	if err := validateEntryVisibleFromScope(entry, catalogName, workspaceID); err != nil {
 		return err
 	}
-	if !dryRun && !entry.Spec.Editable {
-		return types.NewErrBadRequest("entry is not editable")
-	}
 
 	if entry.Spec.Manifest.Runtime == types.RuntimeComposite {
 		return types.NewErrBadRequest("composite catalog entries are no longer supported")
@@ -981,8 +978,16 @@ func (h *MCPCatalogHandler) GenerateToolPreviews(req api.Context) error {
 		return req.Write(ConvertMCPServerCatalogEntry(entry))
 	}
 
-	if err := req.Update(&entry); err != nil {
-		return fmt.Errorf("failed to update catalog entry: %w", err)
+	if entry.Spec.Editable {
+		if err := req.Update(&entry); err != nil {
+			return fmt.Errorf("failed to update catalog entry: %w", err)
+		}
+	} else {
+		// Entries synced from Git are not editable and their spec is replaced on every sync.
+		// Keep the live result as observed state on the status instead, which sync does not
+		// overwrite, and leave the spec (and the Git source) untouched.
+		entry.Spec.Manifest.ToolPreview = nil
+		entry.Status.ToolPreview = toolPreviews
 	}
 
 	now := metav1.Now()
@@ -1000,10 +1005,6 @@ func (h *MCPCatalogHandler) GenerateToolPreviewsOAuthURL(req api.Context) error 
 		catalogName = req.PathValue("catalog_id")
 		workspaceID = req.PathValue("workspace_id")
 		entryName   = req.PathValue("entry_id")
-		// "dryRun" lets us get the previews for an MCP server without updating its CatalogEntry.
-		// This is used when we populate the tools for individual MCP servers when configuring a vMCP
-		// (configuring tool overrides).
-		dryRun = req.Request.URL.Query().Get("dryRun") == "true"
 	)
 
 	// Verify the scope exists
@@ -1027,10 +1028,6 @@ func (h *MCPCatalogHandler) GenerateToolPreviewsOAuthURL(req api.Context) error 
 
 	if err := validateEntryVisibleFromScope(entry, catalogName, workspaceID); err != nil {
 		return err
-	}
-
-	if !entry.Spec.Editable && !dryRun {
-		return types.NewErrBadRequest("entry is not editable")
 	}
 
 	if entry.Spec.Manifest.Runtime == types.RuntimeComposite {

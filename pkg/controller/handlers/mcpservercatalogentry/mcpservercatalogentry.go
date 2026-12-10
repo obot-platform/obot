@@ -104,6 +104,13 @@ func (*Handler) UpdateManifestHashAndLastUpdated(req router.Request, _ router.Re
 	currentHash := utils.Digest(entry.Spec.Manifest)
 	if entry.Status.ManifestHash != currentHash {
 		now := metav1.Now()
+		// An observed tool preview describes the entry's previous configuration (for example,
+		// its old URL), so do not keep showing it after a sync changes the entry. The next
+		// preview generation repopulates it. The first hash has no earlier configuration to
+		// invalidate.
+		if entry.Status.ManifestHash != "" {
+			entry.Status.ToolPreview = nil
+		}
 		entry.Status.ManifestHash = currentHash
 		entry.Status.LastUpdated = &now
 		slog.Info("Updated MCP catalog entry manifest hash", "entry", entry.Name, "hash", currentHash)
