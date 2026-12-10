@@ -2,18 +2,29 @@ package safehttp
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/oauth2"
+)
+
+const (
+	// ExtraCACertsEnv names a PEM bundle of additional trusted CA certificates.
+	// The certificates are added to the system trust store for Obot's outbound HTTP
+	// clients, so the default system certificates remain trusted.
+	ExtraCACertsEnv = "OBOT_SERVER_MCP_EXTRA_CA_CERTS"
 )
 
 type (
@@ -27,6 +38,9 @@ type (
 		Timeout        time.Duration
 		Headers        http.Header
 		TokenSource    oauth2.TokenSource
+		// ExtraCACertFiles are PEM files whose certificates are added to the system
+		// trust store. When empty, ExtraCACertsEnv is read.
+		ExtraCACertFiles []string
 		// DialRetryTimeout bounds retries of transient TCP failures before any HTTP bytes are sent.
 		DialRetryTimeout time.Duration
 	}
@@ -38,6 +52,7 @@ type (
 		tokenSource oauth2.TokenSource
 		// proxyFor returns the proxy a request goes through, if any.
 		proxyFor func(*url.URL) (*url.URL, error)
+		tlsErr   error
 	}
 
 	// BlockedAddressError is returned when a host resolves to an address the options block.
@@ -89,13 +104,81 @@ func NewSafeTransport(options Options) http.RoundTripper {
 	}
 	dialer.proxies = proxyAddresses(proxyConfig)
 
+	roots, tlsErr := extraCACerts(options.ExtraCACertFiles)
+	if tlsErr == nil && roots != nil {
+		tlsConfig := transport.TLSClientConfig
+		if tlsConfig == nil {
+			tlsConfig = &tls.Config{}
+		} else {
+			tlsConfig = tlsConfig.Clone()
+		}
+		tlsConfig.RootCAs = roots
+		transport.TLSClientConfig = tlsConfig
+	}
+
 	return checkingTransport{
 		base:        transport,
 		dialer:      dialer,
 		proxyFor:    proxyFor,
 		headers:     options.Headers.Clone(),
 		tokenSource: options.TokenSource,
+		tlsErr:      tlsErr,
 	}
+}
+
+func extraCACerts(files []string) (*x509.CertPool, error) {
+	files = extraCACertFiles(files)
+	if len(files) == 0 {
+		return nil, nil
+	}
+
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("failed to load system CA certificates: %w", err)
+	}
+
+	for _, file := range files {
+		pem, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read extra CA certificates from %q: %w", file, err)
+		}
+		if !roots.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("extra CA certificates file %q contains no certificates", file)
+		}
+	}
+
+	return roots, nil
+}
+
+func extraCACertFiles(files []string) []string {
+	if len(files) == 0 {
+		if value := os.Getenv(ExtraCACertsEnv); value != "" {
+			files = filepath.SplitList(value)
+		}
+	}
+	return files
+}
+
+// ExtraCACertsPEM returns the PEM certificates configured for extra trust, so
+// managed workloads can trust the same certificate authorities as Obot.
+func ExtraCACertsPEM() ([]byte, error) {
+	files := extraCACertFiles(nil)
+	var bundle []byte
+	for _, file := range files {
+		pem, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read extra CA certificates from %q: %w", file, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("extra CA certificates file %q contains no certificates", file)
+		}
+		bundle = append(bundle, pem...)
+		if len(bundle) > 0 && bundle[len(bundle)-1] != '\n' {
+			bundle = append(bundle, '\n')
+		}
+	}
+	return bundle, nil
 }
 
 // ValidateURL applies the same address policy used when making HTTP requests.
@@ -130,6 +213,9 @@ func newSafeDialer(options Options) *safeDialer {
 }
 
 func (t checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.tlsErr != nil {
+		return nil, t.tlsErr
+	}
 	if host := req.URL.Hostname(); host != "" {
 		if _, err := t.dialer.checkHost(req.Context(), host, portForURL(req.URL)); err != nil {
 			// Behind a proxy, the local resolver may not know hosts the proxy can reach. A

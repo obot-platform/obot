@@ -25,6 +25,9 @@ spec:
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
         {{- end }}
         checksum/internal-config: {{ include (print $.Template.BasePath "/internal-configmap.yaml") . | sha256sum }}
+        {{- if .Values.mcpCACertificate.content }}
+        checksum/mcp-ca-certificate: {{ include (print $.Template.BasePath "/mcp-ca-certificate.yaml") . | sha256sum }}
+        {{- end }}
         {{- if gt (int .Values.replicaCount) 1 }}
         checksum/tunnel-peer-secret: {{ include (print $.Template.BasePath "/tunnel-peer.yaml") . | sha256sum }}
         {{- end }}
@@ -97,7 +100,7 @@ spec:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.repository }}:{{ include "obot.imageTag" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{- if or .Values.substrate.enabled .Values.persistence.enabled .Values.extraVolumeMounts (eq (lower (toString .Values.config.OBOT_SERVER_ENCRYPTION_PROVIDER)) "custom") }}
+          {{- if or .Values.substrate.enabled .Values.persistence.enabled .Values.extraVolumeMounts (eq (lower (toString .Values.config.OBOT_SERVER_ENCRYPTION_PROVIDER)) "custom") (include "obot.mcpCACertificate.secretName" .) }}
           volumeMounts:
             {{- if .Values.substrate.enabled }}
             - name: substrate-api
@@ -111,6 +114,11 @@ spec:
             {{- if .Values.persistence.enabled }}
             - name: data
               mountPath: {{ .Values.persistence.path }}
+            {{- end }}
+            {{- if include "obot.mcpCACertificate.secretName" . }}
+            - name: mcp-ca-bundle
+              mountPath: /etc/obot/mcp-ca
+              readOnly: true
             {{- end }}
             {{- if .Values.extraVolumeMounts }}
             {{- toYaml .Values.extraVolumeMounts | nindent 12 }}
@@ -143,6 +151,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.serviceAccountName
+            {{- if include "obot.mcpCACertificate.secretName" . }}
+            - name: OBOT_SERVER_MCP_EXTRA_CA_CERTS
+              value: {{ printf "/etc/obot/mcp-ca/%s" .Values.mcpCACertificate.secretKey | quote }}
+            {{- end }}
             - name: OBOT_SERVER_TUNNEL_PEER_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -171,7 +183,7 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if or .Values.substrate.enabled .Values.persistence.enabled .Values.extraVolumes (eq (lower (toString .Values.config.OBOT_SERVER_ENCRYPTION_PROVIDER)) "custom") }}
+      {{- if or .Values.substrate.enabled .Values.persistence.enabled .Values.extraVolumes (eq (lower (toString .Values.config.OBOT_SERVER_ENCRYPTION_PROVIDER)) "custom") (include "obot.mcpCACertificate.secretName" .) }}
       volumes:
       {{- if .Values.substrate.enabled }}
         - name: substrate-api
@@ -207,6 +219,14 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ ternary .Values.persistence.existingClaim (print .Release.Name "-pvc") (ne .Values.persistence.existingClaim "") }}
+      {{- end }}
+      {{- if include "obot.mcpCACertificate.secretName" . }}
+        - name: mcp-ca-bundle
+          secret:
+            secretName: {{ include "obot.mcpCACertificate.secretName" . }}
+            items:
+              - key: {{ .Values.mcpCACertificate.secretKey }}
+                path: {{ .Values.mcpCACertificate.secretKey }}
       {{- end }}
       {{- if .Values.extraVolumes }}
         {{- toYaml .Values.extraVolumes | nindent 8 }}

@@ -108,6 +108,18 @@ Set name of namespace to use for mcp servers
 {{- end -}}
 
 {{/*
+Effective Secret name for additional trusted MCP CA certificates.
+Returns empty when no CA certificate is configured.
+*/}}
+{{- define "obot.mcpCACertificate.secretName" -}}
+{{- if .Values.mcpCACertificate.existingSecret -}}
+{{- .Values.mcpCACertificate.existingSecret -}}
+{{- else if .Values.mcpCACertificate.content -}}
+{{ .Release.Name }}-mcp-ca-cert
+{{- end -}}
+{{- end -}}
+
+{{/*
 Whether Obot runs MCP workloads on Kubernetes.
 
 The k8s alias is accepted here because pkg/mcp accepts it: gating on the long

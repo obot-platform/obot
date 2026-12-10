@@ -195,6 +195,28 @@ protection against requests to local and private networks. For those connections
 
 License validation, update checks, model pricing, and Git clones don't have these restrictions.
 
+## Trusting a private certificate authority
+
+If remote MCP servers, MCP OAuth endpoints, or OpenAPI APIs use certificates issued by a private certificate
+authority (CA), add the CA certificates to the Helm values. Obot adds them to its own system trust store for remote
+MCP and MCP OAuth traffic, so the public certificates in that store keep working and you don't need to maintain a
+merged bundle. OpenAPI-generated MCP servers receive the bundle through their standard CA environment variables.
+For example:
+
+```yaml
+mcpCACertificate:
+  content: |
+    -----BEGIN CERTIFICATE-----
+    ...
+    -----END CERTIFICATE-----
+```
+
+Set `mcpCACertificate.existingSecret` to the name of an existing Secret in the release namespace instead of
+`content`. `mcpCACertificate.secretKey` selects the PEM bundle's key and defaults to `ca-bundle.crt`.
+
+Outside Helm, point `OBOT_SERVER_MCP_EXTRA_CA_CERTS` at a PEM bundle of additional CA certificates. Obot applies it
+to its own remote MCP, MCP OAuth, and OpenAPI import clients, and passes it to OpenAPI-generated MCP servers.
+
 ## Restricted and air-gapped installations
 
 To run Obot without internet access:

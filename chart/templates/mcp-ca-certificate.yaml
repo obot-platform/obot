@@ -1,0 +1,12 @@
+{{- if .Values.mcpCACertificate.content }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "obot.mcpCACertificate.secretName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "obot.labels" . | nindent 4 }}
+type: Opaque
+data:
+  {{ .Values.mcpCACertificate.secretKey }}: {{ .Values.mcpCACertificate.content | b64enc | quote }}
+{{- end }}
