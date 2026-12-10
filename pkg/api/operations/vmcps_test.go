@@ -18,8 +18,8 @@ import (
 func TestVMCPsForAdmin(t *testing.T) {
 	now := metav1.Now()
 	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
-		&v1.VMCP{ObjectMeta: metav1.ObjectMeta{Name: "live", Namespace: system.DefaultNamespace}},
-		&v1.VMCP{ObjectMeta: metav1.ObjectMeta{Name: "gone", Namespace: system.DefaultNamespace, DeletionTimestamp: &now, Finalizers: []string{"x"}}},
+		&v1.VMCP{Name: "live", Namespace: system.DefaultNamespace},
+		&v1.VMCP{Name: "gone", Namespace: system.DefaultNamespace, DeletionTimestamp: &now, Finalizers: []string{"x"}},
 	).Build()
 	admin := &kuser.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleAdmin.Groups()}}
 	basic := &kuser.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleBasic.Groups()}}

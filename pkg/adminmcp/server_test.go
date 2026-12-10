@@ -18,12 +18,17 @@ import (
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apiserver/pkg/authentication/user"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
+
+type fakeUsers struct{}
+
+type fakeProviders struct{ name string }
+
+type fakeGroups struct{}
 
 func TestEnsureCatalogEntry(t *testing.T) {
 	client := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
@@ -204,7 +209,7 @@ func TestSearchCatalogEntries(t *testing.T) {
 		WithObjects(
 			&v1.MCPCatalog{Name: system.DefaultCatalog, Namespace: system.DefaultNamespace},
 			&v1.MCPServerCatalogEntry{
-				ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: system.DefaultNamespace},
+				Name: "github", Namespace: system.DefaultNamespace,
 				Spec: v1.MCPServerCatalogEntrySpec{
 					MCPCatalogName: system.DefaultCatalog,
 					SourceURL:      "https://git.example/catalog",
@@ -212,7 +217,7 @@ func TestSearchCatalogEntries(t *testing.T) {
 				},
 			},
 			&v1.MCPServerCatalogEntry{
-				ObjectMeta: metav1.ObjectMeta{Name: "jira", Namespace: system.DefaultNamespace},
+				Name: "jira", Namespace: system.DefaultNamespace,
 				Spec: v1.MCPServerCatalogEntrySpec{
 					MCPCatalogName: system.DefaultCatalog,
 					Manifest:       types.MCPServerCatalogEntryManifest{Name: "Jira", ShortDescription: "Issues"},
@@ -265,7 +270,7 @@ func TestGetCatalogEntry(t *testing.T) {
 	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).
 		WithObjects(
 			&v1.MCPServerCatalogEntry{
-				ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: system.DefaultNamespace},
+				Name: "github", Namespace: system.DefaultNamespace,
 				Spec: v1.MCPServerCatalogEntrySpec{
 					MCPCatalogName:   system.DefaultCatalog,
 					UnsupportedTools: []string{"x"},
@@ -281,8 +286,8 @@ func TestGetCatalogEntry(t *testing.T) {
 				Status: v1.MCPServerCatalogEntryStatus{OAuthCredentialConfigured: true},
 			},
 			&v1.MCPServerCatalogEntry{
-				ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: system.DefaultNamespace},
-				Spec:       v1.MCPServerCatalogEntrySpec{MCPCatalogName: system.DefaultCatalog},
+				Name: "bare", Namespace: system.DefaultNamespace,
+				Spec: v1.MCPServerCatalogEntrySpec{MCPCatalogName: system.DefaultCatalog},
 			},
 		).Build()
 	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
@@ -308,8 +313,6 @@ func TestGetCatalogEntry(t *testing.T) {
 	require.False(t, got.ToolPreviewAvailable)
 	require.Empty(t, got.Tools)
 }
-
-type fakeUsers struct{}
 
 func (fakeUsers) Users(context.Context, gatewaytypes.UserQuery) ([]gatewaytypes.User, error) {
 	return []gatewaytypes.User{{ID: 1, Email: "alice@example.com", DisplayName: "Alice", Role: types.RoleBasic}}, nil
@@ -345,15 +348,11 @@ func TestSearchUsersTool(t *testing.T) {
 	require.EqualError(t, err, "failed to search users")
 }
 
-type fakeProviders struct{ name string }
-
 func (f fakeProviders) GetConfiguredAuthProvider(context.Context) (string, error) { return f.name, nil }
 
 func (fakeProviders) URLForAuthProvider(context.Context, string, string) (url.URL, error) {
 	return url.URL{}, nil
 }
-
-type fakeGroups struct{}
 
 func (fakeGroups) ListAuthGroups(context.Context, string, string, string, gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {
 	return gclient.ListAuthGroupsResult{Groups: []gatewaytypes.Group{{ID: "github/1", Name: "eng"}}}, nil
@@ -378,7 +377,7 @@ func TestSearchGroupsTool(t *testing.T) {
 func TestSearchVMCPs(t *testing.T) {
 	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
 		&v1.VMCP{
-			ObjectMeta: metav1.ObjectMeta{Name: "git", Namespace: system.DefaultNamespace},
+			Name: "git", Namespace: system.DefaultNamespace,
 			Spec: v1.VMCPSpec{
 				SourceURL: "https://git.example/vmcps",
 				Manifest: types.VMCPManifest{
@@ -389,8 +388,8 @@ func TestSearchVMCPs(t *testing.T) {
 			},
 		},
 		&v1.VMCP{
-			ObjectMeta: metav1.ObjectMeta{Name: "mine", Namespace: system.DefaultNamespace},
-			Spec:       v1.VMCPSpec{UserID: "7", Manifest: types.VMCPManifest{DisplayName: "Scratch"}},
+			Name: "mine", Namespace: system.DefaultNamespace,
+			Spec: v1.VMCPSpec{UserID: "7", Manifest: types.VMCPManifest{DisplayName: "Scratch"}},
 		},
 	).Build()
 	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
@@ -425,7 +424,7 @@ func TestGetVMCP(t *testing.T) {
 		},
 	}
 	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(&v1.VMCP{
-		ObjectMeta: metav1.ObjectMeta{Name: "v", Namespace: system.DefaultNamespace},
+		Name: "v", Namespace: system.DefaultNamespace,
 		Spec: v1.VMCPSpec{
 			ComponentCatalogReferences: map[string]string{"c1": "src::github"},
 			Manifest: types.VMCPManifest{

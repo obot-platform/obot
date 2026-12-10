@@ -21,14 +21,6 @@ type fakeProviders struct {
 	err  error
 }
 
-func (f fakeProviders) GetConfiguredAuthProvider(context.Context) (string, error) {
-	return f.name, f.err
-}
-
-func (fakeProviders) URLForAuthProvider(context.Context, string, string) (url.URL, error) {
-	return url.URL{Scheme: "http", Host: "provider"}, nil
-}
-
 // fakeGroups serves pages pages of perPage groups each, with a cursor on every page but the last. emptyFrom, when set,
 // makes that page and later ones empty but still carry a cursor; sameCursor makes every cursor identical.
 type fakeGroups struct {
@@ -39,6 +31,14 @@ type fakeGroups struct {
 	filters    []string
 	namespace  string
 	name       string
+}
+
+func (f fakeProviders) GetConfiguredAuthProvider(context.Context) (string, error) {
+	return f.name, f.err
+}
+
+func (fakeProviders) URLForAuthProvider(context.Context, string, string) (url.URL, error) {
+	return url.URL{Scheme: "http", Host: "provider"}, nil
 }
 
 func (f *fakeGroups) ListAuthGroups(_ context.Context, _, namespace, name string, opts gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {

@@ -11,7 +11,9 @@ import (
 )
 
 // MaxGroupSearchResults caps how many groups a search returns, so a broad query cannot page a whole directory.
-const MaxGroupSearchResults = 500
+const (
+	MaxGroupSearchResults = 500
+)
 
 // AuthProviderLocator resolves the configured auth provider from server state; *dispatcher.Dispatcher satisfies it.
 type AuthProviderLocator interface {

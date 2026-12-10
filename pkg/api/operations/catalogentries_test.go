@@ -11,7 +11,6 @@ import (
 	"github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kuser "k8s.io/apiserver/pkg/authentication/user"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -99,12 +98,12 @@ func TestGetDefaultCatalogEntryForAdmin(t *testing.T) {
 	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).
 		WithObjects(
 			&v1.MCPServerCatalogEntry{
-				ObjectMeta: metav1.ObjectMeta{Name: "default-entry", Namespace: system.DefaultNamespace},
-				Spec:       v1.MCPServerCatalogEntrySpec{MCPCatalogName: system.DefaultCatalog},
+				Name: "default-entry", Namespace: system.DefaultNamespace,
+				Spec: v1.MCPServerCatalogEntrySpec{MCPCatalogName: system.DefaultCatalog},
 			},
 			&v1.MCPServerCatalogEntry{
-				ObjectMeta: metav1.ObjectMeta{Name: "workspace-entry", Namespace: system.DefaultNamespace},
-				Spec:       v1.MCPServerCatalogEntrySpec{PowerUserWorkspaceID: "workspace"},
+				Name: "workspace-entry", Namespace: system.DefaultNamespace,
+				Spec: v1.MCPServerCatalogEntrySpec{PowerUserWorkspaceID: "workspace"},
 			},
 		).Build()
 
