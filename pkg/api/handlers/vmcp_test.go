@@ -33,12 +33,22 @@ import (
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
+const (
+	tunnelTestSource = "https://example.com/catalog"
+)
+
 type vmcpTestStorage struct {
 	kclient.WithWatch
 	next      int
 	onCreate  func(kclient.Object)
 	onUpdate  func(kclient.Object)
 	updateErr error
+}
+
+// tunnelReadFailureStorage fails reads of tunnels, as storage does when it is unavailable.
+type tunnelReadFailureStorage struct {
+	*vmcpTestStorage
+	fail bool
 }
 
 func TestVMCPHandlerRejectsProhibitedRequiredConfiguration(t *testing.T) {
@@ -1496,7 +1506,7 @@ func TestLoadComponentSnapshotsRejectsNewServerWithoutStaticOAuth(t *testing.T) 
 				Request: httptest.NewRequest(http.MethodPost, "/api/vmcps", nil),
 				Storage: storage,
 				User:    principaltest.AsUser(&user.DefaultInfo{UID: "user-1", Groups: []string{types.GroupAdmin}}),
-			}, &manifest, "", existing, tt.rejectUnconfigured)
+			}, &manifest, "", existing, tt.rejectUnconfigured, nil)
 			if tt.wantError {
 				require.ErrorContains(t, err, `MCP server "Stored entry" requires administrator OAuth configuration before it can be added to a vMCP`)
 			} else {
@@ -1721,7 +1731,7 @@ func TestVMCPSnapshotLoadingPrunesDisallowedProfileTools(t *testing.T) {
 				Request: httptest.NewRequest(http.MethodPost, "/api/vmcps", nil),
 				Storage: storage,
 				User:    principaltest.AsUser(&user.DefaultInfo{UID: "user-1", Groups: []string{types.GroupAdmin}}),
-			}, &manifest, "", nil, true); err != nil {
+			}, &manifest, "", nil, true, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err := manifest.Validate(); (err != nil) != tc.wantError {
@@ -2591,7 +2601,7 @@ func TestReleaseOutdatedLegacyComponentsKeepsGoingPastARefusal(t *testing.T) {
 		ResponseWriter: httptest.NewRecorder(),
 		Request:        httptest.NewRequest(http.MethodPost, "/api/vmcps/vmcp1/trigger-update", nil),
 		Storage:        storage,
-	}, vmcp)
+	}, vmcp, nil)
 	if httpErr, ok := errors.AsType[*types.ErrHTTP](err); !ok || httpErr.Code != http.StatusPaymentRequired ||
 		!strings.Contains(httpErr.Message, "There isn't room on the plan for this.") {
 		t.Fatalf("releaseOutdatedLegacyComponents() error = %v, want the plan's refusal", err)
@@ -2605,4 +2615,154 @@ func TestReleaseOutdatedLegacyComponentsKeepsGoingPastARefusal(t *testing.T) {
 			t.Errorf("%s kept its outdated snapshot = %v, want %v", name, kept, wantLegacy)
 		}
 	}
+}
+
+func (s *tunnelReadFailureStorage) Get(ctx context.Context, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+	if _, ok := obj.(*v1.MCPTunnel); ok && s.fail {
+		return errors.New("storage unavailable")
+	}
+	return s.vmcpTestStorage.Get(ctx, key, obj, opts...)
+}
+
+// newTunnelAssignmentStorage stores a synced catalog, a tunnel that allows https://1.1.1.1/*, and one Git-managed
+// remote entry per fixed URL, each with a current assignment to that tunnel. Entries are named entry0, entry1, ...
+func newTunnelAssignmentStorage(t *testing.T, fixedURLs ...string) *tunnelReadFailureStorage {
+	t.Helper()
+	catalog := &v1.MCPCatalog{Name: "catalog", Namespace: system.DefaultNamespace}
+	catalog.SetSources([]string{tunnelTestSource})
+	objects := []kclient.Object{catalog, &v1.MCPTunnel{
+		Name:      "mt1office",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPTunnelSpec{
+			Manifest: types.MCPTunnelManifest{DisplayName: "Office", AllowedURLs: []string{"https://1.1.1.1/*"}},
+		},
+	}}
+	for i, fixedURL := range fixedURLs {
+		entry := vmcpCatalogEntryForTest(fmt.Sprintf("entry%d", i))
+		entry.Annotations = map[string]string{v1.CatalogEntryTunnelSourceRevisionAnnotation: catalog.TunnelSourceRevision(tunnelTestSource)}
+		entry.Spec.SourceURL = tunnelTestSource
+		entry.Spec.Manifest.EntryKey = entry.Name
+		entry.Spec.Manifest.RemoteConfig = &types.RemoteCatalogConfig{FixedURL: fixedURL}
+		entry.Spec.TunnelAssignment = &v1.CatalogEntryTunnelAssignment{
+			SourceURL:   tunnelTestSource,
+			EntryKey:    entry.Name,
+			TunnelName:  "mt1office",
+			ExpectedURL: fixedURL,
+		}
+		objects = append(objects, entry)
+	}
+	return &tunnelReadFailureStorage{vmcpTestStorage: newVMCPTestStorage(objects...)}
+}
+
+// createTunnelTestVMCP stores a vMCP whose components snapshot each entry without its tunnel, as before the
+// assignment was made. Component i uses entry i.
+func createTunnelTestVMCP(t *testing.T, storage *tunnelReadFailureStorage, entries int) *v1.VMCP {
+	t.Helper()
+	manifest := testVMCPManifest()
+	manifest.Components = nil
+	for i := range entries {
+		var entry v1.MCPServerCatalogEntry
+		require.NoError(t, storage.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: fmt.Sprintf("entry%d", i)}, &entry))
+		manifest.Components = append(manifest.Components, types.VMCPComponent{
+			ID:                      fmt.Sprintf("component%d", i),
+			Name:                    fmt.Sprintf("component%d", i),
+			MCPCatalogID:            "catalog",
+			MCPServerCatalogEntryID: entry.Name,
+			CatalogEntry:            types.MCPServerCatalogEntrySnapshot{Manifest: entry.Spec.Manifest},
+		})
+	}
+	vmcp := &v1.VMCP{
+		Name:      "vmcp1tunnel",
+		Namespace: system.DefaultNamespace,
+		Spec:      v1.VMCPSpec{UserID: "user-1", Manifest: manifest},
+	}
+	require.NoError(t, storage.Create(t.Context(), vmcp))
+	return vmcp
+}
+
+func triggerTunnelTestVMCPUpdate(t *testing.T, storage *tunnelReadFailureStorage, vmcp *v1.VMCP) (types.VMCPManifest, error) {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/api/vmcps/"+vmcp.Name+"/trigger-update", nil)
+	request.SetPathValue("vmcp_id", vmcp.Name)
+	err := vmcpHandlerForTest(t, storage).TriggerUpdate(api.Context{
+		ResponseWriter: httptest.NewRecorder(),
+		Request:        request,
+		Storage:        storage,
+		User:           principaltest.AsUser(&user.DefaultInfo{UID: "user-1"}),
+	})
+	var stored v1.VMCP
+	require.NoError(t, storage.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &stored))
+	return stored.Spec.Manifest, err
+}
+
+func TestTriggerUpdateAdoptsTunnelAssignment(t *testing.T) {
+	storage := newTunnelAssignmentStorage(t, "https://1.1.1.1/mcp")
+	vmcp := createTunnelTestVMCP(t, storage, 1)
+
+	manifest, err := triggerTunnelTestVMCPUpdate(t, storage, vmcp)
+
+	require.NoError(t, err)
+	require.Equal(t, "mt1office", manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelName)
+}
+
+// TestTriggerUpdateKeepsSnapshotOfBlockedComponent checks that a component whose assignment is no longer valid keeps
+// serving its previous snapshot while the others are updated.
+func TestTriggerUpdateKeepsSnapshotOfBlockedComponent(t *testing.T) {
+	storage := newTunnelAssignmentStorage(t, "https://1.1.1.1/mcp", "https://2.2.2.2/mcp")
+	vmcp := createTunnelTestVMCP(t, storage, 2)
+
+	manifest, err := triggerTunnelTestVMCPUpdate(t, storage, vmcp)
+
+	require.NoError(t, err)
+	require.Equal(t, "mt1office", manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelName)
+	require.Equal(t, vmcp.Spec.Manifest.Components[1], manifest.Components[1])
+}
+
+// TestTriggerUpdateFailsWhenEveryComponentIsBlocked checks that an update that can adopt nothing reports why.
+func TestTriggerUpdateFailsWhenEveryComponentIsBlocked(t *testing.T) {
+	storage := newTunnelAssignmentStorage(t, "https://2.2.2.2/mcp")
+	vmcp := createTunnelTestVMCP(t, storage, 1)
+
+	manifest, err := triggerTunnelTestVMCPUpdate(t, storage, vmcp)
+
+	httpErr, ok := errors.AsType[*types.ErrHTTP](err)
+	require.True(t, ok, "error = %v", err)
+	require.Equal(t, http.StatusBadRequest, httpErr.Code)
+	require.Equal(t, vmcp.Spec.Manifest.Components, manifest.Components)
+}
+
+// TestTriggerUpdateFailsWhenAssignmentCannotBeChecked checks that an unreadable tunnel is not taken for an invalid
+// assignment: the update fails to be retried, rather than reporting success with the component left behind.
+func TestTriggerUpdateFailsWhenAssignmentCannotBeChecked(t *testing.T) {
+	storage := newTunnelAssignmentStorage(t, "https://1.1.1.1/mcp", "https://1.1.1.1/other")
+	vmcp := createTunnelTestVMCP(t, storage, 2)
+	storage.fail = true
+
+	manifest, err := triggerTunnelTestVMCPUpdate(t, storage, vmcp)
+
+	require.ErrorContains(t, err, "storage unavailable")
+	httpErr, ok := errors.AsType[*types.ErrHTTP](err)
+	require.False(t, ok && httpErr.Code == http.StatusBadRequest, "error = %v", err)
+	require.Equal(t, vmcp.Spec.Manifest.Components, manifest.Components)
+}
+
+// TestReleaseOutdatedLegacyComponentsKeepsThoseOfBlockedComponents checks that connections keep the snapshot of a
+// component the update could not refresh.
+func TestReleaseOutdatedLegacyComponentsKeepsThoseOfBlockedComponents(t *testing.T) {
+	component := types.VMCPComponent{
+		ID:   "component",
+		Name: "component",
+		CatalogEntry: types.MCPServerCatalogEntrySnapshot{
+			Manifest: types.MCPServerCatalogEntryManifest{Name: "current", Runtime: types.RuntimeNPX},
+		},
+	}
+	legacy := component
+	legacy.SourceDigest = utils.Digest([]any{component, ""})
+	legacy.CatalogEntry.Manifest.Name = "outdated"
+	vmcp := v1.VMCP{Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{Components: []types.VMCPComponent{component}}}}
+	instance := &v1.VMCPInstance{Spec: v1.VMCPInstanceSpec{LegacyComponents: []types.VMCPComponent{legacy}}}
+
+	require.False(t, releaseOutdatedLegacyComponentsOf(vmcp, instance, map[string]error{"component": errors.New("blocked")}))
+	require.Len(t, instance.Spec.LegacyComponents, 1)
+	require.True(t, releaseOutdatedLegacyComponentsOf(vmcp, instance, nil), "the snapshot is outdated")
 }

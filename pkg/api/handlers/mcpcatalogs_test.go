@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -645,4 +646,55 @@ func TestPrepareTempServerConfigRejectsUnknownOption(t *testing.T) {
 	require.ErrorAs(t, err, &httpErr)
 	require.Equal(t, http.StatusBadRequest, httpErr.Code)
 	require.Contains(t, httpErr.Message, "not one of the configured options")
+}
+
+// TestGenerateToolPreviewsUsesEffectiveManifest checks that both preview endpoints check the entry's tunnel assignment
+// first: an invalid assignment is the caller's to fix, while a check that could not be made is not.
+func TestGenerateToolPreviewsUsesEffectiveManifest(t *testing.T) {
+	endpoints := map[string]func(*MCPCatalogHandler, api.Context) error{
+		"tool previews": (*MCPCatalogHandler).GenerateToolPreviews,
+		"OAuth URL":     (*MCPCatalogHandler).GenerateToolPreviewsOAuthURL,
+	}
+	tests := []struct {
+		name       string
+		fixedURL   string
+		failRead   bool
+		wantStatus int
+	}{
+		{
+			name:       "invalid assignment",
+			fixedURL:   "https://2.2.2.2/mcp",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:     "assignment cannot be checked",
+			fixedURL: "https://1.1.1.1/mcp",
+			failRead: true,
+		},
+	}
+	for endpoint, call := range endpoints {
+		for _, tt := range tests {
+			t.Run(endpoint+"/"+tt.name, func(t *testing.T) {
+				storage := newTunnelAssignmentStorage(t, tt.fixedURL)
+				storage.fail = tt.failRead
+				req, _ := catalogEntryRequest(t, storage, nil, http.MethodPost, "/api/mcp-catalogs/catalog/entries/entry0/generate-tool-previews?dryRun=true", map[string]any{}, map[string]string{
+					"catalog_id": "catalog",
+					"entry_id":   "entry0",
+				})
+
+				err := call(&MCPCatalogHandler{}, req)
+
+				require.Error(t, err)
+				httpErr, ok := errors.AsType[*types.ErrHTTP](err)
+				if tt.wantStatus != 0 {
+					require.True(t, ok, "error = %v", err)
+					require.Equal(t, tt.wantStatus, httpErr.Code)
+					require.Contains(t, httpErr.Message, "tunnel assignment")
+					return
+				}
+				require.ErrorContains(t, err, "storage unavailable")
+				require.False(t, ok && httpErr.Code == http.StatusBadRequest, "error = %v", err)
+			})
+		}
+	}
 }

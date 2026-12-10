@@ -17,8 +17,10 @@ import (
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/groupref"
 	"github.com/obot-platform/obot/pkg/mcp"
+	"github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
@@ -175,7 +177,7 @@ func (h *VMCPHandler) Create(req api.Context) error {
 		userID = req.User.GetUID()
 	}
 
-	if err := h.loadComponentSnapshots(req, &manifest, userID, nil, true); err != nil {
+	if err := h.loadComponentSnapshots(req, &manifest, userID, nil, true, nil); err != nil {
 		return err
 	}
 
@@ -270,7 +272,7 @@ func (h *VMCPHandler) Update(req api.Context) error {
 		return types.NewErrBadRequest("invalid VMCP manifest: %v", err)
 	}
 	vmcpconfig.PruneRemovedComponentProfiles(vmcp.Spec.Manifest.Components, &manifest)
-	if err := h.loadComponentSnapshots(req, &manifest, vmcp.Spec.UserID, vmcp.Spec.Manifest.Components, true); err != nil {
+	if err := h.loadComponentSnapshots(req, &manifest, vmcp.Spec.UserID, vmcp.Spec.Manifest.Components, true, nil); err != nil {
 		return err
 	}
 	if err := manifest.Validate(); err != nil {
@@ -358,13 +360,24 @@ func (h *VMCPHandler) Update(req api.Context) error {
 // not change policies or credentials; ordinary edits never refresh snapshots.
 func (h *VMCPHandler) TriggerUpdate(req api.Context) error {
 	var vmcp v1.VMCP
+	blocked := map[string]error{}
 	// Controllers write the vMCP's status concurrently, so reload and retry on conflict.
 	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 		if err := req.Get(&vmcp, req.PathValue("vmcp_id")); err != nil {
 			return err
 		}
-		if err := h.loadComponentSnapshots(req, &vmcp.Spec.Manifest, vmcp.Spec.UserID, nil, false); err != nil {
+		previous := slices.Clone(vmcp.Spec.Manifest.Components)
+		clear(blocked)
+		if err := h.loadComponentSnapshots(req, &vmcp.Spec.Manifest, vmcp.Spec.UserID, previous, false, blocked); err != nil {
 			return err
+		}
+		// A partial update still succeeds; one that can adopt nothing reports why.
+		if len(blocked) == len(previous) {
+			for _, component := range previous {
+				if err := blocked[component.ID]; err != nil {
+					return err
+				}
+			}
 		}
 		if err := vmcp.Spec.Manifest.Validate(); err != nil {
 			return types.NewErrBadRequest("invalid VMCP manifest: %v", err)
@@ -380,13 +393,13 @@ func (h *VMCPHandler) TriggerUpdate(req api.Context) error {
 	}
 	// Release snapshots only after the update is published. Drift detection keeps reporting
 	// snapshots that remain, so a failed release is completed by triggering the update again.
-	return releaseOutdatedLegacyComponents(req, vmcp)
+	return releaseOutdatedLegacyComponents(req, vmcp, blocked)
 }
 
 // releaseOutdatedLegacyComponents releases the outdated snapshots that migrated connections retain
 // for components of the published vMCP. Snapshots retained for a component the update changed
 // are already released by the change itself.
-func releaseOutdatedLegacyComponents(req api.Context, vmcp v1.VMCP) error {
+func releaseOutdatedLegacyComponents(req api.Context, vmcp v1.VMCP, blocked map[string]error) error {
 	var instances v1.VMCPInstanceList
 	if err := req.List(&instances, kclient.MatchingFields{"spec.manifest.vmcpID": vmcp.Name}); err != nil {
 		return err
@@ -395,7 +408,7 @@ func releaseOutdatedLegacyComponents(req api.Context, vmcp v1.VMCP) error {
 	for i := range instances.Items {
 		instance := &instances.Items[i]
 		err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-			if !releaseOutdatedLegacyComponentsOf(vmcp, instance) {
+			if !releaseOutdatedLegacyComponentsOf(vmcp, instance, blocked) {
 				return nil
 			}
 			err := req.Update(instance)
@@ -424,12 +437,16 @@ func releaseOutdatedLegacyComponents(req api.Context, vmcp v1.VMCP) error {
 
 // releaseOutdatedLegacyComponentsOf removes an instance's outdated snapshots and reports whether
 // it removed any.
-func releaseOutdatedLegacyComponentsOf(vmcp v1.VMCP, instance *v1.VMCPInstance) bool {
+func releaseOutdatedLegacyComponentsOf(vmcp v1.VMCP, instance *v1.VMCPInstance, blocked map[string]error) bool {
 	if !instance.DeletionTimestamp.IsZero() {
 		return false
 	}
 	var outdated []types.VMCPComponent
 	for _, component := range vmcp.Spec.Manifest.Components {
+		// A blocked component kept its previous snapshot, so connections keep theirs too.
+		if blocked[component.ID] != nil {
+			continue
+		}
 		if legacy, ok := vmcpconfig.LegacyComponent(vmcp, *instance, component); ok && vmcpconfig.LegacyComponentNeedsUpdate(legacy, component) {
 			outdated = append(outdated, legacy)
 		}
@@ -546,7 +563,7 @@ func (*VMCPHandler) Deconfigure(req api.Context) error {
 	return req.Write(convertVMCPForInstance(req, vmcp, instance))
 }
 
-func (h *VMCPHandler) loadComponentSnapshots(req api.Context, manifest *types.VMCPManifest, ownerID string, existing []types.VMCPComponent, rejectUnconfiguredOAuth bool) error {
+func (h *VMCPHandler) loadComponentSnapshots(req api.Context, manifest *types.VMCPManifest, ownerID string, existing []types.VMCPComponent, rejectUnconfiguredOAuth bool, blocked map[string]error) error {
 	for i := range manifest.Components {
 		component := &manifest.Components[i]
 		if component.MCPServerCatalogEntryID == "" {
@@ -561,7 +578,7 @@ func (h *VMCPHandler) loadComponentSnapshots(req api.Context, manifest *types.VM
 		}
 		var entry v1.MCPServerCatalogEntry
 		err := req.Get(&entry, component.MCPServerCatalogEntryID)
-		if err != nil && (previous == nil || !apierrors.IsNotFound(err)) {
+		if err != nil && (blocked != nil || previous == nil || !apierrors.IsNotFound(err)) {
 			return fmt.Errorf("get component catalog entry %q: %w", component.MCPServerCatalogEntryID, err)
 		}
 		if err == nil {
@@ -576,7 +593,26 @@ func (h *VMCPHandler) loadComponentSnapshots(req api.Context, manifest *types.VM
 				return types.NewErrBadRequest("MCP server %q requires administrator OAuth configuration before it can be added to a vMCP", name)
 			}
 		}
-		if previous != nil {
+		refresh := previous == nil || blocked != nil
+		var effective types.MCPServerCatalogEntryManifest
+		if refresh {
+			effective, err = mcpcatalog.EffectiveManifest(req.Context(), req.Storage, &entry, &entry)
+			if err != nil {
+				// Only an invalid assignment blocks a component. A failed check says nothing about the assignment, and
+				// blocking would report success with nothing left to retry it, so it fails the request instead.
+				if !tunnel.IsInvalidReference(err) {
+					return fmt.Errorf("check the tunnel assignment of component %q: %w", entry.Name, err)
+				}
+				err := types.NewErrBadRequest("component %q tunnel assignment: %v", entry.Name, err)
+				if previous == nil || blocked == nil {
+					return err
+				}
+				// Keep the serving snapshot and its retained connections until the destination is approved.
+				blocked[component.ID] = err
+				continue
+			}
+		}
+		if !refresh {
 			component.MCPCatalogID = previous.MCPCatalogID
 			component.CatalogEntry = previous.CatalogEntry
 			component.SourceDigest = previous.SourceDigest
@@ -587,7 +623,7 @@ func (h *VMCPHandler) loadComponentSnapshots(req api.Context, manifest *types.VM
 		} else {
 			component.MCPCatalogID = entry.Spec.MCPCatalogName
 			component.CatalogEntry = types.MCPServerCatalogEntrySnapshot{
-				Manifest:         entry.Spec.Manifest,
+				Manifest:         effective,
 				UnsupportedTools: entry.Spec.UnsupportedTools,
 			}
 			component.SourceDigest = vmcpconfig.SourceDigest(component.CatalogEntry)
