@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/obot-platform/nah/pkg/router"
+	"github.com/obot-platform/nah/pkg/untriggered"
 	"github.com/obot-platform/obot/apiclient/types"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/mcp"
@@ -602,8 +603,10 @@ func (h *Handler) ClearOAuthGrantsOnRouteChange(req router.Request, _ router.Res
 	if ok {
 		mcpIDs := []string{server.Name}
 
+		// Read from storage: a connection created moments ago can be missing from the cache, and once the new route is
+		// recorded this handler stops looking, so a grant it missed would stay usable on the new tunnel.
 		var instances v1.MCPServerInstanceList
-		if err := req.List(&instances, &kclient.ListOptions{
+		if err := req.List(untriggered.UncachedList(&instances), &kclient.ListOptions{
 			FieldSelector: fields.OneTermEqualSelector("spec.mcpServerName", server.Name),
 			Namespace:     server.Namespace,
 		}); err != nil {

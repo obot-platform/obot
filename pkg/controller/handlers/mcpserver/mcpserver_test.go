@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/obot-platform/nah/pkg/router"
+	"github.com/obot-platform/nah/pkg/untriggered"
 	"github.com/obot-platform/obot/apiclient/types"
 	gatewayclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaydb "github.com/obot-platform/obot/pkg/gateway/db"
@@ -20,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
@@ -27,6 +29,15 @@ const (
 )
 
 func newFakeClient(t *testing.T, objects ...kclient.Object) kclient.WithWatch {
+	t.Helper()
+	return newFakeClientWithLists(t, func(ctx context.Context, c kclient.WithWatch, list kclient.ObjectList, _ bool, opts ...kclient.ListOption) error {
+		return c.List(ctx, list, opts...)
+	}, objects...)
+}
+
+// newFakeClientWithLists builds a fake controller client whose lists go through list. Like the controller's client, it
+// accepts nah's untriggered wrappers and tells list whether the read is uncached.
+func newFakeClientWithLists(t *testing.T, list func(ctx context.Context, c kclient.WithWatch, list kclient.ObjectList, uncached bool, opts ...kclient.ListOption) error, objects ...kclient.Object) kclient.WithWatch {
 	t.Helper()
 
 	return fake.NewClientBuilder().
@@ -42,6 +53,12 @@ func newFakeClient(t *testing.T, objects ...kclient.Object) kclient.WithWatch {
 		WithIndex(&v1.MCPServerInstance{}, "spec.mcpServerName", func(obj kclient.Object) []string {
 			return []string{obj.(*v1.MCPServerInstance).Spec.MCPServerName}
 		}).
+		WithInterceptorFuncs(interceptor.Funcs{List: func(ctx context.Context, c kclient.WithWatch, objects kclient.ObjectList, opts ...kclient.ListOption) error {
+			if holder, ok := objects.(*untriggered.HolderList); ok {
+				return list(ctx, c, holder.ObjectList, holder.IsUncached(), opts...)
+			}
+			return list(ctx, c, objects, false, opts...)
+		}}).
 		WithObjects(objects...).
 		Build()
 }
@@ -603,6 +620,29 @@ func TestClearOAuthGrantsOnTunnelChange(t *testing.T) {
 	// The vMCP controller owns the preconfigured grant.
 	assert.True(t, hasOAuthToken(t, gateway, "owner", preconfigured))
 	assert.True(t, hasOAuthToken(t, gateway, "user", "other-instance"))
+}
+
+// TestClearOAuthGrantsFindsConnectionsMissingFromCache checks that connections are read from storage. A connection
+// created moments before the route change can be missing from the controller's cache; once the new route is recorded
+// the handler stops looking, so a grant it missed would stay usable on the new tunnel.
+func TestClearOAuthGrantsFindsConnectionsMissingFromCache(t *testing.T) {
+	gateway := newTestGatewayClient(t)
+	instance := &v1.MCPServerInstance{ObjectMeta: newMCPServer("instance").ObjectMeta}
+	instance.Spec.MCPServerName = "server"
+	// The cache has not seen the connection yet; storage has.
+	client := newFakeClientWithLists(t, func(ctx context.Context, c kclient.WithWatch, list kclient.ObjectList, uncached bool, opts ...kclient.ListOption) error {
+		if _, ok := list.(*v1.MCPServerInstanceList); ok && !uncached {
+			return nil
+		}
+		return c.List(ctx, list, opts...)
+	}, newRemoteServer("server", "t1", "direct"), instance)
+	seedOAuthToken(t, gateway, "user", "instance")
+
+	stored, err := clearOAuthGrants(t.Context(), t, gateway, client, "server")
+	require.NoError(t, err)
+
+	assert.Equal(t, "t1", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+	assert.False(t, hasOAuthToken(t, gateway, "user", "instance"))
 }
 
 func TestClearOAuthGrantsSkipsUnchangedRoute(t *testing.T) {
