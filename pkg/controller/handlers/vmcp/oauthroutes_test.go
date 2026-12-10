@@ -205,6 +205,48 @@ func TestClearPreconfiguredOAuthOnReturnToEarlierTunnel(t *testing.T) {
 	assert.False(t, hasGrant(t, gateway, "a"))
 }
 
+func TestClearPreconfiguredOAuthWhenComponentLeavesAndReturnsToRemote(t *testing.T) {
+	gateway := newOAuthRouteGateway(t)
+	local := types.VMCPComponent{
+		ID:           "a",
+		CatalogEntry: types.MCPServerCatalogEntrySnapshot{Manifest: types.MCPServerCatalogEntryManifest{Runtime: types.RuntimeNPX}},
+	}
+	client := newOAuthRouteClient(oauthRouteVMCP(t, map[string]string{"a": "t1"}, local))
+	seedGrant(t, gateway, "a")
+
+	// Becoming local is a route change, so the grant authorized through t1 is deleted.
+	routes, err := clearGrantsOnRouteChange(t.Context(), t, gateway, client)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"a": "none"}, routes)
+	assert.False(t, hasGrant(t, gateway, "a"))
+
+	// A grant left behind while it is local is deleted when it becomes remote again through another tunnel.
+	var vmcp v1.VMCP
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: "default", Name: "vmcp"}, &vmcp))
+	vmcp.Spec.Manifest.Components[0] = remoteComponent("a", "t2")
+	require.NoError(t, client.Update(t.Context(), &vmcp))
+	seedGrant(t, gateway, "a")
+	routes, err = clearGrantsOnRouteChange(t.Context(), t, gateway, client)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"a": "t2"}, routes)
+	assert.False(t, hasGrant(t, gateway, "a"))
+}
+
+func TestClearPreconfiguredOAuthRecordsNewLocalComponentWithoutClearing(t *testing.T) {
+	gateway := newOAuthRouteGateway(t)
+	local := types.VMCPComponent{
+		ID:           "a",
+		CatalogEntry: types.MCPServerCatalogEntrySnapshot{Manifest: types.MCPServerCatalogEntryManifest{Runtime: types.RuntimeNPX}},
+	}
+	client := newOAuthRouteClient(oauthRouteVMCP(t, map[string]string{}, local))
+	seedGrant(t, gateway, "a")
+
+	routes, err := clearGrantsOnRouteChange(t.Context(), t, gateway, client)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"a": "none"}, routes)
+	assert.True(t, hasGrant(t, gateway, "a"))
+}
+
 func TestClearPreconfiguredOAuthKeepsRoutesWhenDeleteFails(t *testing.T) {
 	gateway := newOAuthRouteGateway(t)
 	client := newOAuthRouteClient(oauthRouteVMCP(t, map[string]string{"a": "direct"}, remoteComponent("a", "t1")))

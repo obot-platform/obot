@@ -109,7 +109,7 @@ Status distinguishes the saved tunnel assignment, the route adopted by each affe
 
 When a server's deployed tunnel changes, whether direct to tunnel, tunnel to direct, or tunnel to tunnel, Obot deletes the server's stored OAuth grants.
 This covers users' own grants and their connections' grants through a multi-user server.
-When a shared vMCP's remote component changes route, Obot also deletes the vMCP's preconfigured grant for that component, whether the component is served by one shared server or by a server per user.
+When a shared vMCP's component changes route, including when it stops or starts being remote, Obot also deletes the vMCP's preconfigured grant for that component, whether the component is served by one shared server or by a server per user.
 Grants are cleared when the controller reconciles the route change (the server's, or the vMCP's for its preconfigured grants), so there is a short window between the change and the clear.
 Users and administrators then authorize again.
 A URL change already requires new authorization because grants are stored per URL.

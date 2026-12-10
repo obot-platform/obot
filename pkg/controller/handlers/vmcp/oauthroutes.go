@@ -31,17 +31,25 @@ func (h *Handler) ClearPreconfiguredOAuthOnRouteChange(req router.Request, _ rou
 	}
 
 	routes := map[string]string{}
-	for _, component := range vmcpconfig.PreconfigurableComponents(*vmcp) {
-		route := "direct"
-		if remote := component.CatalogEntry.Manifest.RemoteConfig; remote != nil {
-			route = cmp.Or(remote.TunnelName, "direct")
-		}
-		routes[component.ID] = route
+	// Every component of a shared vMCP is recorded, not only those that can hold a grant. A component that stops being
+	// remote keeps its grant, and if it later becomes remote through another tunnel, a missing record would be taken
+	// for an upgrade and the old grant reused. Recording it as "none" makes each of those transitions a route change.
+	if vmcp.Spec.UserID == "" {
+		for _, component := range vmcpconfig.ComponentsForInstance(*vmcp, v1.VMCPInstance{}) {
+			route := "none"
+			if vmcpconfig.ComponentUsesOAuth(component) {
+				route = "direct"
+				if remote := component.CatalogEntry.Manifest.RemoteConfig; remote != nil {
+					route = cmp.Or(remote.TunnelName, "direct")
+				}
+			}
+			routes[component.ID] = route
 
-		// A component without a recorded route predates the annotation or is new, so its grant is taken to match it.
-		if previous, ok := recorded[component.ID]; ok && previous != route {
-			if err := h.oauthTokens.DeleteMCPOAuthTokenForAllUsers(req.Ctx, vmcpconfig.PreconfiguredOAuthMCPID(vmcp.Name, component.ID)); err != nil {
-				return fmt.Errorf("failed to delete the preconfigured OAuth grant for component %q: %w", component.ID, err)
+			// A component without a recorded route predates the annotation or is new, so its grant is taken to match it.
+			if previous, ok := recorded[component.ID]; ok && previous != route {
+				if err := h.oauthTokens.DeleteMCPOAuthTokenForAllUsers(req.Ctx, vmcpconfig.PreconfiguredOAuthMCPID(vmcp.Name, component.ID)); err != nil {
+					return fmt.Errorf("failed to delete the preconfigured OAuth grant for component %q: %w", component.ID, err)
+				}
 			}
 		}
 	}
