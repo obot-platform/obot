@@ -855,6 +855,60 @@ func TestCatalogSyncVersionSkipDoesNotHideMissingComponent(t *testing.T) {
 	require.True(t, barExists())
 }
 
+func TestCatalogSyncNewVersionSkippedComponentDoesNotHideKeptSnapshot(t *testing.T) {
+	originalTag := version.Tag
+	t.Cleanup(func() { version.Tag = originalTag })
+
+	vmcpDir, otherDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(otherDir, "catalog.yaml"), []byte(`- entryKey: bar
+  name: Bar
+  runtime: npx
+  npxConfig: {package: bar}
+`), 0o600))
+	writeVMCP := func(extra string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(vmcpDir, "catalog.yaml"), []byte(fmt.Sprintf(`- entryKey: future
+  name: Future
+  minObotVersion: v0.21.0
+  runtime: npx
+  npxConfig: {package: future}
+- type: vmcp
+  entryKey: bundle
+  displayName: Bundle
+  components:
+    - id: bar
+      mcpServerCatalogEntryKey: %s
+%s`, sourceRef(mcp.SourceIDForURL(otherDir), "bar"), extra)), 0o600))
+	}
+	catalog := testCatalog()
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	sync := func(sourceURLs ...string) map[string]string {
+		t.Helper()
+		current := &v1.MCPCatalog{}
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), current))
+		current.Spec.SourceURLs = sourceURLs
+		require.NoError(t, client.Update(t.Context(), current))
+		require.NoError(t, handler.SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), current))
+		return current.Status.SyncErrors
+	}
+
+	version.Tag = "v0.20.0"
+	writeVMCP("")
+	require.Empty(t, sync(vmcpDir, otherDir))
+
+	// Bar's source is removed while a new, version-skipped component is added. The skip must not
+	// hide that Bar is missing, or pruning would delete the entry the deployed snapshot uses.
+	writeVMCP(`    - id: future
+      mcpServerCatalogEntryKey: future
+`)
+	require.Contains(t, sync(vmcpDir)[vmcpDir], "was not found")
+	var entries v1.MCPServerCatalogEntryList
+	require.NoError(t, client.List(t.Context(), &entries))
+	require.True(t, slices.ContainsFunc(entries.Items, func(entry v1.MCPServerCatalogEntry) bool { return entry.Spec.Manifest.Name == "Bar" }))
+}
+
 func TestCatalogSyncVersionSkipsObotReferenceToSkippedEntry(t *testing.T) {
 	originalTag := version.Tag
 	t.Cleanup(func() { version.Tag = originalTag })

@@ -379,6 +379,15 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 		}
 		vmcp.Spec.ComponentCatalogReferences[component.ID] = reference
 	}
+	if versionSkipped != nil {
+		// The skip leaves the vMCP out, so report a kept component's real error instead: it must
+		// still block pruning of the entry that component's deployed snapshot uses.
+		for _, reason := range kept {
+			if !errors.Is(reason, errComponentVersionSkipped) {
+				return nil, reason
+			}
+		}
+	}
 	return kept, versionSkipped
 }
 
