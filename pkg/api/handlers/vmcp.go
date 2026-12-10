@@ -359,7 +359,10 @@ func (h *VMCPHandler) Update(req api.Context) error {
 // TriggerUpdate adopts current catalog snapshots in one resource update. It does
 // not change policies or credentials; ordinary edits never refresh snapshots.
 func (h *VMCPHandler) TriggerUpdate(req api.Context) error {
-	var vmcp v1.VMCP
+	var (
+		vmcp       v1.VMCP
+		allBlocked error
+	)
 	blocked := map[string]error{}
 	// Controllers write the vMCP's status concurrently, so reload and retry on conflict.
 	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
@@ -368,14 +371,17 @@ func (h *VMCPHandler) TriggerUpdate(req api.Context) error {
 		}
 		previous := slices.Clone(vmcp.Spec.Manifest.Components)
 		clear(blocked)
+		allBlocked = nil
 		if err := h.loadComponentSnapshots(req, &vmcp.Spec.Manifest, vmcp.Spec.UserID, previous, false, blocked); err != nil {
 			return err
 		}
-		// A partial update still succeeds; one that can adopt nothing reports why.
+		// A partial update still succeeds; one that can adopt nothing reports why. It has nothing to publish, but
+		// connections still release their outdated snapshots below, or drift would report an update that never clears.
 		if len(blocked) == len(previous) {
 			for _, component := range previous {
 				if err := blocked[component.ID]; err != nil {
-					return err
+					allBlocked = err
+					return nil
 				}
 			}
 		}
@@ -391,9 +397,13 @@ func (h *VMCPHandler) TriggerUpdate(req api.Context) error {
 	}); err != nil {
 		return err
 	}
-	// Release snapshots only after the update is published. Drift detection keeps reporting
+	// Release snapshots only after any update is published; when every component is blocked, nothing was
+	// published and connections move onto the unchanged snapshots. Drift detection keeps reporting
 	// snapshots that remain, so a failed release is completed by triggering the update again.
-	return releaseOutdatedLegacyComponents(req, vmcp)
+	if err := releaseOutdatedLegacyComponents(req, vmcp); err != nil {
+		return err
+	}
+	return allBlocked
 }
 
 // releaseOutdatedLegacyComponents releases the outdated snapshots that migrated connections retain
@@ -604,7 +614,7 @@ func (h *VMCPHandler) loadComponentSnapshots(req api.Context, manifest *types.VM
 				if previous == nil || blocked == nil {
 					return err
 				}
-				// Keep the serving snapshot and its retained connections until the destination is approved.
+				// Keep the serving snapshot until the destination is approved.
 				blocked[component.ID] = err
 				continue
 			}

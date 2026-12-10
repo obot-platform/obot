@@ -2720,10 +2720,23 @@ func TestTriggerUpdateKeepsSnapshotOfBlockedComponent(t *testing.T) {
 	require.Equal(t, vmcp.Spec.Manifest.Components[1], manifest.Components[1])
 }
 
-// TestTriggerUpdateFailsWhenEveryComponentIsBlocked checks that an update that can adopt nothing reports why.
+// TestTriggerUpdateFailsWhenEveryComponentIsBlocked checks that an update that can adopt nothing reports why, and
+// still releases connections' outdated snapshots so drift detection stops reporting an update.
 func TestTriggerUpdateFailsWhenEveryComponentIsBlocked(t *testing.T) {
 	storage := newTunnelAssignmentStorage(t, "https://2.2.2.2/mcp")
 	vmcp := createTunnelTestVMCP(t, storage, 1)
+	legacy := vmcp.Spec.Manifest.Components[0]
+	legacy.SourceDigest = utils.Digest([]any{vmcp.Spec.Manifest.Components[0], ""})
+	legacy.CatalogEntry.Manifest.Name = "outdated"
+	instance := &v1.VMCPInstance{
+		Name:      "connection",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.VMCPInstanceSpec{
+			Manifest:         types.VMCPInstanceManifest{VMCPID: vmcp.Name},
+			LegacyComponents: []types.VMCPComponent{legacy},
+		},
+	}
+	require.NoError(t, storage.Create(t.Context(), instance))
 
 	manifest, err := triggerTunnelTestVMCPUpdate(t, storage, vmcp)
 
@@ -2731,6 +2744,8 @@ func TestTriggerUpdateFailsWhenEveryComponentIsBlocked(t *testing.T) {
 	require.True(t, ok, "error = %v", err)
 	require.Equal(t, http.StatusBadRequest, httpErr.Code)
 	require.Equal(t, vmcp.Spec.Manifest.Components, manifest.Components)
+	require.NoError(t, storage.Get(t.Context(), kclient.ObjectKeyFromObject(instance), instance))
+	require.Empty(t, instance.Spec.LegacyComponents)
 }
 
 // TestTriggerUpdateFailsWhenAssignmentCannotBeChecked checks that an unreadable tunnel is not taken for an invalid
