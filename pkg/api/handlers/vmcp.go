@@ -757,12 +757,13 @@ func convertVMCP(vmcp v1.VMCP) types.VMCP {
 	componentStatuses := make([]types.VMCPComponentStatus, 0, len(vmcp.Status.Components))
 	for _, status := range vmcp.Status.Components {
 		componentStatuses = append(componentStatuses, types.VMCPComponentStatus{
-			Name:               status.Name,
-			Ready:              status.Ready,
-			Error:              status.Error,
-			SourceMissing:      status.SourceMissing,
-			NeedsUpdate:        status.NeedsUpdate,
-			ConnectionSnapshot: status.ConnectionSnapshot,
+			Name:                  status.Name,
+			Ready:                 status.Ready,
+			Error:                 status.Error,
+			SourceMissing:         status.SourceMissing,
+			NeedsUpdate:           status.NeedsUpdate,
+			TunnelAssignmentError: status.TunnelAssignmentError,
+			ConnectionSnapshot:    status.ConnectionSnapshot,
 		})
 	}
 	return types.VMCP{

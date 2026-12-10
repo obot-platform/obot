@@ -5,7 +5,9 @@ import (
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -35,6 +37,7 @@ func DetectDrift(req router.Request, _ router.Response) error {
 		}
 		status.SourceMissing = false
 		status.NeedsUpdate = false
+		status.TunnelAssignmentError = ""
 		status.ConnectionSnapshot = nil
 		var entry v1.MCPServerCatalogEntry
 		if err := req.Get(&entry, vmcp.Namespace, component.MCPServerCatalogEntryID); apierrors.IsNotFound(err) {
@@ -42,10 +45,21 @@ func DetectDrift(req router.Request, _ router.Response) error {
 		} else if err != nil {
 			return fmt.Errorf("get VMCP component source %q: %w", component.MCPServerCatalogEntryID, err)
 		} else {
-			status.NeedsUpdate = vmcpconfig.NeedsUpdate(component, types.MCPServerCatalogEntrySnapshot{
-				Manifest:         entry.Spec.Manifest,
-				UnsupportedTools: entry.Spec.UnsupportedTools,
-			})
+			effective, err := mcpcatalog.EffectiveManifest(req.Ctx, req.Client, &entry, &entry)
+			if err != nil && !tunnel.IsInvalidReference(err) {
+				// The check itself failed (such as storage being unavailable), which says nothing about the
+				// assignment. Retrying avoids recording an error that nothing would clear.
+				return fmt.Errorf("check the tunnel assignment of VMCP component source %q: %w", component.MCPServerCatalogEntryID, err)
+			}
+			if err != nil {
+				// The deployed snapshot can still be healthy while its source has an assignment that cannot be adopted.
+				status.TunnelAssignmentError = err.Error()
+			} else {
+				status.NeedsUpdate = vmcpconfig.NeedsUpdate(component, types.MCPServerCatalogEntrySnapshot{
+					Manifest:         effective,
+					UnsupportedTools: entry.Spec.UnsupportedTools,
+				})
+			}
 			if !status.NeedsUpdate {
 				status.ConnectionSnapshot = outdatedConnectionSnapshot(*vmcp, component, instances.Items)
 				status.NeedsUpdate = status.ConnectionSnapshot != nil

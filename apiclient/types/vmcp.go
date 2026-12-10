@@ -216,11 +216,12 @@ type VMCPStatus struct {
 }
 
 type VMCPComponentStatus struct {
-	Name          string `json:"name"`
-	Ready         bool   `json:"ready,omitempty"`
-	Error         string `json:"error,omitempty"`
-	SourceMissing bool   `json:"sourceMissing,omitempty"`
-	NeedsUpdate   bool   `json:"needsUpdate,omitempty"`
+	Name                  string `json:"name"`
+	Ready                 bool   `json:"ready,omitempty"`
+	Error                 string `json:"error,omitempty"`
+	SourceMissing         bool   `json:"sourceMissing,omitempty"`
+	NeedsUpdate           bool   `json:"needsUpdate,omitempty"`
+	TunnelAssignmentError string `json:"tunnelAssignmentError,omitempty"`
 	// ConnectionSnapshot is an outdated snapshot that migrated connections retain when the
 	// component itself is current. Updating the vMCP releases it.
 	ConnectionSnapshot *MCPServerCatalogEntrySnapshot `json:"connectionSnapshot,omitempty"`

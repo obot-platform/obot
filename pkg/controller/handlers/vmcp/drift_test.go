@@ -256,3 +256,100 @@ func TestDetectDriftReportsOutdatedConnections(t *testing.T) {
 	require.True(t, status.NeedsUpdate)
 	require.Nil(t, status.ConnectionSnapshot)
 }
+
+func tunnelDriftFixture(withTunnel bool) (*v1.VMCP, []kclient.Object) {
+	const (
+		source = "https://example.com/catalog"
+		target = "https://1.1.1.1/mcp"
+	)
+	catalog := &v1.MCPCatalog{Name: "catalog", Namespace: "default"}
+	catalog.SetSources([]string{source})
+	entry := &v1.MCPServerCatalogEntry{
+		Name:        "entry",
+		Namespace:   "default",
+		Annotations: map[string]string{v1.CatalogEntryTunnelSourceRevisionAnnotation: catalog.TunnelSourceRevision(source)},
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: catalog.Name,
+			SourceURL:      source,
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Name:         "Server",
+				EntryKey:     "server",
+				Runtime:      types.RuntimeRemote,
+				RemoteConfig: &types.RemoteCatalogConfig{FixedURL: target},
+			},
+			TunnelAssignment: &v1.CatalogEntryTunnelAssignment{
+				SourceURL:   source,
+				EntryKey:    "server",
+				TunnelName:  "mt1office",
+				ExpectedURL: target,
+			},
+		},
+	}
+	// The snapshot predates the assignment.
+	snapshot := types.MCPServerCatalogEntrySnapshot{Manifest: entry.Spec.Manifest}
+	vmcp := &v1.VMCP{
+		Name:      "vmcp1bundle",
+		Namespace: "default",
+		Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{Components: []types.VMCPComponent{{
+			ID:                      "server",
+			Name:                    "server",
+			MCPServerCatalogEntryID: entry.Name,
+			CatalogEntry:            snapshot,
+			SourceDigest:            vmcpconfig.SourceDigest(snapshot),
+		}}}},
+	}
+	objects := []kclient.Object{vmcp, entry, catalog}
+	if withTunnel {
+		objects = append(objects, &v1.MCPTunnel{
+			Name:      "mt1office",
+			Namespace: "default",
+			Spec: v1.MCPTunnelSpec{
+				Manifest: types.MCPTunnelManifest{DisplayName: "Office", AllowedURLs: []string{"https://1.1.1.1/*"}},
+			},
+		})
+	}
+	return vmcp, objects
+}
+
+func detectTunnelDrift(t *testing.T, withTunnel bool, getErr error) (v1.VMCP, error) {
+	t.Helper()
+	vmcp, objects := tunnelDriftFixture(withTunnel)
+	client := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(objects...).
+		WithStatusSubresource(vmcp).
+		WithIndex(&v1.VMCPInstance{}, "spec.manifest.vmcpID", vmcpInstanceVMCPID).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c kclient.WithWatch, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+				if _, ok := obj.(*v1.MCPTunnel); ok && getErr != nil {
+					return getErr
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).Build()
+	var current v1.VMCP
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &current))
+	err := DetectDrift(router.Request{Ctx: t.Context(), Client: client, Object: &current}, nil)
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &current))
+	return current, err
+}
+
+func TestDetectDriftNeedsUpdateWhenAssignmentChanges(t *testing.T) {
+	current, err := detectTunnelDrift(t, true, nil)
+	require.NoError(t, err)
+	require.Len(t, current.Status.Components, 1)
+	require.True(t, current.Status.Components[0].NeedsUpdate)
+	require.Empty(t, current.Status.Components[0].TunnelAssignmentError)
+}
+
+func TestDetectDriftReportsInvalidAssignment(t *testing.T) {
+	current, err := detectTunnelDrift(t, false, nil)
+	require.NoError(t, err)
+	require.Len(t, current.Status.Components, 1)
+	require.False(t, current.Status.Components[0].NeedsUpdate)
+	require.Contains(t, current.Status.Components[0].TunnelAssignmentError, "mt1office")
+}
+
+func TestDetectDriftRetriesWhenAssignmentCannotBeChecked(t *testing.T) {
+	current, err := detectTunnelDrift(t, true, errors.New("storage unavailable"))
+	require.ErrorContains(t, err, "storage unavailable")
+	require.Empty(t, current.Status.Components, "a failed check was recorded")
+}
