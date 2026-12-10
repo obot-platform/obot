@@ -29,6 +29,7 @@ import (
 	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/authz"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/guardrails"
 	"github.com/obot-platform/obot/pkg/jwt/persistent"
@@ -960,7 +961,12 @@ func (h *Handler) serveAdminMCP(req api.Context, config mcp.ServerConfig) {
 	}
 
 	// The outer vMCP request applies hooks and records the audit entry.
-	h.adminMCP.ServeHTTP(req.ResponseWriter, adminmcp.WithRequestAccess(req.Request, req.User, req.Storage))
+	// Pass a nil interface, not a nil *Client, so the tool can tell the gateway is unavailable.
+	var users operations.UserDirectory
+	if req.GatewayClient != nil {
+		users = req.GatewayClient
+	}
+	h.adminMCP.ServeHTTP(req.ResponseWriter, adminmcp.WithRequestAccess(req.Request, req.User, req.Storage, users))
 }
 
 // deploymentError is what a client is told when its server can't be deployed. A plan without room for the server is

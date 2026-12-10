@@ -13,6 +13,7 @@ import (
 
 	types2 "github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	"github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/proxy"
@@ -62,68 +63,29 @@ func (s *Server) getCurrentUser(apiContext api.Context) error {
 }
 
 func (s *Server) getUsers(apiContext api.Context) error {
-	users, err := apiContext.GatewayClient.Users(apiContext.Context(), types.NewUserQuery(apiContext.URL.Query()))
-	if err != nil {
-		return fmt.Errorf("failed to get users: %v", err)
-	}
-
-	// Collect valid users with their IDs. Requiring an email (or the internal flag) also filters out the bootstrap
-	// user, which has neither. Don't filter by username: any user can rename themself to "bootstrap".
-	validUsers := make([]types.User, 0, len(users))
-	userIDs := make([]uint, 0, len(users))
-	for _, user := range users {
-		if user.Email != "" || user.Internal {
-			validUsers = append(validUsers, user)
-			userIDs = append(userIDs, user.ID)
-		}
-	}
+	query := types.NewUserQuery(apiContext.URL.Query())
 
 	// Basic and Power users are only allowed to access IDs, display names, and statuses, so we have all the information
 	// needed for that.
 	if userIsBasicOrPower(apiContext.User) {
-		trimmedUsers := make([]types2.User, 0, len(validUsers))
-		for _, u := range validUsers {
-			trimmedUsers = append(trimmedUsers, trimUser(u))
+		users, err := apiContext.GatewayClient.Users(apiContext.Context(), query)
+		if err != nil {
+			return fmt.Errorf("failed to get users: %v", err)
+		}
+		// Requiring an email (or the internal flag) also filters out the bootstrap user, which has neither.
+		trimmedUsers := make([]types2.User, 0, len(users))
+		for _, u := range users {
+			if u.Email != "" || u.Internal {
+				trimmedUsers = append(trimmedUsers, trimUser(u))
+			}
 		}
 		return apiContext.Write(types2.UserList{Items: trimmedUsers})
 	}
 
-	// Bulk fetch group memberships for all users (single query)
-	userGroupMemberships, err := apiContext.GatewayClient.GetUserGroupMemberships(apiContext.Context(), userIDs)
+	items, err := operations.AdminUserView(apiContext.Context(), apiContext.GatewayClient, query)
 	if err != nil {
-		return fmt.Errorf("failed to get user group memberships: %v", err)
+		return err
 	}
-
-	// Bulk compute effective roles for all users (single query)
-	effectiveRoles, err := apiContext.GatewayClient.ResolveUserEffectiveRolesBulk(apiContext.Context(), validUsers, userGroupMemberships)
-	if err != nil {
-		return fmt.Errorf("failed to resolve effective roles: %v", err)
-	}
-
-	managed, err := apiContext.GatewayClient.SCIMManagedUsers(apiContext.Context(), userIDs)
-	if err != nil {
-		return fmt.Errorf("failed to get SCIM-provisioned users: %v", err)
-	}
-
-	recovery, err := apiContext.GatewayClient.RecoveryUsers(apiContext.Context())
-	if err != nil {
-		return fmt.Errorf("failed to get support recovery users: %v", err)
-	}
-
-	// Build response with computed effective roles
-	items := make([]types2.User, 0, len(validUsers))
-	for _, user := range validUsers {
-		effectiveRole := user.Role
-		if role, ok := effectiveRoles[user.ID]; ok {
-			effectiveRole = role
-		}
-
-		result := types.ConvertUserWithEffectiveRole(&user, recoveryAuthProvider(recovery, user.ID), effectiveRole)
-		result.AuthProviderGroups = userGroupMemberships[user.ID]
-		setSCIMManagement(result, user.ID, managed)
-		items = append(items, *result)
-	}
-
 	return apiContext.Write(types2.UserList{Items: items})
 }
 
@@ -184,19 +146,10 @@ func (s *Server) getUser(apiContext api.Context) error {
 		return fmt.Errorf("failed to get support recovery users: %v", err)
 	}
 
-	result := types.ConvertUserWithEffectiveRole(user, recoveryAuthProvider(recovery, user.ID), effectiveRole)
+	result := types.ConvertUserWithEffectiveRole(user, operations.RecoveryAuthProvider(recovery, user.ID), effectiveRole)
 	result.AuthProviderGroups = groupIDs
-	setSCIMManagement(result, user.ID, managed)
+	operations.SetSCIMManagement(result, user.ID, managed)
 	return apiContext.Write(result)
-}
-
-// recoveryAuthProvider returns the auth provider to show for a user in a listing: obot-recovery for a support recovery
-// user, so the UI can label it, and none otherwise.
-func recoveryAuthProvider(recovery map[uint]struct{}, userID uint) string {
-	if _, ok := recovery[userID]; ok {
-		return system.RecoveryAuthProvider
-	}
-	return ""
 }
 
 func (s *Server) updateUser(apiContext api.Context) error {
@@ -276,15 +229,8 @@ func (s *Server) updateUser(apiContext api.Context) error {
 	}
 
 	converted := types.ConvertUser(existingUser, "")
-	setSCIMManagement(converted, existingUser.ID, managed)
+	operations.SetSCIMManagement(converted, existingUser.ID, managed)
 	return apiContext.Write(converted)
-}
-
-// setSCIMManagement reports the user with userID as managed by SCIM if SCIMManagedUsers returned them in managed.
-func setSCIMManagement(user *types2.User, userID uint, managed map[uint]struct{}) {
-	if _, ok := managed[userID]; ok {
-		user.ManagementSource = types2.UserManagementSourceSCIM
-	}
 }
 
 func (s *Server) markUserInternal(apiContext api.Context) error {
@@ -362,7 +308,7 @@ func (s *Server) enableUser(apiContext api.Context) error {
 		return fmt.Errorf("failed to check the SCIM binding of user: %v", err)
 	}
 	converted := types.ConvertUser(enabled, "")
-	setSCIMManagement(converted, enabled.ID, managed)
+	operations.SetSCIMManagement(converted, enabled.ID, managed)
 	return apiContext.Write(converted)
 }
 

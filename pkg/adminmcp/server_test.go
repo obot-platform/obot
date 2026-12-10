@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/storage/scheme"
@@ -37,7 +38,7 @@ func TestEnsureCatalogEntry(t *testing.T) {
 	for _, p := range entry.Spec.Manifest.ToolPreview {
 		previewNames = append(previewNames, p.Name)
 	}
-	require.Equal(t, []string{"search_mcp_catalog_entries", "get_mcp_catalog_entry"}, previewNames)
+	require.Equal(t, []string{"search_mcp_catalog_entries", "get_mcp_catalog_entry", "search_users"}, previewNames)
 	require.Equal(t, description, entry.Spec.Manifest.ShortDescription)
 
 	// Startup leaves a current entry alone.
@@ -178,7 +179,7 @@ func TestSearchCatalogEntriesRole(t *testing.T) {
 			if test.apiKey {
 				caller.Extra[principal.APIKeyIDExtra] = []string{"1"}
 			}
-			req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage)
+			req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil)
 
 			_, result, err := searchCatalogEntries(req.Context(), nil, searchInput{})
 			if test.wantErr {
@@ -218,7 +219,7 @@ func TestSearchCatalogEntries(t *testing.T) {
 		Build()
 	require.NoError(t, EnsureCatalogEntry(t.Context(), storage))
 	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
-	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage)
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil)
 
 	for _, test := range []struct {
 		name  string
@@ -282,7 +283,7 @@ func TestGetCatalogEntry(t *testing.T) {
 			},
 		).Build()
 	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
-	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage)
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil)
 
 	_, got, err := getCatalogEntry(req.Context(), nil, getInput{ID: "github"})
 	require.NoError(t, err)
@@ -303,4 +304,40 @@ func TestGetCatalogEntry(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, got.ToolPreviewAvailable)
 	require.Empty(t, got.Tools)
+}
+
+type fakeUsers struct{}
+
+func (fakeUsers) Users(context.Context, gatewaytypes.UserQuery) ([]gatewaytypes.User, error) {
+	return []gatewaytypes.User{{ID: 1, Email: "alice@example.com", DisplayName: "Alice", Role: types.RoleBasic}}, nil
+}
+
+func (fakeUsers) GetUserGroupMemberships(context.Context, []uint) (map[uint][]string, error) {
+	return nil, nil
+}
+
+func (fakeUsers) ResolveUserEffectiveRolesBulk(context.Context, []gatewaytypes.User, map[uint][]string) (map[uint]types.Role, error) {
+	return map[uint]types.Role{1: types.RoleAdmin}, nil
+}
+
+func (fakeUsers) SCIMManagedUsers(context.Context, []uint) (map[uint]struct{}, error) {
+	return nil, nil
+}
+
+func (fakeUsers) RecoveryUsers(context.Context) (map[uint]struct{}, error) {
+	return nil, nil
+}
+
+func TestSearchUsersTool(t *testing.T) {
+	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleAdmin.Groups()}}
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, fakeUsers{})
+
+	_, got, err := searchUsers(req.Context(), nil, searchInput{Query: "alice"})
+	require.NoError(t, err)
+	require.Equal(t, userList{Items: []userItem{{ID: "1", DisplayName: "Alice", Email: "alice@example.com", EffectiveRole: types.RoleAdmin}}}, got)
+
+	// Without a gateway the tool errors instead of panicking.
+	req = WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, nil)
+	_, _, err = searchUsers(req.Context(), nil, searchInput{})
+	require.EqualError(t, err, "failed to search users")
 }

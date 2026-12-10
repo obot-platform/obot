@@ -52,6 +52,16 @@ var (
 				mcp.AddTool(server, definition, getCatalogEntry)
 			},
 		},
+		{
+			definition: &mcp.Tool{
+				Name:        "search_users",
+				Description: "Search users by display name, username, or email. Returns each user's effective role, including roles from groups.",
+				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+			},
+			register: func(server *mcp.Server, definition *mcp.Tool) {
+				mcp.AddTool(server, definition, searchUsers)
+			},
+		},
 	}
 )
 
@@ -84,6 +94,7 @@ type requestAccessKey struct{}
 type requestAccess struct {
 	caller  kuser.Info
 	storage kclient.Reader
+	users   operations.UserDirectory
 }
 
 // EnsureCatalogEntry creates the Obot-owned entry, or updates its stored manifest to match this release. The default
@@ -173,10 +184,11 @@ func NewHandler() http.Handler {
 }
 
 // WithRequestAccess carries the authenticated loopback caller to the tool's authorization check.
-func WithRequestAccess(r *http.Request, caller kuser.Info, storage kclient.Reader) *http.Request {
+func WithRequestAccess(r *http.Request, caller kuser.Info, storage kclient.Reader, users operations.UserDirectory) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), requestAccessKey{}, requestAccess{
 		caller:  caller,
 		storage: storage,
+		users:   users,
 	}))
 }
 
@@ -279,4 +291,32 @@ func getCatalogEntry(ctx context.Context, _ *mcp.CallToolRequest, in getInput) (
 	}
 	details.Manifest = m
 	return nil, details, nil
+}
+
+type userItem struct {
+	ID            string     `json:"id"`
+	DisplayName   string     `json:"displayName,omitempty"`
+	Username      string     `json:"username,omitempty"`
+	Email         string     `json:"email,omitempty"`
+	EffectiveRole types.Role `json:"effectiveRole"`
+}
+
+type userList struct {
+	Items []userItem `json:"items"`
+}
+
+func searchUsers(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*mcp.CallToolResult, userList, error) {
+	access := callerAccess(ctx)
+	if access.users == nil {
+		return nil, userList{}, errors.New("failed to search users")
+	}
+	users, err := operations.SearchUsersForAdmin(ctx, access.users, access.caller, in.Query)
+	if err != nil {
+		return nil, userList{}, toolError(err, "failed to search users")
+	}
+	result := userList{Items: make([]userItem, 0, len(users))}
+	for _, u := range users {
+		result.Items = append(result.Items, userItem{ID: u.ID, DisplayName: u.DisplayName, Username: u.Username, Email: u.Email, EffectiveRole: u.EffectiveRole})
+	}
+	return nil, result, nil
 }
