@@ -59,12 +59,13 @@ reference. The ID is also the path segment after `/mcp-servers/c/` in the
 details URL and is available from the API.
 
 Failed automatic updates retain the last working snapshot and report the
-failure; new vMCPs remain undeployed. Valid access reductions and confirmed Git
-removal of definitions or components still apply despite update failures.
-Reductions apply per profile: a profile whose Git definition is invalid is left
-as deployed and reported, without blocking reductions in other profiles.
-Confirm removals from successful, sufficiently complete source reads; failed or
-incomplete reads do not establish deletion.
+failure; new vMCPs remain undeployed. A component whose catalog entry fails to
+resolve or validate keeps its deployed snapshot when its ID and catalog
+reference are unchanged, and the rest of the Git definition applies if the
+result validates; otherwise the update is refused as a whole. Confirmed Git
+removal of definitions still applies despite update failures. Confirm removals
+from successful, sufficiently complete source reads; failed or incomplete reads
+do not establish deletion.
 
 Confirmed entry deletion makes the entire referencing vMCP unavailable. Retain
 configuration for repair and report the missing source through existing status
