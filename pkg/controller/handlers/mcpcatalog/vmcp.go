@@ -55,39 +55,38 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			vmcps = append(vmcps, vmcp)
 		}
 	}
-	existingByName := make(map[string]*v1.VMCP)
-	if len(vmcps) > 0 {
-		var existingList v1.VMCPList
-		if err := c.List(ctx, &existingList, kclient.InNamespace(catalog.Namespace)); err != nil {
-			return nil, nil, nil, fmt.Errorf("failed to list vMCPs: %w", err)
-		}
-		for index := range existingList.Items {
-			existing := &existingList.Items[index]
-			// Older vMCPs predate retained source references. Recover them before
-			// renamed catalog entries are removed by this sync.
-			if existing.Spec.ComponentCatalogReferences == nil {
-				existing.Spec.ComponentCatalogReferences = make(map[string]string)
-			}
-			for _, component := range existing.Spec.Manifest.Components {
-				if existing.Spec.ComponentCatalogReferences[component.ID] != "" || component.MCPServerCatalogEntryID == "" {
-					continue
-				}
-				var entry v1.MCPServerCatalogEntry
-				if err := c.Get(ctx, kclient.ObjectKey{Namespace: existing.Namespace, Name: component.MCPServerCatalogEntryID}, &entry); apierrors.IsNotFound(err) {
-					continue
-				} else if err != nil {
-					return nil, nil, nil, fmt.Errorf("failed to recover vMCP component catalog reference: %w", err)
-				}
-				if entry.Spec.SourceURL != "" && entry.Spec.Manifest.EntryKey != "" {
-					existing.Spec.ComponentCatalogReferences[component.ID] = sourceRef(mcp.SourceIDForURL(entry.Spec.SourceURL), entry.Spec.Manifest.EntryKey)
-				}
-			}
-
-			existingByName[existing.Name] = existing
-		}
-	}
 	if len(vmcps) == 0 {
 		return objs, nil, nil, nil
+	}
+
+	var existingList v1.VMCPList
+	if err := c.List(ctx, &existingList, kclient.InNamespace(catalog.Namespace)); err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to list vMCPs: %w", err)
+	}
+	existingByName := make(map[string]*v1.VMCP, len(existingList.Items))
+	for index := range existingList.Items {
+		existing := &existingList.Items[index]
+		// Older vMCPs predate retained source references. Recover them before
+		// renamed catalog entries are removed by this sync.
+		if existing.Spec.ComponentCatalogReferences == nil {
+			existing.Spec.ComponentCatalogReferences = make(map[string]string)
+		}
+		for _, component := range existing.Spec.Manifest.Components {
+			if existing.Spec.ComponentCatalogReferences[component.ID] != "" || component.MCPServerCatalogEntryID == "" {
+				continue
+			}
+			var entry v1.MCPServerCatalogEntry
+			if err := c.Get(ctx, kclient.ObjectKey{Namespace: existing.Namespace, Name: component.MCPServerCatalogEntryID}, &entry); apierrors.IsNotFound(err) {
+				continue
+			} else if err != nil {
+				return nil, nil, nil, fmt.Errorf("failed to recover vMCP component catalog reference: %w", err)
+			}
+			if entry.Spec.SourceURL != "" && entry.Spec.Manifest.EntryKey != "" {
+				existing.Spec.ComponentCatalogReferences[component.ID] = sourceRef(mcp.SourceIDForURL(entry.Spec.SourceURL), entry.Spec.Manifest.EntryKey)
+			}
+		}
+
+		existingByName[existing.Name] = existing
 	}
 
 	// The reserved source resolves stored resource IDs across Obot's catalogs.
@@ -175,20 +174,10 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			kept, err = resolveCatalogVMCPComponents(vmcp, existing, sourceURL, entriesByRef, versionSkippedRefs)
 		}
 		if err == nil {
-			// Validation rewrites the manifest, so keep the resolved one for a retry.
-			resolved := vmcp.DeepCopy()
-			err = h.validateAndStoreCatalogVMCP(ctx, vmcp, existing, agentIDs)
-			// An entry edit, such as a new required configuration, must not hold back Git's
-			// changes while the deployed snapshots still validate.
-			if err != nil {
-				if fallback := deployedSnapshotFallback(resolved, existing); fallback != nil {
-					if retryErr := h.validateAndStoreCatalogVMCP(ctx, fallback, existing, agentIDs); retryErr != nil {
-						err = fmt.Errorf("%w; with deployed component snapshots: %w", err, retryErr)
-					} else {
-						kept = append(kept, err)
-						vmcp, err = fallback, nil
-					}
-				}
+			var keptErr error
+			vmcp, keptErr, err = h.validateWithSnapshotFallback(ctx, vmcp, existing, agentIDs)
+			if keptErr != nil {
+				kept = append(kept, keptErr)
 			}
 		}
 		if err != nil {
@@ -216,6 +205,27 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		entries = append(entries, vmcp)
 	}
 	return entries, retained, syncErrors, nil
+}
+
+// validateWithSnapshotFallback validates and stores vmcp. If that fails, it retries once with the
+// changed components on their deployed snapshots, so an entry edit, such as a new required
+// configuration, does not hold back Git's other changes. It returns the vMCP to apply, and the
+// first error in kept when the retry succeeded.
+func (h *Handler) validateWithSnapshotFallback(ctx context.Context, vmcp, existing *v1.VMCP, agentIDs *catalogAgentIDs) (applied *v1.VMCP, kept, err error) {
+	// Validation rewrites the manifest, so keep the resolved one for a retry.
+	resolved := vmcp.DeepCopy()
+	err = h.validateAndStoreCatalogVMCP(ctx, vmcp, existing, agentIDs)
+	if err == nil {
+		return vmcp, nil, nil
+	}
+	fallback := deployedSnapshotFallback(resolved, existing)
+	if fallback == nil {
+		return vmcp, nil, err
+	}
+	if retryErr := h.validateAndStoreCatalogVMCP(ctx, fallback, existing, agentIDs); retryErr != nil {
+		return vmcp, nil, fmt.Errorf("%w; with deployed component snapshots: %w", err, retryErr)
+	}
+	return fallback, err, nil
 }
 
 func (h *Handler) validateAndStoreCatalogVMCP(ctx context.Context, vmcp, existing *v1.VMCP, agentIDs *catalogAgentIDs) error {
