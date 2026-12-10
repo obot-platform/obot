@@ -63,7 +63,7 @@ type Handler struct {
 	globalTokenStore          mcp.GlobalTokenStore
 	tokenService              *persistent.TokenService
 	auditLogCollector         proxyAuditCollector
-	composite                 *mmmcp.Composite
+	composite                 compositeServer
 	hookRunner                mcp.HookRunner
 	guardrails                *guardrails.Engine
 	tunnelManager             *tunnel.Manager
@@ -205,6 +205,10 @@ func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, glob
 		}
 	}
 
+	clientInfo := &gomcp.Implementation{
+		Name:    "Obot MCP Gateway",
+		Version: version.Get().String(),
+	}
 	composite, err := mmmcp.New(ctx, &mmmcpconfig.Config{}, mmmcp.Options{
 		Logger:                slog.Default(),
 		DSN:                   dsn,
@@ -212,16 +216,18 @@ func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, glob
 		OAuth:                 componentAuth,
 		AuthorizationURLs:     compositeAuthorizationURLs(authorizationURLs),
 		AuthorizationResponse: compositeAuthorizationResponse(mcpSessionManager),
-		ClientInfo: &gomcp.Implementation{
-			Name:    "Obot MCP Gateway",
-			Version: version.Get().String(),
-		},
+		ClientInfo:            clientInfo,
 	})
 	if err != nil {
 		cancel()
 
 		return nil, fmt.Errorf("failed to create composite MCP server: %w", err)
 	}
+
+	discoveryFactory := componenthttp.NewFactory(componenthttp.FactoryOptions{
+		OAuth:      componentAuth,
+		ClientInfo: clientInfo,
+	})
 
 	return &Handler{
 		ctx:                       ctx,
@@ -230,7 +236,7 @@ func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, glob
 		globalTokenStore:          globalTokenStore,
 		tokenService:              tokenService,
 		auditLogCollector:         auditLogCollector,
-		composite:                 composite,
+		composite:                 &resilientComposite{Composite: composite, discovery: newVMCPDiscovery(discoveryFactory)},
 		hookRunner:                mcp.NewHookRunner(mcpSessionManager),
 		guardrails:                guardrailEngine,
 		tunnelManager:             tunnelManager,
