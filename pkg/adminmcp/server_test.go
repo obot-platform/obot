@@ -14,6 +14,7 @@ import (
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apiserver/pkg/authentication/user"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -33,7 +34,8 @@ func TestEnsureCatalogEntry(t *testing.T) {
 	require.False(t, entry.Spec.Editable)
 	require.Empty(t, entry.Spec.SourceURL)
 	require.Len(t, entry.Spec.Manifest.ToolPreview, 1)
-	require.Equal(t, "list_mcp_catalog_entries", entry.Spec.Manifest.ToolPreview[0].Name)
+	require.Equal(t, "search_mcp_catalog_entries", entry.Spec.Manifest.ToolPreview[0].Name)
+	require.Equal(t, description, entry.Spec.Manifest.ShortDescription)
 
 	// Startup leaves a current entry alone.
 	require.NoError(t, EnsureCatalogEntry(ctx, client))
@@ -122,7 +124,7 @@ func TestEnsureCatalogEntryRetriesAfterRuleFailure(t *testing.T) {
 
 // The tool's role comes from obot_groups, which authentication fills from the user's stored role, so an API key's
 // scopes can never raise it.
-func TestListCatalogEntriesRole(t *testing.T) {
+func TestSearchCatalogEntriesRole(t *testing.T) {
 	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).
 		WithIndex(&v1.MCPServerCatalogEntry{}, "spec.mcpCatalogName", func(obj kclient.Object) []string {
 			return []string{obj.(*v1.MCPServerCatalogEntry).Spec.MCPCatalogName}
@@ -175,7 +177,7 @@ func TestListCatalogEntriesRole(t *testing.T) {
 			}
 			req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage)
 
-			_, result, err := listCatalogEntries(req.Context(), nil, struct{}{})
+			_, result, err := searchCatalogEntries(req.Context(), nil, searchInput{})
 			if test.wantErr {
 				require.EqualError(t, err, "administrative read access is required to list MCP catalog entries")
 				return
@@ -183,6 +185,71 @@ func TestListCatalogEntriesRole(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, result.Items, 1)
 			require.Equal(t, EntryID, result.Items[0].ID)
+		})
+	}
+}
+
+func TestSearchCatalogEntries(t *testing.T) {
+	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).
+		WithIndex(&v1.MCPServerCatalogEntry{}, "spec.mcpCatalogName", func(obj kclient.Object) []string {
+			return []string{obj.(*v1.MCPServerCatalogEntry).Spec.MCPCatalogName}
+		}).
+		WithObjects(
+			&v1.MCPCatalog{Name: system.DefaultCatalog, Namespace: system.DefaultNamespace},
+			&v1.MCPServerCatalogEntry{
+				ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: system.DefaultNamespace},
+				Spec: v1.MCPServerCatalogEntrySpec{
+					MCPCatalogName: system.DefaultCatalog,
+					SourceURL:      "https://git.example/catalog",
+					Manifest:       types.MCPServerCatalogEntryManifest{Name: "GitHub", EntryKey: "github", ShortDescription: "Repos"},
+				},
+			},
+			&v1.MCPServerCatalogEntry{
+				ObjectMeta: metav1.ObjectMeta{Name: "jira", Namespace: system.DefaultNamespace},
+				Spec: v1.MCPServerCatalogEntrySpec{
+					MCPCatalogName: system.DefaultCatalog,
+					Manifest:       types.MCPServerCatalogEntryManifest{Name: "Jira", ShortDescription: "Issues"},
+				},
+			},
+		).
+		Build()
+	require.NoError(t, EnsureCatalogEntry(t.Context(), storage))
+	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage)
+
+	for _, test := range []struct {
+		name  string
+		query string
+		want  []string
+	}{
+		{
+			name:  "empty query returns everything",
+			query: "",
+			want:  []string{"github", "jira", EntryID},
+		},
+		{
+			name:  "name is case-insensitive",
+			query: "GIT",
+			want:  []string{"github"},
+		},
+		{
+			name:  "description",
+			query: "issues",
+			want:  []string{"jira"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, result, err := searchCatalogEntries(req.Context(), nil, searchInput{Query: test.query})
+			require.NoError(t, err)
+			var ids []string
+			for _, item := range result.Items {
+				ids = append(ids, item.ID)
+				if item.ID == "github" {
+					require.Equal(t, "https://git.example/catalog", item.SourceURL)
+					require.Equal(t, "github", item.EntryKey)
+				}
+			}
+			require.ElementsMatch(t, test.want, ids)
 		})
 	}
 }

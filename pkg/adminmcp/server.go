@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/obot-platform/obot/apiclient/types"
@@ -32,16 +34,20 @@ var (
 	tools = []tool{
 		{
 			definition: &mcp.Tool{
-				Name:        "list_mcp_catalog_entries",
-				Description: "List entries in the default MCP catalog.",
+				Name:        "search_mcp_catalog_entries",
+				Description: "Search entries in the default MCP catalog by name, description, or entry key.",
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 			},
 			register: func(server *mcp.Server, definition *mcp.Tool) {
-				mcp.AddTool(server, definition, listCatalogEntries)
+				mcp.AddTool(server, definition, searchCatalogEntries)
 			},
 		},
 	}
 )
+
+type searchInput struct {
+	Query string `json:"query,omitempty" jsonschema:"case-insensitive text to match; empty returns everything"`
+}
 
 type tool struct {
 	definition *mcp.Tool
@@ -55,6 +61,8 @@ type entry struct {
 	Name        string        `json:"name"`
 	Description string        `json:"description,omitempty"`
 	Runtime     types.Runtime `json:"runtime"`
+	SourceURL   string        `json:"sourceURL,omitempty"`
+	EntryKey    string        `json:"entryKey,omitempty"`
 }
 
 type catalogEntries struct {
@@ -162,28 +170,46 @@ func WithRequestAccess(r *http.Request, caller kuser.Info, storage kclient.Reade
 	}))
 }
 
-func listCatalogEntries(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, catalogEntries, error) {
+func callerAccess(ctx context.Context) requestAccess {
 	access, _ := ctx.Value(requestAccessKey{}).(requestAccess)
+	return access
+}
+
+// toolError exposes the message of a 403 or 404 and hides anything else behind fallback.
+func toolError(err error, fallback string) error {
+	if status, ok := errors.AsType[*types.ErrHTTP](err); ok && (status.Code == http.StatusForbidden || status.Code == http.StatusNotFound) {
+		return errors.New(status.Message)
+	}
+	slog.Error(fallback, "error", err)
+	return errors.New(fallback)
+}
+
+func matches(query string, fields ...string) bool {
+	query = strings.ToLower(query)
+	return slices.ContainsFunc(fields, func(f string) bool { return strings.Contains(strings.ToLower(f), query) })
+}
+
+func searchCatalogEntries(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*mcp.CallToolResult, catalogEntries, error) {
+	access := callerAccess(ctx)
 	entries, err := operations.ListDefaultCatalogEntriesForAdmin(ctx, access.storage, access.caller)
 	if err != nil {
-		if status, ok := errors.AsType[*types.ErrHTTP](err); ok && status.Code == http.StatusForbidden {
-			return nil, catalogEntries{}, errors.New(status.Message)
-		}
-		slog.Error("failed to list MCP catalog entries", "error", err)
-		return nil, catalogEntries{}, errors.New("failed to list MCP catalog entries")
+		return nil, catalogEntries{}, toolError(err, "failed to list MCP catalog entries")
 	}
 
 	result := catalogEntries{Items: make([]entry, 0, len(entries))}
 	for _, item := range entries {
-		if !item.DeletionTimestamp.IsZero() {
+		m := item.Spec.Manifest
+		if !item.DeletionTimestamp.IsZero() || !matches(in.Query, m.Name, m.ShortDescription, m.EntryKey) {
 			continue
 		}
 		result.Items = append(result.Items, entry{
 			ID:          item.Name,
 			CatalogID:   item.Spec.MCPCatalogName,
-			Name:        item.Spec.Manifest.Name,
-			Description: item.Spec.Manifest.ShortDescription,
-			Runtime:     item.Spec.Manifest.Runtime,
+			Name:        m.Name,
+			Description: m.ShortDescription,
+			Runtime:     m.Runtime,
+			SourceURL:   item.Spec.SourceURL,
+			EntryKey:    m.EntryKey,
 		})
 	}
 	return nil, result, nil
