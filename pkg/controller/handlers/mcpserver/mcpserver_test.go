@@ -475,3 +475,32 @@ func TestEnsureMCPCatalogIDRecordsScopeForSnapshotBackedServers(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncOAuthMetadataClearsMetadataWhenATunnelIsRequired(t *testing.T) {
+	server := newMCPServer("tunnel-required")
+	server.Spec.Manifest = types.MCPServerManifest{
+		Runtime: types.RuntimeRemote,
+		RemoteConfig: &types.RemoteRuntimeConfig{
+			URL:            "https://mcp.example.com/mcp",
+			TunnelRequired: true,
+		},
+	}
+	// Metadata discovered before the entry required a tunnel came over the direct route.
+	server.Status.OAuthMetadata = &v1.OAuthMetadata{AuthorizationServerURL: "https://auth.example.com"}
+
+	client := newFakeClient(t, server)
+	req := router.Request{
+		Client:    client,
+		Ctx:       t.Context(),
+		Object:    server,
+		Namespace: server.Namespace,
+		Name:      server.Name,
+	}
+
+	// A Handler without a session manager also proves nothing is contacted.
+	require.NoError(t, (&Handler{}).SyncOAuthMetadata(req, &router.ResponseWrapper{}))
+
+	var updated v1.MCPServer
+	require.NoError(t, client.Get(t.Context(), router.Key(server.Namespace, server.Name), &updated))
+	assert.Equal(t, &v1.OAuthMetadata{}, updated.Status.OAuthMetadata)
+}

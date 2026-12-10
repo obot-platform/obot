@@ -2,7 +2,6 @@ package types
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -912,7 +911,15 @@ func ValidateURLHostname(u string, hostname string) error {
 // ValidateRequiredTunnel blocks a required remote route from falling back to direct access.
 func ValidateRequiredTunnel(required bool, tunnelName string) error {
 	if required && strings.TrimSpace(tunnelName) == "" {
-		return errors.New("MCP tunnel assignment required")
+		return tunnelAssignmentRequiredError{NewErrBadRequest("MCP tunnel assignment required")}
 	}
 	return nil
 }
+
+// tunnelAssignmentRequiredError is answered by the API as a 400, and its text is the bare message because vMCP
+// status shows it as is.
+// +k8s:openapi-gen=false
+type tunnelAssignmentRequiredError struct{ *ErrHTTP }
+
+func (e tunnelAssignmentRequiredError) Error() string { return e.Message }
+func (e tunnelAssignmentRequiredError) Unwrap() error { return e.ErrHTTP }
