@@ -16,7 +16,6 @@ import (
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
-	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	"gorm.io/gorm"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -585,7 +584,8 @@ func clearOAuthStatusIfSet(req router.Request, server *v1.MCPServer) error {
 }
 
 // ClearOAuthGrantsOnRouteChange deletes a remote server's stored OAuth grants when its tunnel changes, since they were
-// obtained through the previous route. URL changes need nothing here: tokens are stored per URL.
+// obtained through the previous route. URL changes need nothing here: tokens are stored per URL. A vMCP's preconfigured
+// grant for the component is cleared by the vMCP controller (ClearPreconfiguredOAuthOnRouteChange).
 func (h *Handler) ClearOAuthGrantsOnRouteChange(req router.Request, _ router.Response) error {
 	server := req.Object.(*v1.MCPServer)
 	if server.Spec.Manifest.Runtime != types.RuntimeRemote || server.Spec.Manifest.RemoteConfig == nil {
@@ -611,11 +611,6 @@ func (h *Handler) ClearOAuthGrantsOnRouteChange(req router.Request, _ router.Res
 		}
 		for _, instance := range instances.Items {
 			mcpIDs = append(mcpIDs, instance.Name)
-		}
-
-		// Only a shared vMCP component's server has a preconfigured grant; a per-user one sets VMCPInstanceID.
-		if server.Spec.VMCPID != "" && server.Spec.VMCPInstanceID == "" {
-			mcpIDs = append(mcpIDs, vmcpconfig.PreconfiguredOAuthMCPID(server.Spec.VMCPID, server.Spec.VMCPComponentID))
 		}
 
 		for _, mcpID := range mcpIDs {

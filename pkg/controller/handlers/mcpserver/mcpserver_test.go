@@ -589,12 +589,10 @@ func TestClearOAuthGrantsOnTunnelChange(t *testing.T) {
 	client := newFakeClient(t, server, instance, otherInstance)
 
 	preconfigured := vmcpconfig.PreconfiguredOAuthMCPID("vmcp", "component")
-	otherPreconfigured := vmcpconfig.PreconfiguredOAuthMCPID("vmcp", "other-component")
 	seedOAuthToken(t, gateway, "user", "server")
 	seedOAuthToken(t, gateway, "user", "instance")
 	seedOAuthToken(t, gateway, "owner", preconfigured)
 	seedOAuthToken(t, gateway, "user", "other-instance")
-	seedOAuthToken(t, gateway, "owner", otherPreconfigured)
 
 	stored, err := clearOAuthGrants(t.Context(), t, gateway, client, "server")
 	require.NoError(t, err)
@@ -602,9 +600,9 @@ func TestClearOAuthGrantsOnTunnelChange(t *testing.T) {
 	assert.Equal(t, "t1", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
 	assert.False(t, hasOAuthToken(t, gateway, "user", "server"))
 	assert.False(t, hasOAuthToken(t, gateway, "user", "instance"))
-	assert.False(t, hasOAuthToken(t, gateway, "owner", preconfigured))
+	// The vMCP controller owns the preconfigured grant.
+	assert.True(t, hasOAuthToken(t, gateway, "owner", preconfigured))
 	assert.True(t, hasOAuthToken(t, gateway, "user", "other-instance"))
-	assert.True(t, hasOAuthToken(t, gateway, "owner", otherPreconfigured))
 }
 
 func TestClearOAuthGrantsSkipsUnchangedRoute(t *testing.T) {

@@ -51,7 +51,7 @@ type PreconfiguredOAuthGateway interface {
 // only for that URL. Nothing about a grant is in the manifest, so catalog-synced vMCPs keep their grants across syncs.
 //
 // The vMCP controller deletes a component's grant when the component leaves the manifest
-// (DeleteRemovedComponentGrants), and every grant of a vMCP being deleted (DeleteVMCPGrants). Changing a profile, or
+// (DeleteRemovedComponentGrants) or its tunnel changes, and every grant of a vMCP being deleted (DeleteVMCPGrants). Changing a profile, or
 // deleting a user or an agent, deletes no grant.
 type PreconfiguredOAuthStore struct {
 	gateway PreconfiguredOAuthGateway

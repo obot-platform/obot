@@ -191,6 +191,7 @@ func (c *Controller) setupRoutes() {
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcpHandler.PruneUnauthorizedComponents)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcpHandler.ReconcileProfiles)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcpHandler.CollectPreconfiguredOAuth)
+	root.Type(&v1.VMCP{}).HandlerFunc(vmcpHandler.ClearPreconfiguredOAuthOnRouteChange)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcpHandler.SyncStatus)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcphandler.EnsureMCPServers)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcpdrift.DetectDrift)

@@ -30,6 +30,8 @@ type Handler struct {
 	preconfiguredOAuth preconfiguredOAuthCollector
 	// componentOAuth probes remote components for whether they ask for OAuth (ProbeComponentOAuth).
 	componentOAuth ComponentOAuthProber
+	// oauthTokens deletes a component's preconfigured grant when its route changes.
+	oauthTokens oauthTokenDeleter
 	// now is the clock of the probes' schedule. Nil is time.Now.
 	now func() time.Time
 }
@@ -46,7 +48,7 @@ type credentialClient interface {
 }
 
 func New(gatewayClient *gateway.Client, acrHelper *accesscontrolrule.Helper, preconfiguredOAuth *vmcpconfig.PreconfiguredOAuthStore, componentOAuth ComponentOAuthProber) *Handler {
-	handler := &Handler{userInfo: gatewayClient.IdentityInfo, acrHelper: acrHelper, credentials: gatewayClient, componentOAuth: componentOAuth}
+	handler := &Handler{userInfo: gatewayClient.IdentityInfo, acrHelper: acrHelper, credentials: gatewayClient, componentOAuth: componentOAuth, oauthTokens: gatewayClient}
 	if preconfiguredOAuth != nil {
 		handler.preconfiguredOAuth = preconfiguredOAuth
 	}
