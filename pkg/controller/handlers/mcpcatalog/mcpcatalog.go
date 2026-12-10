@@ -213,11 +213,19 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	for sourceURL, errMsg := range staticConfigurationErrors {
 		addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, errMsg)
 	}
-	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs)
+	routeErrors := make(map[string]string)
+	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, routeErrors)
 	if err != nil {
 		return err
 	}
 	for sourceURL, errMsg := range vmcpErrors {
+		addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, errMsg)
+	}
+
+	// An invalid route keeps its affected vMCP in retainedVMCPs. The Git
+	// source is still complete, so unrelated removals can be reconciled.
+	incompleteSource := len(mcpCatalog.Status.SyncErrors) > 0
+	for sourceURL, errMsg := range routeErrors {
 		addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, errMsg)
 	}
 
@@ -258,7 +266,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			return fmt.Errorf("failed to move tunnel assignments to renamed entries: %w", err)
 		}
 		// A full sync kept the old objects of moved assignments; sync again so it removes them now that they hold none.
-		resync := moved && len(mcpCatalog.Status.SyncErrors) == 0
+		resync := moved && !incompleteSource
 		if forceSync || resync {
 			delete(mcpCatalog.Annotations, v1.MCPCatalogSyncAnnotation)
 			if mcpCatalog.Annotations == nil {
@@ -278,7 +286,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	}
 
 	// Missing entries cannot be reconciled safely from a partial desired set.
-	if len(mcpCatalog.Status.SyncErrors) > 0 {
+	if incompleteSource {
 		slog.Info("Applying MCP catalog entries without reconciling missing entries due to source errors", "catalog", mcpCatalog.Name, "entries", len(toAdd), "sourceErrors", len(mcpCatalog.Status.SyncErrors))
 		return applyObjects()
 	}

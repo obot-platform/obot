@@ -1,6 +1,9 @@
 package mcpcatalog
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +16,30 @@ import (
 	"github.com/stretchr/testify/require"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+const (
+	tunnelVMCPYAML = `type: vmcp
+entryKey: bundle
+displayName: Bundle
+components:
+  - name: Inventory
+    id: inventory
+    mcpServerCatalogEntryKey: %s
+`
+)
+
+// tunnelGetFailureClient fails reads of tunnels, as storage does when it is unavailable.
+type tunnelGetFailureClient struct {
+	kclient.WithWatch
+	fail bool
+}
+
+type tunnelVMCPFixture struct {
+	dir     string
+	catalog *v1.MCPCatalog
+	client  *tunnelGetFailureClient
+	handler *Handler
+}
 
 func writeRemoteEntry(t *testing.T, dir, key, displayName string) {
 	t.Helper()
@@ -606,4 +633,103 @@ func TestRenamedToSkipsAnObjectAnotherEntryTakesOver(t *testing.T) {
 
 	_, ok = renamedTo(from, renamed, desired, map[kclient.ObjectKey]sourceEntryKey{to: {"https://b.example.com", "warehouse"}})
 	require.False(t, ok)
+}
+
+func (c *tunnelGetFailureClient) Get(ctx context.Context, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+	if _, ok := obj.(*v1.MCPTunnel); ok && c.fail {
+		return errors.New("storage unavailable")
+	}
+	return c.WithWatch.Get(ctx, key, obj, opts...)
+}
+
+// newTunnelVMCPFixture syncs a remote entry and a Git-managed vMCP that uses it, then assigns the entry a tunnel that
+// allows allowedURLs. The assignment is not adopted by the vMCP until the next sync.
+func newTunnelVMCPFixture(t *testing.T, allowedURLs ...string) *tunnelVMCPFixture {
+	t.Helper()
+	dir := t.TempDir()
+	writeRemoteEntry(t, dir, "inventory", "Inventory")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(fmt.Sprintf(tunnelVMCPYAML, "inventory")), 0o600))
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	f := &tunnelVMCPFixture{dir: dir, catalog: catalog, client: &tunnelGetFailureClient{WithWatch: newCatalogFakeClient(catalog)}, handler: newParseTestHandler(t)}
+
+	syncCatalog(t, f.handler, f.client, catalog)
+	require.Empty(t, catalog.Status.SyncErrors)
+	f.setAllowedURLs(t, allowedURLs...)
+	assignTunnelWithRevision(t, f.client, listEntries(t, f.client)[0], catalog.TunnelSourceRevision(dir))
+	return f
+}
+
+func (f *tunnelVMCPFixture) setAllowedURLs(t *testing.T, urls ...string) {
+	t.Helper()
+	tunnel := &v1.MCPTunnel{Name: "mt1office", Namespace: system.DefaultNamespace}
+	err := f.client.Get(t.Context(), kclient.ObjectKeyFromObject(tunnel), tunnel)
+	tunnel.Spec.Manifest = types.MCPTunnelManifest{DisplayName: "Office", AllowedURLs: urls}
+	if err != nil {
+		require.NoError(t, f.client.Create(t.Context(), tunnel))
+	} else {
+		require.NoError(t, f.client.Update(t.Context(), tunnel))
+	}
+}
+
+func (f *tunnelVMCPFixture) vmcpTunnel(t *testing.T) string {
+	t.Helper()
+	var vmcps v1.VMCPList
+	require.NoError(t, f.client.List(t.Context(), &vmcps))
+	require.Len(t, vmcps.Items, 1)
+	return vmcps.Items[0].Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelName
+}
+
+// TestCatalogSyncAdoptsAssignmentIntoVMCPSnapshot checks that the assignment reaches the vMCP snapshot only. The stored
+// entry keeps the Git manifest, so the assignment never becomes part of what Git defines.
+func TestCatalogSyncAdoptsAssignmentIntoVMCPSnapshot(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Empty(t, f.catalog.Status.SyncErrors)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+	require.Empty(t, listEntries(t, f.client)[0].Spec.Manifest.RemoteConfig.TunnelName)
+}
+
+// TestCatalogSyncKeepsSnapshotWhenAssignmentIsInvalid checks that a tunnel that no longer allows the URL leaves the vMCP
+// as it was and reports it, without making the rest of the source look incomplete.
+func TestCatalogSyncKeepsSnapshotWhenAssignmentIsInvalid(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+
+	f.setAllowedURLs(t, "https://2.2.2.2/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Contains(t, f.catalog.Status.SyncErrors[f.dir], `vMCP "Bundle"`)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
+
+// TestCatalogSyncFailsWhenAssignmentCannotBeChecked checks that an unreadable tunnel is not taken for an invalid one:
+// the sync fails to be retried, and the vMCP is not changed in the meantime.
+func TestCatalogSyncFailsWhenAssignmentCannotBeChecked(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+
+	f.client.fail = true
+	require.NoError(t, f.client.Get(t.Context(), kclient.ObjectKeyFromObject(f.catalog), f.catalog))
+	err := f.handler.SyncNow(t.Context(), f.client, router.Key(f.catalog.Namespace, f.catalog.Name))
+
+	require.ErrorContains(t, err, "storage unavailable")
+	require.Empty(t, f.vmcpTunnel(t))
+}
+
+// TestCatalogSyncDoesNotProjectAssignmentOntoAnotherEntryKey checks that an assignment approved for one key does not
+// reach a vMCP when Git gives the stored object another key: the incoming definition and the stored one differ.
+func TestCatalogSyncDoesNotProjectAssignmentOntoAnotherEntryKey(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+
+	writeRemoteEntry(t, f.dir, "warehouse", "Inventory")
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "vmcp.yaml"), []byte(fmt.Sprintf(tunnelVMCPYAML, "warehouse")), 0o600))
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Empty(t, f.catalog.Status.SyncErrors)
+	require.Empty(t, f.vmcpTunnel(t))
 }
