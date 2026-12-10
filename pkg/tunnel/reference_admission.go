@@ -27,7 +27,14 @@ func (a *ReferenceAdmitter) Admit(ctx context.Context, obj kclient.Object, write
 		}
 		return write()
 	}
-	var old kclient.Object
+	var (
+		old kclient.Object
+		// A vMCP's routes and a connection's retained routes each depend on the other object's stored state: a
+		// retained snapshot counts only while it matches the vMCP's current component. Two concurrent writes could
+		// each read the other's old state, find no routes, and together activate a route nobody checked, so these
+		// always read their routes under the lock.
+		dependent bool
+	)
 	switch obj := obj.(type) {
 	case *v1.MCPServer:
 		old = &v1.MCPServer{}
@@ -44,20 +51,25 @@ func (a *ReferenceAdmitter) Admit(ctx context.Context, obj kclient.Object, write
 		if len(obj.Spec.LegacyComponents) == 0 {
 			return publish()
 		}
+		dependent = true
 	case *v1.VMCP:
 		old = &v1.VMCP{}
 		// An update can reactivate a retained connection snapshot even if
 		// the vMCP's own components contain no tunnel references.
+		dependent = true
 	default:
 		return publish()
 	}
 
-	// Most writes, such as every vMCP's, publish no tunnel reference, and need neither the policy lock nor its round
-	// trip. The references are read again under the lock for the writes that do, so a concurrent change is not missed.
-	if wanted, err := a.references(ctx, obj); err != nil {
-		return err
-	} else if len(wanted) == 0 {
-		return publish()
+	// A server or catalog entry's routes come from the object alone, so one that publishes none needs neither the
+	// policy lock nor its round trip. The references are read again under the lock for the writes that do, so a
+	// concurrent change is not missed.
+	if !dependent {
+		if wanted, err := a.references(ctx, obj); err != nil {
+			return err
+		} else if len(wanted) == 0 {
+			return publish()
+		}
 	}
 
 	return a.withLock(ctx, func() error {
