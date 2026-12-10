@@ -224,8 +224,11 @@ keeps the vMCP's components as last synced. Access changes still apply: a kept
 component takes Git's tool `enabled` flags, and a failed update applies Git's
 profiles to the deployed components. Until the update succeeds, Git's grants
 reach only deployed components whose `id` and `mcpServerCatalogEntryKey` are
-unchanged, and only tools those components enable. If a referenced catalog entry is deleted,
-the vMCP stops serving and retains its configuration for repair.
+unchanged, and only tools those components enable. The vMCP still shows
+**Update Available**, but it can't be updated from the UI; its update dialog
+shows admins why the last sync kept each component on its last working snapshot.
+If a referenced catalog entry is deleted, the vMCP stops serving and retains its
+configuration for repair, and admins see **Catalog Entry Missing** on it.
 
 Every component must have a nonblank `id`. If a profile uses `allowedComponents`, use that ID as the map key. Keep component IDs stable across updates so saved configuration stays associated with the same component. When adopting an [orphaned vMCP](#migrating-git-synced-composites-to-vmcps), use its existing component IDs.
 

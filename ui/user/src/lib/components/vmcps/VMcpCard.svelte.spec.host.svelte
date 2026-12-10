@@ -16,6 +16,7 @@
 		provideDiff = true,
 		provideUpdateConfirm = true,
 		provideEditConfiguration = true,
+		fetchVMcpOnAction = false,
 		owner
 	}: {
 		vmcp: VMCP;
@@ -28,6 +29,7 @@
 		provideDiff?: boolean;
 		provideUpdateConfirm?: boolean;
 		provideEditConfiguration?: boolean;
+		fetchVMcpOnAction?: boolean;
 		owner?: string;
 	} = $props();
 
@@ -54,7 +56,7 @@
 	}
 </script>
 
-<VMcpActions bind:this={vmcpActions} />
+<VMcpActions bind:this={vmcpActions} {fetchVMcpOnAction} />
 <VMcpCard
 	{vmcp}
 	{selectAriaLabel}

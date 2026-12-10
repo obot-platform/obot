@@ -2659,3 +2659,73 @@ func TestVMCPForUserReportsHiddenMissingSource(t *testing.T) {
 		})
 	}
 }
+
+func componentUpdateErrorVMCP() v1.VMCP {
+	return v1.VMCP{
+		Spec: v1.VMCPSpec{
+			SourceURL: "https://github.com/example/catalog",
+			Manifest: types.VMCPManifest{
+				Components: []types.VMCPComponent{{ID: "search", Name: "Search"}},
+				Profiles: []types.VMCPProfile{{
+					Name:        "user",
+					Subjects:    []types.Subject{{Type: types.SubjectTypeUser, ID: "1"}},
+					Permissions: types.VMCPProfilePermissions{AllowAllComponents: true},
+				}},
+			},
+			ComponentUpdateErrors: map[string]string{"search": `required configuration "TOKEN"`},
+		},
+		Status: v1.VMCPStatus{Components: []v1.VMCPComponentStatus{{Name: "Search", NeedsUpdate: true}}},
+	}
+}
+
+func TestConvertVMCPReportsComponentUpdateErrors(t *testing.T) {
+	got := convertVMCP(componentUpdateErrorVMCP())
+	if len(got.Status.Components) != 1 || got.Status.Components[0].UpdateError != `required configuration "TOKEN"` {
+		t.Fatalf("statuses = %+v, want Search with its update error", got.Status.Components)
+	}
+}
+
+func TestVMCPForUserHidesComponentUpdateErrors(t *testing.T) {
+	tests := []struct {
+		name      string
+		groups    []string
+		wantError string
+	}{
+		{
+			name:      "admin sees why the update is blocked",
+			groups:    []string{types.GroupAdmin},
+			wantError: `required configuration "TOKEN"`,
+		},
+		{
+			name:      "user does not see catalog details",
+			groups:    []string{types.GroupAPI},
+			wantError: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			caller := principaltest.AsUser(&user.DefaultInfo{UID: "1", Groups: tt.groups})
+			got := convertVMCP(vmcpForUser(api.Context{User: caller}, componentUpdateErrorVMCP()))
+			if len(got.Status.Components) != 1 || got.Status.Components[0].UpdateError != tt.wantError {
+				t.Fatalf("statuses = %+v, want update error %q", got.Status.Components, tt.wantError)
+			}
+		})
+	}
+}
+
+func TestConvertVMCPReportsRefusedUpdateOnOutdatedComponents(t *testing.T) {
+	vmcp := componentUpdateErrorVMCP()
+	vmcp.Spec.Manifest.Components = append(vmcp.Spec.Manifest.Components, types.VMCPComponent{ID: "jira", Name: "Jira"})
+	vmcp.Spec.ComponentUpdateErrors = map[string]string{"": "refused"}
+	vmcp.Spec.Manifest.Components = append(vmcp.Spec.Manifest.Components, types.VMCPComponent{ID: "drive", Name: "Drive"})
+	vmcp.Status.Components = append(vmcp.Status.Components,
+		v1.VMCPComponentStatus{Name: "Jira"},
+		// A missing entry is not reported as outdated, but the refusal still blocks it.
+		v1.VMCPComponentStatus{Name: "Drive", SourceMissing: true},
+	)
+
+	got := convertVMCP(vmcp).Status.Components
+	if got[0].UpdateError != "refused" || got[1].UpdateError != "" || got[2].UpdateError != "refused" {
+		t.Fatalf("statuses = %+v, want the outdated Search and the missing Drive to report the refusal", got)
+	}
+}

@@ -220,6 +220,7 @@ func TestApplyWithinLimitsAppliesGitAccessWhenRefused(t *testing.T) {
 			}
 			require.Equal(t, []types.Subject{user42}, stored.Spec.Manifest.Profiles[0].Subjects)
 			require.True(t, stored.Spec.Manifest.Profiles[0].Permissions.AllowAllComponents, "the deployed component is still Git's")
+			require.Equal(t, map[string]string{"": "There isn't room in the plan for this."}, stored.Spec.ComponentUpdateErrors, "the access write records the refusal")
 			if tt.wantNote != "" {
 				require.Contains(t, refused["https://example.com/a"], tt.wantNote)
 			} else {
@@ -287,4 +288,48 @@ func TestApplyWithinLimitsRefusedNewVMCPHasNoAccessWrite(t *testing.T) {
 	require.Contains(t, refused["https://example.com/a"], "There isn't room in the plan for this.")
 	require.NotContains(t, refused["https://example.com/a"], "access changes")
 	require.True(t, apierrors.IsNotFound(client.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &v1.VMCP{})))
+}
+
+func TestApplyWithinLimitsRecordsRefusalOnDeployedVMCP(t *testing.T) {
+	catalog := testCatalog()
+	client := newCatalogFakeClient(catalog)
+	desired := func(name string) *v1.VMCP {
+		return &v1.VMCP{
+			Name:      "too-big",
+			Namespace: catalog.Namespace,
+			Spec: v1.VMCPSpec{
+				SourceURL: "https://example.com/a",
+				Manifest: types.VMCPManifest{
+					DisplayName: "Bundle",
+					Components:  []types.VMCPComponent{{ID: "search", Name: name}},
+				},
+			},
+		}
+	}
+	app := &limitedApply{client: client, refuse: []string{"too-big"}}
+	get := func() v1.VMCP {
+		t.Helper()
+		var stored v1.VMCP
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: catalog.Namespace, Name: "too-big"}, &stored))
+		return stored
+	}
+
+	// Deploy through the catalog's apply, which stores the vMCP as catalog-owned.
+	app.refuse = nil
+	_, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{desired("Search")})
+	require.NoError(t, err)
+	app.refuse = []string{"too-big"}
+
+	// An update that grows the vMCP is refused. The deployed vMCP stays and records why.
+	refused, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{desired("Bigger")})
+	require.NoError(t, err)
+	require.Contains(t, refused["https://example.com/a"], "There isn't room in the plan for this.")
+	stored := get()
+	require.Equal(t, "Search", stored.Spec.Manifest.Components[0].Name)
+	require.Equal(t, map[string]string{"": "There isn't room in the plan for this."}, stored.Spec.ComponentUpdateErrors)
+
+	// A later successful sync, which no longer sets the reason, clears it.
+	_, err = applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{desired("Search")})
+	require.NoError(t, err)
+	require.Empty(t, get().Spec.ComponentUpdateErrors)
 }

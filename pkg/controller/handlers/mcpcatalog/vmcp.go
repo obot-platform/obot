@@ -180,7 +180,7 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		git := vmcp.DeepCopy()
 		_, incomplete := incompleteSources[sourceURL]
 		var (
-			kept []error
+			kept map[string]error
 			err  error
 		)
 		if incomplete && slices.ContainsFunc(existingComponents(existing), func(old types.VMCPComponent) bool {
@@ -191,11 +191,9 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			kept, err = resolveCatalogVMCPComponents(vmcp, existing, sourceURL, entriesByRef, versionSkippedRefs)
 		}
 		if err == nil {
-			var keptErr error
-			vmcp, keptErr, err = h.validateWithSnapshotFallback(ctx, vmcp, existing, agentIDs)
-			if keptErr != nil {
-				kept = append(kept, keptErr)
-			}
+			var reverted map[string]error
+			vmcp, reverted, err = h.validateWithSnapshotFallback(ctx, vmcp, existing, agentIDs)
+			kept = mergeKept(kept, reverted)
 		}
 		if err != nil {
 			if errors.Is(err, errComponentVersionSkipped) {
@@ -205,19 +203,33 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			}
 			if existing != nil {
 				retained[existing.Name] = struct{}{}
-				if updated, accessErr := gitAccessOnDeployed(existing, git, catalog.Name, gitAccessOptions{}); accessErr != nil {
+				refused, accessErr := gitAccessOnDeployed(existing, git, catalog.Name, gitAccessOptions{})
+				if accessErr != nil {
 					addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: access changes from Git were not applied: %v", vmcp.Spec.Manifest.DisplayName, accessErr))
-				} else if updated != nil {
-					entries = append(entries, updated)
+					refused = refusedCatalogVMCP(existing, catalog.Name, err)
+				} else if refused != nil {
+					refused.Spec.ComponentUpdateErrors = map[string]string{"": err.Error()}
+				}
+				if refused != nil {
+					entries = append(entries, refused)
 				}
 			}
 			continue
 		}
 
-		for _, reason := range kept {
+		vmcp.Spec.ComponentUpdateErrors = nil
+		// Components reverted by one failed validation share its error; report it once.
+		reported := make(map[string]struct{}, len(kept))
+		for _, id := range slices.Sorted(maps.Keys(kept)) {
+			reason := kept[id]
+			if vmcp.Spec.ComponentUpdateErrors == nil {
+				vmcp.Spec.ComponentUpdateErrors = make(map[string]string, len(kept))
+			}
+			vmcp.Spec.ComponentUpdateErrors[id] = reason.Error()
 			if errors.Is(reason, errComponentVersionSkipped) {
 				slog.Info("Keeping the deployed snapshot of a vMCP component whose catalog entry is outside supported Obot version range", "vmcp", vmcp.Spec.Manifest.DisplayName, "error", reason)
-			} else {
+			} else if _, ok := reported[reason.Error()]; !ok {
+				reported[reason.Error()] = struct{}{}
 				addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q kept the deployed version of a component, without Git's changes to it other than tool access: %v", vmcp.Spec.Manifest.DisplayName, reason))
 			}
 		}
@@ -232,8 +244,8 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 // validateWithSnapshotFallback validates and stores vmcp. If that fails, it retries once with the
 // changed components on their deployed snapshots, so an entry edit, such as a new required
 // configuration, does not hold back Git's other changes. It returns the vMCP to apply, and the
-// first error in kept when the retry succeeded.
-func (h *Handler) validateWithSnapshotFallback(ctx context.Context, vmcp, existing *v1.VMCP, agentIDs *catalogAgentIDs) (applied *v1.VMCP, kept, err error) {
+// first error in kept, by reverted component ID, when the retry succeeded.
+func (h *Handler) validateWithSnapshotFallback(ctx context.Context, vmcp, existing *v1.VMCP, agentIDs *catalogAgentIDs) (applied *v1.VMCP, kept map[string]error, err error) {
 	// Validation rewrites the manifest, so keep the resolved one for a retry. The retry changes
 	// this copy in place.
 	resolved := vmcp.DeepCopy()
@@ -244,14 +256,42 @@ func (h *Handler) validateWithSnapshotFallback(ctx context.Context, vmcp, existi
 	if _, storage := errors.AsType[configurationStorageError](err); storage {
 		return vmcp, nil, err
 	}
-	fallback := deployedSnapshotFallback(resolved, existing)
+	fallback, reverted := deployedSnapshotFallback(resolved, existing)
 	if fallback == nil {
 		return vmcp, nil, err
 	}
 	if retryErr := h.validateAndStoreCatalogVMCP(ctx, fallback, existing, agentIDs); retryErr != nil {
 		return vmcp, nil, fmt.Errorf("%w; with deployed component snapshots: %w", err, retryErr)
 	}
-	return fallback, err, nil
+	kept = make(map[string]error, len(reverted))
+	for _, id := range reverted {
+		kept[id] = err
+	}
+	return fallback, kept, nil
+}
+
+// refusedCatalogVMCP returns the deployed vMCP with only its update errors replaced by why this
+// sync refused it, so the vMCP does not keep showing a reason that no longer holds. It returns nil
+// for a vMCP the catalog does not manage yet, such as an orphan awaiting adoption.
+func refusedCatalogVMCP(existing *v1.VMCP, catalogName string, refusal error) *v1.VMCP {
+	if !catalogOwnsVMCP(existing, catalogName) || existing.Spec.Adopted != nil && !*existing.Spec.Adopted {
+		return nil
+	}
+	refused := existing.DeepCopy()
+	refused.Spec.ComponentUpdateErrors = map[string]string{"": refusal.Error()}
+	return refused
+}
+
+// mergeKept adds more kept reasons to kept, allocating it when needed.
+func mergeKept(kept, more map[string]error) map[string]error {
+	if len(more) == 0 {
+		return kept
+	}
+	if kept == nil {
+		kept = make(map[string]error, len(more))
+	}
+	maps.Copy(kept, more)
+	return kept
 }
 
 func (h *Handler) validateAndStoreCatalogVMCP(ctx context.Context, vmcp, existing *v1.VMCP, agentIDs *catalogAgentIDs) error {
@@ -323,9 +363,9 @@ func validateCatalogVMCPStaticConfiguration(manifest types.VMCPManifest, staticC
 
 // resolveCatalogVMCPComponents snapshots each component's catalog entry. A component whose entry
 // cannot be resolved keeps its deployed snapshot when deployedComponent finds one, and the reason
-// is returned in kept; a version-skip reason wraps errComponentVersionSkipped. Otherwise the
+// is returned in kept by component ID; a version-skip reason wraps errComponentVersionSkipped. Otherwise the
 // component fails the whole vMCP.
-func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL string, entriesByRef map[string]*v1.MCPServerCatalogEntry, versionSkippedRefs map[string]struct{}) (kept []error, err error) {
+func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL string, entriesByRef map[string]*v1.MCPServerCatalogEntry, versionSkippedRefs map[string]struct{}) (kept map[string]error, err error) {
 	sourceID := mcp.SourceIDForURL(sourceURL)
 	vmcp.Spec.ComponentCatalogReferences = make(map[string]string)
 	// A version skip is reported only once every other component resolves, so it cannot hide a
@@ -347,7 +387,7 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 			if deployed, ok := deployedComponent(existing, component.ID, reference); ok {
 				*component = withGitToolFlags(deployed, *component)
 				vmcp.Spec.ComponentCatalogReferences[component.ID] = reference
-				kept = append(kept, reason)
+				kept = mergeKept(kept, map[string]error{component.ID: reason})
 				continue
 			}
 			if errors.Is(reason, errComponentVersionSkipped) {
@@ -418,8 +458,8 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 	if versionSkipped != nil {
 		// The skip leaves the vMCP out, so report a kept component's real error instead: it must
 		// still block pruning of the entry that component's deployed snapshot uses.
-		for _, reason := range kept {
-			if !errors.Is(reason, errComponentVersionSkipped) {
+		for _, id := range slices.Sorted(maps.Keys(kept)) {
+			if reason := kept[id]; !errors.Is(reason, errComponentVersionSkipped) {
 				return nil, reason
 			}
 		}
@@ -428,21 +468,20 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 }
 
 // deployedSnapshotFallback replaces vmcp's components that have a changed snapshot with their
-// deployed ones, in place, and returns vmcp, or nil when no component qualifies. NeedsUpdate also
-// accepts the legacy digest forms of an unchanged snapshot.
-func deployedSnapshotFallback(vmcp, existing *v1.VMCP) *v1.VMCP {
-	var replaced bool
+// deployed ones, in place, and returns vmcp and the IDs it replaced, or nil when no component
+// qualifies. NeedsUpdate also accepts the legacy digest forms of an unchanged snapshot.
+func deployedSnapshotFallback(vmcp, existing *v1.VMCP) (fallback *v1.VMCP, reverted []string) {
 	for index, component := range vmcp.Spec.Manifest.Components {
 		deployed, ok := deployedComponent(existing, component.ID, vmcp.Spec.ComponentCatalogReferences[component.ID])
 		if ok && vmcpconfig.NeedsUpdate(deployed, component.CatalogEntry) {
 			vmcp.Spec.Manifest.Components[index] = withGitToolFlags(deployed, component)
-			replaced = true
+			reverted = append(reverted, component.ID)
 		}
 	}
-	if !replaced {
-		return nil
+	if len(reverted) == 0 {
+		return nil, nil
 	}
-	return vmcp
+	return vmcp, reverted
 }
 
 // withGitToolFlags returns the deployed component with the tool access Git defines for it, so a tool

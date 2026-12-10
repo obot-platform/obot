@@ -57,6 +57,10 @@ type VMCPSpec struct {
 	ComponentStaticConfigurationHashes map[string]string `json:"componentStaticConfigurationHashes,omitempty"`
 	// ComponentCatalogReferences maps component IDs to normalized sourceID::entryKey references.
 	ComponentCatalogReferences map[string]string `json:"componentCatalogReferences,omitempty"`
+	// ComponentUpdateErrors records why catalog sync kept a component's deployed snapshot, by
+	// component ID. The empty key holds why catalog sync refused the whole update. Catalog sync
+	// rewrites it on every sync, so it clears once the component updates.
+	ComponentUpdateErrors map[string]string `json:"componentUpdateErrors,omitempty"`
 }
 
 type VMCPStatus struct {

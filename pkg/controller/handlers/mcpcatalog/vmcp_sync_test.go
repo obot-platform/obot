@@ -740,6 +740,7 @@ profiles:
 	require.Equal(t, deployed.Components, vmcps.Items[0].Spec.Manifest.Components)
 	require.Len(t, vmcps.Items[0].Spec.Manifest.Profiles, 1)
 	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, vmcps.Items[0].Spec.Manifest.Profiles[0].Subjects)
+	require.Contains(t, vmcps.Items[0].Spec.ComponentUpdateErrors["future"], "outside the supported Obot version range")
 	retained := vmcps.Items[0]
 
 	// Back in range, the entry is reattached and the kept vMCP is synced again.
@@ -752,6 +753,7 @@ profiles:
 	require.Len(t, vmcps.Items, 1)
 	require.Equal(t, retained.Name, vmcps.Items[0].Name)
 	require.Nil(t, vmcps.Items[0].DeletionTimestamp)
+	require.Empty(t, vmcps.Items[0].Spec.ComponentUpdateErrors)
 
 	// Removing the vMCP from its source still deletes it.
 	require.NoError(t, os.Remove(filepath.Join(vmcpsDir, "vmcp.yaml")))
@@ -1161,6 +1163,7 @@ profiles:
 	require.Equal(t, second.Spec.Manifest.Components[:1], applied.Spec.Manifest.Components)
 	require.Len(t, applied.Spec.Manifest.Profiles, 2)
 	require.Equal(t, "new-grant", applied.Spec.Manifest.Profiles[1].Name)
+	require.Contains(t, applied.Spec.ComponentUpdateErrors["search"], "required configuration")
 	removed = get("remove")
 	require.False(t, removed.DeletionTimestamp.IsZero())
 
@@ -1272,6 +1275,22 @@ profiles:
 	require.Len(t, got.Spec.Manifest.Profiles, 2)
 	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, got.Spec.Manifest.Profiles[0].Subjects)
 	require.Equal(t, "writers", got.Spec.Manifest.Profiles[1].Name)
+	require.Contains(t, got.Spec.ComponentUpdateErrors["search"], `component catalog entry "obot::default-search-abcde" was not found`)
+}
+
+func TestCatalogSyncClearsComponentUpdateErrors(t *testing.T) {
+	f := newObotEntryVMCPFixture(t)
+	recreated := f.entry.DeepCopy()
+	recreated.ResourceVersion = ""
+
+	require.NoError(t, f.client.Delete(t.Context(), f.entry))
+	require.NotEmpty(t, f.sync(t))
+	require.NotEmpty(t, f.vmcp(t).Spec.ComponentUpdateErrors["search"])
+
+	// Once the component catches up, the next sync no longer reports it.
+	require.NoError(t, f.client.Create(t.Context(), recreated))
+	require.Empty(t, f.sync(t))
+	require.Empty(t, f.vmcp(t).Spec.ComponentUpdateErrors)
 }
 
 func TestCatalogSyncSnapshotFallbackDoesNotHideGitErrors(t *testing.T) {
@@ -1374,8 +1393,9 @@ func TestDeployedSnapshotFallbackIgnoresLegacyDigests(t *testing.T) {
 
 	// The fallback changes resolved in place, so compare with the component as resolved.
 	legacy := resolved.Spec.Manifest.Components[0]
-	fallback := deployedSnapshotFallback(resolved, existing)
+	fallback, reverted := deployedSnapshotFallback(resolved, existing)
 	require.NotNil(t, fallback)
+	require.Equal(t, []string{"changed"}, reverted)
 	require.Equal(t, legacy, fallback.Spec.Manifest.Components[0])
 	require.Equal(t, existing.Spec.Manifest.Components[1], fallback.Spec.Manifest.Components[1])
 }
@@ -1553,6 +1573,57 @@ func TestWithGitToolFlags(t *testing.T) {
 			require.Equal(t, tt.deployed, deployed.ToolOverrides, "the deployed component is not changed")
 		})
 	}
+}
+
+func TestCatalogSyncReportsRefusedUpdateOnVMCP(t *testing.T) {
+	f := newObotEntryVMCPFixture(t)
+	recreated := f.entry.DeepCopy()
+	recreated.ResourceVersion = ""
+	require.NoError(t, f.client.Delete(t.Context(), f.entry))
+	require.NotEmpty(t, f.sync(t))
+	deployed := f.vmcp(t)
+	require.NotEmpty(t, deployed.Spec.ComponentUpdateErrors["search"])
+
+	// The entry is back, but the same sync refuses the vMCP for another reason. The reason shown
+	// on the vMCP must be the current one, not the stale missing entry.
+	require.NoError(t, f.client.Create(t.Context(), recreated))
+	f.write(t, `components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+  - id: extra
+    name: Extra
+    mcpServerCatalogEntryKey: obot::default-missing-zzzzz
+`)
+	require.Contains(t, f.sync(t), "default-missing-zzzzz")
+	got := f.vmcp(t)
+	require.Equal(t, deployed.Spec.Manifest.Components, got.Spec.Manifest.Components)
+	require.Len(t, got.Spec.ComponentUpdateErrors, 1)
+	require.Contains(t, got.Spec.ComponentUpdateErrors[""], "default-missing-zzzzz")
+}
+
+func TestCatalogSyncReportsRevertedComponentsOnce(t *testing.T) {
+	f := newObotEntryVMCPFixture(t)
+	f.write(t, `components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+  - id: extra
+    name: Extra
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+`)
+	require.Empty(t, f.sync(t))
+
+	require.NoError(t, f.client.Get(t.Context(), kclient.ObjectKeyFromObject(f.entry), f.entry))
+	f.entry.Spec.Manifest.Config = []types.MCPConfig{
+		{
+			Key:      "TOKEN",
+			Usage:    types.Env,
+			Required: true,
+		},
+	}
+	require.NoError(t, f.client.Update(t.Context(), f.entry))
+	errs := f.sync(t)
+	require.Equal(t, 1, strings.Count(errs, "kept the deployed version of a component"), errs)
+	require.Len(t, f.vmcp(t).Spec.ComponentUpdateErrors, 2)
 }
 
 func TestCatalogSyncDoesNotKeepSnapshotWhenReferenceChanges(t *testing.T) {

@@ -221,6 +221,8 @@ type VMCPComponentStatus struct {
 	Error         string `json:"error,omitempty"`
 	SourceMissing bool   `json:"sourceMissing,omitempty"`
 	NeedsUpdate   bool   `json:"needsUpdate,omitempty"`
+	// UpdateError is why catalog sync kept the component's deployed snapshot. Only administrators see it.
+	UpdateError string `json:"updateError,omitempty"`
 	// ConnectionSnapshot is an outdated snapshot that migrated connections retain when the
 	// component itself is current. Updating the vMCP releases it.
 	ConnectionSnapshot *MCPServerCatalogEntrySnapshot `json:"connectionSnapshot,omitempty"`
