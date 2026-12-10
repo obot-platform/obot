@@ -27,12 +27,18 @@ var (
 	errComponentVersionSkipped = errors.New("component catalog entry is outside the supported Obot version range")
 )
 
+// configurationStorageError is a failure to read or store a vMCP's configuration, not a problem
+// with its definition, so keeping deployed snapshots would not help.
+type configurationStorageError struct{ error }
+
 // catalogAgentIDs holds the IDs of every agent of the deployment, deleted ones included, read at most once per sync,
 // and only when a catalog vMCP names an agent. ids is nil when they could not be read.
 type catalogAgentIDs struct {
 	ids    map[string]struct{}
 	loaded bool
 }
+
+func (e configurationStorageError) Unwrap() error { return e.error }
 
 // prepareCatalogVMCPs resolves catalog vMCP components. A component whose entry cannot be resolved
 // keeps its deployed snapshot, and the rest of its vMCP's Git definition applies; an entry in
@@ -218,6 +224,9 @@ func (h *Handler) validateWithSnapshotFallback(ctx context.Context, vmcp, existi
 	if err == nil {
 		return vmcp, nil, nil
 	}
+	if _, storage := errors.AsType[configurationStorageError](err); storage {
+		return vmcp, nil, err
+	}
 	fallback := deployedSnapshotFallback(resolved, existing)
 	if fallback == nil {
 		return vmcp, nil, err
@@ -248,7 +257,7 @@ func (h *Handler) validateAndStoreCatalogVMCP(ctx context.Context, vmcp, existin
 		)
 		if err != nil {
 			if _, notFound := errors.AsType[gclient.CredentialNotFoundError](err); !notFound {
-				return fmt.Errorf("failed to read configuration: %w", err)
+				return configurationStorageError{fmt.Errorf("failed to read configuration: %w", err)}
 			}
 		}
 		previousConfiguration = credential.Secrets
@@ -274,7 +283,7 @@ func (h *Handler) validateAndStoreCatalogVMCP(ctx context.Context, vmcp, existin
 		Name:    vmcpconfig.StaticConfigurationCredentialName(vmcp),
 		Secrets: staticConfiguration,
 	}); err != nil {
-		return fmt.Errorf("failed to store configuration: %w", err)
+		return configurationStorageError{fmt.Errorf("failed to store configuration: %w", err)}
 	}
 	return nil
 }
@@ -402,13 +411,14 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 }
 
 // deployedSnapshotFallback returns a copy of vmcp whose components with a changed snapshot are
-// replaced by their deployed ones, or nil when no component qualifies.
+// replaced by their deployed ones, or nil when no component qualifies. NeedsUpdate also accepts
+// the legacy digest forms of an unchanged snapshot.
 func deployedSnapshotFallback(vmcp, existing *v1.VMCP) *v1.VMCP {
 	fallback := vmcp.DeepCopy()
 	var replaced bool
 	for index, component := range fallback.Spec.Manifest.Components {
 		deployed, ok := deployedComponent(existing, component.ID, fallback.Spec.ComponentCatalogReferences[component.ID])
-		if ok && deployed.SourceDigest != component.SourceDigest {
+		if ok && vmcpconfig.NeedsUpdate(deployed, component.CatalogEntry) {
 			fallback.Spec.Manifest.Components[index] = deployed
 			replaced = true
 		}
