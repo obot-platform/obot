@@ -14,6 +14,7 @@ import (
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	sservices "github.com/obot-platform/obot/pkg/storage/services"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -48,6 +49,13 @@ func corruptParseTestManifest(t *testing.T, path string) {
 
 func newParseTestHandler(t *testing.T) *Handler {
 	t.Helper()
+	handler, _ := newParseTestHandlerWithDB(t)
+	return handler
+}
+
+// newParseTestHandlerWithDB also returns the gateway database, so a test can make it fail.
+func newParseTestHandlerWithDB(t *testing.T) (*Handler, *gorm.DB) {
+	t.Helper()
 
 	storageServices, err := sservices.New(sservices.Config{DSN: "sqlite://:memory:"})
 	require.NoError(t, err)
@@ -59,7 +67,7 @@ func newParseTestHandler(t *testing.T) *Handler {
 	client := gatewayclient.New(t.Context(), db, nil, nil, nil, time.Hour, 10, 90, 90, 90, true)
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 
-	return New("", "", "", client, nil, &mcp.SessionManager{}, 0)
+	return New("", "", "", client, nil, &mcp.SessionManager{}, 0), storageServices.DB.DB
 }
 
 func TestCatalogParseFailureSyncLifecycle(t *testing.T) {

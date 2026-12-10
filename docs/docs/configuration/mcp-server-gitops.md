@@ -214,7 +214,9 @@ On successful sync, the vMCP adopts the latest valid entry configuration, even
 if its Git definition has not changed. Catalogs sync hourly or when refreshed, so
 an entry edit reaches the vMCP at the next sync. If a referenced entry can't be
 resolved or no longer validates, that component keeps its last working snapshot
-and the rest of the vMCP definition still applies. Otherwise, a failed update
+and the rest of the vMCP definition still applies. This applies only when the
+component's `id` and `mcpServerCatalogEntryKey` are unchanged; a new component
+or a changed reference that fails blocks the whole update. Otherwise, a failed update
 keeps the whole vMCP as last synced. If a referenced catalog entry is deleted,
 the vMCP stops serving and retains its configuration for repair.
 

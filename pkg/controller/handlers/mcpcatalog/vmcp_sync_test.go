@@ -11,12 +11,14 @@ import (
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
+	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/mcp"
 	catalogvalidation "github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/version"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -35,6 +37,7 @@ type obotEntryVMCPFixture struct {
 	entry   *v1.MCPServerCatalogEntry
 	client  kclient.WithWatch
 	handler *Handler
+	db      *gorm.DB
 }
 
 func TestCatalogSyncVMCPFromDirectory(t *testing.T) {
@@ -1186,12 +1189,14 @@ func newObotEntryVMCPFixture(t *testing.T) *obotEntryVMCPFixture {
 			},
 		},
 	}
+	handler, db := newParseTestHandlerWithDB(t)
 	f := &obotEntryVMCPFixture{
 		dir:     dir,
 		catalog: catalog,
 		entry:   entry,
 		client:  newCatalogFakeClient(catalog, entry),
-		handler: newParseTestHandler(t),
+		handler: handler,
+		db:      db,
 	}
 	f.write(t, `components:
   - id: search
@@ -1293,6 +1298,73 @@ profiles:
 	require.Contains(t, errs, "required configuration")
 	require.Contains(t, errs, `unknown tool component "missing"`)
 	require.Equal(t, deployed.Spec.Manifest, f.vmcp(t).Spec.Manifest)
+}
+
+func TestCatalogSyncDoesNotKeepSnapshotOnConfigurationStorageError(t *testing.T) {
+	f := newObotEntryVMCPFixture(t)
+	deployed := f.vmcp(t)
+
+	// The entry update is valid; only reading the stored configuration fails. Keeping the
+	// deployed snapshot would drop a valid update and blame the entry.
+	require.NoError(t, f.client.Get(t.Context(), kclient.ObjectKeyFromObject(f.entry), f.entry))
+	f.entry.Spec.Manifest.NPXConfig.Package = "search-v2"
+	require.NoError(t, f.client.Update(t.Context(), f.entry))
+	require.NoError(t, f.db.Migrator().DropTable(&gatewaytypes.Credential{}))
+
+	errs := f.sync(t)
+	require.Contains(t, errs, "failed to read configuration")
+	require.NotContains(t, errs, "with deployed component snapshots")
+	require.NotContains(t, errs, "kept a deployed component snapshot")
+	require.Equal(t, deployed.Spec.Manifest, f.vmcp(t).Spec.Manifest)
+}
+
+func TestDeployedSnapshotFallbackIgnoresLegacyDigests(t *testing.T) {
+	snapshot := func(pkg string) types.MCPServerCatalogEntrySnapshot {
+		// A description makes the legacy whole-snapshot digest differ from the current one.
+		return types.MCPServerCatalogEntrySnapshot{Manifest: types.MCPServerCatalogEntryManifest{
+			Name:        "Search",
+			Description: "Searches documents",
+			Runtime:     types.RuntimeNPX,
+			NPXConfig:   &types.NPXRuntimeConfig{Package: pkg},
+		}}
+	}
+	unchanged, before, after := snapshot("unchanged"), snapshot("v1"), snapshot("v2")
+	existing := &v1.VMCP{Spec: v1.VMCPSpec{
+		Manifest: types.VMCPManifest{Components: []types.VMCPComponent{
+			{
+				ID:           "legacy",
+				CatalogEntry: unchanged,
+				SourceDigest: vmcpconfig.LegacySourceDigests(unchanged)[1],
+			},
+			{
+				ID:           "changed",
+				CatalogEntry: before,
+				SourceDigest: vmcpconfig.SourceDigest(before),
+			},
+		}},
+		ComponentCatalogReferences: map[string]string{"legacy": "src::legacy", "changed": "src::changed"},
+	}}
+	resolved := &v1.VMCP{Spec: v1.VMCPSpec{
+		Manifest: types.VMCPManifest{Components: []types.VMCPComponent{
+			{
+				ID:            "legacy",
+				CatalogEntry:  unchanged,
+				SourceDigest:  vmcpconfig.SourceDigest(unchanged),
+				ToolOverrides: []types.ToolOverride{{Name: "find", Enabled: true}},
+			},
+			{
+				ID:           "changed",
+				CatalogEntry: after,
+				SourceDigest: vmcpconfig.SourceDigest(after),
+			},
+		}},
+		ComponentCatalogReferences: existing.Spec.ComponentCatalogReferences,
+	}}
+
+	fallback := deployedSnapshotFallback(resolved, existing)
+	require.NotNil(t, fallback)
+	require.Equal(t, resolved.Spec.Manifest.Components[0], fallback.Spec.Manifest.Components[0])
+	require.Equal(t, existing.Spec.Manifest.Components[1], fallback.Spec.Manifest.Components[1])
 }
 
 func TestCatalogSyncDoesNotKeepSnapshotWhenReferenceChanges(t *testing.T) {
