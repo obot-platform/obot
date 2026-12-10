@@ -908,8 +908,25 @@ func ValidateURLHostname(u string, hostname string) error {
 	return nil
 }
 
-// ValidateRequiredTunnel blocks a required remote route from falling back to direct access.
-func ValidateRequiredTunnel(required bool, tunnelName string) error {
+// ValidateRequiredTunnel blocks a required remote route from falling back to direct access. A nil config requires
+// no tunnel.
+func (c *RemoteCatalogConfig) ValidateRequiredTunnel() error {
+	if c == nil {
+		return nil
+	}
+	return validateRequiredTunnel(c.TunnelRequired, c.TunnelName)
+}
+
+// ValidateRequiredTunnel blocks a required remote route from falling back to direct access. A nil config requires
+// no tunnel.
+func (c *RemoteRuntimeConfig) ValidateRequiredTunnel() error {
+	if c == nil {
+		return nil
+	}
+	return validateRequiredTunnel(c.TunnelRequired, c.TunnelName)
+}
+
+func validateRequiredTunnel(required bool, tunnelName string) error {
 	if required && strings.TrimSpace(tunnelName) == "" {
 		return NewErrBadRequest("MCP tunnel assignment required")
 	}

@@ -513,7 +513,7 @@ func (v RemoteValidator) ValidateSystemConfig(ctx context.Context, manifest type
 }
 
 func (v RemoteValidator) validateRemoteConfig(ctx context.Context, config types.RemoteRuntimeConfig) error {
-	if err := types.ValidateRequiredTunnel(config.TunnelRequired, config.TunnelName); err != nil {
+	if err := config.ValidateRequiredTunnel(); err != nil {
 		return err
 	}
 	if err := ValidateLocalhostCallbackPath(config.LocalhostCallbackPath); err != nil {

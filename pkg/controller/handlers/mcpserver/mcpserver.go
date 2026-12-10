@@ -381,7 +381,7 @@ func (h *Handler) SyncOAuthMetadata(req router.Request, _ router.Response) error
 		return setOAuthMetadata(req, server, new(v1.OAuthMetadata), nil)
 	}
 
-	if err := types.ValidateRequiredTunnel(server.Spec.Manifest.RemoteConfig.TunnelRequired, server.Spec.Manifest.RemoteConfig.TunnelName); err != nil {
+	if err := server.Spec.Manifest.RemoteConfig.ValidateRequiredTunnel(); err != nil {
 		// Wait for a tunnel assignment, dropping metadata that was discovered over the direct route.
 		slog.Debug("Remote MCP server requires a tunnel, not checking OAuth metadata", "server", server.Name, "error", err)
 		return setOAuthMetadata(req, server, new(v1.OAuthMetadata), nil)

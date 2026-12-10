@@ -224,7 +224,7 @@ func componentOAuthTargets(vmcp v1.VMCP) map[string]componentOAuthTarget {
 			continue
 		}
 		// Probing would contact the URL directly, without the required tunnel.
-		if types.ValidateRequiredTunnel(remote.TunnelRequired, remote.TunnelName) != nil {
+		if remote.ValidateRequiredTunnel() != nil {
 			continue
 		}
 		result[component.ID] = componentOAuthTarget{

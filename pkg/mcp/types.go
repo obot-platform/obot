@@ -618,7 +618,7 @@ func configureRemoteRuntime(serverConfig *ServerConfig, remoteConfig *types.Remo
 	}
 
 	// Every MCP request, tool preview, and OAuth discovery path builds through here.
-	if err := types.ValidateRequiredTunnel(remoteConfig.TunnelRequired, remoteConfig.TunnelName); err != nil {
+	if err := remoteConfig.ValidateRequiredTunnel(); err != nil {
 		return nil, err
 	}
 

@@ -949,7 +949,7 @@ func TestValidateRequiredTunnel(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := ValidateRequiredTunnel(test.required, test.tunnel)
+			err := validateRequiredTunnel(test.required, test.tunnel)
 			if test.err == "" && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -978,5 +978,25 @@ func TestTunnelRequiredPropagation(t *testing.T) {
 	}
 	if !server.ConvertToCatalogEntry().RemoteConfig.TunnelRequired {
 		t.Fatal("ConvertToCatalogEntry dropped TunnelRequired")
+	}
+}
+
+func TestRemoteConfigValidateRequiredTunnel(t *testing.T) {
+	var nilCatalog *RemoteCatalogConfig
+	var nilRuntime *RemoteRuntimeConfig
+	if err := nilCatalog.ValidateRequiredTunnel(); err != nil {
+		t.Fatalf("nil catalog config: %v", err)
+	}
+	if err := nilRuntime.ValidateRequiredTunnel(); err != nil {
+		t.Fatalf("nil runtime config: %v", err)
+	}
+	if err := (&RemoteCatalogConfig{TunnelRequired: true}).ValidateRequiredTunnel(); err == nil {
+		t.Fatal("catalog config without a tunnel: expected an error")
+	}
+	if err := (&RemoteRuntimeConfig{TunnelRequired: true}).ValidateRequiredTunnel(); err == nil {
+		t.Fatal("runtime config without a tunnel: expected an error")
+	}
+	if err := (&RemoteRuntimeConfig{TunnelRequired: true, TunnelName: "mt1"}).ValidateRequiredTunnel(); err != nil {
+		t.Fatalf("runtime config with a tunnel: %v", err)
 	}
 }

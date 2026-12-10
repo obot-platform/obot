@@ -67,10 +67,8 @@ func (h *Handler) SyncStatus(req router.Request, _ router.Response) error {
 			status.ConfigurationCheckHash = checkHash
 		}
 		status.Ready, status.Error = true, status.ConfigurationError
-		if remote := component.CatalogEntry.Manifest.RemoteConfig; status.Error == "" && remote != nil {
-			if err, ok := errors.AsType[*types.ErrHTTP](types.ValidateRequiredTunnel(remote.TunnelRequired, remote.TunnelName)); ok {
-				status.Error = err.Message
-			}
+		if err, ok := errors.AsType[*types.ErrHTTP](component.CatalogEntry.Manifest.RemoteConfig.ValidateRequiredTunnel()); status.Error == "" && ok {
+			status.Error = err.Message
 		}
 		if ref := vmcpconfig.ComponentOAuthCredentialReference(component); status.Error == "" && ref != "" {
 			checkHash, err := vmcpconfig.OAuthCredentialCheckHash(req, vmcp.Namespace, ref, component.MCPServerCatalogEntryID)
