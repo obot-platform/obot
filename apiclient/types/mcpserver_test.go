@@ -917,3 +917,44 @@ func TestMCPServer_IsSingleUser(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRequiredTunnel(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		required bool
+		tunnel   string
+		err      string
+	}{
+		{name: "not required"},
+		{name: "required and missing", required: true, err: "MCP tunnel assignment required"},
+		{name: "required and blank", required: true, tunnel: "  ", err: "MCP tunnel assignment required"},
+		{name: "required and set", required: true, tunnel: "mt1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := ValidateRequiredTunnel(test.required, test.tunnel)
+			if test.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if test.err != "" && (err == nil || err.Error() != test.err) {
+				t.Fatalf("expected %q, got %v", test.err, err)
+			}
+		})
+	}
+}
+
+func TestTunnelRequiredPropagation(t *testing.T) {
+	entry := MCPServerCatalogEntryManifest{
+		Runtime:      RuntimeRemote,
+		RemoteConfig: &RemoteCatalogConfig{FixedURL: "https://example.com/mcp", TunnelRequired: true},
+	}
+	server, err := MapCatalogEntryToServer(entry, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !server.RemoteConfig.TunnelRequired {
+		t.Fatal("MapCatalogEntryToServer dropped TunnelRequired")
+	}
+	if !server.ConvertToCatalogEntry().RemoteConfig.TunnelRequired {
+		t.Fatal("ConvertToCatalogEntry dropped TunnelRequired")
+	}
+}
