@@ -34,13 +34,13 @@ type catalogAgentIDs struct {
 	loaded bool
 }
 
-// prepareCatalogVMCPs resolves catalog vMCP components. vMCPs that reference an entry in
-// versionSkippedRefs are unavailable on this Obot version, like the entry, and are left out
-// without reporting a sync error. An existing vMCP left out this way is returned in retained, so
-// that it keeps its servers, configuration and snapshots rather than being removed; access
-// reductions and confirmed removals from Git still apply to it, as for any failed update. Removed
-// entries its components reference are detached rather than deleted, so it keeps serving.
-func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}, incompleteSources map[string]string, onRefusal map[string]*v1.VMCP, removedEntries map[string]struct{}) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
+// prepareCatalogVMCPs resolves catalog vMCP components. A component whose entry cannot be resolved
+// keeps its deployed snapshot, and the rest of its vMCP's Git definition applies; an entry in
+// versionSkippedRefs is unavailable on this Obot version and is not reported as a sync error. A vMCP
+// that cannot be updated, or that keeps a deployed snapshot, is returned in retained: a failed one
+// keeps its servers, configuration and snapshots rather than being removed, and removed entries its
+// components reference are detached rather than deleted, so it keeps serving.
+func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}, incompleteSources map[string]string, removedEntries map[string]struct{}) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
 	entries := make([]kclient.Object, 0, len(objs))
 	vmcps := make([]*v1.VMCP, 0)
 	entriesByRef := make(map[string]*v1.MCPServerCatalogEntry)
@@ -163,19 +163,16 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		seenNames[vmcp.Name] = struct{}{}
 		vmcpconfig.AssignDerivedProfileIDs(vmcp.Name, &vmcp.Spec.Manifest)
 		_, incomplete := incompleteSources[sourceURL]
-		if existing != nil && catalogOwnsVMCP(existing, catalog.Name) &&
-			(existing.Spec.Adopted == nil || *existing.Spec.Adopted) {
-			if reduced := reduceCatalogVMCP(existing, &vmcp.Spec.Manifest, !incomplete); reduced != nil {
-				onRefusal[vmcp.Name] = reduced
-			}
-		}
-		var err error
+		var (
+			kept []error
+			err  error
+		)
 		if incomplete && slices.ContainsFunc(existingComponents(existing), func(old types.VMCPComponent) bool {
 			return !slices.ContainsFunc(vmcp.Spec.Manifest.Components, func(next types.VMCPComponent) bool { return next.ID == old.ID })
 		}) {
 			err = errors.New("component removal requires a complete source read")
 		} else {
-			err = resolveCatalogVMCPComponents(vmcp, existing, sourceURL, entriesByRef, versionSkippedRefs)
+			kept, err = resolveCatalogVMCPComponents(vmcp, existing, sourceURL, entriesByRef, versionSkippedRefs)
 		}
 		if err == nil {
 			err = h.validateAndStoreCatalogVMCP(ctx, vmcp, existing, agentIDs)
@@ -188,14 +185,20 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			}
 			if existing != nil {
 				retained[existing.Name] = struct{}{}
-				if reduced := onRefusal[vmcp.Name]; reduced != nil {
-					entries = append(entries, reduced)
-				}
-				delete(onRefusal, vmcp.Name)
 			}
 			continue
 		}
 
+		for _, reason := range kept {
+			if errors.Is(reason, errComponentVersionSkipped) {
+				slog.Info("Keeping the deployed snapshot of a vMCP component whose catalog entry is outside supported Obot version range", "vmcp", vmcp.Spec.Manifest.DisplayName, "error", reason)
+			} else {
+				addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q kept a deployed component snapshot: %v", vmcp.Spec.Manifest.DisplayName, reason))
+			}
+		}
+		if len(kept) > 0 {
+			retained[vmcp.Name] = struct{}{}
+		}
 		entries = append(entries, vmcp)
 	}
 	return entries, retained, syncErrors, nil
@@ -268,7 +271,11 @@ func validateCatalogVMCPStaticConfiguration(manifest types.VMCPManifest, staticC
 	return errors.Join(errs...)
 }
 
-func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL string, entriesByRef map[string]*v1.MCPServerCatalogEntry, versionSkippedRefs map[string]struct{}) error {
+// resolveCatalogVMCPComponents snapshots each component's catalog entry. A component whose entry
+// cannot be resolved keeps its deployed snapshot when deployedComponent finds one, and the reason
+// is returned in kept; a version-skip reason wraps errComponentVersionSkipped. Otherwise the
+// component fails the whole vMCP.
+func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL string, entriesByRef map[string]*v1.MCPServerCatalogEntry, versionSkippedRefs map[string]struct{}) (kept []error, err error) {
 	sourceID := mcp.SourceIDForURL(sourceURL)
 	vmcp.Spec.ComponentCatalogReferences = make(map[string]string)
 	// A version skip is reported only once every other component resolves, so it cannot hide a
@@ -278,16 +285,26 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 		component := &vmcp.Spec.Manifest.Components[index]
 		refSourceID, entryKey, _, valid := parseSourceRef(sourceID, component.MCPServerCatalogEntryID)
 		if !valid {
-			return fmt.Errorf("invalid component catalog entry reference %q", component.MCPServerCatalogEntryID)
+			return nil, fmt.Errorf("invalid component catalog entry reference %q", component.MCPServerCatalogEntryID)
 		}
 		reference := sourceRef(refSourceID, entryKey)
 		entry := entriesByRef[reference]
-		if _, skipped := versionSkippedRefs[reference]; entry == nil && skipped {
-			versionSkipped = fmt.Errorf("component %q: %w", component.MCPServerCatalogEntryID, errComponentVersionSkipped)
-			continue
-		}
 		if entry == nil {
-			return fmt.Errorf("component catalog entry %q was not found", component.MCPServerCatalogEntryID)
+			reason := fmt.Errorf("component catalog entry %q was not found", component.MCPServerCatalogEntryID)
+			if _, skipped := versionSkippedRefs[reference]; skipped {
+				reason = fmt.Errorf("component %q: %w", component.MCPServerCatalogEntryID, errComponentVersionSkipped)
+			}
+			if deployed, ok := deployedComponent(existing, component.ID, reference); ok {
+				*component = deployed
+				vmcp.Spec.ComponentCatalogReferences[component.ID] = reference
+				kept = append(kept, reason)
+				continue
+			}
+			if errors.Is(reason, errComponentVersionSkipped) {
+				versionSkipped = reason
+				continue
+			}
+			return nil, reason
 		}
 
 		component.MCPServerCatalogEntryID = entry.Name
@@ -331,7 +348,7 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 
 		if named != nil {
 			if component.ID != "" && component.ID != named.ID {
-				return fmt.Errorf("component %q cannot change ID", component.Name)
+				return nil, fmt.Errorf("component %q cannot change ID", component.Name)
 			}
 			component.ID = named.ID
 			component.ForceSingleUser = component.ForceSingleUser || named.ForceSingleUser
@@ -343,12 +360,27 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 				component.ID = matches[0].ID
 				component.ForceSingleUser = component.ForceSingleUser || matches[0].ForceSingleUser
 			default:
-				return fmt.Errorf("component %q matches multiple existing components; specify an id", component.Name)
+				return nil, fmt.Errorf("component %q matches multiple existing components; specify an id", component.Name)
 			}
 		}
 		vmcp.Spec.ComponentCatalogReferences[component.ID] = reference
 	}
-	return versionSkipped
+	return kept, versionSkipped
+}
+
+// deployedComponent returns the deployed component a failed component can fall back to. Only a
+// component with the same ID and catalog reference qualifies: the snapshot of a different entry
+// would serve that entry under permissions written for another.
+func deployedComponent(existing *v1.VMCP, id, reference string) (types.VMCPComponent, bool) {
+	if existing == nil || id == "" || existing.Spec.ComponentCatalogReferences[id] != reference {
+		return types.VMCPComponent{}, false
+	}
+	for _, component := range existing.Spec.Manifest.Components {
+		if component.ID == id {
+			return component, true
+		}
+	}
+	return types.VMCPComponent{}, false
 }
 
 func existingComponents(vmcp *v1.VMCP) []types.VMCPComponent {
