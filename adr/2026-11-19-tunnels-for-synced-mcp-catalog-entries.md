@@ -1,6 +1,6 @@
 # 2026-11-19: Tunnel assignments for synced MCP catalog entries
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-19
 - **Supersedes:** None
 - **Superseded by:** None
@@ -98,6 +98,9 @@ Manually managed vMCPs adopt the change on explicit snapshot upgrade.
 
 A successful Terraform apply confirms that Obot saved the assignment change and requested reconciliation.
 The existing snapshot stays in use until reconciliation succeeds.
+If the assignment is invalid for the vMCP, for example the tunnel no longer allows the URL, the previous snapshot is kept and the problem is reported through the catalog sync error, the `tunnelAssignmentError` status, or a 400 on a manual upgrade.
+A failed check is retried and is not reported as an invalid assignment.
+Tool previews use the same projected route as the snapshot would.
 Once a cleared assignment is reflected in a snapshot, a tunnel-required component becomes unavailable.
 A component that permits direct routing can connect subject to Obot’s outbound network policy.
 
@@ -106,6 +109,7 @@ Status distinguishes the saved tunnel assignment, the route adopted by each affe
 
 When a server's deployed tunnel changes, whether direct to tunnel, tunnel to direct, or tunnel to tunnel, Obot deletes the server's stored OAuth grants.
 This covers users' own grants, their connections' grants through a multi-user server, and the vMCP's preconfigured grant for that component.
+Grants are cleared when the controller reconciles the server's route change, so there is a short window between the change and the clear.
 Users and administrators then authorize again.
 A URL change already requires new authorization because grants are stored per URL.
 A preconfigured authorization started before the change is refused at its callback, because its definition hash covers the component's remote config.
