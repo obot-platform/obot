@@ -29,13 +29,16 @@ func (fakeProviders) URLForAuthProvider(context.Context, string, string) (url.UR
 	return url.URL{Scheme: "http", Host: "provider"}, nil
 }
 
-// fakeGroups serves pagesLeft pages of full groups, then a final page of one group when it is zero.
+// fakeGroups serves pages pages of perPage groups each, with a cursor on every page but the last. emptyFrom, when set,
+// makes that page and later ones empty but still carry a cursor; sameCursor makes every cursor identical.
 type fakeGroups struct {
-	pages     int
-	perPage   int
-	filters   []string
-	namespace string
-	name      string
+	pages      int
+	perPage    int
+	emptyFrom  int
+	sameCursor bool
+	filters    []string
+	namespace  string
+	name       string
 }
 
 func (f *fakeGroups) ListAuthGroups(_ context.Context, _, namespace, name string, opts gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {
@@ -44,11 +47,17 @@ func (f *fakeGroups) ListAuthGroups(_ context.Context, _, namespace, name string
 	page := len(f.filters)
 	result := gclient.ListAuthGroupsResult{}
 	for i := range f.perPage {
+		if f.emptyFrom > 0 && page >= f.emptyFrom {
+			break
+		}
 		id := strconv.Itoa(page*1000 + i)
 		result.Groups = append(result.Groups, gatewaytypes.Group{ID: id, Name: "g" + id})
 	}
 	if page < f.pages {
-		result.NextCursor = "next"
+		result.NextCursor = "cursor" + strconv.Itoa(page)
+		if f.sameCursor {
+			result.NextCursor = "same"
+		}
 	}
 	return result, nil
 }
@@ -90,6 +99,39 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 			wantCount:     operations.MaxGroupSearchResults,
 			wantTruncated: true,
 			wantCalls:     5,
+		},
+		{
+			name:      "exactly the cap without a cursor",
+			caller:    admin,
+			providers: fakeProviders{name: "github-auth-provider"},
+			groups:    &fakeGroups{pages: 5, perPage: gclient.MaxGroupPageSize},
+			wantCount: operations.MaxGroupSearchResults,
+			wantCalls: 5,
+		},
+		{
+			name:          "exactly the cap with a cursor",
+			caller:        admin,
+			providers:     fakeProviders{name: "github-auth-provider"},
+			groups:        &fakeGroups{pages: 6, perPage: gclient.MaxGroupPageSize},
+			wantCount:     operations.MaxGroupSearchResults,
+			wantTruncated: true,
+			wantCalls:     5,
+		},
+		{
+			name:      "empty page with a cursor",
+			caller:    admin,
+			providers: fakeProviders{name: "github-auth-provider"},
+			groups:    &fakeGroups{pages: 10, perPage: 2, emptyFrom: 2},
+			wantCount: 2,
+			wantCalls: 2,
+		},
+		{
+			name:      "repeated cursor",
+			caller:    admin,
+			providers: fakeProviders{name: "github-auth-provider"},
+			groups:    &fakeGroups{pages: 10, perPage: 2, sameCursor: true},
+			wantCount: 4,
+			wantCalls: 2,
 		},
 		{
 			name:      "basic caller",

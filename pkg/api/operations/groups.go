@@ -54,7 +54,8 @@ func SearchGroupsForAdmin(ctx context.Context, groups GroupDirectory, providers 
 		if len(found) > MaxGroupSearchResults {
 			return found[:MaxGroupSearchResults], true, nil
 		}
-		if page.NextCursor == "" {
+		// An empty page or a repeated cursor means the provider is not advancing, so stop rather than loop forever.
+		if page.NextCursor == "" || len(page.Groups) == 0 || page.NextCursor == cursor {
 			return found, false, nil
 		}
 		if len(found) == MaxGroupSearchResults {
