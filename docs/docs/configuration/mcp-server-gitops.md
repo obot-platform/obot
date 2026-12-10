@@ -212,10 +212,11 @@ components:
 
 On successful sync, the vMCP adopts the latest valid entry configuration, even
 if its Git definition has not changed. Catalogs sync hourly or when refreshed, so
-an entry edit reaches the vMCP at the next sync. If an update fails, Obot keeps the last
-working snapshot and still applies valid access reductions and confirmed
-removals from Git. If a referenced catalog entry is deleted, the vMCP stops
-serving and retains its configuration for repair.
+an entry edit reaches the vMCP at the next sync. If a referenced entry can't be
+resolved or no longer validates, that component keeps its last working snapshot
+and the rest of the vMCP definition still applies. Otherwise, a failed update
+keeps the whole vMCP as last synced. If a referenced catalog entry is deleted,
+the vMCP stops serving and retains its configuration for repair.
 
 Every component must have a nonblank `id`. If a profile uses `allowedComponents`, use that ID as the map key. Keep component IDs stable across updates so saved configuration stays associated with the same component. When adopting an [orphaned vMCP](#migrating-git-synced-composites-to-vmcps), use its existing component IDs.
 
