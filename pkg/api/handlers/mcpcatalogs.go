@@ -559,6 +559,11 @@ func (h *MCPCatalogHandler) AcceptEntryOwnership(req api.Context) error {
 	if !entry.Spec.Detached {
 		return types.NewErrBadRequest("entry is not detached")
 	}
+	// Only Git-synced entries may require a tunnel, and dropping the requirement would let its private URL be reached
+	// directly, so ownership is refused rather than leaving an entry that cannot be saved.
+	if remote := entry.Spec.Manifest.RemoteConfig; remote != nil && remote.TunnelRequired {
+		return types.NewErrBadRequest("ownership cannot be accepted while the entry sets remoteConfig.tunnelRequired")
+	}
 
 	acceptCatalogEntryOwnership(&entry)
 	if err := req.Update(&entry); err != nil {
