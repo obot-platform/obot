@@ -393,13 +393,14 @@ func (h *VMCPHandler) TriggerUpdate(req api.Context) error {
 	}
 	// Release snapshots only after the update is published. Drift detection keeps reporting
 	// snapshots that remain, so a failed release is completed by triggering the update again.
-	return releaseOutdatedLegacyComponents(req, vmcp, blocked)
+	return releaseOutdatedLegacyComponents(req, vmcp)
 }
 
 // releaseOutdatedLegacyComponents releases the outdated snapshots that migrated connections retain
 // for components of the published vMCP. Snapshots retained for a component the update changed
-// are already released by the change itself.
-func releaseOutdatedLegacyComponents(req api.Context, vmcp v1.VMCP, blocked map[string]error) error {
+// are already released by the change itself. Those of a blocked component are released too: the
+// connection moves onto the component's kept snapshot, which the blocked assignment does not affect.
+func releaseOutdatedLegacyComponents(req api.Context, vmcp v1.VMCP) error {
 	var instances v1.VMCPInstanceList
 	if err := req.List(&instances, kclient.MatchingFields{"spec.manifest.vmcpID": vmcp.Name}); err != nil {
 		return err
@@ -408,7 +409,7 @@ func releaseOutdatedLegacyComponents(req api.Context, vmcp v1.VMCP, blocked map[
 	for i := range instances.Items {
 		instance := &instances.Items[i]
 		err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-			if !releaseOutdatedLegacyComponentsOf(vmcp, instance, blocked) {
+			if !releaseOutdatedLegacyComponentsOf(vmcp, instance) {
 				return nil
 			}
 			err := req.Update(instance)
@@ -437,16 +438,12 @@ func releaseOutdatedLegacyComponents(req api.Context, vmcp v1.VMCP, blocked map[
 
 // releaseOutdatedLegacyComponentsOf removes an instance's outdated snapshots and reports whether
 // it removed any.
-func releaseOutdatedLegacyComponentsOf(vmcp v1.VMCP, instance *v1.VMCPInstance, blocked map[string]error) bool {
+func releaseOutdatedLegacyComponentsOf(vmcp v1.VMCP, instance *v1.VMCPInstance) bool {
 	if !instance.DeletionTimestamp.IsZero() {
 		return false
 	}
 	var outdated []types.VMCPComponent
 	for _, component := range vmcp.Spec.Manifest.Components {
-		// A blocked component kept its previous snapshot, so connections keep theirs too.
-		if blocked[component.ID] != nil {
-			continue
-		}
 		if legacy, ok := vmcpconfig.LegacyComponent(vmcp, *instance, component); ok && vmcpconfig.LegacyComponentNeedsUpdate(legacy, component) {
 			outdated = append(outdated, legacy)
 		}

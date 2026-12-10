@@ -13,9 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
 	"github.com/obot-platform/obot/pkg/api"
+	"github.com/obot-platform/obot/pkg/controller/handlers/vmcpdrift"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/principal/principaltest"
@@ -2601,7 +2603,7 @@ func TestReleaseOutdatedLegacyComponentsKeepsGoingPastARefusal(t *testing.T) {
 		ResponseWriter: httptest.NewRecorder(),
 		Request:        httptest.NewRequest(http.MethodPost, "/api/vmcps/vmcp1/trigger-update", nil),
 		Storage:        storage,
-	}, vmcp, nil)
+	}, vmcp)
 	if httpErr, ok := errors.AsType[*types.ErrHTTP](err); !ok || httpErr.Code != http.StatusPaymentRequired ||
 		!strings.Contains(httpErr.Message, "There isn't room on the plan for this.") {
 		t.Fatalf("releaseOutdatedLegacyComponents() error = %v, want the plan's refusal", err)
@@ -2746,9 +2748,10 @@ func TestTriggerUpdateFailsWhenAssignmentCannotBeChecked(t *testing.T) {
 	require.Equal(t, vmcp.Spec.Manifest.Components, manifest.Components)
 }
 
-// TestReleaseOutdatedLegacyComponentsKeepsThoseOfBlockedComponents checks that connections keep the snapshot of a
-// component the update could not refresh.
-func TestReleaseOutdatedLegacyComponentsKeepsThoseOfBlockedComponents(t *testing.T) {
+// TestReleaseOutdatedLegacyComponentsReleasesThoseOfBlockedComponents checks that connections release an outdated
+// snapshot of a component the update could not refresh: they move onto the component's kept snapshot, which the blocked
+// assignment does not change.
+func TestReleaseOutdatedLegacyComponentsReleasesThoseOfBlockedComponents(t *testing.T) {
 	component := types.VMCPComponent{
 		ID:   "component",
 		Name: "component",
@@ -2762,7 +2765,83 @@ func TestReleaseOutdatedLegacyComponentsKeepsThoseOfBlockedComponents(t *testing
 	vmcp := v1.VMCP{Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{Components: []types.VMCPComponent{component}}}}
 	instance := &v1.VMCPInstance{Spec: v1.VMCPInstanceSpec{LegacyComponents: []types.VMCPComponent{legacy}}}
 
-	require.False(t, releaseOutdatedLegacyComponentsOf(vmcp, instance, map[string]error{"component": errors.New("blocked")}))
-	require.Len(t, instance.Spec.LegacyComponents, 1)
-	require.True(t, releaseOutdatedLegacyComponentsOf(vmcp, instance, nil), "the snapshot is outdated")
+	require.True(t, releaseOutdatedLegacyComponentsOf(vmcp, instance))
+	require.Empty(t, instance.Spec.LegacyComponents)
+}
+
+// TestReleaseClearsDriftOfComponentWithInvalidAssignment checks that once an update releases a connection's outdated
+// snapshot of a component whose assignment is invalid, drift detection no longer reports that the vMCP needs an update.
+func TestReleaseClearsDriftOfComponentWithInvalidAssignment(t *testing.T) {
+	const target = "https://1.1.1.1/mcp"
+	catalog := &v1.MCPCatalog{Name: "catalog", Namespace: "default"}
+	catalog.SetSources([]string{tunnelTestSource})
+	entry := &v1.MCPServerCatalogEntry{
+		Name:        "entry",
+		Namespace:   "default",
+		Annotations: map[string]string{v1.CatalogEntryTunnelSourceRevisionAnnotation: catalog.TunnelSourceRevision(tunnelTestSource)},
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: catalog.Name,
+			SourceURL:      tunnelTestSource,
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Name:         "Server",
+				EntryKey:     "server",
+				Runtime:      types.RuntimeRemote,
+				RemoteConfig: &types.RemoteCatalogConfig{FixedURL: target},
+			},
+			// The tunnel it names does not exist, so the assignment is invalid.
+			TunnelAssignment: &v1.CatalogEntryTunnelAssignment{
+				SourceURL:   tunnelTestSource,
+				EntryKey:    "server",
+				TunnelName:  "mt1office",
+				ExpectedURL: target,
+			},
+		},
+	}
+	snapshot := types.MCPServerCatalogEntrySnapshot{Manifest: entry.Spec.Manifest}
+	component := types.VMCPComponent{
+		ID:                      "server",
+		Name:                    "server",
+		MCPServerCatalogEntryID: entry.Name,
+		CatalogEntry:            snapshot,
+		SourceDigest:            vmcpconfig.SourceDigest(snapshot),
+	}
+	vmcp := &v1.VMCP{
+		Name:      "vmcp1bundle",
+		Namespace: "default",
+		Spec:      v1.VMCPSpec{Manifest: types.VMCPManifest{Components: []types.VMCPComponent{component}}},
+	}
+	legacy := *component.DeepCopy()
+	legacy.SourceDigest = utils.Digest([]any{component, ""})
+	legacy.CatalogEntry.Manifest.Name = "Older"
+	instance := &v1.VMCPInstance{
+		Name:      "instance",
+		Namespace: "default",
+		Spec: v1.VMCPInstanceSpec{
+			Manifest:         types.VMCPInstanceManifest{VMCPID: vmcp.Name},
+			LegacyComponents: []types.VMCPComponent{legacy},
+		},
+	}
+	client := clientfake.NewClientBuilder().WithScheme(storagescheme.Scheme).WithObjects(catalog, entry, vmcp, instance).
+		WithStatusSubresource(vmcp).
+		WithIndex(&v1.VMCPInstance{}, "spec.manifest.vmcpID", func(object kclient.Object) []string {
+			return []string{object.(*v1.VMCPInstance).Spec.Manifest.VMCPID}
+		}).
+		Build()
+	needsUpdate := func() bool {
+		t.Helper()
+		var current v1.VMCP
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &current))
+		require.NoError(t, vmcpdrift.DetectDrift(router.Request{Ctx: t.Context(), Client: client, Object: &current}, nil))
+		require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &current))
+		require.Len(t, current.Status.Components, 1)
+		require.NotEmpty(t, current.Status.Components[0].TunnelAssignmentError)
+		return current.Status.Components[0].NeedsUpdate
+	}
+	require.True(t, needsUpdate(), "the connection retains an outdated snapshot")
+
+	if releaseOutdatedLegacyComponentsOf(*vmcp, instance) {
+		require.NoError(t, client.Update(t.Context(), instance))
+	}
+
+	require.False(t, needsUpdate())
 }
