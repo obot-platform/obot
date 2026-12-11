@@ -42,7 +42,7 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/keygen-sh/keygen-go/v3 v3.3.0
-	github.com/klauspost/compress v1.20.0
+	github.com/klauspost/compress v1.20.5
 	github.com/maximhq/bifrost/core v1.15.2
 	github.com/maximhq/bifrost/framework v1.12.2
 	github.com/maximhq/bifrost/plugins/governance v1.12.2
