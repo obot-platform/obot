@@ -1,6 +1,9 @@
 package types
 
 import (
+	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -915,5 +918,85 @@ func TestMCPServer_IsSingleUser(t *testing.T) {
 				t.Errorf("MCPServer.IsSingleUser() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestValidateRequiredTunnel(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		required bool
+		tunnel   string
+		err      string
+	}{
+		{
+			name: "not required",
+		},
+		{
+			name:     "required and missing",
+			required: true,
+			err:      "MCP tunnel assignment required",
+		},
+		{
+			name:     "required and blank",
+			required: true,
+			tunnel:   "  ",
+			err:      "MCP tunnel assignment required",
+		},
+		{
+			name:     "required and set",
+			required: true,
+			tunnel:   "mt1",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateRequiredTunnel(test.required, test.tunnel)
+			if test.err == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if test.err != "" {
+				// The API answers a wrapped refusal with 400 and the bare message.
+				errHTTP, ok := errors.AsType[*ErrHTTP](fmt.Errorf("failed to create server config: %w", err))
+				if !ok || errHTTP.Code != http.StatusBadRequest || errHTTP.Message != test.err {
+					t.Fatalf("expected a 400 with message %q, got %v", test.err, err)
+				}
+			}
+		})
+	}
+}
+
+func TestTunnelRequiredPropagation(t *testing.T) {
+	entry := MCPServerCatalogEntryManifest{
+		Runtime:      RuntimeRemote,
+		RemoteConfig: &RemoteCatalogConfig{FixedURL: "https://example.com/mcp", TunnelRequired: true},
+	}
+	server, err := MapCatalogEntryToServer(entry, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !server.RemoteConfig.TunnelRequired {
+		t.Fatal("MapCatalogEntryToServer dropped TunnelRequired")
+	}
+	if !server.ConvertToCatalogEntry().RemoteConfig.TunnelRequired {
+		t.Fatal("ConvertToCatalogEntry dropped TunnelRequired")
+	}
+}
+
+func TestRemoteConfigValidateRequiredTunnel(t *testing.T) {
+	var nilCatalog *RemoteCatalogConfig
+	var nilRuntime *RemoteRuntimeConfig
+	if err := nilCatalog.ValidateRequiredTunnel(); err != nil {
+		t.Fatalf("nil catalog config: %v", err)
+	}
+	if err := nilRuntime.ValidateRequiredTunnel(); err != nil {
+		t.Fatalf("nil runtime config: %v", err)
+	}
+	if err := (&RemoteCatalogConfig{TunnelRequired: true}).ValidateRequiredTunnel(); err == nil {
+		t.Fatal("catalog config without a tunnel: expected an error")
+	}
+	if err := (&RemoteRuntimeConfig{TunnelRequired: true}).ValidateRequiredTunnel(); err == nil {
+		t.Fatal("runtime config without a tunnel: expected an error")
+	}
+	if err := (&RemoteRuntimeConfig{TunnelRequired: true, TunnelName: "mt1"}).ValidateRequiredTunnel(); err != nil {
+		t.Fatalf("runtime config with a tunnel: %v", err)
 	}
 }

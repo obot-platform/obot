@@ -66,6 +66,9 @@ type vmcpComponentOAuthTarget struct {
 	// preconfigured reports that the vMCP preconfigures OAuth for the component, which the user's connection uses in
 	// place of the user's own token for it (mcp.ServerConfig.OAuthGrant).
 	preconfigured bool
+	// requiresTunnel reports a remote component that requires a tunnel it does not have. It has no URL because its
+	// config is refused, but it can still hold a token saved before it required the tunnel.
+	requiresTunnel bool
 }
 
 type urlTemplateConfigurationError struct {
@@ -1240,7 +1243,7 @@ func (m *MCPHandler) ClearOAuthCredentials(req api.Context) error {
 				}
 				componentFound = true
 			}
-			if target.url == "" {
+			if target.url == "" && !target.requiresTunnel {
 				continue
 			}
 
@@ -1341,7 +1344,10 @@ func (m *MCPHandler) vmcpComponentOAuthTargets(req api.Context, vmcpID, catalogI
 			serverName:  component.Name,
 			connectID:   serverConfig.Components[i].ConnectID(),
 		}
-		if component.Spec.Manifest.Runtime == types.RuntimeRemote && component.Spec.Manifest.RemoteConfig != nil {
+		// A component that requires a tunnel it does not have is refused a config, so it is listed without a URL rather
+		// than failing the other components' targets.
+		target.requiresTunnel = component.Spec.Manifest.RemoteConfig.ValidateRequiredTunnel() != nil
+		if component.Spec.Manifest.Runtime == types.RuntimeRemote && component.Spec.Manifest.RemoteConfig != nil && !target.requiresTunnel {
 			componentServer, componentConfig, err := m.mcpSessionManager.ServerForAction(req.Context(), target.connectID, req.User)
 			if err != nil {
 				return nil, fmt.Errorf("failed to get config for vMCP component server %s: %w", component.Name, err)

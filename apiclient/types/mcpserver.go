@@ -70,11 +70,12 @@ type ContainerizedRuntimeConfig struct {
 type RemoteRuntimeConfig struct {
 	LocalhostCallbackEnabled bool   `json:"localhostCallbackEnabled,omitempty"`
 	LocalhostCallbackPath    string `json:"localhostCallbackPath,omitempty"`
-	URL                      string `json:"url"`                   // Required: Full URL to remote MCP server
-	TunnelName               string `json:"tunnelName,omitempty"`  // Optional: MCPTunnel used to reach the remote MCP server
-	IsTemplate               bool   `json:"isTemplate"`            // Optional: Whether the URL is a template
-	URLTemplate              string `json:"urlTemplate,omitempty"` // URL template for user URLs
-	Hostname                 string `json:"hostname,omitempty"`    // Optional: Hostname constraint the URL conforms to
+	URL                      string `json:"url"`                      // Required: Full URL to remote MCP server
+	TunnelName               string `json:"tunnelName,omitempty"`     // Optional: MCPTunnel used to reach the remote MCP server
+	TunnelRequired           bool   `json:"tunnelRequired,omitempty"` // Optional: connections are refused until TunnelName is set
+	IsTemplate               bool   `json:"isTemplate"`               // Optional: Whether the URL is a template
+	URLTemplate              string `json:"urlTemplate,omitempty"`    // URL template for user URLs
+	Hostname                 string `json:"hostname,omitempty"`       // Optional: Hostname constraint the URL conforms to
 	// Deprecated: retained only to migrate stored server configuration to Config.
 	DeprecatedHeaders   []MCPHeader `json:"headers,omitempty"`
 	StaticOAuthRequired bool        `json:"staticOAuthRequired,omitempty"` // Indicates static OAuth is required
@@ -86,6 +87,7 @@ type RemoteCatalogConfig struct {
 	LocalhostCallbackPath    string `json:"localhostCallbackPath,omitempty"`
 	FixedURL                 string `json:"fixedURL,omitempty"`            // Fixed URL for all instances
 	TunnelName               string `json:"tunnelName,omitempty"`          // Optional: MCPTunnel used to reach the remote MCP server
+	TunnelRequired           bool   `json:"tunnelRequired,omitempty"`      // Optional: connections are refused until TunnelName is set
 	URLTemplate              string `json:"urlTemplate,omitempty"`         // URL template for user URLs
 	Hostname                 string `json:"hostname,omitempty"`            // Required hostname for user URLs
 	StaticOAuthRequired      bool   `json:"staticOAuthRequired,omitempty"` // Indicates static OAuth configuration is required
@@ -685,6 +687,7 @@ func (m MCPServerManifest) ConvertToCatalogEntry() MCPServerCatalogEntryManifest
 			catalogManifest.RemoteConfig = &RemoteCatalogConfig{
 				FixedURL:                 m.RemoteConfig.URL,
 				TunnelName:               m.RemoteConfig.TunnelName,
+				TunnelRequired:           m.RemoteConfig.TunnelRequired,
 				URLTemplate:              m.RemoteConfig.URLTemplate,
 				Hostname:                 m.RemoteConfig.Hostname,
 				StaticOAuthRequired:      m.RemoteConfig.StaticOAuthRequired,
@@ -798,7 +801,8 @@ func MapCatalogEntryToServer(catalogEntry MCPServerCatalogEntryManifest, userURL
 		}
 
 		remoteConfig := &RemoteRuntimeConfig{
-			TunnelName: catalogEntry.RemoteConfig.TunnelName,
+			TunnelName:     catalogEntry.RemoteConfig.TunnelName,
+			TunnelRequired: catalogEntry.RemoteConfig.TunnelRequired,
 		}
 
 		switch {
@@ -900,6 +904,31 @@ func ValidateURLHostname(u string, hostname string) error {
 			Field:   "userURL",
 			Message: fmt.Sprintf("URL hostname '%s' does not match required hostname '%s'", urlHostname, hostname),
 		}
+	}
+	return nil
+}
+
+// ValidateRequiredTunnel blocks a required remote route from falling back to direct access. A nil config requires
+// no tunnel.
+func (c *RemoteCatalogConfig) ValidateRequiredTunnel() error {
+	if c == nil {
+		return nil
+	}
+	return validateRequiredTunnel(c.TunnelRequired, c.TunnelName)
+}
+
+// ValidateRequiredTunnel blocks a required remote route from falling back to direct access. A nil config requires
+// no tunnel.
+func (c *RemoteRuntimeConfig) ValidateRequiredTunnel() error {
+	if c == nil {
+		return nil
+	}
+	return validateRequiredTunnel(c.TunnelRequired, c.TunnelName)
+}
+
+func validateRequiredTunnel(required bool, tunnelName string) error {
+	if required && strings.TrimSpace(tunnelName) == "" {
+		return NewErrBadRequest("MCP tunnel assignment required")
 	}
 	return nil
 }

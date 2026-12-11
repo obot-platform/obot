@@ -16745,9 +16745,16 @@ func schema_obot_platform_obot_apiclient_types_RemoteCatalogConfig(ref common.Re
 							Format:      "",
 						},
 					},
-					"urlTemplate": {
+					"tunnelRequired": {
 						SchemaProps: spec.SchemaProps{
 							Description: "Optional: MCPTunnel used to reach the remote MCP server",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"urlTemplate": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Optional: connections are refused until TunnelName is set",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -16805,9 +16812,16 @@ func schema_obot_platform_obot_apiclient_types_RemoteRuntimeConfig(ref common.Re
 							Format:      "",
 						},
 					},
-					"isTemplate": {
+					"tunnelRequired": {
 						SchemaProps: spec.SchemaProps{
 							Description: "Optional: MCPTunnel used to reach the remote MCP server",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"isTemplate": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Optional: connections are refused until TunnelName is set",
 							Default:     false,
 							Type:        []string{"boolean"},
 							Format:      "",
