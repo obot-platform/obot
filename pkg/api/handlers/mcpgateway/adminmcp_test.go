@@ -18,31 +18,17 @@ func TestAdminMCPGatewayDispatch(t *testing.T) {
 		name       string
 		role       string
 		wrongEntry bool
-		direct     bool
-		standalone bool
 		wantStatus int
 	}{
 		{
-			name:       "scoped admin component",
+			name:       "admin component",
 			role:       types.GroupAdmin,
 			wantStatus: http.StatusNoContent,
 		},
 		{
-			name:       "scoped owner component",
+			name:       "owner component",
 			role:       types.GroupOwner,
 			wantStatus: http.StatusNoContent,
-		},
-		{
-			name:       "caller outside vMCP",
-			role:       types.GroupAdmin,
-			direct:     true,
-			wantStatus: http.StatusForbidden,
-		},
-		{
-			name:       "standalone runtime",
-			role:       types.GroupAdmin,
-			standalone: true,
-			wantStatus: http.StatusForbidden,
 		},
 		{
 			name:       "different built-in entry",
@@ -51,7 +37,7 @@ func TestAdminMCPGatewayDispatch(t *testing.T) {
 			wantStatus: http.StatusForbidden,
 		},
 		{
-			name:       "scoped member reaches tool authorization",
+			name:       "member reaches tool authorization",
 			role:       types.GroupBasic,
 			wantStatus: http.StatusNoContent,
 		},
@@ -61,7 +47,6 @@ func TestAdminMCPGatewayDispatch(t *testing.T) {
 				Extra: map[string][]string{"obot_groups": {test.role}},
 			}
 			config := mcp.ServerConfig{
-				ComponentMCPServer:  !test.standalone,
 				MCPCatalogEntryName: adminmcp.EntryID,
 			}
 			if test.wrongEntry {
@@ -75,7 +60,7 @@ func TestAdminMCPGatewayDispatch(t *testing.T) {
 				Request:        httptest.NewRequest(http.MethodPost, "/mcp-connect/component", nil),
 				ResponseWriter: recorder,
 				User:           caller,
-			}, config, !test.direct)
+			}, config)
 			require.Equal(t, test.wantStatus, recorder.Code)
 		})
 	}

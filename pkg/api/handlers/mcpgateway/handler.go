@@ -527,7 +527,7 @@ func (h *Handler) serve(req api.Context) error {
 	}
 
 	if serverConfig.Runtime == types.RuntimeBuiltin {
-		h.serveAdminMCP(req, serverConfig, internalComposite)
+		h.serveAdminMCP(req, serverConfig)
 		return nil
 	}
 
@@ -951,9 +951,11 @@ func rewriteProxyRequest(r *httputil.ProxyRequest, upstreamURL *url.URL) {
 	r.Out.URL.RawQuery = upstreamQuery.Encode()
 }
 
-func (h *Handler) serveAdminMCP(req api.Context, config mcp.ServerConfig, scopedComponent bool) {
-	if !scopedComponent || !config.ComponentMCPServer || config.MCPCatalogEntryName != adminmcp.EntryID {
-		http.Error(req.ResponseWriter, "Obot Admin requires a vMCP component connection", http.StatusForbidden)
+// serveAdminMCP serves a built-in component. Authorization has already limited the request to a signed vMCP
+// component connection.
+func (h *Handler) serveAdminMCP(req api.Context, config mcp.ServerConfig) {
+	if config.MCPCatalogEntryName != adminmcp.EntryID {
+		http.Error(req.ResponseWriter, fmt.Sprintf("no built-in MCP server serves catalog entry %q", config.MCPCatalogEntryName), http.StatusForbidden)
 		return
 	}
 
