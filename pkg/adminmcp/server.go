@@ -3,6 +3,7 @@ package adminmcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -12,6 +13,8 @@ import (
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/obot-platform/obot/pkg/version"
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	kuser "k8s.io/apiserver/pkg/authentication/user"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -21,6 +24,7 @@ const (
 	// AccessRuleID names the default rule that grants the entry to Admins and Owners.
 	AccessRuleID = system.AccessControlRulePrefix + "-builtin-obot-admin"
 	displayName  = "Obot Admin"
+	description  = "Administer this Obot instance from a coding agent."
 )
 
 var (
@@ -50,27 +54,31 @@ type requestAccess struct {
 	storage kclient.Reader
 }
 
-// EnsureCatalogEntry seeds the Obot-owned definition without rewriting existing metadata. The default access rule is
-// seeded only with a new entry, so admins own it afterwards and deleting it revokes access.
+// EnsureCatalogEntry creates the Obot-owned entry, or updates its stored manifest to match this release. The default
+// access rule is seeded only with a new entry, so admins own it afterwards and deleting it revokes access.
 func EnsureCatalogEntry(ctx context.Context, client kclient.Client) error {
+	manifest := types.MCPServerCatalogEntryManifest{
+		Name:             displayName,
+		ShortDescription: description,
+		Icon:             "/user/images/obot-icon-blue.svg",
+		Runtime:          types.RuntimeBuiltin,
+		ToolPreview:      ToolPreview(),
+	}
 	entry := &v1.MCPServerCatalogEntry{
 		Name:      EntryID,
 		Namespace: system.DefaultNamespace,
 		Spec: v1.MCPServerCatalogEntrySpec{
 			MCPCatalogName: system.DefaultCatalog,
-			Manifest: types.MCPServerCatalogEntryManifest{
-				Name:             displayName,
-				ShortDescription: listTool.Description,
-				Icon:             "/user/images/obot-icon-blue.svg",
-				Runtime:          types.RuntimeBuiltin,
-				ToolPreview:      ToolPreview(),
-			},
+			Manifest:       manifest,
 		},
 	}
-	if err := client.Create(ctx, entry); err != nil {
-		return kclient.IgnoreAlreadyExists(err)
+	err := client.Create(ctx, entry)
+	if apierrors.IsAlreadyExists(err) {
+		return updateCatalogEntry(ctx, client, entry, manifest)
+	} else if err != nil {
+		return err
 	}
-	err := client.Create(ctx, &v1.AccessControlRule{
+	err = client.Create(ctx, &v1.AccessControlRule{
 		Name:       AccessRuleID,
 		Namespace:  system.DefaultNamespace,
 		Finalizers: []string{v1.AccessControlRuleFinalizer},
@@ -89,6 +97,22 @@ func EnsureCatalogEntry(ctx context.Context, client kclient.Client) error {
 		return errors.Join(err, client.Delete(ctx, entry))
 	}
 	return nil
+}
+
+// updateCatalogEntry rewrites the stored manifest when this release defines it differently. The entry cannot be edited
+// through the API, so its manifest holds only what Obot wrote.
+func updateCatalogEntry(ctx context.Context, client kclient.Client, entry *v1.MCPServerCatalogEntry, manifest types.MCPServerCatalogEntryManifest) error {
+	if err := client.Get(ctx, kclient.ObjectKeyFromObject(entry), entry); err != nil {
+		return err
+	}
+	if entry.Spec.Manifest.Runtime != types.RuntimeBuiltin {
+		return fmt.Errorf("catalog entry %q exists with runtime %q, not %q", EntryID, entry.Spec.Manifest.Runtime, types.RuntimeBuiltin)
+	}
+	if equality.Semantic.DeepEqual(entry.Spec.Manifest, manifest) {
+		return nil
+	}
+	entry.Spec.Manifest = manifest
+	return client.Update(ctx, entry)
 }
 
 func ToolPreview() []types.MCPServerTool {

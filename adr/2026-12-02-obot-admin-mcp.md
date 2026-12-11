@@ -36,8 +36,9 @@ the call in the existing MCP audit log.
 
 After setting up the default MCP catalog, the elected controller ensures that
 one Obot-owned `MCPServerCatalogEntry` exists in it under a reserved, stable ID.
-Startup creates the entry only when it is missing. The entry is non-editable and
-has no source URL, so catalog sync leaves it alone.
+Startup creates the entry when it is missing and otherwise updates its manifest
+to match the running release. The entry is non-editable and has no source URL,
+so catalog sync leaves it alone and no admin changes are lost.
 
 An access control rule governs the entry like any other catalog entry. The
 controller also creates a default rule in the default catalog that grants the
@@ -90,9 +91,8 @@ components when they need both. Each tool checks the authenticated caller's
 permissions for its operation.
 
 The component shares Obot's process and privileges. Administrators choose
-which vMCPs contain it. Changes to the seeded metadata in a future release
-require an explicit update to the stored entry. Automatic vMCP provisioning,
-additional authentication modes, and GitOps authoring are outside this release.
+which vMCPs contain it. Automatic vMCP provisioning, additional authentication
+modes, and GitOps authoring are outside this release.
 
 ## References
 

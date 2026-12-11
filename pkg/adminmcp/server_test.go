@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -35,13 +36,54 @@ func TestEnsureCatalogEntry(t *testing.T) {
 	require.Len(t, entry.Spec.Manifest.ToolPreview, 1)
 	require.Equal(t, "list_mcp_catalog_entries", entry.Spec.Manifest.ToolPreview[0].Name)
 
-	entry.Spec.Manifest.ShortDescription = "Previously stored metadata"
-	require.NoError(t, client.Update(ctx, &entry))
+	// Startup leaves a current entry alone.
 	require.NoError(t, EnsureCatalogEntry(ctx, client))
 	var persisted v1.MCPServerCatalogEntry
 	require.NoError(t, client.Get(ctx, key, &persisted))
-	require.Equal(t, entry.Spec, persisted.Spec)
 	require.Equal(t, entry.ResourceVersion, persisted.ResourceVersion)
+
+	// An entry stored by an earlier release is brought up to date, such as with a tool added since.
+	current := entry.Spec.Manifest
+	entry.Spec.Manifest.ShortDescription = "Previously stored metadata"
+	entry.Spec.Manifest.ToolPreview = nil
+	require.NoError(t, client.Update(ctx, &entry))
+	require.NoError(t, EnsureCatalogEntry(ctx, client))
+	require.NoError(t, client.Get(ctx, key, &persisted))
+	require.Equal(t, current, persisted.Spec.Manifest)
+}
+
+func TestEnsureCatalogEntryRefusesOtherRuntime(t *testing.T) {
+	client := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(&v1.MCPServerCatalogEntry{
+		Name:      EntryID,
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: system.DefaultCatalog,
+			Manifest:       types.MCPServerCatalogEntryManifest{Name: "Someone else's entry", Runtime: types.RuntimeRemote},
+		},
+	}).Build()
+
+	require.ErrorContains(t, EnsureCatalogEntry(t.Context(), client), `runtime "remote"`)
+	var entry v1.MCPServerCatalogEntry
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: EntryID}, &entry))
+	require.Equal(t, "Someone else's entry", entry.Spec.Manifest.Name)
+}
+
+// The catalog entry advertises ToolPreview, so it must list exactly the tools the server serves.
+func TestToolPreviewMatchesServedTools(t *testing.T) {
+	server := httptest.NewServer(NewHandler())
+	t.Cleanup(server.Close)
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "tool preview test", Version: "1"}, nil).
+		Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+
+	served, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var got []types.MCPServerTool
+	for _, tool := range served.Tools {
+		got = append(got, types.MCPServerTool{ID: tool.Name, Name: tool.Name, Description: tool.Description})
+	}
+	require.ElementsMatch(t, ToolPreview(), got)
 }
 
 func TestEnsureCatalogEntryAccessRule(t *testing.T) {
