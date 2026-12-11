@@ -231,12 +231,17 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 		if connections[component.ID] != "" {
 			connectID = connections[component.ID]
 		}
+		var tunnelName string
+		if server.Spec.Manifest.RemoteConfig != nil {
+			tunnelName = server.Spec.Manifest.RemoteConfig.TunnelName
+		}
 		components = append(components, ComponentServer{
 			ComponentID:         component.ID,
 			Name:                server.Name,
 			MCPServerInstanceID: connections[component.ID],
 			DisplayName:         component.Name,
 			URL:                 system.LocalMCPConnectURL(connectID, sm.httpListenPort),
+			TunnelName:          tunnelName,
 			Tools:               slices.Clone(component.ToolOverrides),
 			ToolPrefix:          component.ToolPrefix,
 		})

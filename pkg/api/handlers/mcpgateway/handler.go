@@ -523,6 +523,21 @@ func (h *Handler) serve(req api.Context) error {
 		return err
 	}
 
+	// The composite discovers its components while initializing. mmmcp otherwise reports a component's disconnected
+	// tunnel as its own generic initialization failure, so check the tunnels first and name the one that needs its
+	// agent reconnected.
+	if serverConfig.Runtime == types.RuntimeVMCP && isMCPInitializeRequest(req.Request) {
+		tunnelName, err := h.disconnectedComponentTunnel(req.Context(), serverConfig)
+		if err != nil {
+			return err
+		}
+		if tunnelName != "" {
+			http.Error(req.ResponseWriter, fmt.Sprintf("tunnel %q is not connected", tunnelName), http.StatusServiceUnavailable)
+
+			return nil
+		}
+	}
+
 	var (
 		token       string
 		tokenSource oauth2.TokenSource
@@ -951,6 +966,26 @@ func deploymentError(err error) error {
 		return refusal
 	}
 	return fmt.Errorf("failed to ensure server is deployed: %w", err)
+}
+
+// disconnectedComponentTunnel returns the name of the first vMCP component tunnel that has no agent connected, if any.
+func (h *Handler) disconnectedComponentTunnel(ctx context.Context, serverConfig mcp.ServerConfig) (string, error) {
+	if h.tunnelManager == nil {
+		return "", nil
+	}
+	for _, component := range serverConfig.Components {
+		if component.TunnelName == "" {
+			continue
+		}
+		connected, err := h.tunnelManager.TunnelConnected(ctx, component.TunnelName)
+		if err != nil {
+			return "", err
+		}
+		if !connected {
+			return component.TunnelName, nil
+		}
+	}
+	return "", nil
 }
 
 func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, error) {
