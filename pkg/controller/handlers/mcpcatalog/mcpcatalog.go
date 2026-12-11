@@ -524,58 +524,69 @@ func (u uncachedReads) Get(ctx context.Context, key kclient.ObjectKey, obj kclie
 // URL is not moved: it could not route, and moving it would make it block that tunnel again. The move cannot hold that
 // lock itself, since admission takes it for the write.
 //
+// Each move runs under the tunnel assignment lock that the assignment API's delete also takes. The move spans two
+// objects, so a delete that listed the entries between the copy and the clear would miss the copy, and nothing would
+// remember to take it back if the move were then interrupted. A move interrupted after the copy needs no undo: the next
+// sync finds the old object still holding the assignment and the replacement already holding it, and only clears the
+// old object.
+//
 // The move reads current storage, so it does not undo an administrator's change made after it was planned: it is
 // dropped if the old object no longer holds the same assignment. The old object is cleared only if it is unchanged since
-// that read, so a delete that lands between the read and the write to the replacement makes the clear conflict, and the
-// retry finds the old object cleared and takes the moved copy back off the replacement. A replacement that apply did
-// not create is left for a later sync, with the old object keeping the assignment. A replacement that already has a
-// current assignment of its own keeps it.
+// that read; if it was cleared or removed some other way in between, such as by detaching it, the retry takes the moved
+// copy back off the replacement. A replacement that apply did not create is left for a later sync, with the old object
+// keeping the assignment. A replacement that already has a current assignment of its own keeps it.
 func (h *Handler) moveTunnelAssignments(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, moves []tunnelAssignmentMove) (bool, error) {
+	withLock := func(_ context.Context, fn func() error) error { return fn() }
+	if h.gatewayClient != nil {
+		withLock = h.gatewayClient.WithTunnelAssignmentLock
+	}
 	storage := uncachedReads{c}
 
 	var cleared bool
 	for _, move := range moves {
 		var copied bool
-		if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			var from, to v1.MCPServerCatalogEntry
-			if err := storage.Get(ctx, move.from, &from); err != nil && !apierrors.IsNotFound(err) {
-				return err
-			} else if err != nil || from.Spec.TunnelAssignment == nil || *from.Spec.TunnelAssignment != move.assignment ||
-				from.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] != move.revision {
-				if copied {
-					return uncopyTunnelAssignment(ctx, storage, move)
-				}
-				return nil
-			}
-			if err := storage.Get(ctx, move.to, &to); err != nil {
-				return kclient.IgnoreNotFound(err)
-			}
-
-			if catalog.CurrentTunnelAssignment(&to) == nil {
-				if err := tunnel.ValidateReference(ctx, storage, move.assignment.TunnelName, move.assignment.ExpectedURL); err == nil {
-					to.Spec.TunnelAssignment = &move.assignment
-					if to.Annotations == nil {
-						to.Annotations = make(map[string]string, 1)
+		if err := withLock(ctx, func() error {
+			return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				var from, to v1.MCPServerCatalogEntry
+				if err := storage.Get(ctx, move.from, &from); err != nil && !apierrors.IsNotFound(err) {
+					return err
+				} else if err != nil || from.Spec.TunnelAssignment == nil || *from.Spec.TunnelAssignment != move.assignment ||
+					from.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] != move.revision {
+					if copied {
+						return uncopyTunnelAssignment(ctx, storage, move)
 					}
-					to.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = move.revision
-					// Admission rejects the write if the tunnel stopped allowing the URL after the check above.
-					if err := c.Update(ctx, &to); err == nil {
-						copied = true
-					} else if !apierrors.IsBadRequest(err) {
+					return nil
+				}
+				if err := storage.Get(ctx, move.to, &to); err != nil {
+					return kclient.IgnoreNotFound(err)
+				}
+
+				if catalog.CurrentTunnelAssignment(&to) == nil {
+					if err := tunnel.ValidateReference(ctx, storage, move.assignment.TunnelName, move.assignment.ExpectedURL); err == nil {
+						to.Spec.TunnelAssignment = &move.assignment
+						if to.Annotations == nil {
+							to.Annotations = make(map[string]string, 1)
+						}
+						to.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = move.revision
+						// Admission rejects the write if the tunnel stopped allowing the URL after the check above.
+						if err := c.Update(ctx, &to); err == nil {
+							copied = true
+						} else if !apierrors.IsBadRequest(err) {
+							return err
+						}
+					} else if !tunnel.IsInvalidReference(err) {
 						return err
 					}
-				} else if !tunnel.IsInvalidReference(err) {
+				}
+
+				from.Spec.TunnelAssignment = nil
+				delete(from.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+				if err := c.Update(ctx, &from); err != nil {
 					return err
 				}
-			}
-
-			from.Spec.TunnelAssignment = nil
-			delete(from.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
-			if err := c.Update(ctx, &from); err != nil {
-				return err
-			}
-			cleared = true
-			return nil
+				cleared = true
+				return nil
+			})
 		}); err != nil {
 			return cleared, err
 		}

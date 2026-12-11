@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
@@ -41,13 +42,16 @@ type tunnelVMCPFixture struct {
 	handler *Handler
 }
 
-// deleteDuringMoveClient clears the old object's assignment the first time the replacement is written, the way a
-// concurrent delete through the assignment API would.
+// deleteDuringMoveClient clears the old object's assignment the first time the replacement is written, the way a writer
+// that does not take the tunnel assignment lock, such as detaching the entry, could. It also records whether the
+// assignment API's delete could have taken that lock at that moment, which it must not while the move is in progress.
 type deleteDuringMoveClient struct {
 	kclient.WithWatch
 	t        *testing.T
+	lock     func(context.Context, func() error) error
 	from, to kclient.ObjectKey
 	done     bool
+	lockErr  error
 }
 
 func writeRemoteEntry(t *testing.T, dir, key, displayName string) {
@@ -589,8 +593,8 @@ func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
 		wantOld     *v1.CatalogEntryTunnelAssignment
 		wantNew     *v1.CatalogEntryTunnelAssignment
 		wantCleared bool
-		// deleteDuring clears the old object's assignment just before the move writes the replacement, as the
-		// assignment API's delete does.
+		// deleteDuring clears the old object's assignment just before the move writes the replacement, and checks
+		// that the assignment API's delete is locked out meanwhile.
 		deleteDuring bool
 	}{
 		{
@@ -622,13 +626,19 @@ func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
 				objects = append(objects, tt.replacement)
 			}
 			client := newCatalogFakeClient(objects...)
+			handler := newParseTestHandler(t)
+			var during *deleteDuringMoveClient
 			if tt.deleteDuring {
-				client = &deleteDuringMoveClient{WithWatch: client, t: t, from: move.from, to: move.to}
+				during = &deleteDuringMoveClient{WithWatch: client, t: t, lock: handler.gatewayClient.WithTunnelAssignmentLock, from: move.from, to: move.to}
+				client = during
 			}
 
-			cleared, err := newParseTestHandler(t).moveTunnelAssignments(t.Context(), client, catalog, []tunnelAssignmentMove{move})
+			cleared, err := handler.moveTunnelAssignments(t.Context(), client, catalog, []tunnelAssignmentMove{move})
 			require.NoError(t, err)
 			require.Equal(t, tt.wantCleared, cleared)
+			if during != nil {
+				require.ErrorIs(t, during.lockErr, context.DeadlineExceeded)
+			}
 
 			var old, replacement v1.MCPServerCatalogEntry
 			require.NoError(t, client.Get(t.Context(), move.from, &old))
@@ -779,6 +789,10 @@ func TestCatalogSyncRemovesEntriesWhenOnlyRoutesFail(t *testing.T) {
 func (c *deleteDuringMoveClient) Update(ctx context.Context, obj kclient.Object, opts ...kclient.UpdateOption) error {
 	if !c.done && kclient.ObjectKeyFromObject(obj) == c.to {
 		c.done = true
+		probe, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		c.lockErr = c.lock(probe, func() error { return nil })
+		cancel()
+
 		var from v1.MCPServerCatalogEntry
 		require.NoError(c.t, c.Get(ctx, c.from, &from))
 		from.Spec.TunnelAssignment = nil

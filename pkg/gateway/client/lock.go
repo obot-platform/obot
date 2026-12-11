@@ -9,9 +9,10 @@ import (
 // The IDs of the locks taken with withAdvisoryLock. They must not change, so replicas running different versions
 // during an upgrade take the same lock.
 const (
-	claudeProvisionAdvisoryLockID int64 = 672046923
-	computeAdvisoryLockID         int64 = 0x6f626f744d435043 // "obotMCPC"
-	tunnelPolicyAdvisoryLockID    int64 = 0x6f626f7454554e4c // "obotTUNL"
+	claudeProvisionAdvisoryLockID  int64 = 672046923
+	computeAdvisoryLockID          int64 = 0x6f626f744d435043 // "obotMCPC"
+	tunnelPolicyAdvisoryLockID     int64 = 0x6f626f7454554e4c // "obotTUNL"
+	tunnelAssignmentAdvisoryLockID int64 = 0x6f626f7454554e41 // "obotTUNA"
 )
 
 // withAdvisoryLock runs fn while holding the Postgres advisory lock id, which is held across Obot replicas.
@@ -68,4 +69,17 @@ func (c *Client) WithTunnelPolicyLock(ctx context.Context, fn func() error) erro
 		return c.withGate(ctx, tunnelPolicyAdvisoryLockID, fn)
 	}
 	return c.withAdvisoryLock(ctx, tunnelPolicyAdvisoryLockID, fn)
+}
+
+// WithTunnelAssignmentLock runs fn while holding the lock that serializes clearing a catalog entry's tunnel assignment
+// with catalog sync moving one to a renamed entry. Each spans two objects, so without the lock a clear could miss a copy
+// the move is about to make.
+//
+// It is separate from the tunnel policy lock because storage admission takes that lock for the move's write. Nothing
+// takes this lock while holding the tunnel policy lock, so the two cannot deadlock.
+func (c *Client) WithTunnelAssignmentLock(ctx context.Context, fn func() error) error {
+	if c.db.WithContext(ctx).Name() != "postgres" {
+		return c.withGate(ctx, tunnelAssignmentAdvisoryLockID, fn)
+	}
+	return c.withAdvisoryLock(ctx, tunnelAssignmentAdvisoryLockID, fn)
 }
