@@ -28,6 +28,14 @@ const (
 	oauthRouteTestURL = "https://remote.example.com/mcp"
 )
 
+// writeBeforeUpdateClient runs before, once, just ahead of the first update, so that update conflicts the way it would
+// after another writer's change.
+type writeBeforeUpdateClient struct {
+	kclient.WithWatch
+	before func()
+	done   bool
+}
+
 func newFakeClient(t *testing.T, objects ...kclient.Object) kclient.WithWatch {
 	t.Helper()
 	return newFakeClientWithLists(t, func(ctx context.Context, c kclient.WithWatch, list kclient.ObjectList, _ bool, opts ...kclient.ListOption) error {
@@ -53,7 +61,9 @@ func newFakeClientWithLists(t *testing.T, list func(ctx context.Context, c kclie
 		WithIndex(&v1.MCPServerInstance{}, "spec.mcpServerName", func(obj kclient.Object) []string {
 			return []string{obj.(*v1.MCPServerInstance).Spec.MCPServerName}
 		}).
-		WithInterceptorFuncs(interceptor.Funcs{List: func(ctx context.Context, c kclient.WithWatch, objects kclient.ObjectList, opts ...kclient.ListOption) error {
+		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c kclient.WithWatch, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+			return c.Get(ctx, key, untriggered.Unwrap(obj).(kclient.Object), opts...)
+		}, List: func(ctx context.Context, c kclient.WithWatch, objects kclient.ObjectList, opts ...kclient.ListOption) error {
 			if holder, ok := objects.(*untriggered.HolderList); ok {
 				return list(ctx, c, holder.ObjectList, holder.IsUncached(), opts...)
 			}
@@ -582,6 +592,28 @@ func setTunnel(t *testing.T, client kclient.Client, name, tunnel string) {
 	require.NoError(t, client.Update(t.Context(), &server))
 }
 
+// TestClearOAuthGrantsKeepsGrantAuthorizedBeforeRouteIsRecorded checks that a conflict recording the route does not
+// repeat the clear: a grant authorized through the new route after the clear, made just before another write to the
+// server, is kept.
+func TestClearOAuthGrantsKeepsGrantAuthorizedBeforeRouteIsRecorded(t *testing.T) {
+	gateway := newTestGatewayClient(t)
+	base := newFakeClient(t, newRemoteServer("server", "t1", "direct"))
+	seedOAuthToken(t, gateway, "user", "server")
+	client := &writeBeforeUpdateClient{WithWatch: base, before: func() {
+		seedOAuthToken(t, gateway, "user", "server")
+		var server v1.MCPServer
+		require.NoError(t, base.Get(t.Context(), kclient.ObjectKey{Namespace: "default", Name: "server"}, &server))
+		server.Status.DeploymentStatus = "Available"
+		require.NoError(t, base.Status().Update(t.Context(), &server))
+	}}
+
+	stored, err := clearOAuthGrants(t.Context(), t, gateway, client, "server")
+	require.NoError(t, err)
+
+	assert.Equal(t, "t1", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+	assert.True(t, hasOAuthToken(t, gateway, "user", "server"))
+}
+
 func TestClearOAuthGrantsRecordsRouteWithoutClearing(t *testing.T) {
 	gateway := newTestGatewayClient(t)
 	client := newFakeClient(t, newRemoteServer("server", "t1", ""))
@@ -722,4 +754,12 @@ func TestClearOAuthGrantsKeepsAnnotationWhenDeleteFails(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "t1", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
 	assert.False(t, hasOAuthToken(t, gateway, "user", "server"))
+}
+
+func (c *writeBeforeUpdateClient) Update(ctx context.Context, obj kclient.Object, opts ...kclient.UpdateOption) error {
+	if !c.done {
+		c.done = true
+		c.before()
+	}
+	return c.WithWatch.Update(ctx, obj, opts...)
 }

@@ -22,6 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/util/retry"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -623,10 +624,29 @@ func (h *Handler) ClearOAuthGrantsOnRouteChange(req router.Request, _ router.Res
 		}
 	}
 
-	// Recorded only after the deletes succeed, so a failed delete is retried on the next reconcile.
-	if server.Annotations == nil {
-		server.Annotations = map[string]string{}
-	}
-	server.Annotations[v1.MCPServerOAuthRouteAnnotation] = route
-	return req.Client.Update(req.Ctx, server)
+	// Recorded only after the deletes succeed, so a failed delete is retried on the next reconcile. Another write to the
+	// server in between, such as a status update, makes this write conflict. Retrying the whole handler would delete
+	// again, including grants authorized through the new route since, so the route is recorded on a fresh read instead,
+	// as long as that read still has the route the grants were cleared for. If it has another, the reconcile for that
+	// change clears again.
+	key := kclient.ObjectKeyFromObject(server)
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if server.Annotations == nil {
+			server.Annotations = map[string]string{}
+		}
+		server.Annotations[v1.MCPServerOAuthRouteAnnotation] = route
+		err := req.Client.Update(req.Ctx, server)
+		if !apierrors.IsConflict(err) {
+			return err
+		}
+		var latest v1.MCPServer
+		if err := req.Client.Get(req.Ctx, key, untriggered.UncachedGet(&latest)); err != nil {
+			return err
+		}
+		if latest.Spec.Manifest.RemoteConfig == nil || cmp.Or(latest.Spec.Manifest.RemoteConfig.TunnelName, "direct") != route {
+			return nil
+		}
+		server = &latest
+		return err
+	})
 }

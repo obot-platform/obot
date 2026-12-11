@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/obot-platform/nah/pkg/router"
+	"github.com/obot-platform/nah/pkg/untriggered"
 	"github.com/obot-platform/obot/apiclient/types"
 	gatewayclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaydb "github.com/obot-platform/obot/pkg/gateway/db"
@@ -19,11 +20,20 @@ import (
 	"golang.org/x/oauth2"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
 	oauthRouteURL = "https://remote.example.com/mcp"
 )
+
+// writeBeforeUpdateClient runs before, once, just ahead of the first update, so that update conflicts the way it would
+// after another writer's change.
+type writeBeforeUpdateClient struct {
+	kclient.WithWatch
+	before func()
+	done   bool
+}
 
 func newOAuthRouteGateway(t *testing.T) *gatewayclient.Client {
 	t.Helper()
@@ -108,8 +118,35 @@ func setComponentTunnel(t *testing.T, client kclient.Client, componentID, tunnel
 	require.NoError(t, client.Update(t.Context(), &vmcp))
 }
 
+// newOAuthRouteClient builds a fake controller client that, like the controller's, accepts nah's untriggered wrappers.
 func newOAuthRouteClient(vmcp *v1.VMCP) kclient.WithWatch {
-	return fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(vmcp).Build()
+	return fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(vmcp).
+		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c kclient.WithWatch, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+			return c.Get(ctx, key, untriggered.Unwrap(obj).(kclient.Object), opts...)
+		}}).
+		Build()
+}
+
+// TestClearPreconfiguredOAuthKeepsGrantAuthorizedBeforeRoutesAreRecorded checks that a conflict recording the routes
+// does not repeat the clear: a grant authorized through the new route after the clear, whose status write caused the
+// conflict, is kept.
+func TestClearPreconfiguredOAuthKeepsGrantAuthorizedBeforeRoutesAreRecorded(t *testing.T) {
+	gateway := newOAuthRouteGateway(t)
+	base := newOAuthRouteClient(oauthRouteVMCP(t, map[string]string{"remote": "direct"}, remoteComponent("remote", "t1")))
+	seedGrant(t, gateway, "remote")
+	client := &writeBeforeUpdateClient{WithWatch: base, before: func() {
+		seedGrant(t, gateway, "remote")
+		var vmcp v1.VMCP
+		require.NoError(t, base.Get(t.Context(), kclient.ObjectKey{Namespace: "default", Name: "vmcp"}, &vmcp))
+		vmcp.Labels = map[string]string{"written": "true"}
+		require.NoError(t, base.Update(t.Context(), &vmcp))
+	}}
+
+	routes, err := clearGrantsOnRouteChange(t.Context(), t, gateway, client)
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]string{"remote": "t1"}, routes)
+	assert.True(t, hasGrant(t, gateway, "remote"))
 }
 
 func TestClearPreconfiguredOAuthRecordsRoutesWithoutClearing(t *testing.T) {
@@ -264,4 +301,12 @@ func TestClearPreconfiguredOAuthKeepsRoutesWhenDeleteFails(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"a": "t1"}, routes)
 	assert.False(t, hasGrant(t, gateway, "a"))
+}
+
+func (c *writeBeforeUpdateClient) Update(ctx context.Context, obj kclient.Object, opts ...kclient.UpdateOption) error {
+	if !c.done {
+		c.done = true
+		c.before()
+	}
+	return c.WithWatch.Update(ctx, obj, opts...)
 }
