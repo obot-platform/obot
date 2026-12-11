@@ -46,6 +46,10 @@ type MCPServerCatalogEntryStatus struct {
 	LastUpdated *metav1.Time `json:"lastUpdated,omitempty"`
 	// ToolPreviewsLastGenerated is the timestamp when the tool previews were last generated for this catalog entry.
 	ToolPreviewsLastGenerated *metav1.Time `json:"toolPreviewsLastGenerated,omitempty"`
+	// ToolPreview is the live tools/list result observed for this catalog entry. It is stored on
+	// status so it is never written to the spec or back to a Git source, and it survives catalog
+	// syncs. It is only populated for entries whose spec cannot be edited.
+	ToolPreview []types.MCPServerTool `json:"toolPreview,omitempty"`
 	// ManifestHash is a SHA256 hash of the catalog entry configuration used to detect changes.
 	ManifestHash string `json:"manifestHash,omitempty"`
 	// NeedsUpdate indicates whether this composite catalog entry's component snapshots have drifted from their sources.

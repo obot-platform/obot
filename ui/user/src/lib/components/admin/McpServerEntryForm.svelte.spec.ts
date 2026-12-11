@@ -167,6 +167,29 @@ it('keeps local login mounted and avoids a preview loop after a consumed attempt
 	await vi.waitFor(() => expect(calls).toBe(3));
 });
 
+it('allows populating a tool preview for a read-only sourced entry', async () => {
+	await preparePageData();
+	const entry = createMCPCatalogEntry({
+		id: 'git-entry',
+		name: 'Git Entry',
+		runtime: 'remote',
+		sourceURL: 'https://github.com/obot-platform/mcp-catalog',
+		manifest: { remoteConfig: { fixedURL: 'https://mcp.example' } }
+	});
+
+	render(McpServerEntryForm, {
+		entry,
+		id: 'default',
+		entity: 'catalog',
+		type: 'remote',
+		readonly: true,
+		allowToolPreviewGeneration: true,
+		isDialogView: true
+	});
+	await page.getByRole('button', { name: 'Tools', exact: true }).click();
+	await expect.element(page.getByRole('button', { name: 'Populate Tool Preview' })).toBeVisible();
+});
+
 it('shows read-only admins the tool preview instead of connecting for live tools', async () => {
 	await preparePageData({
 		profile: createMockProfile([Group.ADMIN_READONLY, Group.USER])
