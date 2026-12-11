@@ -1031,7 +1031,12 @@ func (h *MCPCatalogHandler) GenerateVMCPComponentToolPreviews(req api.Context) e
 	}
 
 	if serverConfig.Runtime == types.RuntimeBuiltin {
-		return h.writeVMCPComponentToolPreview(req, vmcp, component, adminmcp.ToolPreview())
+		switch component.MCPServerCatalogEntryID {
+		case adminmcp.EntryID:
+			return h.writeVMCPComponentToolPreview(req, vmcp, component, adminmcp.ToolPreview())
+		default:
+			return types.NewErrNotFound("no built-in MCP server serves catalog entry %q", component.MCPServerCatalogEntryID)
+		}
 	}
 	if serverConfig.Runtime == types.RuntimeRemote {
 		oauthURL, err := h.oauthChecker.CheckForMCPToolAuth(req, server, serverConfig, "system", server.Name, "")
