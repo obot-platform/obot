@@ -134,14 +134,16 @@ type File struct {
 
 type ComponentServer struct {
 	// ComponentID is the vMCP component the server serves.
-	ComponentID         string               `json:"componentID,omitempty"`
-	MCPServerInstanceID string               `json:"mcpServerInstanceID,omitempty"`
-	DisableTools        bool                 `json:"disableTools,omitempty"`
-	Name                string               `json:"name"`
-	DisplayName         string               `json:"displayName"`
-	URL                 string               `json:"url"`
-	Tools               []types.ToolOverride `json:"tools"`
-	ToolPrefix          string               `json:"toolPrefix"`
+	ComponentID         string `json:"componentID,omitempty"`
+	MCPServerInstanceID string `json:"mcpServerInstanceID,omitempty"`
+	DisableTools        bool   `json:"disableTools,omitempty"`
+	Name                string `json:"name"`
+	DisplayName         string `json:"displayName"`
+	URL                 string `json:"url"`
+	// TunnelName is the tunnel that reaches the component, when its server uses one.
+	TunnelName string               `json:"tunnelName,omitempty"`
+	Tools      []types.ToolOverride `json:"tools"`
+	ToolPrefix string               `json:"toolPrefix"`
 	// OAuthGrant is the vMCP's preconfigured OAuth grant a connection to the component uses, as the gateway selected it
 	// when it connected the caller, user or agent. It is nil when the vMCP holds no grant for the component. The gateway
 	// reports an authorization failure of a component with a grant as the grant being invalid, to an agent, and as one

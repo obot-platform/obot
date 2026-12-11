@@ -472,6 +472,29 @@ func (m *Manager) ConnectionsContext(ctx context.Context) ([]apitypes.TunnelConn
 	return result, nil
 }
 
+// TunnelConnected reports whether the named tunnel currently has a local or
+// peer-advertised session. A tunnel that is not configured is not connected.
+func (m *Manager) TunnelConnected(ctx context.Context, name string) (bool, error) {
+	if m == nil {
+		return false, nil
+	}
+	if err := apitypes.ValidateTunnelName(name); err != nil {
+		return false, err
+	}
+	var configuredTunnel v1.MCPTunnel
+	if err := m.tunnels.Get(ctx, kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: name}, &configuredTunnel); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to load tunnel %q: %w", name, err)
+	}
+	key, err := configuredTunnelSessionKey(&configuredTunnel)
+	if err != nil {
+		return false, err
+	}
+	return m.remoteDialer.HasSession(key), nil
+}
+
 // Disconnect closes all tunnel clients with this name attached to this
 // replica. Call DisconnectCredential when the previous credential ID is
 // available so clients attached to other replicas can also be reached.
