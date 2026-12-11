@@ -28,22 +28,16 @@ Direct-destination validation can also reject a private fixed URL before an entr
 - Entries without the flag still support optional tunnel assignments.
 - Git rejects concrete tunnel IDs.
 - Entries using `tunnelRequired` must set `minObotVersion` to the first release supporting it or later and be published only to installations that enforce that version gate.
-- A new API endpoint is added to support tunnel assignment by the Terraform provider. The API resolves the entry by catalog ID, source URL, and `entryKey`, giving Terraform a lookup that does not depend on the entry's display name or object ID.
+- A new API endpoint is added to support tunnel assignment by the Terraform provider. The API resolves the entry by catalog ID, source URL, and `entryKey`, giving Terraform a stable lookup across eligible renames.
 
 ### Tunnel assignment identity and approval
 
 Obot stores the tunnel ID and approved fixed URL together on the existing catalog entry in an administrator-managed field outside the Git manifest.
 Obot resolves the entry by catalog ID, exact configured source URL, and the explicit Git `entryKey`.
-The assignment is tied to the entry's current state.
-Catalog sync names every entry from its display name, as it always has, and does not keep an entry's object ID across a rename.
-Renaming an entry in Git therefore replaces its catalog entry, and the saved assignment is removed with the old one, or cleared if servers keep it as a detached entry.
-The API finds the replacement by the same source URL and `entryKey`, so the operator applies the assignment again without changing the Terraform configuration.
-A sync that cannot parse a whole source skips removing missing entries, so after a rename the old and the new object can both exist for a while.
-The API then resolves the most recently created one, which is the replacement, and sync clears the superseded object's assignment as soon as it sees the rename and the replacement is applied, so it no longer blocks changes to the tunnel.
-If the entry is renamed and then renamed back while the source still fails to parse, the most recently created object is the interim one, so an assignment applied in that window is cleared by the next sync. Applying it again after the source is fixed restores it.
-A key that a source defines twice is not treated as evidence of a rename, so a mistaken duplicate does not clear an assignment.
-Changing the source URL or entry key requires a new tunnel assignment. Sync updates the entry in place and clears an assignment that was saved for another source or key, so a stale approval cannot become current again if they return.
-The catalog records a revision for each source whenever the source is added, and an assignment is current only while the revision it was saved under still matches, so a source that is removed and added again never inherits an old approval.
+Catalog sync keeps the entry's tunnel assignment across an eligible rename when that identity matches unambiguously, so Git updates and administrators operate on the same assignment.
+Sync still names the entry from its display name, so a rename replaces the object and the assignment moves to the replacement. While a partial sync leaves both objects in place, the API resolves the most recently created one, which is the replacement.
+Changing the source URL or entry key requires a new tunnel assignment.
+Re-adding a source through the catalog API never restores a saved tunnel assignment on its leftover entries: the catalog records a revision for each source whenever the source is added, and an assignment counts only under the revision it was saved with.
 
 ### Admin API
 
@@ -122,8 +116,7 @@ An unflagged entry must pass ordinary import validation and can use a direct con
 An administrator can still assign an allowed tunnel to that entry, for example to send traffic through a specific network.
 
 Storing the tunnel assignment on the catalog entry ties its lifetime to that entry.
-The lookup by source URL and `entryKey` lets Terraform address an entry without knowing its object ID, and it keeps working after a rename.
-Tying the assignment to the entry's current state keeps catalog sync unchanged for every catalog: a rename, like a change of source or key, means the operator approves the assignment again.
+The stable lookup lets Terraform address a renamed entry through the same API identity while catalog sync preserves the administrator-approved fields.
 The tunnel allowlist controls where the tunnel can send requests, while the approved URL records which destination the operator intended for this entry.
 
 ## Consequences
@@ -131,9 +124,6 @@ The tunnel allowlist controls where the tunnel can send requests, while the appr
 Obot blocks tunnel deletion or allowlist narrowing while a saved tunnel assignment or serving snapshot still depends on the affected route, including snapshots whose source entry has been removed.
 These checks also apply when assignments, snapshots, and tunnel policies change concurrently.
 Operators may need to clear the tunnel assignment, update or retire affected snapshots, and then remove the tunnel in a separate Terraform apply.
-
-A rename in Git removes the entry's tunnel assignment until Terraform is applied again, because nothing re-applies Terraform when Git changes.
-A tunnel-required entry is unavailable in the meantime, and the status shows the missing assignment.
 
 ## References
 

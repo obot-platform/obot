@@ -17,6 +17,7 @@ import (
 	storagescheme "github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -206,11 +207,17 @@ func TestDeleteTunnelAssignmentClearsAnAssignmentThatIsNotCurrent(t *testing.T) 
 			},
 		},
 	}
+	// A rename's old object, which keeps the assignment until catalog sync moves it to the entry resolved here. The
+	// delete must clear it too, or the move would bring the assignment back.
+	renamedFrom := entry.DeepCopy()
+	renamedFrom.Name = "inventory-old"
+	renamedFrom.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+	entry.CreationTimestamp = metav1.Now()
 	storage := fake.NewClientBuilder().WithScheme(storagescheme.Scheme).
 		WithIndex(entry, "spec.mcpCatalogName", func(obj kclient.Object) []string {
 			return []string{obj.(*v1.MCPServerCatalogEntry).Spec.MCPCatalogName}
 		}).
-		WithObjects(catalog, entry).Build()
+		WithObjects(catalog, entry, renamedFrom).Build()
 	require.Nil(t, catalog.CurrentTunnelAssignment(entry), "the assignment must not be current for this test")
 
 	path := "/api/mcp-catalogs/" + catalog.Name + "/entries/by-key/inventory/tunnel?sourceURL=" + url.QueryEscape(source)
@@ -218,9 +225,11 @@ func TestDeleteTunnelAssignmentClearsAnAssignmentThatIsNotCurrent(t *testing.T) 
 	require.NoError(t, (&MCPCatalogHandler{}).DeleteTunnelAssignment(req))
 	require.Equal(t, http.StatusNoContent, response.Code)
 
-	require.NoError(t, storage.Get(t.Context(), kclient.ObjectKeyFromObject(entry), entry))
-	require.Nil(t, entry.Spec.TunnelAssignment)
-	require.NotContains(t, entry.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+	for _, cleared := range []*v1.MCPServerCatalogEntry{entry, renamedFrom} {
+		require.NoError(t, storage.Get(t.Context(), kclient.ObjectKeyFromObject(cleared), cleared))
+		require.Nil(t, cleared.Spec.TunnelAssignment, "%s kept the assignment", cleared.Name)
+		require.NotContains(t, cleared.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+	}
 }
 
 // TestCatalogTunnelAssignmentSeparatesInvalidFromUnchecked checks that an assignment to a tunnel that does not exist is

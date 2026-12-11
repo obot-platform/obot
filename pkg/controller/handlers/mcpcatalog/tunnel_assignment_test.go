@@ -8,6 +8,7 @@ import (
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -36,6 +37,18 @@ func listEntries(t *testing.T, client kclient.Client) []v1.MCPServerCatalogEntry
 	var entries v1.MCPServerCatalogEntryList
 	require.NoError(t, client.List(t.Context(), &entries))
 	return entries.Items
+}
+
+// officeTunnel is the tunnel assignTunnel names, allowing the URL writeRemoteEntry gives every entry.
+func officeTunnel() *v1.MCPTunnel {
+	return &v1.MCPTunnel{
+		Name:      "mt1office",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPTunnelSpec{Manifest: types.MCPTunnelManifest{
+			DisplayName: "Office",
+			AllowedURLs: []string{"https://1.1.1.1/mcp"},
+		}},
+	}
 }
 
 // assignTunnel saves an assignment on the entry for its current source and key, as the admin API does.
@@ -117,14 +130,18 @@ func TestCatalogSyncClearsAssignmentWhenAnotherKeyTakesTheEntry(t *testing.T) {
 	require.Nil(t, entries[0].Spec.TunnelAssignment)
 }
 
-// TestCatalogSyncRenameReplacesEntryAndItsAssignment checks that renaming an entry in Git replaces it, as it always has,
-// and that its assignment does not follow: it is removed with an unused entry, and cleared when servers keep the old
-// entry as a detached one. An administrator applies the assignment again to the entry that replaces it.
-func TestCatalogSyncRenameReplacesEntryAndItsAssignment(t *testing.T) {
+// TestCatalogSyncRenameMovesAssignmentToReplacement checks that renaming an entry in Git replaces its object, as it
+// always has, and that a current assignment moves to the replacement: it was approved for the source and key, which
+// did not change. The sync keeps the old object until the move has taken its assignment and requests another, which
+// removes it when unused, or detaches it without the assignment when servers keep it. An assignment that is no longer
+// current, or whose tunnel no longer allows its URL, does not move.
+func TestCatalogSyncRenameMovesAssignmentToReplacement(t *testing.T) {
 	for _, tt := range []struct {
-		name         string
-		withServer   bool
-		wantDetached bool
+		name          string
+		withServer    bool
+		staleRevision bool
+		noTunnel      bool
+		wantDetached  bool
 	}{
 		{
 			name: "unused entry",
@@ -134,6 +151,14 @@ func TestCatalogSyncRenameReplacesEntryAndItsAssignment(t *testing.T) {
 			withServer:   true,
 			wantDetached: true,
 		},
+		{
+			name:          "assignment that is not current",
+			staleRevision: true,
+		},
+		{
+			name:     "tunnel that was deleted",
+			noTunnel: true,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -141,10 +166,17 @@ func TestCatalogSyncRenameReplacesEntryAndItsAssignment(t *testing.T) {
 			catalog := testCatalog()
 			catalog.Spec.SourceURLs = []string{dir}
 			client := newCatalogFakeClient(catalog)
+			if !tt.noTunnel {
+				require.NoError(t, client.Create(t.Context(), officeTunnel()))
+			}
 			handler := newParseTestHandler(t)
 
 			syncCatalog(t, handler, client, catalog)
-			entry := assignTunnel(t, client, listEntries(t, client)[0])
+			revision := catalog.TunnelSourceRevision(dir)
+			if tt.staleRevision {
+				revision = "a-removed-revision"
+			}
+			entry := assignTunnelWithRevision(t, client, listEntries(t, client)[0], revision)
 			if tt.withServer {
 				require.NoError(t, client.Create(t.Context(), &v1.MCPServer{
 					Name:      "ms1inventory",
@@ -156,6 +188,12 @@ func TestCatalogSyncRenameReplacesEntryAndItsAssignment(t *testing.T) {
 			writeRemoteEntry(t, dir, "inventory", "Warehouse Inventory")
 			syncCatalog(t, handler, client, catalog)
 			require.Empty(t, catalog.Status.SyncErrors)
+			if !tt.staleRevision {
+				require.Len(t, listEntries(t, client), 2, "the old object was removed before the move took its assignment")
+				require.Contains(t, catalog.Annotations, v1.MCPCatalogSyncAnnotation, "no sync was requested to remove the old object")
+			}
+			syncCatalog(t, handler, client, catalog)
+			require.NotContains(t, catalog.Annotations, v1.MCPCatalogSyncAnnotation, "the follow-up sync requested another")
 
 			var replacement *v1.MCPServerCatalogEntry
 			var old *v1.MCPServerCatalogEntry
@@ -168,7 +206,12 @@ func TestCatalogSyncRenameReplacesEntryAndItsAssignment(t *testing.T) {
 			}
 			require.NotNil(t, replacement, "the renamed entry was not created")
 			require.Equal(t, "Warehouse Inventory", replacement.Spec.Manifest.Name)
-			require.Nil(t, replacement.Spec.TunnelAssignment, "the assignment followed the rename")
+			if tt.staleRevision || tt.noTunnel {
+				require.Nil(t, replacement.Spec.TunnelAssignment, "an assignment that cannot count followed the rename")
+			} else {
+				require.Equal(t, entry.Spec.TunnelAssignment, replacement.Spec.TunnelAssignment, "the assignment did not follow the rename")
+				require.NotNil(t, catalog.CurrentTunnelAssignment(replacement))
+			}
 			if tt.wantDetached {
 				require.NotNil(t, old, "the used entry was removed")
 				require.True(t, old.Spec.Detached)
@@ -232,34 +275,43 @@ func TestCatalogSyncKeepsAssignmentWhenEntriesShareAnObjectName(t *testing.T) {
 	}
 }
 
-// TestCatalogSyncClearsSupersededAssignmentDuringPartialSync checks that when Git renames an entry while another file in
-// its source fails to parse, the assignment of the object the rename superseded is cleared at once. That sync cannot
-// remove the old object, and without this its assignment would keep counting as current, and keep blocking changes to
-// the tunnel, for as long as the parse error lasts.
-func TestCatalogSyncClearsSupersededAssignmentDuringPartialSync(t *testing.T) {
+// TestCatalogSyncMovesAssignmentDuringPartialSync checks that when Git renames an entry while another file in its source
+// fails to parse, the assignment moves to the replacement at once. That sync cannot remove the old object, so without
+// the move its assignment would keep counting as current, and keep blocking changes to the tunnel, for as long as the
+// parse error lasts. Renaming it back in the same state moves the assignment back to the original object.
+func TestCatalogSyncMovesAssignmentDuringPartialSync(t *testing.T) {
 	dir := t.TempDir()
 	writeRemoteEntry(t, dir, "inventory", "Inventory")
 	catalog := testCatalog()
 	catalog.Spec.SourceURLs = []string{dir}
-	client := newCatalogFakeClient(catalog)
+	client := newCatalogFakeClient(catalog, officeTunnel())
 	handler := newParseTestHandler(t)
 
 	syncCatalog(t, handler, client, catalog)
 	old := listEntries(t, client)[0]
 	old = assignTunnelWithRevision(t, client, old, catalog.TunnelSourceRevision(dir))
 	require.NotNil(t, catalog.CurrentTunnelAssignment(&old), "the assignment must be current for this test")
+	assignedNames := func() []string {
+		t.Helper()
+		var names []string
+		for _, entry := range listEntries(t, client) {
+			if catalog.CurrentTunnelAssignment(&entry) != nil {
+				names = append(names, entry.Spec.Manifest.Name)
+			}
+		}
+		return names
+	}
 
 	writeRemoteEntry(t, dir, "inventory", "Warehouse Inventory")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("name: [unclosed"), 0o600))
 	syncCatalog(t, handler, client, catalog)
 	require.NotEmpty(t, catalog.Status.SyncErrors, "the sync must be partial for this test")
+	require.Len(t, listEntries(t, client), 2, "a partial sync removes nothing")
+	require.Equal(t, []string{"Warehouse Inventory"}, assignedNames())
 
-	entries := listEntries(t, client)
-	require.Len(t, entries, 2, "a partial sync removes nothing")
-	for _, entry := range entries {
-		require.Nil(t, entry.Spec.TunnelAssignment, "%s kept an assignment", entry.Name)
-		require.Nil(t, catalog.CurrentTunnelAssignment(&entry))
-	}
+	writeRemoteEntry(t, dir, "inventory", "Inventory")
+	syncCatalog(t, handler, client, catalog)
+	require.Equal(t, []string{"Inventory"}, assignedNames())
 }
 
 // TestCatalogSyncKeepsAssignmentOfEntryMissingFromPartialSync checks that a parse error alone never clears an
@@ -416,6 +468,10 @@ func TestClearSupersededTunnelAssignmentsIgnoresEntriesThatAreNotApplied(t *test
 	stored := entry("shared", "first")
 	stored.Spec.TunnelAssignment = &v1.CatalogEntryTunnelAssignment{SourceURL: source, EntryKey: "first"}
 	client := newCatalogFakeClient(testCatalog(), stored)
+	clearSuperseded := func(objs []kclient.Object) error {
+		_, err := clearSupersededTunnelAssignments(t.Context(), client, testCatalog(), objs, nil)
+		return err
+	}
 	assignmentKept := func() bool {
 		t.Helper()
 		var got v1.MCPServerCatalogEntry
@@ -424,9 +480,108 @@ func TestClearSupersededTunnelAssignmentsIgnoresEntriesThatAreNotApplied(t *test
 	}
 
 	// The entry that would take the shared object was dropped before this runs, so only the first is applied.
-	require.NoError(t, clearSupersededTunnelAssignments(t.Context(), client, "default", []kclient.Object{entry("shared", "first")}, nil))
+	require.NoError(t, clearSuperseded([]kclient.Object{entry("shared", "first")}))
 	require.True(t, assignmentKept(), "an assignment was cleared for an entry that was not applied")
 
-	require.NoError(t, clearSupersededTunnelAssignments(t.Context(), client, "default", []kclient.Object{entry("shared", "first"), entry("shared", "second")}, nil))
+	require.NoError(t, clearSuperseded([]kclient.Object{entry("shared", "first"), entry("shared", "second")}))
 	require.False(t, assignmentKept(), "an assignment was kept for an entry the object no longer is")
+}
+
+// TestMoveTunnelAssignmentsRespectsCurrentState checks that a move planned by sync is written against current storage:
+// it does not bring back an assignment an administrator cleared after the move was planned, does not replace one the
+// administrator already saved on the replacement, and waits while the replacement does not exist yet.
+func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
+	const source = "https://example.com/catalog"
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{source}
+	catalog.SetSources([]string{source})
+	revision := catalog.TunnelSourceRevision(source)
+	assignment := v1.CatalogEntryTunnelAssignment{SourceURL: source, EntryKey: "inventory", TunnelName: "mt1office", ExpectedURL: "https://1.1.1.1/mcp"}
+	entry := func(name string, assigned *v1.CatalogEntryTunnelAssignment) *v1.MCPServerCatalogEntry {
+		e := &v1.MCPServerCatalogEntry{
+			Name:        name,
+			Namespace:   catalog.Namespace,
+			Annotations: map[string]string{},
+			Spec: v1.MCPServerCatalogEntrySpec{
+				MCPCatalogName: catalog.Name,
+				SourceURL:      source,
+				Manifest:       types.MCPServerCatalogEntryManifest{EntryKey: "inventory"},
+			},
+		}
+		if assigned != nil {
+			e.Spec.TunnelAssignment = assigned
+			e.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = revision
+		}
+		return e
+	}
+	move := tunnelAssignmentMove{
+		from:       kclient.ObjectKey{Namespace: catalog.Namespace, Name: "old"},
+		to:         kclient.ObjectKey{Namespace: catalog.Namespace, Name: "new"},
+		assignment: assignment,
+		revision:   revision,
+	}
+	own := assignment
+	own.TunnelName = "mt1other"
+
+	for _, tt := range []struct {
+		name        string
+		old         *v1.CatalogEntryTunnelAssignment
+		replacement *v1.MCPServerCatalogEntry
+		wantOld     *v1.CatalogEntryTunnelAssignment
+		wantNew     *v1.CatalogEntryTunnelAssignment
+		wantCleared bool
+	}{
+		{
+			name:        "cleared after planning",
+			replacement: entry("new", nil),
+		},
+		{
+			name:        "replacement already assigned",
+			old:         &assignment,
+			replacement: entry("new", &own),
+			wantNew:     &own,
+			wantCleared: true,
+		},
+		{
+			name:    "replacement not created",
+			old:     &assignment,
+			wantOld: &assignment,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			objects := []kclient.Object{catalog.DeepCopy(), officeTunnel(), entry("old", tt.old)}
+			if tt.replacement != nil {
+				objects = append(objects, tt.replacement)
+			}
+			client := newCatalogFakeClient(objects...)
+
+			cleared, err := newParseTestHandler(t).moveTunnelAssignments(t.Context(), client, catalog, []tunnelAssignmentMove{move})
+			require.NoError(t, err)
+			require.Equal(t, tt.wantCleared, cleared)
+
+			var old, replacement v1.MCPServerCatalogEntry
+			require.NoError(t, client.Get(t.Context(), move.from, &old))
+			require.Equal(t, tt.wantOld, old.Spec.TunnelAssignment)
+			if tt.replacement != nil {
+				require.NoError(t, client.Get(t.Context(), move.to, &replacement))
+				require.Equal(t, tt.wantNew, replacement.Spec.TunnelAssignment)
+			}
+		})
+	}
+}
+
+// TestRenamedToSkipsAnObjectAnotherEntryTakesOver checks that a rename is not followed onto an object that a later
+// entry with the same display name ends up as, which would put the assignment on another source's entry.
+func TestRenamedToSkipsAnObjectAnotherEntryTakesOver(t *testing.T) {
+	from := kclient.ObjectKey{Namespace: "default", Name: "old"}
+	to := kclient.ObjectKey{Namespace: "default", Name: "warehouse"}
+	renamed := sourceEntryKey{"https://a.example.com", "inventory"}
+	desired := map[sourceEntryKey]map[string]bool{renamed: {"warehouse": true}}
+
+	got, ok := renamedTo(from, renamed, desired, map[kclient.ObjectKey]sourceEntryKey{to: renamed})
+	require.True(t, ok)
+	require.Equal(t, to, got)
+
+	_, ok = renamedTo(from, renamed, desired, map[kclient.ObjectKey]sourceEntryKey{to: {"https://b.example.com", "warehouse"}})
+	require.False(t, ok)
 }

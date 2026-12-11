@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/obot-platform/nah/pkg/apply"
+	"github.com/obot-platform/nah/pkg/untriggered"
 	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/storage/scheme"
@@ -18,6 +19,7 @@ import (
 	ktypes "k8s.io/apimachinery/pkg/types"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 type serverListCountingClient struct {
@@ -344,6 +346,10 @@ func newCatalogFakeClient(objects ...kclient.Object) kclient.WithWatch {
 			return []string{server.Spec.MCPServerCatalogEntryName}
 		}).
 		WithObjects(objects...).
+		// The controller's client reads untriggered objects from storage; the fake has only one.
+		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c kclient.WithWatch, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+			return c.Get(ctx, key, untriggered.Unwrap(obj).(kclient.Object), opts...)
+		}}).
 		Build()
 }
 
