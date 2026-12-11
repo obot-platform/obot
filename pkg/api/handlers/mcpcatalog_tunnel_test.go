@@ -90,6 +90,8 @@ func TestSyncedCatalogTunnelAssignment(t *testing.T) {
 	require.ErrorContains(t, handler.GetTunnelAssignment(req), "tunnel assignment not found")
 	req.User = testUserWithRole("auditor", types.GroupAuditor)
 	require.ErrorContains(t, handler.GetTunnelAssignment(req), "require an administrator")
+	req.User = testUserWithRole("readonly-admin", types.GroupAdminReadonly)
+	require.ErrorContains(t, handler.GetTunnelAssignment(req), "tunnel assignment not found")
 
 	input := catalogTunnelAssignmentRequest{TunnelName: configuredTunnel.Name, ExpectedURL: target}
 	stale := input

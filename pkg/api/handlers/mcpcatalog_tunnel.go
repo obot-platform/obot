@@ -26,11 +26,6 @@ type catalogTunnelAssignmentResponse struct {
 }
 
 func resolveTunnelAssignmentEntry(req api.Context, catalog *v1.MCPCatalog) (*v1.MCPServerCatalogEntry, error) {
-	// Auditors can read catalog inventory. Assignment endpoints require mutation privileges.
-	if !req.UserIsAdmin() && !req.UserIsOwner() {
-		return nil, types.NewErrForbidden("catalog tunnel assignments require an administrator")
-	}
-
 	if err := req.Get(catalog, req.PathValue("catalog_id")); err != nil {
 		return nil, err
 	}
@@ -38,6 +33,13 @@ func resolveTunnelAssignmentEntry(req api.Context, catalog *v1.MCPCatalog) (*v1.
 }
 
 func (*MCPCatalogHandler) GetTunnelAssignment(req api.Context) error {
+	// Authz lets auditors read everything under /api/mcp-catalogs/, but an assignment reveals private routing, so only
+	// owners, administrators and read-only administrators, who share the admin read group, may read it. PUT and DELETE
+	// are limited to owners and administrators by authz.
+	if !req.UserCanReadAsAdmin() {
+		return types.NewErrForbidden("catalog tunnel assignments require an administrator or read-only administrator")
+	}
+
 	var catalog v1.MCPCatalog
 	entry, err := resolveTunnelAssignmentEntry(req, &catalog)
 	if err != nil {
