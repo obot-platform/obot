@@ -233,3 +233,155 @@ it('still shows read-only admins live tools for their own deployment', async () 
 	await expect.element(page.getByText('live-tool', { exact: true }).first()).toBeVisible();
 	expect(liveTools).toHaveBeenCalledWith('ms1own');
 });
+
+describe('Git-synced catalog entry tunnel assignment', () => {
+	const sourceURL = 'https://github.com/example/catalog';
+	const fixedURL = 'https://inventory.example/mcp';
+	const newURL = 'https://inventory.example/v2/mcp';
+	const assignmentPath = '/api/mcp-catalogs/default/entries/by-key/inventory/tunnel';
+	const tunnel = {
+		created: '2026-01-01T00:00:00.000Z',
+		id: 'mt1office',
+		manifest: { displayName: 'Office', allowedURLs: [fixedURL, newURL] }
+	};
+
+	function syncedEntry(remoteConfig: Record<string, unknown> = {}) {
+		return createMCPCatalogEntry({
+			id: 'inventory',
+			name: 'Inventory',
+			runtime: 'remote',
+			sourceURL,
+			manifest: {
+				entryKey: 'inventory',
+				remoteConfig: { fixedURL, ...remoteConfig }
+			}
+		});
+	}
+
+	it('flags a required tunnel and assigns one through the by-key API', async () => {
+		await preparePageData();
+		let putBody: unknown;
+		worker.use(
+			http.get(assignmentPath, () => new HttpResponse(null, { status: 404 })),
+			http.get('/api/mcp-tunnels', () => HttpResponse.json({ items: [tunnel] })),
+			http.put(assignmentPath, async ({ request }) => {
+				putBody = await request.json();
+				return HttpResponse.json({
+					tunnelName: 'mt1office',
+					expectedURL: fixedURL,
+					currentURL: fixedURL,
+					valid: true
+				});
+			})
+		);
+
+		render(McpServerEntryForm, {
+			entry: syncedEntry({ tunnelRequired: true }),
+			id: 'default',
+			entity: 'catalog',
+			type: 'remote',
+			isDialogView: true
+		});
+		await page.getByRole('button', { name: 'Configuration', exact: true }).click();
+		await expect.element(page.getByRole('heading', { name: 'Tunnel Assignment' })).toBeVisible();
+		await expect
+			.element(page.getByText('MCP tunnel assignment required', { exact: false }))
+			.toBeVisible();
+
+		await page.getByCSS('#catalog-entry-tunnel').click();
+		await page.getByRole('button', { name: 'Office', exact: true }).click();
+		await page.getByRole('button', { name: 'Assign Tunnel', exact: true }).click();
+
+		await vi.waitFor(() =>
+			expect(putBody).toEqual({ tunnelName: 'mt1office', expectedURL: fixedURL })
+		);
+		await expect.element(page.getByText('Assigned tunnel', { exact: true })).toBeVisible();
+		await expect.element(page.getByText('The assignment matches', { exact: false })).toBeVisible();
+	});
+
+	it('shows an invalid assignment read-only without mutation controls', async () => {
+		const readonlyProfile = createMockProfile([Group.ADMIN_READONLY, Group.USER]);
+		await preparePageData({ profile: readonlyProfile });
+		const assignment = {
+			tunnelName: 'mt1office',
+			expectedURL: fixedURL,
+			currentURL: newURL,
+			valid: false,
+			reason: 'expected URL does not match the current Git fixedURL'
+		};
+		let deleteCalls = 0;
+		worker.use(
+			http.get(assignmentPath, () => HttpResponse.json(assignment)),
+			http.get('/api/mcp-tunnels', () => HttpResponse.json({ items: [tunnel] })),
+			http.delete(assignmentPath, () => {
+				deleteCalls++;
+				return new HttpResponse(null, { status: 204 });
+			})
+		);
+
+		render(McpServerEntryForm, {
+			entry: syncedEntry({ tunnelRequired: true }),
+			id: 'default',
+			entity: 'catalog',
+			type: 'remote',
+			isDialogView: true
+		});
+		await page.getByRole('button', { name: 'Configuration', exact: true }).click();
+		await expect.element(page.getByText('Assigned tunnel', { exact: true })).toBeVisible();
+		await expect.element(page.getByText('Office', { exact: true })).toBeVisible();
+		await expect
+			.element(page.getByText("The entry's Git URL changed", { exact: false }))
+			.toBeVisible();
+		expect(
+			page.getByRole('button', { name: 'Approve new URL', exact: true }).elements()
+		).toHaveLength(0);
+		expect(
+			page.getByRole('button', { name: 'Clear Assignment', exact: true }).elements()
+		).toHaveLength(0);
+		expect(deleteCalls).toBe(0);
+	});
+
+	it('approves a changed Git URL and clears the assignment as an administrator', async () => {
+		await preparePageData();
+		const assignment = {
+			tunnelName: 'mt1office',
+			expectedURL: fixedURL,
+			currentURL: newURL,
+			valid: false,
+			reason: 'expected URL does not match the current Git fixedURL'
+		};
+		const putBodies: unknown[] = [];
+		let deleteCalls = 0;
+		worker.use(
+			http.get(assignmentPath, () => HttpResponse.json(assignment)),
+			http.get('/api/mcp-tunnels', () => HttpResponse.json({ items: [tunnel] })),
+			http.put(assignmentPath, async ({ request }) => {
+				putBodies.push(await request.json());
+				return HttpResponse.json({ ...assignment, expectedURL: newURL, valid: true });
+			}),
+			http.delete(assignmentPath, () => {
+				deleteCalls++;
+				return new HttpResponse(null, { status: 204 });
+			})
+		);
+
+		render(McpServerEntryForm, {
+			entry: syncedEntry({ tunnelRequired: true }),
+			id: 'default',
+			entity: 'catalog',
+			type: 'remote',
+			isDialogView: true
+		});
+		await page.getByRole('button', { name: 'Configuration', exact: true }).click();
+		await page.getByRole('button', { name: 'Approve new URL', exact: true }).click();
+		await vi.waitFor(() =>
+			expect(putBodies).toEqual([{ tunnelName: 'mt1office', expectedURL: newURL }])
+		);
+		await expect.element(page.getByText('The assignment matches', { exact: false })).toBeVisible();
+		await page.getByRole('button', { name: 'Clear Assignment', exact: true }).click();
+		await vi.waitFor(() => expect(deleteCalls).toBe(1));
+		await expect
+			.element(page.getByText('MCP tunnel assignment required', { exact: false }))
+			.toBeVisible();
+	});
+});

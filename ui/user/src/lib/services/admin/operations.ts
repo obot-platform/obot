@@ -80,6 +80,8 @@ import type {
 	GitCredentialManifest,
 	MCPTunnel,
 	MCPTunnelManifest,
+	MCPCatalogEntryTunnelAssignment,
+	MCPCatalogEntryTunnelAssignmentRequest,
 	TunnelConnection,
 	GroupRoleAssignment,
 	GroupRoleAssignmentList,
@@ -1150,6 +1152,46 @@ export async function acceptMCPCatalogEntryOwnership(
 
 export async function deleteMCPCatalogEntry(catalogID: string, entryID: string): Promise<void> {
 	await doDelete(`/mcp-catalogs/${catalogID}/entries/${entryID}`);
+}
+
+function mcpCatalogEntryTunnelPath(catalogID: string, entryKey: string, sourceURL: string): string {
+	const query = new URLSearchParams({ sourceURL }).toString();
+	return `/mcp-catalogs/${catalogID}/entries/by-key/${encodeURIComponent(entryKey)}/tunnel?${query}`;
+}
+
+export async function getMCPCatalogEntryTunnelAssignment(
+	catalogID: string,
+	entryKey: string,
+	sourceURL: string,
+	opts?: RequestOptions
+): Promise<MCPCatalogEntryTunnelAssignment> {
+	return (await doGet(
+		mcpCatalogEntryTunnelPath(catalogID, entryKey, sourceURL),
+		opts
+	)) as MCPCatalogEntryTunnelAssignment;
+}
+
+export async function setMCPCatalogEntryTunnelAssignment(
+	catalogID: string,
+	entryKey: string,
+	sourceURL: string,
+	assignment: MCPCatalogEntryTunnelAssignmentRequest,
+	opts?: RequestOptions
+): Promise<MCPCatalogEntryTunnelAssignment> {
+	return (await doPut(
+		mcpCatalogEntryTunnelPath(catalogID, entryKey, sourceURL),
+		assignment,
+		opts
+	)) as MCPCatalogEntryTunnelAssignment;
+}
+
+export async function clearMCPCatalogEntryTunnelAssignment(
+	catalogID: string,
+	entryKey: string,
+	sourceURL: string,
+	opts?: RequestOptions
+): Promise<void> {
+	await doDelete(mcpCatalogEntryTunnelPath(catalogID, entryKey, sourceURL), opts);
 }
 
 export async function getMCPCatalogEntryOAuthCredentials(

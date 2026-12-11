@@ -45,6 +45,7 @@
 	import IconButton from '../primitives/IconButton.svelte';
 	import Table from '../table/Table.svelte';
 	import { setVirtualPageDisabled } from '../ui/virtual-page/context';
+	import CatalogEntryTunnelAssignment from './CatalogEntryTunnelAssignment.svelte';
 	import CatalogServerForm from './CatalogServerForm.svelte';
 	import McpServerEntryTroubleshooting from './McpServerEntryTroubleshooting.svelte';
 	import McpServerInstances from './McpServerInstances.svelte';
@@ -880,6 +881,9 @@
 
 {#snippet configurationView()}
 	<div class="flex flex-col gap-8">
+		{#if entry && 'isCatalogEntry' in entry && entry.sourceURL && !entry.detached && id && entity === 'catalog' && entry.manifest.runtime === 'remote'}
+			<CatalogEntryTunnelAssignment {entry} catalogId={id} />
+		{/if}
 		<CatalogServerForm
 			{entry}
 			{type}

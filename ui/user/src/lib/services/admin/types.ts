@@ -900,6 +900,7 @@ export interface RemoteCatalogConfigAdmin {
 	hostname?: string;
 	staticOAuthRequired?: boolean;
 	tunnelName?: string;
+	tunnelRequired?: boolean;
 	urlTemplate?: string;
 }
 export interface LegacyRemoteCatalogConfigAdmin extends RemoteCatalogConfigAdmin {
@@ -1191,6 +1192,15 @@ export interface MCPTunnelManifest {
 	allowedURLs?: string[];
 	description?: string;
 	displayName: string;
+}
+export interface MCPCatalogEntryTunnelAssignmentRequest {
+	tunnelName: string;
+	expectedURL: string;
+}
+export interface MCPCatalogEntryTunnelAssignment extends MCPCatalogEntryTunnelAssignmentRequest {
+	currentURL: string;
+	valid: boolean;
+	reason?: string;
 }
 export interface TunnelConnection {
 	name: string;
