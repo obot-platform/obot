@@ -10,6 +10,7 @@ import (
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
@@ -47,7 +48,7 @@ func CheckVMCPComponentAccess(ctx context.Context, u kuser.Info, ownerID string,
 			return fmt.Errorf("get VMCP owner %q: %w", ownerID, err)
 		}
 	}
-	allowed, err := UserCanReadCatalogEntry(ctx, u, entry, helper)
+	allowed, err := operations.CanReadCatalogEntry(ctx, u, entry, helper)
 	if err != nil {
 		return err
 	}

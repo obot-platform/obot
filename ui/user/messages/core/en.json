@@ -101,6 +101,7 @@
 	"core_mcp_value_deployed": "Deployed",
 	"core_mcp_value_deployment": "Deployment",
 	"core_mcp_value_global_registry": "Global Registry",
+	"core_mcp_value_builtin": "Built-in",
 	"core_mcp_value_hosted": "Hosted",
 	"core_mcp_value_my_registry": "My Registry",
 	"core_mcp_value_needs_scheduling_update": "Needs Scheduling Update",

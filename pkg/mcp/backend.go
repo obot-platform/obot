@@ -483,3 +483,12 @@ func webhookServerName(webhook Webhook, replacer *strings.Replacer) string {
 	}
 	return name
 }
+
+// DeploysNothing reports whether a runtime has no container or deployment that Obot manages.
+func DeploysNothing(runtime types.Runtime) bool {
+	switch runtime {
+	case types.RuntimeRemote, types.RuntimeVMCP, types.RuntimeBuiltin:
+		return true
+	}
+	return false
+}

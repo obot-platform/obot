@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/api"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/mcp"
@@ -428,4 +429,50 @@ func vmcpToolPreviewTestObject(name string) *v1.VMCP {
 			},
 		},
 	}
+}
+
+func TestGenerateVMCPComponentToolPreviewsBuiltinByEntry(t *testing.T) {
+	builtin := func(entryID string) types.VMCPComponent {
+		return types.VMCPComponent{
+			ID:                      entryID,
+			MCPServerCatalogEntryID: entryID,
+			CatalogEntry: types.MCPServerCatalogEntrySnapshot{
+				Manifest: types.MCPServerCatalogEntryManifest{Runtime: types.RuntimeBuiltin},
+			},
+		}
+	}
+	vmcp := &v1.VMCP{
+		Name:      "vmcp1builtin",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{Components: []types.VMCPComponent{
+			builtin(adminmcp.EntryID),
+			builtin("builtin-future"),
+		}}},
+	}
+	storage := clientfake.NewClientBuilder().WithScheme(storagescheme.Scheme).WithObjects(vmcp).Build()
+	handler := NewMCPCatalogHandler("", "https://obot.example.com", "", nil, nil, nil, nil, "", nil)
+	generate := func(componentID string) (*httptest.ResponseRecorder, error) {
+		req := httptest.NewRequest(http.MethodPost, "/api/vmcps/"+vmcp.Name+"/components/"+componentID+"/generate-tool-previews", nil)
+		req.SetPathValue("vmcp_id", vmcp.Name)
+		req.SetPathValue("component_id", componentID)
+		recorder := httptest.NewRecorder()
+		return recorder, handler.GenerateVMCPComponentToolPreviews(api.Context{
+			ResponseWriter: recorder,
+			Request:        req,
+			Storage:        storage,
+			User:           testUser("user-one"),
+		})
+	}
+
+	recorder, err := generate(adminmcp.EntryID)
+	require.NoError(t, err)
+	var entry types.MCPServerCatalogEntry
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &entry))
+	assert.Equal(t, adminmcp.ToolPreview(), entry.Manifest.ToolPreview)
+
+	// Each built-in entry serves its own tools, so another entry never gets Obot Admin's.
+	_, err = generate("builtin-future")
+	var httpErr *types.ErrHTTP
+	require.ErrorAs(t, err, &httpErr)
+	assert.Equal(t, http.StatusNotFound, httpErr.Code)
 }

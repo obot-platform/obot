@@ -1,7 +1,9 @@
 import { goto } from '$app/navigation';
 import type { OrgUser } from '$lib/services';
-import { notifications, mcpServersAndEntries } from '$lib/stores';
-import { createMCPCatalogServer } from '../../../tests/helpers/mcp';
+import { notifications, mcpServersAndEntries, profile, version } from '$lib/stores';
+import { createMCPCatalogEntry, createMCPCatalogServer } from '../../../tests/helpers/mcp';
+import { createMockProfile } from '../../../tests/helpers/pageData';
+import { getVersionResponse } from '../../../tests/mocks/data';
 import { worker } from '../../../tests/mocks/worker';
 import DeploymentsView from './DeploymentsView.svelte';
 import { http, HttpResponse } from 'msw';
@@ -155,3 +157,74 @@ it('names the user, agent and deleted agent that own servers', async () => {
 	await expect.element(page.getByText('Agent', { exact: true }).nth(2)).not.toBeInTheDocument();
 	await expect.element(page.getByText(/agent:/)).not.toBeInTheDocument();
 });
+
+it.each([
+	{ runtime: 'npx', offered: true },
+	{ runtime: 'builtin', offered: false }
+] as const)(
+	'offers Restart Server for a $runtime deployment: $offered',
+	async ({ runtime, offered }) => {
+		const previousProfile = profile.current;
+		profile.current = createMockProfile();
+		render(DeploymentsView, {
+			servers: [
+				createMCPCatalogServer({ id: runtime, name: 'Deployment', userID: 'user-1', runtime })
+			],
+			skipLoadMcpsOnMount: true,
+			onReload: () => {}
+		});
+
+		await page.getByRole('button', { name: 'Row actions' }).click();
+		await expect
+			.element(page.getByRole('link', { name: 'View Server', exact: true }))
+			.toBeVisible();
+		const restart = page.getByRole('button', { name: 'Restart Server', exact: true });
+		if (offered) {
+			await expect.element(restart).toBeVisible();
+		} else {
+			await expect.element(restart).not.toBeInTheDocument();
+		}
+		profile.current = previousProfile;
+	}
+);
+
+it.each([
+	{ runtime: 'npx', polled: true },
+	{ runtime: 'builtin', polled: false }
+] as const)(
+	'polls catalog entry capacity for a $runtime entry: $polled',
+	async ({ runtime, polled }) => {
+		const previousProfile = profile.current;
+		const previousVersion = version.current;
+		profile.current = createMockProfile();
+		version.current = { ...getVersionResponse, engine: 'kubernetes' };
+		const capacity = vi.fn();
+		// Count only this entry: a component left from another case may still request its own.
+		worker.use(
+			http.get('/api/mcp-catalogs/default/entries/:entryID/mcp-capacity', ({ params }) => {
+				if (params.entryID === runtime) capacity();
+				return HttpResponse.json({});
+			})
+		);
+
+		render(DeploymentsView, {
+			id: 'default',
+			entry: createMCPCatalogEntry({ id: runtime, name: 'Entry', runtime }),
+			servers: [
+				createMCPCatalogServer({ id: 's1', name: 'Deployment', userID: 'user-1', runtime })
+			],
+			skipLoadMcpsOnMount: true,
+			onReload: () => {}
+		});
+
+		// The banner mounts with the table and requests capacity as it mounts.
+		await expect.element(page.getByText('Deployment', { exact: true })).toBeVisible();
+		if (polled) {
+			await vi.waitFor(() => expect(capacity).toHaveBeenCalled());
+		} else {
+			expect(capacity).not.toHaveBeenCalled();
+		}
+		profile.current = previousProfile;
+		version.current = previousVersion;
+	}
+);

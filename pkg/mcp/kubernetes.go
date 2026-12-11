@@ -176,7 +176,7 @@ func (k *kubernetesBackend) ensureServerDeployment(ctx context.Context, server S
 		server.Webhooks[i] = webhook
 	}
 
-	if server.Runtime == types.RuntimeRemote || server.Runtime == types.RuntimeVMCP {
+	if DeploysNothing(server.Runtime) {
 		if cached := k.getDeploymentCache(server.MCPServerName); cached != nil && cached.hash == remoteDeploymentHash {
 			if _, ok := cached.prunedScopes.Load(server.Scope); ok {
 				// The record is this replica's alone: another replica may have deployed the server as hosted since.
@@ -188,7 +188,7 @@ func (k *kubernetesBackend) ensureServerDeployment(ctx context.Context, server S
 				}
 			}
 		}
-		// Remove any existing deployment for remote and vMCP servers: leftovers of the shim pods that remote
+		// Remove any existing deployment for runtimes that deploy nothing: leftovers of the shim pods that remote
 		// servers used to run behind, or of this server while it was hosted. Pruning lists every prune type
 		// twice, so do it once per server and scope until the server is shut down or deployed as hosted.
 		if err := k.deployServerObjects(ctx, server, nil); err != nil {
@@ -434,7 +434,7 @@ func (k *kubernetesBackend) k8sObjects(ctx context.Context, server ServerConfig)
 	if server.Runtime == types.RuntimeOpenAPI {
 		server.ContainerImage = k.openAPIImage
 	}
-	if server.Runtime == types.RuntimeRemote || server.Runtime == types.RuntimeVMCP {
+	if DeploysNothing(server.Runtime) {
 		return nil, nil
 	}
 

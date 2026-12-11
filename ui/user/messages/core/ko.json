@@ -101,6 +101,7 @@
 	"core_mcp_value_deployed": "배포됨",
 	"core_mcp_value_deployment": "배포",
 	"core_mcp_value_global_registry": "글로벌 레지스트리",
+	"core_mcp_value_builtin": "기본 제공",
 	"core_mcp_value_hosted": "호스팅",
 	"core_mcp_value_my_registry": "내 레지스트리",
 	"core_mcp_value_needs_scheduling_update": "스케줄링 업데이트 필요",

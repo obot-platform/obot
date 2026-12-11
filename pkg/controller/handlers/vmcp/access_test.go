@@ -30,6 +30,7 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 		lostGroup  bool
 		userError  bool
 		deleted    bool
+		ownerRoles []string
 	}{
 		{
 			name:       "prune only denied entry",
@@ -67,6 +68,30 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 			userError:  true,
 			want:       []string{"denied", "allowed"},
 		},
+		{
+			name:       "admin keeps Obot Admin",
+			components: []string{"builtin"},
+			ownerRoles: []string{types.GroupAdmin, types.GroupAdminReadonly},
+			want:       []string{"builtin"},
+		},
+		{
+			name:       "read-only admin loses Obot Admin",
+			components: []string{"builtin"},
+			ownerRoles: []string{types.GroupAdminReadonly, types.GroupBasic},
+			deleted:    true,
+		},
+		{
+			name:       "auditor loses Obot Admin",
+			components: []string{"builtin"},
+			ownerRoles: []string{types.GroupAuditor, types.GroupBasic},
+			deleted:    true,
+		},
+		{
+			name:       "basic user loses Obot Admin",
+			components: []string{"builtin"},
+			ownerRoles: []string{types.GroupBasic},
+			deleted:    true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			vmcp := &v1.VMCP{Name: "vmcp1test", Namespace: system.DefaultNamespace, Spec: v1.VMCPSpec{UserID: "1"}}
@@ -89,14 +114,18 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 				Name: "workspace", Namespace: system.DefaultNamespace,
 				Spec: v1.PowerUserWorkspaceSpec{UserID: "1"},
 			}}
-			for _, id := range []string{"allowed", "denied", "workspace"} {
+			for _, id := range []string{"allowed", "denied", "workspace", "builtin"} {
 				entry := &v1.MCPServerCatalogEntry{
 					Name: id, Namespace: system.DefaultNamespace,
 					Spec: v1.MCPServerCatalogEntrySpec{MCPCatalogName: id},
 				}
-				if id == "workspace" {
+				switch id {
+				case "workspace":
 					entry.Spec.MCPCatalogName = ""
 					entry.Spec.PowerUserWorkspaceID = id
+				case "builtin":
+					entry.Spec.MCPCatalogName = system.DefaultCatalog
+					entry.Spec.Manifest.Runtime = types.RuntimeBuiltin
 				}
 				objects = append(objects, entry)
 			}
@@ -131,6 +160,16 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			// Mirrors the default rule that grants Obot Admin to Admins and Owners.
+			if err := indexer.Add(&v1.AccessControlRule{
+				Name: "obot-admin", Namespace: system.DefaultNamespace,
+				Spec: v1.AccessControlRuleSpec{
+					MCPCatalogID: system.DefaultCatalog,
+					Manifest:     types.AccessControlRuleManifest{Subjects: []types.Subject{{Type: types.SubjectTypeObotGroup, ID: types.GroupAdmin}}},
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
 			handler := Handler{
 				acrHelper: accesscontrolrule.NewAccessControlRuleHelper(indexer, client),
 				userInfo: func(_ context.Context, p principal.Principal) (kuser.Info, error) {
@@ -143,9 +182,9 @@ func TestPruneUnauthorizedComponents(t *testing.T) {
 					if tc.userError {
 						return nil, errors.New("user lookup failed")
 					}
-					owner := &kuser.DefaultInfo{UID: "1"}
+					owner := &kuser.DefaultInfo{UID: "1", Groups: tc.ownerRoles, Extra: map[string][]string{"obot_groups": tc.ownerRoles}}
 					if !tc.lostGroup {
-						owner.Extra = map[string][]string{"auth_provider_groups": {"team"}}
+						owner.Extra["auth_provider_groups"] = []string{"team"}
 					}
 					return owner, nil
 				},
