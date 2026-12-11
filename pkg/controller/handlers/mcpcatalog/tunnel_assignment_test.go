@@ -41,6 +41,15 @@ type tunnelVMCPFixture struct {
 	handler *Handler
 }
 
+// deleteDuringMoveClient clears the old object's assignment the first time the replacement is written, the way a
+// concurrent delete through the assignment API would.
+type deleteDuringMoveClient struct {
+	kclient.WithWatch
+	t        *testing.T
+	from, to kclient.ObjectKey
+	done     bool
+}
+
 func writeRemoteEntry(t *testing.T, dir, key, displayName string) {
 	t.Helper()
 	writeRemoteEntryFile(t, dir, "entry.yaml", key, displayName)
@@ -538,7 +547,8 @@ func TestClearSupersededTunnelAssignmentsIgnoresEntriesThatAreNotApplied(t *test
 
 // TestMoveTunnelAssignmentsRespectsCurrentState checks that a move planned by sync is written against current storage:
 // it does not bring back an assignment an administrator cleared after the move was planned, does not replace one the
-// administrator already saved on the replacement, and waits while the replacement does not exist yet.
+// administrator already saved on the replacement, and waits while the replacement does not exist yet. A delete that
+// lands while the move is copying the assignment takes the copy back off the replacement.
 func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
 	const source = "https://example.com/catalog"
 	catalog := testCatalog()
@@ -579,6 +589,9 @@ func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
 		wantOld     *v1.CatalogEntryTunnelAssignment
 		wantNew     *v1.CatalogEntryTunnelAssignment
 		wantCleared bool
+		// deleteDuring clears the old object's assignment just before the move writes the replacement, as the
+		// assignment API's delete does.
+		deleteDuring bool
 	}{
 		{
 			name:        "cleared after planning",
@@ -596,6 +609,12 @@ func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
 			old:     &assignment,
 			wantOld: &assignment,
 		},
+		{
+			name:         "deleted while moving",
+			old:          &assignment,
+			replacement:  entry("new", nil),
+			deleteDuring: true,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			objects := []kclient.Object{catalog.DeepCopy(), officeTunnel(), entry("old", tt.old)}
@@ -603,6 +622,9 @@ func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
 				objects = append(objects, tt.replacement)
 			}
 			client := newCatalogFakeClient(objects...)
+			if tt.deleteDuring {
+				client = &deleteDuringMoveClient{WithWatch: client, t: t, from: move.from, to: move.to}
+			}
 
 			cleared, err := newParseTestHandler(t).moveTunnelAssignments(t.Context(), client, catalog, []tunnelAssignmentMove{move})
 			require.NoError(t, err)
@@ -752,4 +774,15 @@ func TestCatalogSyncRemovesEntriesWhenOnlyRoutesFail(t *testing.T) {
 	require.Len(t, entries, 1)
 	require.Equal(t, "inventory", entries[0].Spec.Manifest.EntryKey)
 	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
+
+func (c *deleteDuringMoveClient) Update(ctx context.Context, obj kclient.Object, opts ...kclient.UpdateOption) error {
+	if !c.done && kclient.ObjectKeyFromObject(obj) == c.to {
+		c.done = true
+		var from v1.MCPServerCatalogEntry
+		require.NoError(c.t, c.Get(ctx, c.from, &from))
+		from.Spec.TunnelAssignment = nil
+		require.NoError(c.t, c.WithWatch.Update(ctx, &from))
+	}
+	return c.WithWatch.Update(ctx, obj, opts...)
 }

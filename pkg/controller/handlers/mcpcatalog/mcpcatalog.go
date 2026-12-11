@@ -519,63 +519,83 @@ func (u uncachedReads) Get(ctx context.Context, key kclient.ObjectKey, obj kclie
 // moveTunnelAssignments saves each renamed entry's assignment on its replacement and then clears it from the old object,
 // which sync keeps until the move is done. It reports whether any old object was cleared.
 //
-// Each move runs under the tunnel policy lock, like the assignment API, so a tunnel change cannot pass its checks
-// between the two writes, and reads current storage, so it does not undo an administrator's change made after the move
-// was planned: it is dropped if the old object no longer holds the same assignment. A replacement that apply did not
-// create is left for a later sync, with the old object keeping the assignment. A replacement that already has a current
-// assignment of its own keeps it. An assignment whose tunnel no longer allows its URL is not moved: it could not route,
-// and moving it would make it block that tunnel again.
+// The write to the replacement goes through storage admission, which checks the tunnel under the tunnel policy lock,
+// so a tunnel change cannot pass its checks while the assignment moves. An assignment whose tunnel no longer allows its
+// URL is not moved: it could not route, and moving it would make it block that tunnel again. The move cannot hold that
+// lock itself, since admission takes it for the write.
+//
+// The move reads current storage, so it does not undo an administrator's change made after it was planned: it is
+// dropped if the old object no longer holds the same assignment. The old object is cleared only if it is unchanged since
+// that read, so a delete that lands between the read and the write to the replacement makes the clear conflict, and the
+// retry finds the old object cleared and takes the moved copy back off the replacement. A replacement that apply did
+// not create is left for a later sync, with the old object keeping the assignment. A replacement that already has a
+// current assignment of its own keeps it.
 func (h *Handler) moveTunnelAssignments(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, moves []tunnelAssignmentMove) (bool, error) {
-	withLock := func(_ context.Context, fn func() error) error { return fn() }
-	if h.gatewayClient != nil {
-		withLock = h.gatewayClient.WithTunnelPolicyLock
-	}
 	storage := uncachedReads{c}
 
 	var cleared bool
 	for _, move := range moves {
-		if err := withLock(ctx, func() error {
-			return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-				var from, to v1.MCPServerCatalogEntry
-				if err := storage.Get(ctx, move.from, &from); err != nil {
-					return kclient.IgnoreNotFound(err)
+		var copied bool
+		if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			var from, to v1.MCPServerCatalogEntry
+			if err := storage.Get(ctx, move.from, &from); err != nil && !apierrors.IsNotFound(err) {
+				return err
+			} else if err != nil || from.Spec.TunnelAssignment == nil || *from.Spec.TunnelAssignment != move.assignment ||
+				from.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] != move.revision {
+				if copied {
+					return uncopyTunnelAssignment(ctx, storage, move)
 				}
-				if from.Spec.TunnelAssignment == nil || *from.Spec.TunnelAssignment != move.assignment ||
-					from.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] != move.revision {
-					return nil
-				}
-				if err := storage.Get(ctx, move.to, &to); err != nil {
-					return kclient.IgnoreNotFound(err)
-				}
+				return nil
+			}
+			if err := storage.Get(ctx, move.to, &to); err != nil {
+				return kclient.IgnoreNotFound(err)
+			}
 
-				if catalog.CurrentTunnelAssignment(&to) == nil {
-					if err := tunnel.ValidateReference(ctx, storage, move.assignment.TunnelName, move.assignment.ExpectedURL); err == nil {
-						to.Spec.TunnelAssignment = &move.assignment
-						if to.Annotations == nil {
-							to.Annotations = make(map[string]string, 1)
-						}
-						to.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = move.revision
-						if err := c.Update(ctx, &to); err != nil {
-							return err
-						}
-					} else if !tunnel.IsInvalidReference(err) {
+			if catalog.CurrentTunnelAssignment(&to) == nil {
+				if err := tunnel.ValidateReference(ctx, storage, move.assignment.TunnelName, move.assignment.ExpectedURL); err == nil {
+					to.Spec.TunnelAssignment = &move.assignment
+					if to.Annotations == nil {
+						to.Annotations = make(map[string]string, 1)
+					}
+					to.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = move.revision
+					// Admission rejects the write if the tunnel stopped allowing the URL after the check above.
+					if err := c.Update(ctx, &to); err == nil {
+						copied = true
+					} else if !apierrors.IsBadRequest(err) {
 						return err
 					}
-				}
-
-				from.Spec.TunnelAssignment = nil
-				delete(from.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
-				if err := c.Update(ctx, &from); err != nil {
+				} else if !tunnel.IsInvalidReference(err) {
 					return err
 				}
-				cleared = true
-				return nil
-			})
+			}
+
+			from.Spec.TunnelAssignment = nil
+			delete(from.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+			if err := c.Update(ctx, &from); err != nil {
+				return err
+			}
+			cleared = true
+			return nil
 		}); err != nil {
 			return cleared, err
 		}
 	}
 	return cleared, nil
+}
+
+// uncopyTunnelAssignment takes a moved assignment back off the replacement after the old object was cleared by someone
+// else before the move finished. An assignment that has since been saved on the replacement is left in place.
+func uncopyTunnelAssignment(ctx context.Context, storage kclient.Client, move tunnelAssignmentMove) error {
+	var to v1.MCPServerCatalogEntry
+	if err := storage.Get(ctx, move.to, &to); err != nil {
+		return kclient.IgnoreNotFound(err)
+	}
+	if to.Spec.TunnelAssignment == nil || *to.Spec.TunnelAssignment != move.assignment {
+		return nil
+	}
+	to.Spec.TunnelAssignment = nil
+	delete(to.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+	return storage.Update(ctx, &to)
 }
 
 // clearTunnelAssignment removes the saved tunnel assignment from the entry, with the revision it was saved under.

@@ -138,31 +138,30 @@ func (*MCPCatalogHandler) DeleteTunnelAssignment(req api.Context) error {
 		foundEntry = true
 		// Until catalog sync moves an assignment after a rename, more than one object can hold an assignment for this
 		// source and key, and while the move runs both hold it. Clearing only the resolved entry would leave another to
-		// make it current again, so every object holding an assignment for this source and key is cleared, under the
-		// lock the move also takes.
+		// make it current again, so every object holding an assignment for this source and key is cleared. A move that
+		// read the old object before this clear finds it changed when it goes to clear it, and takes its copy back off
+		// the replacement.
 		sourceURL, entryKey := req.URL.Query().Get("sourceURL"), req.PathValue("entry_key")
-		return withTunnelPolicyLock(req, func() error {
-			var entries v1.MCPServerCatalogEntryList
-			if err := req.Storage.List(req.Context(), &entries, kclient.InNamespace(catalog.Namespace), kclient.MatchingFields{"spec.mcpCatalogName": catalog.Name}); err != nil {
+		var entries v1.MCPServerCatalogEntryList
+		if err := req.Storage.List(req.Context(), &entries, kclient.InNamespace(catalog.Namespace), kclient.MatchingFields{"spec.mcpCatalogName": catalog.Name}); err != nil {
+			return err
+		}
+		for i := range entries.Items {
+			stored := &entries.Items[i]
+			assignment := stored.Spec.TunnelAssignment
+			// Clear an assignment that is not current as well: nothing reads it, but it would become current again if
+			// the source revision it was saved under ever matched again, such as after a source edit made outside the
+			// API.
+			if assignment == nil || stored.Name != entry.Name && (assignment.SourceURL != sourceURL || assignment.EntryKey != entryKey) {
+				continue
+			}
+			stored.Spec.TunnelAssignment = nil
+			delete(stored.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+			if err := req.Update(stored); err != nil {
 				return err
 			}
-			for i := range entries.Items {
-				stored := &entries.Items[i]
-				assignment := stored.Spec.TunnelAssignment
-				// Clear an assignment that is not current as well: nothing reads it, but it would become current again
-				// if the source revision it was saved under ever matched again, such as after a source edit made
-				// outside the API.
-				if assignment == nil || stored.Name != entry.Name && (assignment.SourceURL != sourceURL || assignment.EntryKey != entryKey) {
-					continue
-				}
-				stored.Spec.TunnelAssignment = nil
-				delete(stored.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
-				if err := req.Update(stored); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
