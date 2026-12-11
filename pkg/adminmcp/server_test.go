@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -66,24 +65,6 @@ func TestEnsureCatalogEntryRefusesOtherRuntime(t *testing.T) {
 	var entry v1.MCPServerCatalogEntry
 	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: EntryID}, &entry))
 	require.Equal(t, "Someone else's entry", entry.Spec.Manifest.Name)
-}
-
-// The catalog entry advertises ToolPreview, so it must list exactly the tools the server serves.
-func TestToolPreviewMatchesServedTools(t *testing.T) {
-	server := httptest.NewServer(NewHandler())
-	t.Cleanup(server.Close)
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "tool preview test", Version: "1"}, nil).
-		Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close() })
-
-	served, err := session.ListTools(t.Context(), nil)
-	require.NoError(t, err)
-	var got []types.MCPServerTool
-	for _, tool := range served.Tools {
-		got = append(got, types.MCPServerTool{ID: tool.Name, Name: tool.Name, Description: tool.Description})
-	}
-	require.ElementsMatch(t, ToolPreview(), got)
 }
 
 func TestEnsureCatalogEntryAccessRule(t *testing.T) {

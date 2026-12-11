@@ -28,12 +28,26 @@ const (
 )
 
 var (
-	listTool = mcp.Tool{
-		Name:        "list_mcp_catalog_entries",
-		Description: "List entries in the default MCP catalog.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	// tools defines every Obot Admin tool once, so the server and the catalog entry's tool preview list the same tools.
+	tools = []tool{
+		{
+			definition: &mcp.Tool{
+				Name:        "list_mcp_catalog_entries",
+				Description: "List entries in the default MCP catalog.",
+				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+			},
+			register: func(server *mcp.Server, definition *mcp.Tool) {
+				mcp.AddTool(server, definition, listCatalogEntries)
+			},
+		},
 	}
 )
+
+type tool struct {
+	definition *mcp.Tool
+	// register adds the tool with its typed handler, which differs per tool and so cannot be stored as a plain field.
+	register func(*mcp.Server, *mcp.Tool)
+}
 
 type entry struct {
 	ID          string        `json:"id"`
@@ -116,16 +130,22 @@ func updateCatalogEntry(ctx context.Context, client kclient.Client, entry *v1.MC
 }
 
 func ToolPreview() []types.MCPServerTool {
-	return []types.MCPServerTool{{
-		ID:          listTool.Name,
-		Name:        listTool.Name,
-		Description: listTool.Description,
-	}}
+	preview := make([]types.MCPServerTool, 0, len(tools))
+	for _, tool := range tools {
+		preview = append(preview, types.MCPServerTool{
+			ID:          tool.definition.Name,
+			Name:        tool.definition.Name,
+			Description: tool.definition.Description,
+		})
+	}
+	return preview
 }
 
 func NewHandler() http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: displayName, Version: version.Get().String()}, nil)
-	mcp.AddTool(server, &listTool, listCatalogEntries)
+	for _, tool := range tools {
+		tool.register(server, tool.definition)
+	}
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless:    true,
 		JSONResponse: true,
