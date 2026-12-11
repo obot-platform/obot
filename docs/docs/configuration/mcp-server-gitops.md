@@ -179,7 +179,7 @@ components:
 
 With `toolSearch: true`, clients discover tools through `search_tools` and invoke them through `call_tool`. See [Tool search](../mcp-gateway/server-types.md#tool-search) for client behavior and access controls.
 
-Each component's `mcpServerCatalogEntryKey` names an entry's `entryKey` in the same source. To refer to an entry in another source of the same catalog, use `sourceID::entryKey`, where `sourceID` is the source URL without `http://` or `https://` and trailing slashes. Catalog entries used as vMCP components therefore need an `entryKey`. A vMCP can be in its own file or in a YAML/JSON list alongside entries.
+Each component's `mcpServerCatalogEntryKey` names an entry's `entryKey` in the same source. To refer to an entry in another source of the same catalog, use `sourceID::entryKey`, where `sourceID` is the source URL without `http://` or `https://` and trailing slashes. Git-sourced entries referenced by key need an `entryKey`. A vMCP can be in its own file or in a YAML/JSON list alongside entries.
 
 For example, to reference `entryKey: search` from the catalog source `https://github.com/example/shared-catalog/`:
 
@@ -189,6 +189,36 @@ components:
     id: search-component
     mcpServerCatalogEntryKey: github.com/example/shared-catalog::search
 ```
+
+To reference an existing catalog entry by its Obot ID, use the reserved source
+ID `obot`. On the catalog entry details page, the copy icon next to the entry
+name copies the full `obot::<id>` value. The ID is also the last segment of the
+details URL (`/mcp-servers/c/<id>`) and the entry's `id` in the API.
+
+:::warning
+An `obot::` reference can name any entry in an Obot catalog, including other
+catalogs, and no access check applies. Anyone who can push to a catalog source
+can therefore expose those entries, with their OAuth configuration, to the
+users in the vMCP's profiles. Only add sources whose committers you trust with
+that access. Entries in Power User workspaces cannot be referenced, nor can
+entries removed from Git that Obot keeps only for running servers.
+:::
+
+```yaml
+components:
+  - id: internal-search
+    mcpServerCatalogEntryKey: obot::default-internal-search-k7q9m
+```
+
+On successful sync, the vMCP adopts the latest valid entry configuration, even
+if its Git definition has not changed. Catalogs sync hourly or when refreshed, so
+an entry edit reaches the vMCP at the next sync. If a referenced entry can't be
+resolved or no longer validates, that component keeps its last working snapshot
+and the rest of the vMCP definition still applies. This applies only when the
+component's `id` and `mcpServerCatalogEntryKey` are unchanged; a new component
+or a changed reference that fails blocks the whole update. Otherwise, a failed update
+keeps the whole vMCP as last synced. If a referenced catalog entry is deleted,
+the vMCP stops serving and retains its configuration for repair.
 
 Every component must have a nonblank `id`. If a profile uses `allowedComponents`, use that ID as the map key. Keep component IDs stable across updates so saved configuration stays associated with the same component. When adopting an [orphaned vMCP](#migrating-git-synced-composites-to-vmcps), use its existing component IDs.
 

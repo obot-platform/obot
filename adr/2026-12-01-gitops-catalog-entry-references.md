@@ -1,6 +1,6 @@
 # 2026-12-01: Compose GitOps vMCPs from Obot-managed catalog entries
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
 - **Supersedes:** None
 - **Superseded by:** None
@@ -21,11 +21,15 @@ vMCP definition is unchanged.
 The [original draft](https://github.com/obot-platform/obot/pull/8585) informed
 this proposal.
 
-## Proposed decision
+## Decision
 
 Allow GitOps vMCPs to compose Obot-managed and Git-sourced entries.
 
-Any MCP server catalog entry in Obot is eligible to be referenced.
+Any MCP server catalog entry in an Obot catalog is eligible to be referenced.
+Entries in Power User workspaces are not, because a catalog source's
+committers would otherwise be able to expose a Power User's personal servers.
+Detached entries, which were removed from their Git source and are kept only
+for running servers, are not eligible either.
 
 Follow latest: adopt configuration updates on successful synchronization and
 validation even without a Git change. This extends current GitOps update
@@ -50,14 +54,18 @@ components:
     mcpServerCatalogEntryKey: obot::default-internal-search-k7q9m
 ```
 
-Consider a copy-ID button on the catalog entry details page so administrators
-can obtain the reference without extracting it from the URL.
+The catalog entry details page has a copy icon for the full `obot::<id>`
+reference. The ID is also the path segment after `/mcp-servers/c/` in the
+details URL and is available from the API.
 
 Failed automatic updates retain the last working snapshot and report the
-failure; new vMCPs remain undeployed. Valid access reductions and confirmed Git
-removal of definitions or components still apply despite update failures.
-Confirm removals from successful, sufficiently complete source reads; failed or
-incomplete reads do not establish deletion.
+failure; new vMCPs remain undeployed. A component whose catalog entry fails to
+resolve or validate keeps its deployed snapshot when its ID and catalog
+reference are unchanged, and the rest of the Git definition applies if the
+result validates; otherwise the update is refused as a whole. Confirmed Git
+removal of definitions still applies despite update failures. Confirm removals
+from successful, sufficiently complete source reads; failed or incomplete reads
+do not establish deletion.
 
 Confirmed entry deletion makes the entire referencing vMCP unavailable. Retain
 configuration for repair and report the missing source through existing status

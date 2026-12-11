@@ -172,6 +172,11 @@ func (h *MCPCatalogHandler) Update(req api.Context) error {
 	if err := normalizeAndValidateCatalogSourceURLs(manifest.SourceURLs, h.defaultCatalogPath); err != nil {
 		return err
 	}
+	for _, sourceURL := range manifest.SourceURLs {
+		if mcp.SourceIDForURL(sourceURL) == mcp.ObotCatalogSourceID {
+			return types.NewErrBadRequest("catalog source ID %q is reserved", mcp.ObotCatalogSourceID)
+		}
+	}
 	remapCatalogSourceValues(originalSourceURLs, manifest.SourceURLs, manifest.SourceURLCredentials)
 	remapCatalogSourceValues(originalSourceURLs, manifest.SourceURLs, manifest.SourceURLGitCredentialIDs)
 	if err := validateCatalogGitCredentials(req, manifest.SourceURLs, manifest.SourceURLGitCredentialIDs); err != nil {

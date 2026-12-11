@@ -2606,3 +2606,56 @@ func TestReleaseOutdatedLegacyComponentsKeepsGoingPastARefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestVMCPForUserReportsHiddenMissingSource(t *testing.T) {
+	tests := []struct {
+		name      string
+		sourceURL string
+		wantReady bool
+	}{
+		{
+			name:      "GitOps vMCP is not ready",
+			sourceURL: "https://github.com/example/catalog",
+			wantReady: false,
+		},
+		{
+			name:      "UI vMCP keeps serving its snapshot",
+			sourceURL: "",
+			wantReady: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vmcp := v1.VMCP{
+				Spec: v1.VMCPSpec{
+					SourceURL: tt.sourceURL,
+					Manifest: types.VMCPManifest{
+						Components: []types.VMCPComponent{
+							{ID: "hidden", Name: "Hidden"},
+							{ID: "visible", Name: "Visible"},
+						},
+						Profiles: []types.VMCPProfile{{
+							Name:        "user",
+							Subjects:    []types.Subject{{Type: types.SubjectTypeUser, ID: "1"}},
+							Permissions: types.VMCPProfilePermissions{AllowedComponents: map[string]types.VMCPComponentSet{"visible": {}}},
+						}},
+					},
+				},
+				Status: v1.VMCPStatus{Components: []v1.VMCPComponentStatus{
+					{Name: "Hidden", SourceMissing: true},
+					{Name: "Visible", Ready: true},
+				}},
+			}
+			caller := principaltest.AsUser(&user.DefaultInfo{UID: "1", Groups: []string{types.GroupAPI}})
+
+			got := vmcpForUser(api.Context{User: caller}, vmcp)
+
+			if len(got.Status.Components) != 1 || got.Status.Components[0].Name != "Visible" {
+				t.Fatalf("statuses = %+v, want only Visible", got.Status.Components)
+			}
+			if got.Status.Ready != tt.wantReady {
+				t.Fatalf("ready = %v, want %v", got.Status.Ready, tt.wantReady)
+			}
+		})
+	}
+}

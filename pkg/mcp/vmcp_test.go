@@ -1358,3 +1358,47 @@ func requireVMCPStillWaiting(t *testing.T, result <-chan vmcpServerConfigResult,
 	case <-time.After(250 * time.Millisecond):
 	}
 }
+
+func TestGitOpsVMCPRejectsConnectionAfterCatalogEntryDeletion(t *testing.T) {
+	vmcp := &v1.VMCP{
+		Name:      "vmcp1missing",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.VMCPSpec{
+			SourceURL: "https://example.com/catalog",
+			Manifest: types.VMCPManifest{
+				Components: []types.VMCPComponent{
+					{
+						ID:                      "first",
+						Name:                    "First",
+						MCPServerCatalogEntryID: "first",
+					},
+					{
+						ID:                      "second",
+						Name:                    "Second",
+						MCPServerCatalogEntryID: "second",
+					},
+				},
+			},
+		},
+		Status: v1.VMCPStatus{Components: []v1.VMCPComponentStatus{
+			{Name: "First"},
+			{Name: "Second", SourceMissing: true},
+		}},
+	}
+	storage := newVMCPTestStorage(vmcp)
+	manager := &SessionManager{storageClient: storage}
+
+	caller := principaltest.AsUser(&kuser.DefaultInfo{UID: "user"})
+	_, err := manager.ServerConfigForVMCP(t.Context(), vmcp.Name, caller)
+	require.ErrorContains(t, err, "vMCP is unavailable because a catalog entry it uses is missing")
+	_, err = CreateVMCPConnection(t.Context(), storage, vmcp, caller.GetUID())
+	require.ErrorContains(t, err, "vMCP is unavailable because a catalog entry it uses is missing")
+
+	var instances v1.VMCPInstanceList
+	require.NoError(t, storage.List(t.Context(), &instances))
+	require.Empty(t, instances.Items)
+
+	// UI-managed vMCPs keep serving their snapshot.
+	vmcp.Spec.SourceURL = ""
+	require.NoError(t, checkVMCPComponentSources(vmcp))
+}
