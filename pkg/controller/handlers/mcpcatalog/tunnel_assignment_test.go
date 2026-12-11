@@ -766,6 +766,54 @@ func TestCatalogSyncDoesNotProjectAssignmentOntoAnotherEntryKey(t *testing.T) {
 	require.Empty(t, f.vmcpTunnel(t))
 }
 
+// TestCatalogSyncKeepsAssignmentInVMCPSnapshotAcrossRename checks the pass in which a Git rename replaces the entry.
+// The assignment is still on the old object while vMCPs are prepared, so it is found by its source URL and entry key,
+// not by the replacement's name. Otherwise the snapshot would fall back to a direct route, and with a URL changed in the
+// same commit it would adopt that URL without the approval the assignment requires.
+func TestCatalogSyncKeepsAssignmentInVMCPSnapshotAcrossRename(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		url       string
+		wantError bool
+	}{
+		{
+			name: "same URL",
+			url:  "https://1.1.1.1/mcp",
+		},
+		{
+			name:      "changed URL",
+			url:       "https://1.1.1.2/mcp",
+			wantError: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newTunnelVMCPFixture(t, "https://1.1.1.1/*", "https://1.1.1.2/*")
+			syncCatalog(t, f.handler, f.client, f.catalog)
+			require.Equal(t, "mt1office", f.vmcpTunnel(t))
+
+			require.NoError(t, os.WriteFile(filepath.Join(f.dir, "entry.yaml"), []byte(
+				"entryKey: inventory\nname: Warehouse\nshortDescription: x\nruntime: remote\nremoteConfig:\n  fixedURL: "+tt.url+"\n",
+			), 0o600))
+
+			// The second sync is the follow-up the move requests, which removes the old object.
+			for range 2 {
+				syncCatalog(t, f.handler, f.client, f.catalog)
+
+				if tt.wantError {
+					require.Contains(t, f.catalog.Status.SyncErrors[f.dir], `vMCP "Bundle"`)
+				} else {
+					require.Empty(t, f.catalog.Status.SyncErrors)
+				}
+				require.Equal(t, "mt1office", f.vmcpTunnel(t))
+				var vmcps v1.VMCPList
+				require.NoError(t, f.client.List(t.Context(), &vmcps))
+				require.Equal(t, "https://1.1.1.1/mcp", vmcps.Items[0].Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.FixedURL)
+			}
+			require.Len(t, listEntries(t, f.client), 1)
+		})
+	}
+}
+
 // TestCatalogSyncRemovesEntriesWhenOnlyRoutesFail checks that an invalid route does not make the source look incomplete:
 // an entry removed from Git in the same sync is deleted, while the vMCP keeps its previous snapshot.
 func TestCatalogSyncRemovesEntriesWhenOnlyRoutesFail(t *testing.T) {

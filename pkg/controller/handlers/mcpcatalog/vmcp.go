@@ -65,10 +65,18 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		return nil, nil, nil, fmt.Errorf("failed to list saved catalog entries: %w", err)
 	}
 	savedByName := make(map[string]*v1.MCPServerCatalogEntry)
+	// In the pass that replaces a renamed entry, its assignment is still on the old object: sync moves it to the
+	// replacement only after apply creates it. So a component's assignment is also looked up by the source URL and
+	// entry key it was saved for, which a rename keeps.
+	savedByRef := make(map[string][]*v1.MCPServerCatalogEntry)
 	for i := range savedEntries.Items {
 		entry := &savedEntries.Items[i]
 		if entry.Spec.TunnelAssignment != nil {
 			savedByName[entry.Name] = entry
+		}
+		if assignment := catalog.CurrentTunnelAssignment(entry); assignment != nil {
+			ref := sourceRef(mcp.SourceIDForURL(assignment.SourceURL), assignment.EntryKey)
+			savedByRef[ref] = append(savedByRef[ref], entry)
 		}
 	}
 
@@ -142,7 +150,7 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		// A profile whose YAML sets no ID gets one derived from the vMCP and profile names, so syncing unchanged YAML
 		// keeps every profile's ID, which audit records name it by. Renaming such a profile makes it a new profile.
 		vmcpconfig.AssignDerivedProfileIDs(vmcp.Name, &vmcp.Spec.Manifest)
-		if err := applyComponentTunnelAssignments(ctx, c, vmcp, entriesByRef, savedByName); err != nil {
+		if err := applyComponentTunnelAssignments(ctx, c, vmcp, entriesByRef, savedByName, savedByRef); err != nil {
 			// An unreadable tunnel says nothing about the assignment, so the sync is retried rather than reported.
 			if !tunnel.IsInvalidReference(err) {
 				return nil, nil, nil, err
@@ -204,14 +212,22 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 	return entries, retained, syncErrors, nil
 }
 
-func applyComponentTunnelAssignments(ctx context.Context, client kclient.Client, vmcp *v1.VMCP, desired, saved map[string]*v1.MCPServerCatalogEntry) error {
+func applyComponentTunnelAssignments(ctx context.Context, client kclient.Client, vmcp *v1.VMCP, desired, saved map[string]*v1.MCPServerCatalogEntry, savedByRef map[string][]*v1.MCPServerCatalogEntry) error {
 	for i := range vmcp.Spec.Manifest.Components {
 		component := &vmcp.Spec.Manifest.Components[i]
+		ref := vmcp.Spec.ComponentCatalogReferences[component.ID]
 		current := saved[component.MCPServerCatalogEntryID]
+		if current == nil {
+			// Only an unambiguous holder is used, as for the move itself. EffectiveManifest still checks that the
+			// assignment was saved for this entry's source URL and key, and approves only its expected URL.
+			if holders := savedByRef[ref]; len(holders) == 1 {
+				current = holders[0]
+			}
+		}
 		if current == nil {
 			continue
 		}
-		entry := desired[vmcp.Spec.ComponentCatalogReferences[component.ID]]
+		entry := desired[ref]
 		manifest, err := catalogconfig.EffectiveManifest(ctx, client, entry, current)
 		if err != nil {
 			return fmt.Errorf("component %q tunnel assignment: %w", component.Name, err)
