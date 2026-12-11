@@ -576,7 +576,7 @@ func TestRenamedToSkipsAnObjectAnotherEntryTakesOver(t *testing.T) {
 	from := kclient.ObjectKey{Namespace: "default", Name: "old"}
 	to := kclient.ObjectKey{Namespace: "default", Name: "warehouse"}
 	renamed := sourceEntryKey{"https://a.example.com", "inventory"}
-	desired := map[sourceEntryKey]map[string]bool{renamed: {"warehouse": true}}
+	desired := map[sourceEntryKey]map[string]struct{}{renamed: {"warehouse": {}}}
 
 	got, ok := renamedTo(from, renamed, desired, map[kclient.ObjectKey]sourceEntryKey{to: renamed})
 	require.True(t, ok)

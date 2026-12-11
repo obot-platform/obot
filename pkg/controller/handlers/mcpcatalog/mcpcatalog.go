@@ -438,15 +438,15 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 // anything new: the assignment still names the URL it was approved for, and stops counting if Git changed that URL.
 func clearSupersededTunnelAssignments(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, duplicateKeys map[sourceEntryKey]struct{}) ([]tunnelAssignmentMove, error) {
 	appliedLast := make(map[kclient.ObjectKey]sourceEntryKey)
-	desiredNames := make(map[sourceEntryKey]map[string]bool)
+	desiredNames := make(map[sourceEntryKey]map[string]struct{})
 	for _, obj := range objs {
 		if entry, ok := obj.(*v1.MCPServerCatalogEntry); ok {
 			ref := sourceEntryKey{entry.Spec.SourceURL, entry.Spec.Manifest.EntryKey}
 			appliedLast[kclient.ObjectKeyFromObject(entry)] = ref
 			if desiredNames[ref] == nil {
-				desiredNames[ref] = make(map[string]bool)
+				desiredNames[ref] = make(map[string]struct{})
 			}
-			desiredNames[ref][entry.Name] = true
+			desiredNames[ref][entry.Name] = struct{}{}
 		}
 	}
 
@@ -493,7 +493,7 @@ func clearSupersededTunnelAssignments(ctx context.Context, c kclient.Client, cat
 
 // renamedTo returns the object that replaced from, when Git defines its source and key under exactly one other object
 // that apply leaves as that entry. An object that another entry, applied later, takes over is not the replacement.
-func renamedTo(from kclient.ObjectKey, ref sourceEntryKey, desiredNames map[sourceEntryKey]map[string]bool, appliedLast map[kclient.ObjectKey]sourceEntryKey) (kclient.ObjectKey, bool) {
+func renamedTo(from kclient.ObjectKey, ref sourceEntryKey, desiredNames map[sourceEntryKey]map[string]struct{}, appliedLast map[kclient.ObjectKey]sourceEntryKey) (kclient.ObjectKey, bool) {
 	if len(desiredNames[ref]) != 1 {
 		return kclient.ObjectKey{}, false
 	}
