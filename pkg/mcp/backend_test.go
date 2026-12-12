@@ -2,9 +2,12 @@ package mcp
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -266,6 +269,63 @@ func TestEnsureServerReadyHealthzPathWaitsForOK(t *testing.T) {
 
 	if calls != 2 {
 		t.Fatalf("expected two healthz calls, got %d", calls)
+	}
+}
+
+// TestEnsureServerReadySendsLoopbackHostForContainerizedServer covers HTTP MCP images that
+// enforce a Host allowlist, such as mcp-grafana's DNS-rebinding protection. Obot reaches a
+// Kubernetes-hosted container through its Service name, but the image only allows the loopback
+// address it was told to listen on. The readiness check must send that loopback Host.
+func TestEnsureServerReadySendsLoopbackHostForContainerizedServer(t *testing.T) {
+	var (
+		wantHost string
+		gotHost  string
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/" {
+			http.NotFound(w, r)
+			return
+		}
+		gotHost = r.Host
+		if r.URL.Path != "/mcp" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if r.Host != wantHost {
+			http.Error(w, "forbidden: host not allowed", http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("failed to parse test server URL: %v", err)
+	}
+	_, portString, err := net.SplitHostPort(u.Host)
+	if err != nil {
+		t.Fatalf("failed to parse test server port: %v", err)
+	}
+	port, err := strconv.Atoi(portString)
+	if err != nil {
+		t.Fatalf("failed to parse test server port: %v", err)
+	}
+	wantHost = net.JoinHostPort("localhost", portString)
+
+	if err := ensureServerReady(ctx, server.URL, ServerConfig{
+		Runtime:       types.RuntimeContainerized,
+		ContainerPath: "/mcp",
+		ContainerPort: port,
+	}); err != nil {
+		t.Fatalf("ensureServerReady() error = %v, want nil (Host was %q, want %q)", err, gotHost, wantHost)
+	}
+	if gotHost != wantHost {
+		t.Fatalf("readiness Host = %q, want %q", gotHost, wantHost)
 	}
 }
 

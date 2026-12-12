@@ -77,6 +77,12 @@ type ServerConfig struct {
 	ContainerPath  string `json:"containerPath"`
 	HealthzPath    string `json:"healthzPath,omitempty"`
 
+	// HostHeader overrides the HTTP Host header on requests to a hosted container that serves MCP
+	// over HTTP. The image's own Host allowlist names the loopback address it listens on, not the
+	// Service name Obot uses to reach the pod. Derived at launch, so it is not part of the server's
+	// identity or stored configuration.
+	HostHeader string `json:"-"`
+
 	// vMCP configuration.
 	Components []ComponentServer `json:"components"`
 	ConfigHash string            `json:"configHash"`
