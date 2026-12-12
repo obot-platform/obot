@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,14 +93,26 @@ func (e *ErrNotSupportedByBackend) Error() string {
 	return fmt.Sprintf("feature %s is not supported by %s backend", e.Feature, e.Backend)
 }
 
+// hostedContainerHostHeader returns the Host header a hosted container that serves MCP over HTTP
+// expects. Such images may enforce a Host allowlist, as mcp-grafana does to prevent DNS rebinding,
+// and the allowlist contains the loopback address the image listens on rather than the Service name
+// Obot uses to reach it. Other runtimes, and the server Obot proxies to them, do not need it.
+func hostedContainerHostHeader(server ServerConfig) string {
+	if !isHTTPContainerRuntime(server.Runtime) || server.ContainerPort <= 0 {
+		return ""
+	}
+	return net.JoinHostPort("localhost", strconv.Itoa(server.ContainerPort))
+}
+
 func ensureServerReady(ctx context.Context, url string, server ServerConfig) error {
 	// Ensure we can actually hit the service URL.
 	client := &http.Client{
 		Timeout: time.Second,
 	}
 
+	hostHeader := hostedContainerHostHeader(server)
 	if server.HealthzPath != "" {
-		return ensureHTTPGetOK(ctx, client, urlWithPath(url, server.HealthzPath))
+		return ensureHTTPGetOK(ctx, client, urlWithPath(url, server.HealthzPath), hostHeader)
 	}
 
 	if server.ContainerPath != "" {
@@ -119,6 +133,9 @@ func ensureServerReady(ctx context.Context, url string, server ServerConfig) err
 		if err != nil {
 			return fmt.Errorf("failed to create request: %w", err)
 		}
+		if hostHeader != "" {
+			req.Host = hostHeader
+		}
 		req.Header.Set("Accept", "application/json,text/event-stream")
 		req.Header.Set("Content-Type", "application/json")
 		maps.Copy(req.Header, attribution.Configured(nil, server.PassthroughHeaderNames, server.PassthroughHeaderValues))
@@ -136,6 +153,9 @@ func ensureServerReady(ctx context.Context, url string, server ServerConfig) err
 				// If we get any errors, ignore them, because it doesn't matter for us.
 				req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
 				if err == nil {
+					if hostHeader != "" {
+						req.Host = hostHeader
+					}
 					req.Header.Set("Mcp-Session-Id", sessionID)
 					maps.Copy(req.Header, attribution.Configured(nil, server.PassthroughHeaderNames, server.PassthroughHeaderValues))
 					_, _ = http.DefaultClient.Do(req)
@@ -153,6 +173,9 @@ func ensureServerReady(ctx context.Context, url string, server ServerConfig) err
 		req, err = http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return fmt.Errorf("failed to create request: %w", err)
+		}
+		if hostHeader != "" {
+			req.Host = hostHeader
 		}
 		req.Header.Set("Accept", "text/event-stream")
 		maps.Copy(req.Header, attribution.Configured(nil, server.PassthroughHeaderNames, server.PassthroughHeaderValues))
@@ -189,12 +212,15 @@ func ensureServerReady(ctx context.Context, url string, server ServerConfig) err
 	}
 }
 
-func ensureHTTPGetOK(ctx context.Context, client *http.Client, url string) error {
+func ensureHTTPGetOK(ctx context.Context, client *http.Client, url, hostHeader string) error {
 	var firstServiceUnavailable time.Time
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 		if err != nil {
 			return fmt.Errorf("failed to create request: %w", err)
+		}
+		if hostHeader != "" {
+			req.Host = hostHeader
 		}
 
 		var (

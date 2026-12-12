@@ -953,6 +953,7 @@ func (d *dockerBackend) buildServerConfig(server ServerConfig, c *container.Summ
 		URL:                     url,
 		Internal:                true,
 		ContainerPort:           containerPort,
+		HostHeader:              hostedContainerHostHeader(server),
 		MCPServerNamespace:      server.MCPServerNamespace,
 		MCPServerName:           server.MCPServerName,
 		MCPServerDisplayName:    server.MCPServerDisplayName,
