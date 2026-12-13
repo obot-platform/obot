@@ -71,7 +71,7 @@ type Handler struct {
 	globalTokenStore          mcp.GlobalTokenStore
 	tokenService              *persistent.TokenService
 	auditLogCollector         proxyAuditCollector
-	composite                 *mmmcp.Composite
+	composite                 compositeServer
 	hookRunner                mcp.HookRunner
 	guardrails                *guardrails.Engine
 	tunnelManager             *tunnel.Manager
@@ -245,7 +245,7 @@ func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, glob
 		globalTokenStore:          globalTokenStore,
 		tokenService:              tokenService,
 		auditLogCollector:         auditLogCollector,
-		composite:                 composite,
+		composite:                 newInstructionsComposite(composite),
 		hookRunner:                mcp.NewHookRunner(mcpSessionManager),
 		guardrails:                guardrailEngine,
 		tunnelManager:             tunnelManager,
