@@ -133,6 +133,10 @@ type getInput struct {
 	ID string `json:"id" jsonschema:"catalog entry ID from search_mcp_catalog_entries"`
 }
 
+type getVMCPInput struct {
+	ID string `json:"id" jsonschema:"vMCP ID from search_vmcps"`
+}
+
 type toolSummary struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -470,7 +474,7 @@ func searchVMCPs(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*
 	return nil, result, nil
 }
 
-func getVMCP(ctx context.Context, _ *mcp.CallToolRequest, in getInput) (*mcp.CallToolResult, vmcpDetails, error) {
+func getVMCP(ctx context.Context, _ *mcp.CallToolRequest, in getVMCPInput) (*mcp.CallToolResult, vmcpDetails, error) {
 	access := callerAccess(ctx)
 	v, err := operations.GetVMCPForAdmin(ctx, access.storage, access.caller, in.ID)
 	if err != nil {

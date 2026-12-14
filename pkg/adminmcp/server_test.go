@@ -505,7 +505,7 @@ func TestGetVMCP(t *testing.T) {
 	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
 	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil, nil)
 
-	_, got, err := getVMCP(req.Context(), nil, getInput{ID: "v"})
+	_, got, err := getVMCP(req.Context(), nil, getVMCPInput{ID: "v"})
 	require.NoError(t, err)
 	out, err := json.Marshal(got)
 	require.NoError(t, err)
@@ -521,6 +521,6 @@ func TestGetVMCP(t *testing.T) {
 	}
 	require.Equal(t, []types.VMCPProfile{profile}, got.Profiles)
 
-	_, _, err = getVMCP(req.Context(), nil, getInput{ID: "nope"})
+	_, _, err = getVMCP(req.Context(), nil, getVMCPInput{ID: "nope"})
 	require.ErrorContains(t, err, "not found")
 }
