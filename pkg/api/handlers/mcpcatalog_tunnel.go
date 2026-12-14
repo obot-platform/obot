@@ -137,9 +137,10 @@ func (*MCPCatalogHandler) DeleteTunnelAssignment(req api.Context) error {
 			return err
 		}
 		foundEntry = true
-		// After a rename, the old object holds the assignment until catalog sync moves it to the replacement, which is
-		// the entry resolved here. Clearing only the replacement would let that move bring the assignment back, so every
-		// object holding an assignment for this source and key is cleared, under the lock the move also takes.
+		// Until catalog sync moves an assignment after a rename, more than one object can hold an assignment for this
+		// source and key, and while the move runs both hold it. Clearing only the resolved entry would leave another to
+		// make it current again, so every object holding an assignment for this source and key is cleared, under the
+		// lock the move also takes.
 		sourceURL, entryKey := req.URL.Query().Get("sourceURL"), req.PathValue("entry_key")
 		return withTunnelPolicyLock(req, func() error {
 			var entries v1.MCPServerCatalogEntryList
