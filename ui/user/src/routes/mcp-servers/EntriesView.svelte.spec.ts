@@ -88,15 +88,31 @@ describe('tunnel-required entries', () => {
 			}
 		});
 
-	it('flags synced entries that require a tunnel and have none', async () => {
+	// The list carries the Git manifest, which never holds a synced entry's assignment, so it can only say a tunnel is
+	// required. A detached entry's manifest does hold its tunnel.
+	it('marks synced entries that require a tunnel without warning', async () => {
 		await renderEntriesView(false, [requiredEntry({})]);
 
-		const row = page.getByRole('row').filter({ hasText: 'Acme Private' });
-		await expect.element(row.getByText('Tunnel required')).toBeVisible();
+		const badge = page
+			.getByRole('row')
+			.filter({ hasText: 'Acme Private' })
+			.getByText('Tunnel required');
+		await expect.element(badge).toBeVisible();
+		await expect.element(badge).not.toHaveClass('badge-warning');
 	});
 
-	it('does not flag when a tunnel is assigned', async () => {
-		await renderEntriesView(false, [requiredEntry({ tunnelName: 't1' })]);
+	it('warns on a detached entry that requires a tunnel and has none', async () => {
+		await renderEntriesView(false, [{ ...requiredEntry({}), detached: true }]);
+
+		const badge = page
+			.getByRole('row')
+			.filter({ hasText: 'Acme Private' })
+			.getByText('Tunnel required');
+		await expect.element(badge).toHaveClass('badge-warning');
+	});
+
+	it('does not flag a detached entry with a tunnel', async () => {
+		await renderEntriesView(false, [{ ...requiredEntry({ tunnelName: 't1' }), detached: true }]);
 
 		const row = page.getByRole('row').filter({ hasText: 'Acme Private' });
 		await expect.element(row).toBeVisible();
