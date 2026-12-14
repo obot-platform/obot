@@ -337,6 +337,11 @@
 								{#if d.status.toLowerCase() === 'deployed'}
 									<span class="badge badge-xs badge-secondary">{m.mcps_servers_deployed()}</span>
 								{/if}
+								{#if 'isCatalogEntry' in d.data && d.data.manifest.remoteConfig?.tunnelRequired && !d.data.manifest.remoteConfig.tunnelName}
+									<span class="badge badge-xs badge-warning"
+										>{m.mcps_entries_tunnel_required()}</span
+									>
+								{/if}
 								{#if entity === 'catalog'}
 									<McpDetachedNotice
 										detached={d.data.detached}

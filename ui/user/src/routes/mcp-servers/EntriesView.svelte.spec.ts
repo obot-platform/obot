@@ -19,10 +19,10 @@ const workspaceEntry = createMCPCatalogEntry({
 	powerUserWorkspaceID: 'ws-1'
 });
 
-async function renderEntriesView(readonly = false) {
+async function renderEntriesView(readonly = false, entries = [catalogEntry, workspaceEntry]) {
 	await preparePageData();
 	mcpServersAndEntries.current = {
-		entries: [catalogEntry, workspaceEntry],
+		entries,
 		servers: [],
 		userInstances: [],
 		userConfiguredServers: [],
@@ -68,5 +68,38 @@ describe('MCP Servers EntriesView', () => {
 		const row = page.getByRole('row').filter({ hasText: 'Catalog Entry' });
 		await expect.element(row.getByRole('button', { name: 'Row actions' })).not.toBeInTheDocument();
 		await expect.element(page.getByText('View Audit Logs')).not.toBeInTheDocument();
+	});
+});
+
+describe('tunnel-required entries', () => {
+	const requiredEntry = (remoteConfig: object) =>
+		createMCPCatalogEntry({
+			id: 'entry-acme',
+			name: 'Acme Private',
+			runtime: 'remote',
+			sourceURL: 'https://github.com/acme/catalog',
+			manifest: {
+				entryKey: 'acme',
+				remoteConfig: {
+					fixedURL: 'https://internal.acme/mcp',
+					tunnelRequired: true,
+					...remoteConfig
+				}
+			}
+		});
+
+	it('flags synced entries that require a tunnel and have none', async () => {
+		await renderEntriesView(false, [requiredEntry({})]);
+
+		const row = page.getByRole('row').filter({ hasText: 'Acme Private' });
+		await expect.element(row.getByText('Tunnel required')).toBeVisible();
+	});
+
+	it('does not flag when a tunnel is assigned', async () => {
+		await renderEntriesView(false, [requiredEntry({ tunnelName: 't1' })]);
+
+		const row = page.getByRole('row').filter({ hasText: 'Acme Private' });
+		await expect.element(row).toBeVisible();
+		await expect.element(row.getByText('Tunnel required')).not.toBeInTheDocument();
 	});
 });
