@@ -814,6 +814,27 @@ func TestCatalogSyncKeepsAssignmentInVMCPSnapshotAcrossRename(t *testing.T) {
 	}
 }
 
+// TestCatalogSyncUsesAssignmentOfComponentKeyWhenNamesSwap checks that when Git swaps two entries' display names, the
+// vMCP component keeps its own entry's assignment in that pass rather than taking the other key's, which the object
+// now named for it still holds. EffectiveManifest would ignore the other key's assignment and route directly.
+func TestCatalogSyncUsesAssignmentOfComponentKeyWhenNamesSwap(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	writeRemoteEntryFile(t, f.dir, "warehouse.yaml", "warehouse", "Warehouse")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+	for _, entry := range listEntries(t, f.client) {
+		if entry.Spec.Manifest.EntryKey == "warehouse" {
+			assignTunnelWithRevision(t, f.client, entry, f.catalog.TunnelSourceRevision(f.dir))
+		}
+	}
+
+	writeRemoteEntry(t, f.dir, "inventory", "Warehouse")
+	writeRemoteEntryFile(t, f.dir, "warehouse.yaml", "warehouse", "Inventory")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
+
 // TestCatalogSyncRemovesEntriesWhenOnlyRoutesFail checks that an invalid route does not make the source look incomplete:
 // an entry removed from Git in the same sync is deleted, while the vMCP keeps its previous snapshot.
 func TestCatalogSyncRemovesEntriesWhenOnlyRoutesFail(t *testing.T) {
