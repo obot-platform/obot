@@ -3,13 +3,10 @@ package operations
 import (
 	"context"
 	"fmt"
-	"slices"
-	"strings"
 
 	types2 "github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/system"
-	kuser "k8s.io/apiserver/pkg/authentication/user"
 )
 
 // UserDirectory is the part of the gateway client that builds the admin view of users.
@@ -88,21 +85,4 @@ func AdminUserView(ctx context.Context, users UserDirectory, query types.UserQue
 		items = append(items, *result)
 	}
 	return items, nil
-}
-
-// SearchUsersForAdmin returns the admin view of users whose display name, username or email contains query.
-func SearchUsersForAdmin(ctx context.Context, users UserDirectory, caller kuser.Info, query string) ([]types2.User, error) {
-	if err := RequireAdminRead(caller, "search users"); err != nil {
-		return nil, err
-	}
-	all, err := AdminUserView(ctx, users, types.UserQuery{})
-	if err != nil {
-		return nil, err
-	}
-	query = strings.ToLower(query)
-	return slices.DeleteFunc(all, func(u types2.User) bool {
-		return !slices.ContainsFunc([]string{u.DisplayName, u.Username, u.Email}, func(f string) bool {
-			return strings.Contains(strings.ToLower(f), query)
-		})
-	}), nil
 }

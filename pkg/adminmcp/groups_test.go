@@ -1,4 +1,4 @@
-package operations_test
+package adminmcp
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
-	"github.com/obot-platform/obot/pkg/api/operations"
 	"github.com/obot-platform/obot/pkg/auth"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
@@ -17,16 +16,16 @@ import (
 	kuser "k8s.io/apiserver/pkg/authentication/user"
 )
 
-type fakeProviders struct {
+type pagedProviders struct {
 	name string
 	err  error
 }
 
-// fakeGroups serves pages pages of perPage groups each, with a cursor on every page but the last. emptyFrom, when set,
+// pagedGroups serves pages pages of perPage groups each, with a cursor on every page but the last. emptyFrom, when set,
 // makes that page and later ones empty but still carry a cursor; sameCursor makes every cursor identical; resetFrom,
 // when set, reports that page as a restart from the first page; degradedFrom marks that page and later ones as
 // cache fallbacks.
-type fakeGroups struct {
+type pagedGroups struct {
 	pages        int
 	perPage      int
 	emptyFrom    int
@@ -39,19 +38,19 @@ type fakeGroups struct {
 	prefix       string
 }
 
-func (f fakeProviders) GetConfiguredAuthProvider(context.Context) (string, error) {
+func (f pagedProviders) GetConfiguredAuthProvider(context.Context) (string, error) {
 	return f.name, f.err
 }
 
-func (fakeProviders) URLForAuthProvider(context.Context, string, string) (url.URL, error) {
+func (pagedProviders) URLForAuthProvider(context.Context, string, string) (url.URL, error) {
 	return url.URL{Scheme: "http", Host: "provider"}, nil
 }
 
-func (fakeProviders) GroupIDPrefixForAuthProvider(context.Context, string, string) (string, error) {
+func (pagedProviders) GroupIDPrefixForAuthProvider(context.Context, string, string) (string, error) {
 	return "test/", nil
 }
 
-func (f *fakeGroups) ListAuthGroups(ctx context.Context, _, namespace, name string, opts gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {
+func (f *pagedGroups) ListAuthGroups(ctx context.Context, _, namespace, name string, opts gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {
 	f.filters = append(f.filters, opts.NameFilter)
 	f.namespace, f.name = namespace, name
 	f.prefix = auth.ProviderGroupIDPrefixFromContext(ctx)
@@ -76,15 +75,15 @@ func (f *fakeGroups) ListAuthGroups(ctx context.Context, _, namespace, name stri
 	return result, nil
 }
 
-func TestSearchGroupsForAdmin(t *testing.T) {
+func TestFindGroups(t *testing.T) {
 	admin := &kuser.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleAdmin.Groups()}}
 	basic := &kuser.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleBasic.Groups()}}
 
 	for _, test := range []struct {
 		name          string
 		caller        kuser.Info
-		providers     fakeProviders
-		groups        *fakeGroups
+		providers     pagedProviders
+		groups        *pagedGroups
 		wantCount     int
 		wantTruncated bool
 		wantDegraded  bool
@@ -94,49 +93,49 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 		{
 			name:      "no provider",
 			caller:    admin,
-			providers: fakeProviders{},
-			groups:    &fakeGroups{pages: 1, perPage: 2},
+			providers: pagedProviders{},
+			groups:    &pagedGroups{pages: 1, perPage: 2},
 			wantCalls: 0,
 		},
 		{
 			name:      "single page",
 			caller:    admin,
-			providers: fakeProviders{name: "github-auth-provider"},
-			groups:    &fakeGroups{pages: 1, perPage: 2},
+			providers: pagedProviders{name: "github-auth-provider"},
+			groups:    &pagedGroups{pages: 1, perPage: 2},
 			wantCount: 2,
 			wantCalls: 1,
 		},
 		{
 			name:          "paged past the cap",
 			caller:        admin,
-			providers:     fakeProviders{name: "github-auth-provider"},
-			groups:        &fakeGroups{pages: 10, perPage: gclient.MaxGroupPageSize},
-			wantCount:     operations.MaxGroupSearchResults,
+			providers:     pagedProviders{name: "github-auth-provider"},
+			groups:        &pagedGroups{pages: 10, perPage: gclient.MaxGroupPageSize},
+			wantCount:     maxGroupSearchResults,
 			wantTruncated: true,
 			wantCalls:     5,
 		},
 		{
 			name:      "exactly the cap without a cursor",
 			caller:    admin,
-			providers: fakeProviders{name: "github-auth-provider"},
-			groups:    &fakeGroups{pages: 5, perPage: gclient.MaxGroupPageSize},
-			wantCount: operations.MaxGroupSearchResults,
+			providers: pagedProviders{name: "github-auth-provider"},
+			groups:    &pagedGroups{pages: 5, perPage: gclient.MaxGroupPageSize},
+			wantCount: maxGroupSearchResults,
 			wantCalls: 5,
 		},
 		{
 			name:          "exactly the cap with a cursor",
 			caller:        admin,
-			providers:     fakeProviders{name: "github-auth-provider"},
-			groups:        &fakeGroups{pages: 6, perPage: gclient.MaxGroupPageSize},
-			wantCount:     operations.MaxGroupSearchResults,
+			providers:     pagedProviders{name: "github-auth-provider"},
+			groups:        &pagedGroups{pages: 6, perPage: gclient.MaxGroupPageSize},
+			wantCount:     maxGroupSearchResults,
 			wantTruncated: true,
 			wantCalls:     5,
 		},
 		{
 			name:          "empty page with a cursor",
 			caller:        admin,
-			providers:     fakeProviders{name: "github-auth-provider"},
-			groups:        &fakeGroups{pages: 10, perPage: 2, emptyFrom: 2},
+			providers:     pagedProviders{name: "github-auth-provider"},
+			groups:        &pagedGroups{pages: 10, perPage: 2, emptyFrom: 2},
 			wantTruncated: true,
 			wantCount:     2,
 			wantCalls:     2,
@@ -144,8 +143,8 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 		{
 			name:          "repeated cursor",
 			caller:        admin,
-			providers:     fakeProviders{name: "github-auth-provider"},
-			groups:        &fakeGroups{pages: 10, perPage: 2, sameCursor: true},
+			providers:     pagedProviders{name: "github-auth-provider"},
+			groups:        &pagedGroups{pages: 10, perPage: 2, sameCursor: true},
 			wantTruncated: true,
 			wantCount:     4,
 			wantCalls:     2,
@@ -153,8 +152,8 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 		{
 			name:         "provider falls back to cached groups",
 			caller:       admin,
-			providers:    fakeProviders{name: "github-auth-provider"},
-			groups:       &fakeGroups{pages: 2, perPage: 2, degradedFrom: 2},
+			providers:    pagedProviders{name: "github-auth-provider"},
+			groups:       &pagedGroups{pages: 2, perPage: 2, degradedFrom: 2},
 			wantCount:    4,
 			wantDegraded: true,
 			wantCalls:    2,
@@ -162,8 +161,8 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 		{
 			name:          "degraded page stops paging",
 			caller:        admin,
-			providers:     fakeProviders{name: "github-auth-provider"},
-			groups:        &fakeGroups{pages: 10, perPage: 2, degradedFrom: 1},
+			providers:     pagedProviders{name: "github-auth-provider"},
+			groups:        &pagedGroups{pages: 10, perPage: 2, degradedFrom: 1},
 			wantCount:     2,
 			wantTruncated: true,
 			wantDegraded:  true,
@@ -172,27 +171,27 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 		{
 			name:      "provider restarts the listing",
 			caller:    admin,
-			providers: fakeProviders{name: "github-auth-provider"},
-			groups:    &fakeGroups{pages: 10, perPage: 2, resetFrom: 2},
+			providers: pagedProviders{name: "github-auth-provider"},
+			groups:    &pagedGroups{pages: 10, perPage: 2, resetFrom: 2},
 			wantErr:   "the auth provider restarted the group listing",
 		},
 		{
 			name:      "basic caller",
 			caller:    basic,
-			providers: fakeProviders{name: "github-auth-provider"},
-			groups:    &fakeGroups{pages: 1, perPage: 2},
+			providers: pagedProviders{name: "github-auth-provider"},
+			groups:    &pagedGroups{pages: 1, perPage: 2},
 			wantErr:   "administrative read access is required to search groups",
 		},
 		{
 			name:      "provider error",
 			caller:    admin,
-			providers: fakeProviders{err: errors.New("boom")},
-			groups:    &fakeGroups{pages: 1, perPage: 2},
+			providers: pagedProviders{err: errors.New("boom")},
+			groups:    &pagedGroups{pages: 1, perPage: 2},
 			wantErr:   "boom",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := operations.SearchGroupsForAdmin(t.Context(), test.groups, test.providers, test.caller, "eng")
+			got, err := findGroups(t.Context(), test.groups, test.providers, test.caller, "eng")
 			if test.wantErr != "" {
 				require.ErrorContains(t, err, test.wantErr)
 				return

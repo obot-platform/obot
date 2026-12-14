@@ -208,7 +208,7 @@ func compositeLoopbackURLs(serverURL, mcpServerName string, transform func(strin
 	return audienceURL, transform(audienceURL)
 }
 
-func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, globalTokenStore mcp.GlobalTokenStore, tokenService *persistent.TokenService, auditLogCollector proxyAuditCollector, serverURL, dsn, secretBindingAllowedLabel string, tunnelManager *tunnel.Manager, authorizationURLs func(api.Context) ([]mmmcp.AuthorizationURL, error), guardrailEngine *guardrails.Engine, authProviders operations.AuthProviderLocator) (*Handler, error) {
+func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, globalTokenStore mcp.GlobalTokenStore, tokenService *persistent.TokenService, auditLogCollector proxyAuditCollector, serverURL, dsn, secretBindingAllowedLabel string, tunnelManager *tunnel.Manager, authorizationURLs func(api.Context) ([]mmmcp.AuthorizationURL, error), guardrailEngine *guardrails.Engine, authProviders adminmcp.AuthProviderLocator) (*Handler, error) {
 	ctx, cancel := context.WithCancel(ctx)
 
 	var componentAuth componenthttp.OAuthHandlerProvider
@@ -963,7 +963,7 @@ func (h *Handler) serveAdminMCP(req api.Context, config mcp.ServerConfig) {
 	// The outer vMCP request applies hooks and records the audit entry.
 	// Pass a nil interface, not a nil *Client, so the tool can tell the gateway is unavailable.
 	var users operations.UserDirectory
-	var groups operations.GroupDirectory
+	var groups adminmcp.GroupDirectory
 	if req.GatewayClient != nil {
 		users, groups = req.GatewayClient, req.GatewayClient
 	}

@@ -38,7 +38,7 @@ var (
 				Description: "Search entries in the default MCP catalog by name, description, or entry key.",
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 			},
-			register: func(server *mcp.Server, definition *mcp.Tool, _ operations.AuthProviderLocator) {
+			register: func(server *mcp.Server, definition *mcp.Tool, _ AuthProviderLocator) {
 				mcp.AddTool(server, definition, searchCatalogEntries)
 			},
 		},
@@ -48,7 +48,7 @@ var (
 				Description: "Get one default-catalog MCP entry by ID, with its manifest (secret values blanked), tools and status. If toolPreviewAvailable is false, the tool preview has not been generated yet.",
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 			},
-			register: func(server *mcp.Server, definition *mcp.Tool, _ operations.AuthProviderLocator) {
+			register: func(server *mcp.Server, definition *mcp.Tool, _ AuthProviderLocator) {
 				mcp.AddTool(server, definition, getCatalogEntry)
 			},
 		},
@@ -58,7 +58,7 @@ var (
 				Description: "Search users by display name, username, or email. Returns each user's effective role, including roles from groups.",
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 			},
-			register: func(server *mcp.Server, definition *mcp.Tool, _ operations.AuthProviderLocator) {
+			register: func(server *mcp.Server, definition *mcp.Tool, _ AuthProviderLocator) {
 				mcp.AddTool(server, definition, searchUsers)
 			},
 		},
@@ -68,7 +68,7 @@ var (
 				Description: "Search the configured auth provider's groups by name. Returns at most 500; truncated is true when more matched.",
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 			},
-			register: func(server *mcp.Server, definition *mcp.Tool, providers operations.AuthProviderLocator) {
+			register: func(server *mcp.Server, definition *mcp.Tool, providers AuthProviderLocator) {
 				mcp.AddTool(server, definition, searchGroups(providers))
 			},
 		},
@@ -78,7 +78,7 @@ var (
 				Description: "Search vMCPs by display name or description. Shows whether each is managed from Git and which components and profiles it has.",
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 			},
-			register: func(server *mcp.Server, definition *mcp.Tool, _ operations.AuthProviderLocator) {
+			register: func(server *mcp.Server, definition *mcp.Tool, _ AuthProviderLocator) {
 				mcp.AddTool(server, definition, searchVMCPs)
 			},
 		},
@@ -88,7 +88,7 @@ var (
 				Description: "Get one vMCP by ID with its components, configuration policies (values are never shown) and profiles.",
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 			},
-			register: func(server *mcp.Server, definition *mcp.Tool, _ operations.AuthProviderLocator) {
+			register: func(server *mcp.Server, definition *mcp.Tool, _ AuthProviderLocator) {
 				mcp.AddTool(server, definition, getVMCP)
 			},
 		},
@@ -103,7 +103,7 @@ type tool struct {
 	definition *mcp.Tool
 	// register adds the tool with its typed handler, which differs per tool and so cannot be stored as a plain field.
 	// providers locates the configured auth provider for tools that need it.
-	register func(*mcp.Server, *mcp.Tool, operations.AuthProviderLocator)
+	register func(*mcp.Server, *mcp.Tool, AuthProviderLocator)
 }
 
 type entry struct {
@@ -126,7 +126,7 @@ type requestAccess struct {
 	caller  kuser.Info
 	storage kclient.Reader
 	users   operations.UserDirectory
-	groups  operations.GroupDirectory
+	groups  GroupDirectory
 }
 
 type getInput struct {
@@ -297,7 +297,7 @@ func ToolPreview() []types.MCPServerTool {
 	return preview
 }
 
-func NewHandler(providers operations.AuthProviderLocator) http.Handler {
+func NewHandler(providers AuthProviderLocator) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: displayName, Version: version.Get().String()}, nil)
 	for _, tool := range tools {
 		tool.register(server, tool.definition, providers)
@@ -311,7 +311,7 @@ func NewHandler(providers operations.AuthProviderLocator) http.Handler {
 }
 
 // WithRequestAccess carries the authenticated loopback caller to the tool's authorization check.
-func WithRequestAccess(r *http.Request, caller kuser.Info, storage kclient.Reader, users operations.UserDirectory, groups operations.GroupDirectory) *http.Request {
+func WithRequestAccess(r *http.Request, caller kuser.Info, storage kclient.Reader, users operations.UserDirectory, groups GroupDirectory) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), requestAccessKey{}, requestAccess{
 		caller:  caller,
 		storage: storage,
@@ -368,7 +368,7 @@ func searchCatalogEntries(ctx context.Context, _ *mcp.CallToolRequest, in search
 
 func getCatalogEntry(ctx context.Context, _ *mcp.CallToolRequest, in getInput) (*mcp.CallToolResult, catalogEntryDetails, error) {
 	access := callerAccess(ctx)
-	item, err := operations.GetDefaultCatalogEntryForAdmin(ctx, access.storage, access.caller, in.ID)
+	item, err := readCatalogEntry(ctx, access.storage, access.caller, in.ID)
 	if err != nil {
 		return nil, catalogEntryDetails{}, toolError(err, "failed to get MCP catalog entry")
 	}
@@ -411,7 +411,7 @@ func searchUsers(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*
 	if access.users == nil {
 		return nil, userList{}, errors.New("failed to search users")
 	}
-	users, err := operations.SearchUsersForAdmin(ctx, access.users, access.caller, in.Query)
+	users, err := findUsers(ctx, access.users, access.caller, in.Query)
 	if err != nil {
 		return nil, userList{}, toolError(err, "failed to search users")
 	}
@@ -423,13 +423,13 @@ func searchUsers(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*
 }
 
 // searchGroups reads the provider locator from the handler, since the caller's auth provider may not survive the vMCP hop.
-func searchGroups(providers operations.AuthProviderLocator) mcp.ToolHandlerFor[searchInput, groupList] {
+func searchGroups(providers AuthProviderLocator) mcp.ToolHandlerFor[searchInput, groupList] {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*mcp.CallToolResult, groupList, error) {
 		access := callerAccess(ctx)
 		if access.groups == nil || providers == nil {
 			return nil, groupList{}, errors.New("failed to search groups")
 		}
-		search, err := operations.SearchGroupsForAdmin(ctx, access.groups, providers, access.caller, in.Query)
+		search, err := findGroups(ctx, access.groups, providers, access.caller, in.Query)
 		if err != nil {
 			return nil, groupList{}, toolError(err, "failed to search groups")
 		}
@@ -443,7 +443,7 @@ func searchGroups(providers operations.AuthProviderLocator) mcp.ToolHandlerFor[s
 
 func searchVMCPs(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*mcp.CallToolResult, vmcpList, error) {
 	access := callerAccess(ctx)
-	vmcps, err := operations.ListVMCPsForAdmin(ctx, access.storage, access.caller)
+	vmcps, err := listVMCPs(ctx, access.storage, access.caller)
 	if err != nil {
 		return nil, vmcpList{}, toolError(err, "failed to list vMCPs")
 	}
@@ -476,7 +476,7 @@ func searchVMCPs(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*
 
 func getVMCP(ctx context.Context, _ *mcp.CallToolRequest, in getVMCPInput) (*mcp.CallToolResult, vmcpDetails, error) {
 	access := callerAccess(ctx)
-	v, err := operations.GetVMCPForAdmin(ctx, access.storage, access.caller, in.ID)
+	v, err := readVMCP(ctx, access.storage, access.caller, in.ID)
 	if err != nil {
 		return nil, vmcpDetails{}, toolError(err, "failed to get vMCP")
 	}

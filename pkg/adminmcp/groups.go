@@ -1,4 +1,4 @@
-package operations
+package adminmcp
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"net/url"
 
 	types2 "github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	"github.com/obot-platform/obot/pkg/auth"
 	"github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/gateway/types"
@@ -13,9 +14,9 @@ import (
 	kuser "k8s.io/apiserver/pkg/authentication/user"
 )
 
-// MaxGroupSearchResults caps how many groups a search returns, so a broad query cannot page a whole directory.
+// maxGroupSearchResults caps how many groups a search returns, so a broad query cannot page a whole directory.
 const (
-	MaxGroupSearchResults = 500
+	maxGroupSearchResults = 500
 )
 
 // AuthProviderLocator resolves the configured auth provider from server state; *dispatcher.Dispatcher satisfies it.
@@ -30,20 +31,20 @@ type GroupDirectory interface {
 	ListAuthGroups(ctx context.Context, authProviderURL, authProviderNamespace, authProviderName string, opts client.ListAuthGroupsOptions) (client.ListAuthGroupsResult, error)
 }
 
-// GroupSearch is one search of the configured auth provider's groups.
-type GroupSearch struct {
+// groupSearch is one search of the configured auth provider's groups.
+type groupSearch struct {
 	Groups []types.Group
-	// Truncated reports that more groups matched than MaxGroupSearchResults.
+	// Truncated reports that more groups matched than maxGroupSearchResults.
 	Truncated bool
 	// Degraded reports that the provider could not be listed, so Groups holds only groups seen at past sign-ins.
 	Degraded bool
 }
 
-// SearchGroupsForAdmin returns up to MaxGroupSearchResults groups of the configured auth provider whose name matches
+// findGroups returns up to maxGroupSearchResults groups of the configured auth provider whose name matches
 // query. No auth provider yields no groups.
-func SearchGroupsForAdmin(ctx context.Context, groups GroupDirectory, providers AuthProviderLocator, caller kuser.Info, query string) (GroupSearch, error) {
-	var search GroupSearch
-	if err := RequireAdminRead(caller, "search groups"); err != nil {
+func findGroups(ctx context.Context, groups GroupDirectory, providers AuthProviderLocator, caller kuser.Info, query string) (groupSearch, error) {
+	var search groupSearch
+	if err := operations.RequireAdminRead(caller, "search groups"); err != nil {
 		return search, err
 	}
 	name, err := providers.GetConfiguredAuthProvider(ctx)
@@ -69,16 +70,16 @@ func SearchGroupsForAdmin(ctx context.Context, groups GroupDirectory, providers 
 			Cursor:     cursor,
 		})
 		if err != nil {
-			return GroupSearch{}, err
+			return groupSearch{}, err
 		}
 		if page.Reset {
 			// The provider rejected the cursor and started over, so appending would duplicate groups.
-			return GroupSearch{}, types2.NewErrHTTP(http.StatusConflict, "the auth provider restarted the group listing; narrow the query and try again")
+			return groupSearch{}, types2.NewErrHTTP(http.StatusConflict, "the auth provider restarted the group listing; narrow the query and try again")
 		}
 		search.Degraded = search.Degraded || page.Degraded
 		search.Groups = append(search.Groups, page.Groups...)
-		if len(search.Groups) > MaxGroupSearchResults {
-			search.Groups, search.Truncated = search.Groups[:MaxGroupSearchResults], true
+		if len(search.Groups) > maxGroupSearchResults {
+			search.Groups, search.Truncated = search.Groups[:maxGroupSearchResults], true
 			return search, nil
 		}
 		if page.Degraded && page.NextCursor != "" {
@@ -92,7 +93,7 @@ func SearchGroupsForAdmin(ctx context.Context, groups GroupDirectory, providers 
 			search.Truncated = page.NextCursor != ""
 			return search, nil
 		}
-		if len(search.Groups) == MaxGroupSearchResults {
+		if len(search.Groups) == maxGroupSearchResults {
 			// The page ended exactly at the cap, but the provider has more.
 			search.Truncated = true
 			return search, nil
