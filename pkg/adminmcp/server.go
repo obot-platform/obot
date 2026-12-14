@@ -152,13 +152,13 @@ type catalogEntryDetails struct {
 }
 
 type userItem struct {
-	ID            string     `json:"id"`
-	SubjectType   string     `json:"subjectType"`
-	Disabled      bool       `json:"disabled"`
-	DisplayName   string     `json:"displayName,omitempty"`
-	Username      string     `json:"username,omitempty"`
-	Email         string     `json:"email,omitempty"`
-	EffectiveRole types.Role `json:"effectiveRole"`
+	ID          string   `json:"id"`
+	SubjectType string   `json:"subjectType"`
+	Disabled    bool     `json:"disabled"`
+	DisplayName string   `json:"displayName,omitempty"`
+	Username    string   `json:"username,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	Roles       []string `json:"roles" jsonschema:"role names, including roles implied by a higher role; also usable as obotGroup subject IDs"`
 }
 
 type userList struct {
@@ -417,7 +417,7 @@ func searchUsers(ctx context.Context, _ *mcp.CallToolRequest, in searchInput) (*
 	}
 	result := userList{Items: make([]userItem, 0, len(users))}
 	for _, u := range users {
-		result.Items = append(result.Items, userItem{ID: u.ID, SubjectType: string(types.SubjectTypeUser), Disabled: u.Status == types.UserStatusDisabled, DisplayName: u.DisplayName, Username: u.Username, Email: u.Email, EffectiveRole: u.EffectiveRole})
+		result.Items = append(result.Items, userItem{ID: u.ID, SubjectType: string(types.SubjectTypeUser), Disabled: u.Status == types.UserStatusDisabled, DisplayName: u.DisplayName, Username: u.Username, Email: u.Email, Roles: u.EffectiveRole.RoleGroups()})
 	}
 	return nil, result, nil
 }

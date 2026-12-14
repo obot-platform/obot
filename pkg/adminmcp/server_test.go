@@ -381,8 +381,8 @@ func TestSearchUsersTool(t *testing.T) {
 	_, got, err := searchUsers(req.Context(), nil, searchInput{})
 	require.NoError(t, err)
 	require.Equal(t, userList{Items: []userItem{
-		{ID: "1", SubjectType: "user", DisplayName: "Alice", Email: "alice@example.com", EffectiveRole: types.RoleAdmin},
-		{ID: "2", SubjectType: "user", DisplayName: "Bob", Email: "bob@example.com", EffectiveRole: types.RoleBasic, Disabled: true},
+		{ID: "1", SubjectType: "user", DisplayName: "Alice", Email: "alice@example.com", Roles: types.RoleAdmin.RoleGroups()},
+		{ID: "2", SubjectType: "user", DisplayName: "Bob", Email: "bob@example.com", Roles: types.RoleBasic.RoleGroups(), Disabled: true},
 	}}, got)
 
 	// Without a gateway the tool errors instead of panicking.
