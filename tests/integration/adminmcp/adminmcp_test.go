@@ -19,6 +19,10 @@ import (
 	"golang.org/x/oauth2"
 )
 
+var (
+	adminToolNames = []string{"search_mcp_catalog_entries", "get_mcp_catalog_entry", "search_users", "search_groups", "search_vmcps", "get_vmcp"}
+)
+
 func TestAdminMCPThroughVMCP(t *testing.T) {
 	const (
 		ownerEmail = "owner@integration.example.com"
@@ -107,9 +111,9 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	ownerClient := connect(t, owner, vmcp.ID, endpoint)
 	tools, err := ownerClient.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 1)
-	tool := tools.Tools[0]
-	require.Equal(t, "list_mcp_catalog_entries", tool.Name)
+	require.ElementsMatch(t, adminToolNames, toolNames(tools))
+	i := slices.IndexFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == "search_mcp_catalog_entries" })
+	tool := tools.Tools[i]
 	require.True(t, tool.Annotations.ReadOnlyHint)
 	result, err := ownerClient.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name})
 	require.NoError(t, err)
@@ -175,8 +179,7 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	memberClient := connect(t, member, vmcp.ID, endpoint)
 	tools, err = memberClient.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 1)
-	require.Equal(t, tool.Name, tools.Tools[0].Name)
+	require.ElementsMatch(t, adminToolNames, toolNames(tools))
 	requireCatalogListingDenied(t, memberClient, tool.Name)
 	// A Basic member's key cannot reach past the member's role.
 	member.Post(t, "/api/api-keys", map[string]any{
@@ -268,6 +271,14 @@ func requireCatalogListingDenied(t *testing.T, session *mcp.ClientSession, name 
 	message, ok := result.Content[0].(*mcp.TextContent)
 	require.True(t, ok)
 	require.Equal(t, "administrative read access is required to list MCP catalog entries", message.Text)
+}
+
+func toolNames(result *mcp.ListToolsResult) []string {
+	names := make([]string, 0, len(result.Tools))
+	for _, tool := range result.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
 }
 
 func entryIDs(list types.MCPServerCatalogEntryList) []string {
