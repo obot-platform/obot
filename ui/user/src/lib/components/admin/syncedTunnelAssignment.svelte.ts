@@ -19,6 +19,8 @@ export function isSyncedTunnelEligible(
 		!!manifest.entryKey &&
 		manifest.runtime === 'remote' &&
 		!!remote?.fixedURL &&
+		// Matches the backend's envVarRefRegex: a URL with ${VAR} references cannot be tunneled.
+		!/\$\{[^}]+\}/.test(remote.fixedURL) &&
 		!remote.hostname &&
 		!remote.urlTemplate
 	);

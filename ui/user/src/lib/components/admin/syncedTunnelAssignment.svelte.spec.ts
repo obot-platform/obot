@@ -35,6 +35,16 @@ describe('isSyncedTunnelEligible', () => {
 		).toBe(false);
 		expect(isSyncedTunnelEligible(syncedEntry({ sourceURL: undefined }))).toBe(false);
 	});
+
+	it('rejects a fixed URL with environment references, which cannot be tunneled', () => {
+		expect(
+			isSyncedTunnelEligible(
+				syncedEntry({
+					manifest: { entryKey: 'acme', remoteConfig: { fixedURL: 'https://${API_HOST}/mcp' } }
+				})
+			)
+		).toBe(false);
+	});
 });
 
 describe('SyncedTunnelAssignment', () => {
