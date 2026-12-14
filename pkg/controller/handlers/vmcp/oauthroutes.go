@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/nah/pkg/untriggered"
@@ -40,6 +41,13 @@ func (h *Handler) ClearPreconfiguredOAuthOnRouteChange(req router.Request, _ rou
 		entryIDs[component.ID] = component.MCPServerCatalogEntryID
 	}
 	routes := componentOAuthRoutes(vmcp)
+	// A vMCP with nothing recorded whose components cannot hold a grant, such as a new one with only local components
+	// or a personal one, has nothing to protect. Recording that would be one more write right after it is created,
+	// which an API update racing it gets as a conflict. A component that becomes remote later has no record and is
+	// compared with its catalog entry's route below, and it holds no grant from before.
+	if !annotated && !slices.ContainsFunc(slices.Collect(maps.Values(routes)), func(route string) bool { return route != "none" }) {
+		return nil
+	}
 	for id, route := range routes {
 		previous, ok := recorded[id]
 		// A component without a recorded route predates the annotation or is new. Its grant is taken to have been

@@ -342,6 +342,45 @@ func TestClearPreconfiguredOAuthWhenComponentLeavesAndReturnsToRemote(t *testing
 	assert.False(t, hasGrant(t, gateway, "a"))
 }
 
+// TestClearPreconfiguredOAuthSkipsWriteWithNothingToRecord checks that a vMCP with no recorded routes is not written
+// when none of its components can hold a grant, such as a new vMCP with only local components or a personal vMCP. The
+// write would be one more right after creation, which an API update racing it gets as a conflict.
+func TestClearPreconfiguredOAuthSkipsWriteWithNothingToRecord(t *testing.T) {
+	local := types.VMCPComponent{
+		ID:           "a",
+		CatalogEntry: types.MCPServerCatalogEntrySnapshot{Manifest: types.MCPServerCatalogEntryManifest{Runtime: types.RuntimeNPX}},
+	}
+	personal := oauthRouteVMCP(t, nil, remoteComponent("a", "t1"))
+	personal.Spec.UserID = "user"
+	for _, tt := range []struct {
+		name string
+		vmcp *v1.VMCP
+	}{
+		{
+			name: "only local components",
+			vmcp: oauthRouteVMCP(t, nil, local),
+		},
+		{
+			name: "personal vMCP",
+			vmcp: personal,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newOAuthRouteClient(tt.vmcp)
+			var before v1.VMCP
+			require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(tt.vmcp), &before))
+
+			_, err := clearGrantsOnRouteChange(t.Context(), t, newOAuthRouteGateway(t), client)
+			require.NoError(t, err)
+
+			var after v1.VMCP
+			require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(tt.vmcp), &after))
+			assert.Equal(t, before.ResourceVersion, after.ResourceVersion, "the vMCP was written")
+			assert.NotContains(t, after.Annotations, v1.VMCPOAuthRoutesAnnotation)
+		})
+	}
+}
+
 func TestClearPreconfiguredOAuthRecordsNewLocalComponentWithoutClearing(t *testing.T) {
 	gateway := newOAuthRouteGateway(t)
 	local := types.VMCPComponent{
