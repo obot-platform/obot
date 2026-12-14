@@ -94,7 +94,12 @@
 	// The assignment loads after the form renders, so open Advanced Configuration once there is one to show.
 	$effect(() => {
 		// revealCount is read so a request to show the picker re-opens a collapsed section.
-		if (syncedTunnel?.revealCount || syncedTunnel?.required || syncedTunnel?.assignment)
+		if (
+			syncedTunnel?.revealCount ||
+			syncedTunnel?.required ||
+			syncedTunnel?.assignment ||
+			syncedTunnel?.loadError
+		)
 			showAdvanced = true;
 	});
 
@@ -192,6 +197,10 @@
 				<span class="text-muted-content flex items-center gap-1.5" role="status">
 					<Loading class="size-3.5" />
 				</span>
+			{:else if synced.loadError}
+				<p class="text-error" role="alert">
+					{m.mcps_catalog_synced_tunnel_unavailable({ error: synced.loadError })}
+				</p>
 			{:else if !assignment}
 				<p class="text-muted-content">{m.mcps_catalog_synced_tunnel_none()}</p>
 			{:else if synced.urlChanged}

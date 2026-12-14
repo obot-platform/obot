@@ -35,6 +35,8 @@ export class SyncedTunnelAssignment {
 	loading = $state(true);
 	forbidden = $state(false);
 	error = $state<string>();
+	// loadError says why the last read failed. The assignment is then unknown, not absent, so it is kept as it was.
+	loadError = $state<string>();
 	// revealCount changes each time something asks the tunnel picker to be shown.
 	revealCount = $state(0);
 	readonly fixedURL: string;
@@ -77,18 +79,19 @@ export class SyncedTunnelAssignment {
 				this.#entryKey
 			);
 			this.forbidden = false;
+			this.loadError = undefined;
 		} catch (err) {
-			this.assignment = undefined;
 			this.forbidden = getHttpStatusCode(err) === 403;
-			if (!this.forbidden) this.error = httpErrorReason(err) ?? String(err);
+			if (this.forbidden) this.assignment = undefined;
+			else this.loadError = httpErrorReason(err) ?? String(err);
 		} finally {
 			this.loading = false;
 		}
 	}
 
 	async set(tunnelName: string, expectedURL = this.fixedURL): Promise<boolean> {
-		return this.#mutate(() =>
-			AdminService.putCatalogEntryTunnelAssignment(
+		return this.#mutate(async () => {
+			this.assignment = await AdminService.putCatalogEntryTunnelAssignment(
 				this.#catalogID,
 				this.#sourceURL,
 				this.#entryKey,
@@ -96,21 +99,23 @@ export class SyncedTunnelAssignment {
 					tunnelName,
 					expectedURL
 				}
-			)
-		);
+			);
+		});
 	}
 
 	async clear(): Promise<boolean> {
-		return this.#mutate(() =>
-			AdminService.deleteCatalogEntryTunnelAssignment(
+		return this.#mutate(async () => {
+			await AdminService.deleteCatalogEntryTunnelAssignment(
 				this.#catalogID,
 				this.#sourceURL,
 				this.#entryKey
-			)
-		);
+			);
+			this.assignment = undefined;
+		});
 	}
 
-	async #mutate(request: () => Promise<unknown>): Promise<boolean> {
+	// #mutate saves a change, records what the server answered, then reloads the status so validity is current.
+	async #mutate(request: () => Promise<void>): Promise<boolean> {
 		this.error = undefined;
 		try {
 			await request();

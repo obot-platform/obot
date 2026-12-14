@@ -1213,5 +1213,6 @@
 	"mcps_catalog_tunnel_assigned_description": "This entry requires a tunnel, and its assignment is valid.",
 	"mcps_catalog_tunnel_assign": "Assign tunnel",
 	"mcps_catalog_tunnel_manage": "Manage tunnel",
-	"mcps_entries_tunnel_required": "Tunnel required"
+	"mcps_entries_tunnel_required": "Tunnel required",
+	"mcps_catalog_synced_tunnel_unavailable": "Couldn't load the tunnel assignment: {error}"
 }

@@ -1213,5 +1213,6 @@
 	"mcps_catalog_tunnel_assigned_description": "이 항목에는 터널이 필요하며 할당이 유효합니다.",
 	"mcps_catalog_tunnel_assign": "터널 할당",
 	"mcps_catalog_tunnel_manage": "터널 관리",
-	"mcps_entries_tunnel_required": "터널 필요"
+	"mcps_entries_tunnel_required": "터널 필요",
+	"mcps_catalog_synced_tunnel_unavailable": "터널 할당을 불러오지 못했습니다: {error}"
 }

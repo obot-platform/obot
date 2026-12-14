@@ -304,6 +304,16 @@ describe('synced entry tunnel assignment', () => {
 		await expect.element(page.getByText('tunnel t1 was deleted').first()).toBeVisible();
 	});
 
+	it('says the assignment could not be loaded when the read fails', async () => {
+		mockAssignment(HttpResponse.json({ error: 'database unavailable' }, { status: 500 }));
+		await renderEntry();
+
+		await expect.element(page.getByText('MCP tunnel assignment needs attention')).toBeVisible();
+		await expect
+			.element(page.getByText(/Couldn't load the tunnel assignment: .*database unavailable/))
+			.toBeVisible();
+	});
+
 	it('the banner button opens the tunnel picker', async () => {
 		mockAssignment(HttpResponse.json({}, { status: 404 }));
 		// The dialog view switches tabs without navigation, which component tests cannot perform.

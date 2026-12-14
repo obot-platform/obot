@@ -1213,5 +1213,6 @@
 	"mcps_catalog_tunnel_assigned_description": "此条目需要隧道，且其分配有效。",
 	"mcps_catalog_tunnel_assign": "分配隧道",
 	"mcps_catalog_tunnel_manage": "管理隧道",
-	"mcps_entries_tunnel_required": "需要隧道"
+	"mcps_entries_tunnel_required": "需要隧道",
+	"mcps_catalog_synced_tunnel_unavailable": "无法加载隧道分配：{error}"
 }

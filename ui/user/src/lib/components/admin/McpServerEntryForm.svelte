@@ -755,7 +755,8 @@
 			? { tunnelName: detachedTunnelName, valid: true, currentURL: '', reason: undefined }
 			: syncedTunnel?.assignment}
 		{@const loaded = !!detachedTunnelName || (syncedTunnel && !syncedTunnel.loading)}
-		{@const healthy = loaded && assignment?.valid}
+		{@const loadError = detachedTunnelName ? undefined : syncedTunnel?.loadError}
+		{@const healthy = loaded && !loadError && assignment?.valid}
 		<div
 			class="flex items-center gap-3 rounded-lg border p-4 {healthy
 				? 'border-base-300'
@@ -766,7 +767,7 @@
 				<p class="text-sm font-medium">
 					{#if healthy && assignment}
 						{m.mcps_catalog_tunnel_assigned_title({ tunnel: assignment.tunnelName })}
-					{:else if loaded && assignment}
+					{:else if loaded && (assignment || loadError)}
 						{m.mcps_catalog_tunnel_invalid_title()}
 					{:else}
 						{m.mcps_catalog_tunnel_required_title()}
@@ -775,6 +776,8 @@
 				<p class="text-muted-foreground mt-1 text-xs">
 					{#if healthy}
 						{m.mcps_catalog_tunnel_assigned_description()}
+					{:else if loaded && loadError}
+						{m.mcps_catalog_synced_tunnel_unavailable({ error: loadError })}
 					{:else if loaded && assignment}
 						{syncedTunnel?.urlChanged
 							? m.mcps_catalog_synced_tunnel_url_changed({ url: assignment.currentURL })

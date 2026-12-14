@@ -176,6 +176,20 @@ describe('synced catalog entry tunnel picker', () => {
 		);
 	});
 
+	it('says the assignment could not be loaded instead of showing none', async () => {
+		worker.use(
+			http.get(tunnelPath, () =>
+				HttpResponse.json({ error: 'database unavailable' }, { status: 500 })
+			)
+		);
+		await renderSynced();
+
+		await expect
+			.element(page.getByText(/Couldn't load the tunnel assignment: .*database unavailable/))
+			.toBeVisible();
+		await expect.element(page.getByText('No tunnel assigned.')).not.toBeInTheDocument();
+	});
+
 	it("shows an invalid assignment's reason", async () => {
 		mockAssignment(assigned('t1', { valid: false, reason: 'tunnel t1 was deleted' }));
 		await renderSynced();

@@ -1213,5 +1213,6 @@
 	"mcps_catalog_tunnel_assigned_description": "このエントリにはトンネルが必要で、その割り当ては有効です。",
 	"mcps_catalog_tunnel_assign": "トンネルを割り当て",
 	"mcps_catalog_tunnel_manage": "トンネルを管理",
-	"mcps_entries_tunnel_required": "トンネルが必要"
+	"mcps_entries_tunnel_required": "トンネルが必要",
+	"mcps_catalog_synced_tunnel_unavailable": "トンネルの割り当てを読み込めませんでした: {error}"
 }

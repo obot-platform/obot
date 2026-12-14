@@ -143,4 +143,41 @@ describe('SyncedTunnelAssignment', () => {
 		expect(await state.clear()).toBe(true);
 		expect(state.assignment).toBeUndefined();
 	});
+
+	it('keeps a saved assignment when the reload after saving fails', async () => {
+		let saved = false;
+		worker.use(
+			http.get(tunnelPath, () =>
+				saved
+					? HttpResponse.json({ error: 'database unavailable' }, { status: 500 })
+					: HttpResponse.json({}, { status: 404 })
+			),
+			http.put(tunnelPath, () => {
+				saved = true;
+				return HttpResponse.json({
+					tunnelName: 't1',
+					expectedURL: fixedURL,
+					currentURL: fixedURL,
+					valid: true
+				});
+			})
+		);
+		const state = new SyncedTunnelAssignment('default', syncedEntry());
+		await state.load();
+		expect(await state.set('t1')).toBe(true);
+		expect(state.assignment?.tunnelName).toBe('t1');
+		expect(state.loadError).toContain('database unavailable');
+	});
+
+	it('reports a failed read instead of treating it as no assignment', async () => {
+		worker.use(
+			http.get(tunnelPath, () =>
+				HttpResponse.json({ error: 'database unavailable' }, { status: 500 })
+			)
+		);
+		const state = new SyncedTunnelAssignment('default', syncedEntry());
+		await state.load();
+		expect(state.assignment).toBeUndefined();
+		expect(state.loadError).toContain('database unavailable');
+	});
 });
