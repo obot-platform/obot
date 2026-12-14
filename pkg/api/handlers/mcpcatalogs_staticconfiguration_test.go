@@ -39,7 +39,7 @@ func catalogEntryRequest(t *testing.T, storage kclient.WithWatch, gatewayClient 
 		Request:        req,
 		Storage:        storage,
 		GatewayClient:  gatewayClient,
-		User:           testUserWithRole("admin", types.GroupAdmin),
+		User:           testUserWithRole("admin", types.RoleAdmin.Groups()...),
 	}, recorder
 }
 

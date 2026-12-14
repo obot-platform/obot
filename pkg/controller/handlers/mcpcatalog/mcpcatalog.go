@@ -31,6 +31,7 @@ import (
 	"github.com/obot-platform/obot/pkg/safehttp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	"github.com/obot-platform/obot/pkg/version"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -89,6 +90,24 @@ type userInfo struct {
 // the controller schedules the next periodic sync once it starts.
 type discardResponse struct{}
 
+// sourceEntryKey identifies the entry Git defines for a key within one source.
+type sourceEntryKey struct {
+	source, entryKey string
+}
+
+// tunnelAssignmentMove carries a renamed entry's assignment from the object Git replaced to the one that replaced it.
+type tunnelAssignmentMove struct {
+	from, to   kclient.ObjectKey
+	assignment v1.CatalogEntryTunnelAssignment
+	revision   string
+}
+
+// uncachedReads reads from storage rather than the controller's cache, so a check made under the tunnel policy lock
+// sees what the previous holder of the lock wrote.
+type uncachedReads struct {
+	kclient.Client
+}
+
 func New(defaultCatalogPath, defaultSystemCatalogPath, imageRegistry string, gatewayClient *gclient.Client, accessControlRuleHelper *accesscontrolrule.Helper, mcpSessionManager *mcp.SessionManager, maxRepoSizeMB int) *Handler {
 	remoteURLValidationConfig := mcpSessionManager.RemoteMCPURLValidationConfig()
 	validationOptions := mcpSessionManager.ValidationOptions()
@@ -118,7 +137,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	validationOptions := h.remoteURLValidationConfig
 	validationOptions.ResourceMaximums = maximums
 
-	forceSync := mcpCatalog.Annotations[v1.MCPCatalogSyncAnnotation] == "true" || mcpCatalog.Annotations[forceSyncStartupAnnotation] != startupSyncGeneration
+	forceSync := mcpCatalog.Annotations[v1.MCPCatalogSyncAnnotation] != "" || mcpCatalog.Annotations[forceSyncStartupAnnotation] != startupSyncGeneration
 	if !forceSync && !mcpCatalog.Status.LastSyncTime.IsZero() {
 		timeSinceLastSync := time.Since(mcpCatalog.Status.LastSyncTime.Time)
 		if timeSinceLastSync < time.Hour {
@@ -152,6 +171,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 
 	toAdd := make([]kclient.Object, 0)
 	versionSkippedRefs := make(map[string]struct{})
+	duplicateKeys := make(map[sourceEntryKey]struct{})
 	mcpCatalog.Status.SyncErrors = make(map[string]string)
 
 	for _, sourceURL := range mcpCatalog.Spec.SourceURLs {
@@ -165,8 +185,9 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			mcpCatalog.Status.SyncErrors[sourceURL] = err.Error()
 			continue
 		}
-		objs, skippedRefs, err := h.readMCPCatalog(req.Ctx, mcpCatalog.Name, sourceURL, token, validationOptions)
+		objs, skippedRefs, duplicates, err := h.readMCPCatalogEntries(req.Ctx, mcpCatalog.Name, sourceURL, token, validationOptions)
 		maps.Copy(versionSkippedRefs, skippedRefs)
+		maps.Copy(duplicateKeys, duplicates)
 		if err != nil {
 			slog.Warn("Catalog source is incomplete; skipping invalid entries and retaining missing entries", "source", sourceURL, "error", err)
 			mcpCatalog.Status.SyncErrors[sourceURL] = err.Error()
@@ -200,6 +221,12 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, errMsg)
 	}
 
+	// The moves are planned before reconcile and apply, and written once apply has created the new objects.
+	moves, err := clearSupersededTunnelAssignments(req.Ctx, req.Client, mcpCatalog, toAdd, duplicateKeys)
+	if err != nil {
+		return fmt.Errorf("failed to clear superseded tunnel assignments: %w", err)
+	}
+
 	if err := req.Client.Status().Update(req.Ctx, mcpCatalog); err != nil {
 		return fmt.Errorf("failed to update catalog status: %w", err)
 	}
@@ -226,12 +253,21 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 				return fmt.Errorf("failed to update catalog status: %w", err)
 			}
 		}
-		if forceSync {
+		moved, err := h.moveTunnelAssignments(req.Ctx, req.Client, mcpCatalog, moves)
+		if err != nil {
+			return fmt.Errorf("failed to move tunnel assignments to renamed entries: %w", err)
+		}
+		// A full sync kept the old objects of moved assignments; sync again so it removes them now that they hold none.
+		resync := moved && len(mcpCatalog.Status.SyncErrors) == 0
+		if forceSync || resync {
 			delete(mcpCatalog.Annotations, v1.MCPCatalogSyncAnnotation)
 			if mcpCatalog.Annotations == nil {
 				mcpCatalog.Annotations = make(map[string]string, 1)
 			}
 			mcpCatalog.Annotations[forceSyncStartupAnnotation] = startupSyncGeneration
+			if resync {
+				mcpCatalog.Annotations[v1.MCPCatalogSyncAnnotation] = "true"
+			}
 			if err := req.Client.Update(req.Ctx, mcpCatalog); err != nil {
 				return fmt.Errorf("failed to update catalog: %w", err)
 			}
@@ -247,7 +283,14 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		return applyObjects()
 	}
 
-	if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, toAdd); err != nil {
+	// The old object of a renamed entry holds its assignment until the move takes it, so it is kept this pass: deleting
+	// or detaching it first would leave a moment with no assignment, when a tunnel change could pass its checks, and
+	// would lose an administrator's change made before the move.
+	retained := slices.Clone(toAdd)
+	for _, move := range moves {
+		retained = append(retained, &v1.MCPServerCatalogEntry{Name: move.from.Name, Namespace: move.from.Namespace})
+	}
+	if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, retained); err != nil {
 		return err
 	}
 	if err := reconcileRemovedVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, retainedVMCPs); err != nil {
@@ -378,6 +421,170 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 	return result, errsBySourceURL, nil
 }
 
+// clearSupersededTunnelAssignments clears the saved tunnel assignment of every stored entry that the entries about to be
+// applied no longer correspond to, and returns the assignments of renamed entries, which are moved to the replacement
+// instead. It takes the final list, after conflicting and failed entries were dropped, because an entry that is never
+// applied is no evidence about the stored one.
+//
+// An entry is named from its display name alone, so entries can share an object name, and apply writes them in order:
+// the object ends up as the last of them, which is the only entry a saved assignment can still belong to. An
+// assignment approved for another would stop counting as current, and come back if that entry later went away. Git
+// also renames an entry by replacing its object, and the old object stays until a sync that parsed the whole source
+// removes it, which a partial sync skips. Git now defining an assignment's source and key under another object name
+// is positive evidence that the object was superseded. Only that evidence is used: an entry missing from a partial
+// sync is not one, and keeps its assignment.
+//
+// The approval is for the source and key, not the object name, so a rename keeps it. The move does not approve
+// anything new: the assignment still names the URL it was approved for, and stops counting if Git changed that URL.
+func clearSupersededTunnelAssignments(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, duplicateKeys map[sourceEntryKey]struct{}) ([]tunnelAssignmentMove, error) {
+	appliedLast := make(map[kclient.ObjectKey]sourceEntryKey)
+	desiredNames := make(map[sourceEntryKey]map[string]struct{})
+	for _, obj := range objs {
+		if entry, ok := obj.(*v1.MCPServerCatalogEntry); ok {
+			ref := sourceEntryKey{entry.Spec.SourceURL, entry.Spec.Manifest.EntryKey}
+			appliedLast[kclient.ObjectKeyFromObject(entry)] = ref
+			if desiredNames[ref] == nil {
+				desiredNames[ref] = make(map[string]struct{})
+			}
+			desiredNames[ref][entry.Name] = struct{}{}
+		}
+	}
+
+	var (
+		existingEntries v1.MCPServerCatalogEntryList
+		moves           []tunnelAssignmentMove
+	)
+	if err := c.List(ctx, &existingEntries, kclient.InNamespace(catalog.Namespace)); err != nil {
+		return nil, err
+	}
+	for i := range existingEntries.Items {
+		stored := &existingEntries.Items[i]
+		assignment := stored.Spec.TunnelAssignment
+		if assignment == nil || !stored.IsGitManaged() {
+			continue
+		}
+		ref := sourceEntryKey{assignment.SourceURL, assignment.EntryKey}
+		key := kclient.ObjectKeyFromObject(stored)
+		if last, applied := appliedLast[key]; applied {
+			if last == ref {
+				continue
+			}
+		} else if _, duplicated := duplicateKeys[ref]; duplicated || len(desiredNames[ref]) == 0 {
+			// A key the source defines twice is not defined by Git at all: the reader kept one entry for it by file
+			// order, which says nothing about which one was meant.
+			continue
+		} else if to, ok := renamedTo(key, ref, desiredNames, appliedLast); ok && catalog.CurrentTunnelAssignment(stored) != nil {
+			// Git renamed the entry. An assignment that is no longer current, for a source that was removed and added
+			// again, is not moved, so the rename cannot bring it back.
+			moves = append(moves, tunnelAssignmentMove{
+				from:       key,
+				to:         to,
+				assignment: *assignment,
+				revision:   stored.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation],
+			})
+			continue
+		}
+		if err := clearTunnelAssignment(ctx, c, key); err != nil {
+			return nil, err
+		}
+	}
+	return moves, nil
+}
+
+// renamedTo returns the object that replaced from, when Git defines its source and key under exactly one other object
+// that apply leaves as that entry. An object that another entry, applied later, takes over is not the replacement.
+func renamedTo(from kclient.ObjectKey, ref sourceEntryKey, desiredNames map[sourceEntryKey]map[string]struct{}, appliedLast map[kclient.ObjectKey]sourceEntryKey) (kclient.ObjectKey, bool) {
+	if len(desiredNames[ref]) != 1 {
+		return kclient.ObjectKey{}, false
+	}
+	for name := range desiredNames[ref] {
+		to := kclient.ObjectKey{Namespace: from.Namespace, Name: name}
+		return to, appliedLast[to] == ref
+	}
+	return kclient.ObjectKey{}, false
+}
+
+func (u uncachedReads) Get(ctx context.Context, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+	return u.Client.Get(ctx, key, untriggered.UncachedGet(obj), opts...)
+}
+
+// moveTunnelAssignments saves each renamed entry's assignment on its replacement and then clears it from the old object,
+// which sync keeps until the move is done. It reports whether any old object was cleared.
+//
+// Each move runs under the tunnel policy lock, like the assignment API, so a tunnel change cannot pass its checks
+// between the two writes, and reads current storage, so it does not undo an administrator's change made after the move
+// was planned: it is dropped if the old object no longer holds the same assignment. A replacement that apply did not
+// create is left for a later sync, with the old object keeping the assignment. A replacement that already has a current
+// assignment of its own keeps it. An assignment whose tunnel no longer allows its URL is not moved: it could not route,
+// and moving it would make it block that tunnel again.
+func (h *Handler) moveTunnelAssignments(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, moves []tunnelAssignmentMove) (bool, error) {
+	withLock := func(_ context.Context, fn func() error) error { return fn() }
+	if h.gatewayClient != nil {
+		withLock = h.gatewayClient.WithTunnelPolicyLock
+	}
+	storage := uncachedReads{c}
+
+	var cleared bool
+	for _, move := range moves {
+		if err := withLock(ctx, func() error {
+			return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				var from, to v1.MCPServerCatalogEntry
+				if err := storage.Get(ctx, move.from, &from); err != nil {
+					return kclient.IgnoreNotFound(err)
+				}
+				if from.Spec.TunnelAssignment == nil || *from.Spec.TunnelAssignment != move.assignment ||
+					from.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] != move.revision {
+					return nil
+				}
+				if err := storage.Get(ctx, move.to, &to); err != nil {
+					return kclient.IgnoreNotFound(err)
+				}
+
+				if catalog.CurrentTunnelAssignment(&to) == nil {
+					if err := tunnel.ValidateReference(ctx, storage, move.assignment.TunnelName, move.assignment.ExpectedURL); err == nil {
+						to.Spec.TunnelAssignment = &move.assignment
+						if to.Annotations == nil {
+							to.Annotations = make(map[string]string, 1)
+						}
+						to.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] = move.revision
+						if err := c.Update(ctx, &to); err != nil {
+							return err
+						}
+					} else if !tunnel.IsInvalidReference(err) {
+						return err
+					}
+				}
+
+				from.Spec.TunnelAssignment = nil
+				delete(from.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+				if err := c.Update(ctx, &from); err != nil {
+					return err
+				}
+				cleared = true
+				return nil
+			})
+		}); err != nil {
+			return cleared, err
+		}
+	}
+	return cleared, nil
+}
+
+// clearTunnelAssignment removes the saved tunnel assignment from the entry, with the revision it was saved under.
+func clearTunnelAssignment(ctx context.Context, c kclient.Client, key kclient.ObjectKey) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var entry v1.MCPServerCatalogEntry
+		if err := c.Get(ctx, key, &entry); err != nil {
+			return kclient.IgnoreNotFound(err)
+		}
+
+		entry.Spec.TunnelAssignment = nil
+		delete(entry.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+
+		return c.Update(ctx, &entry)
+	})
+}
+
 func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object) error {
 	desiredNames := make(map[string]struct{}, len(desired))
 	for _, obj := range desired {
@@ -463,6 +670,9 @@ func detachCatalogEntry(ctx context.Context, c kclient.Client, catalog *v1.MCPCa
 
 		entry.Spec.Editable = false
 		entry.Spec.Detached = true
+		// Existing deployments retain their snapshots, while a future import needs fresh approval.
+		entry.Spec.TunnelAssignment = nil
+		delete(entry.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
 		for key := range entry.Annotations {
 			if strings.HasPrefix(key, apply.LabelPrefix) {
 				delete(entry.Annotations, key)
@@ -646,6 +856,13 @@ func (h *Handler) readSystemMCPCatalog(ctx context.Context, catalogName, sourceU
 // readMCPCatalog returns the catalog entries and vMCPs read from a source, and the source references
 // of entries skipped because the running Obot version is outside their supported range.
 func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, token string, options ...mcp.ValidationOptions) ([]kclient.Object, map[string]struct{}, error) {
+	objs, versionSkippedRefs, _, err := h.readMCPCatalogEntries(ctx, catalogName, sourceURL, token, options...)
+	return objs, versionSkippedRefs, err
+}
+
+// readMCPCatalogEntries is readMCPCatalog that also returns the keys the source defines more than once. It keeps the
+// first entry for such a key and rejects the others, so which entry the key means is not something Git decided.
+func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, sourceURL, token string, options ...mcp.ValidationOptions) ([]kclient.Object, map[string]struct{}, map[sourceEntryKey]struct{}, error) {
 	validationOptions := h.remoteURLValidationConfig
 	if len(options) > 0 {
 		validationOptions = options[0]
@@ -655,6 +872,7 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 	objs := make([]kclient.Object, 0, len(items))
 	errs := []error{err}
 	uniqueEntryKeys := make(map[string]struct{})
+	duplicateKeys := make(map[sourceEntryKey]struct{})
 	uniqueVMCPKeys := make(map[string]struct{})
 	versionSkippedRefs := make(map[string]struct{})
 	for _, item := range items {
@@ -746,6 +964,7 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 
 		if entry.EntryKey != "" {
 			if _, ok := uniqueEntryKeys[entry.EntryKey]; ok {
+				duplicateKeys[sourceEntryKey{sourceURL, entry.EntryKey}] = struct{}{}
 				errs = append(errs, fmt.Errorf("duplicate source entry key %q also used by catalog entry %q", entry.EntryKey, catalogEntryName))
 				continue
 			}
@@ -804,7 +1023,7 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 		objs = append(objs, &catalogEntry)
 	}
 
-	return objs, versionSkippedRefs, errors.Join(errs...)
+	return objs, versionSkippedRefs, duplicateKeys, errors.Join(errs...)
 }
 
 // inObotVersionRange reports whether a catalog item applies to the running Obot version. Only the

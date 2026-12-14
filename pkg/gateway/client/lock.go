@@ -11,6 +11,7 @@ import (
 const (
 	claudeProvisionAdvisoryLockID int64 = 672046923
 	computeAdvisoryLockID         int64 = 0x6f626f744d435043 // "obotMCPC"
+	tunnelPolicyAdvisoryLockID    int64 = 0x6f626f7454554e4c // "obotTUNL"
 )
 
 // withAdvisoryLock runs fn while holding the Postgres advisory lock id, which is held across Obot replicas.
@@ -54,4 +55,17 @@ func (c *Client) WithComputeLock(ctx context.Context, fn func() error) error {
 		return c.withGate(ctx, computeAdvisoryLockID, fn)
 	}
 	return c.withAdvisoryLock(ctx, computeAdvisoryLockID, fn)
+}
+
+// WithTunnelPolicyLock runs fn while holding the lock that serializes the writes that change what a tunnel allows, or
+// that depend on it, so that the check each of them makes sees the others' writes, including those made by another
+// replica. Those writes are made by storage on its own connections, not in a gateway transaction, so the lock is held
+// around fn.
+//
+// SQLite runs a single replica on a single connection, which fn needs, so there the gate is the whole lock.
+func (c *Client) WithTunnelPolicyLock(ctx context.Context, fn func() error) error {
+	if c.db.WithContext(ctx).Name() != "postgres" {
+		return c.withGate(ctx, tunnelPolicyAdvisoryLockID, fn)
+	}
+	return c.withAdvisoryLock(ctx, tunnelPolicyAdvisoryLockID, fn)
 }

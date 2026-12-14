@@ -201,6 +201,7 @@ var (
 		"GET /api/mcp-catalogs/{catalog_id}/entries/{entry_id}/servers/{mcp_server_id}/k8s-settings-status",
 		"GET /api/mcp-catalogs/{catalog_id}/entries/all-servers",
 		"GET /api/mcp-catalogs/{catalog_id}/entries/{entry_id}/oauth-credentials",
+		"GET /api/mcp-catalogs/{catalog_id}/entries/by-key/{entry_key}/tunnel",
 		"GET /api/mcp-catalogs/{catalog_id}/servers",
 		"GET /api/mcp-catalogs/{catalog_id}/servers/{mcp_server_id}",
 		"GET /api/mcp-catalogs/{catalog_id}/servers/{mcp_server_id}/details",

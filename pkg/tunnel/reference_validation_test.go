@@ -1,6 +1,8 @@
 package tunnel
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -8,7 +10,10 @@ import (
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	storagescheme "github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
+	"github.com/stretchr/testify/require"
+	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestValidateCatalogEntryTunnelReferences(t *testing.T) {
@@ -153,5 +158,34 @@ func remoteCatalogTunnelManifest(config types.RemoteCatalogConfig) types.MCPServ
 	return types.MCPServerCatalogEntryManifest{
 		Runtime:      types.RuntimeRemote,
 		RemoteConfig: &config,
+	}
+}
+
+func TestValidateReferenceSeparatesInvalidReferencesFromFailedChecks(t *testing.T) {
+	failure := errors.New("storage unavailable")
+	for _, tt := range []struct {
+		name    string
+		client  kclient.Client
+		invalid bool
+	}{
+		{
+			name:    "tunnel is gone",
+			client:  fake.NewClientBuilder().WithScheme(storagescheme.Scheme).Build(),
+			invalid: true,
+		},
+		{
+			name: "storage fails",
+			client: fake.NewClientBuilder().WithScheme(storagescheme.Scheme).WithInterceptorFuncs(interceptor.Funcs{
+				Get: func(context.Context, kclient.WithWatch, kclient.ObjectKey, kclient.Object, ...kclient.GetOption) error {
+					return failure
+				},
+			}).Build(),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateReference(t.Context(), tt.client, "mt1office", "https://example.com/mcp")
+			require.Error(t, err)
+			require.Equal(t, tt.invalid, IsInvalidReference(err))
+		})
 	}
 }
