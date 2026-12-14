@@ -323,6 +323,22 @@ describe('synced entry tunnel assignment', () => {
 		await expect.element(page.getByText('MCP tunnel assignment required')).not.toBeInTheDocument();
 	});
 
+	it('a detached entry with a tunnel in its manifest is not flagged', async () => {
+		const get = vi.fn();
+		worker.use(
+			http.get(tunnelPath, () => {
+				get();
+				return HttpResponse.json({}, { status: 404 });
+			})
+		);
+		const entry = syncedEntry({ tunnelRequired: true, tunnelName: 't1' });
+		await renderEntry({ ...entry, detached: true });
+
+		await expect.element(page.getByText('Routed through tunnel t1')).toBeVisible();
+		await expect.element(page.getByText('MCP tunnel assignment required')).not.toBeInTheDocument();
+		expect(get).not.toHaveBeenCalled();
+	});
+
 	it('auditors still see that a tunnel is required', async () => {
 		const get = vi.fn();
 		worker.use(

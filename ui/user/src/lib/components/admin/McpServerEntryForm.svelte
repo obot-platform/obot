@@ -190,6 +190,12 @@
 			'isCatalogEntry' in entry &&
 			!!(entry.manifest.remoteConfig as RemoteCatalogConfigAdmin | undefined)?.tunnelRequired
 	);
+	// A detached entry saves its tunnel in its own manifest, so the manifest is the assignment.
+	let detachedTunnelName = $derived(
+		entry && 'isCatalogEntry' in entry && entry.detached
+			? (entry.manifest.remoteConfig as RemoteCatalogConfigAdmin | undefined)?.tunnelName
+			: undefined
+	);
 
 	async function openTunnelPicker() {
 		handleSelectionChange('configuration');
@@ -744,8 +750,10 @@
 	{/if}
 
 	{#if tunnelRequired}
-		{@const assignment = syncedTunnel?.assignment}
-		{@const loaded = syncedTunnel && !syncedTunnel.loading}
+		{@const assignment = detachedTunnelName
+			? { tunnelName: detachedTunnelName, valid: true, currentURL: '', reason: undefined }
+			: syncedTunnel?.assignment}
+		{@const loaded = !!detachedTunnelName || (syncedTunnel && !syncedTunnel.loading)}
 		{@const healthy = loaded && assignment?.valid}
 		<div
 			class="flex items-center gap-3 rounded-lg border p-4 {healthy
