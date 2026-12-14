@@ -93,7 +93,9 @@
 
 	// The assignment loads after the form renders, so open Advanced Configuration once there is one to show.
 	$effect(() => {
-		if (syncedTunnel?.required || syncedTunnel?.assignment) showAdvanced = true;
+		// revealCount is read so a request to show the picker re-opens a collapsed section.
+		if (syncedTunnel?.revealCount || syncedTunnel?.required || syncedTunnel?.assignment)
+			showAdvanced = true;
 	});
 
 	type TunnelChange =

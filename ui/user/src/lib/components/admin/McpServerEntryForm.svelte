@@ -198,6 +198,7 @@
 	);
 
 	async function openTunnelPicker() {
+		syncedTunnel?.reveal();
 		handleSelectionChange('configuration');
 		await tick();
 		// Switching views goes through navigation, so the picker appears a few frames later.
@@ -783,7 +784,7 @@
 					{/if}
 				</p>
 			</div>
-			{#if syncedTunnel}
+			{#if syncedTunnel && tabs.some((tab) => tab.view === 'configuration')}
 				<button
 					type="button"
 					class="btn btn-secondary flex items-center gap-1.5 font-normal"

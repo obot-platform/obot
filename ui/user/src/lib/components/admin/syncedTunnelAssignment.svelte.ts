@@ -31,6 +31,8 @@ export class SyncedTunnelAssignment {
 	loading = $state(true);
 	forbidden = $state(false);
 	error = $state<string>();
+	// revealCount changes each time something asks the tunnel picker to be shown.
+	revealCount = $state(0);
 	readonly fixedURL: string;
 	readonly required: boolean;
 	readonly #catalogID: string;
@@ -44,6 +46,10 @@ export class SyncedTunnelAssignment {
 		this.#entryKey = entry.manifest.entryKey ?? '';
 		this.fixedURL = remote?.fixedURL ?? '';
 		this.required = !!remote?.tunnelRequired;
+	}
+
+	reveal() {
+		this.revealCount++;
 	}
 
 	get urlChanged(): boolean {

@@ -273,6 +273,8 @@ describe('synced entry tunnel assignment', () => {
 			id: 'default',
 			entity: 'catalog',
 			type: 'remote',
+			// Pages open Git-synced entries read-only.
+			readonly: true,
 			isDialogView
 		});
 	}
@@ -311,6 +313,36 @@ describe('synced entry tunnel assignment', () => {
 
 		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toBeVisible();
 		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toHaveFocus();
+	});
+
+	it('the banner button expands a collapsed Advanced Configuration', async () => {
+		mockAssignment(HttpResponse.json({}, { status: 404 }));
+		await renderEntry(syncedEntry(), createMockProfile([Group.ADMIN]), true);
+
+		await page.getByRole('button', { name: 'Configuration', exact: true }).click();
+		await page.getByRole('button', { name: 'Hide Advanced Configuration' }).click();
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).not.toBeInTheDocument();
+
+		await page.getByRole('button', { name: 'Assign tunnel' }).click();
+
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toHaveFocus();
+	});
+
+	it('hides the banner button when Configuration is not available', async () => {
+		mockAssignment(HttpResponse.json({}, { status: 404 }));
+		await preparePageData({ profile: createMockProfile([Group.ADMIN]) });
+		render(McpServerEntryForm, {
+			entry: syncedEntry(),
+			id: 'default',
+			entity: 'catalog',
+			type: 'remote',
+			limitViews: ['overview', 'tools']
+		});
+
+		await expect.element(page.getByText('MCP tunnel assignment required')).toBeVisible();
+		await expect
+			.element(page.getByRole('button', { name: 'Assign tunnel' }))
+			.not.toBeInTheDocument();
 	});
 
 	it('no banner without tunnelRequired', async () => {
