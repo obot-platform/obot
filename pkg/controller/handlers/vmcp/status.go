@@ -73,7 +73,8 @@ func (h *Handler) SyncStatus(req router.Request, _ router.Response) error {
 		if vmcp.Spec.SourceURL != "" && status.SourceMissing {
 			status.Error = strings.Join(slices.DeleteFunc([]string{
 				fmt.Sprintf("catalog entry %q is missing", component.MCPServerCatalogEntryID),
-				status.ConfigurationError,
+				// The configuration or tunnel error reported so far.
+				status.Error,
 			}, func(message string) bool { return message == "" }), "; ")
 		}
 		if ref := vmcpconfig.ComponentOAuthCredentialReference(component); status.Error == "" && ref != "" {

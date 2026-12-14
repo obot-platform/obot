@@ -162,6 +162,13 @@ func TestSyncReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false, "catalog entry \"deleted-entry\" is missing")
+	// A missing source does not hide the tunnel error.
+	vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelName = ""
+	if err := client.Update(t.Context(), vmcp); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "catalog entry \"deleted-entry\" is missing; MCP tunnel assignment required")
+	vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelName = "mt1office"
 	vmcp.Spec.SourceURL = ""
 	vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.Runtime = types.RuntimeNPX
 	if err := client.Update(t.Context(), vmcp); err != nil {
