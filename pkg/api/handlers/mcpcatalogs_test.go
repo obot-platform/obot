@@ -83,6 +83,48 @@ func TestAcceptCatalogEntryOwnership(t *testing.T) {
 	assert.Equal(t, "true", entry.Annotations["example.com/keep"])
 }
 
+// TestAcceptEntryOwnershipRefusesARequiredTunnel checks that ownership of a detached entry that requires a tunnel is
+// refused: an editable entry cannot keep the requirement, and dropping it would let its private URL be reached directly.
+func TestAcceptEntryOwnershipRefusesARequiredTunnel(t *testing.T) {
+	entry := &v1.MCPServerCatalogEntry{
+		Name:      "entry-1",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: "catalog-1",
+			Detached:       true,
+			SourceURL:      "https://github.com/example/catalog",
+			Manifest: types.MCPServerCatalogEntryManifest{
+				EntryKey: "inventory",
+				Runtime:  types.RuntimeRemote,
+				RemoteConfig: &types.RemoteCatalogConfig{
+					FixedURL:       "http://10.0.0.5/mcp",
+					TunnelRequired: true,
+				},
+			},
+		},
+	}
+	storage := newFakeStorage(t, &v1.MCPCatalog{Name: "catalog-1", Namespace: system.DefaultNamespace}, entry)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/mcp-catalogs/catalog-1/entries/entry-1/accept-ownership", nil)
+	req.SetPathValue("catalog_id", "catalog-1")
+	req.SetPathValue("entry_id", "entry-1")
+	err := (&MCPCatalogHandler{}).AcceptEntryOwnership(api.Context{
+		ResponseWriter: httptest.NewRecorder(),
+		Request:        req,
+		Storage:        storage,
+	})
+	var httpErr *types.ErrHTTP
+	require.ErrorAs(t, err, &httpErr)
+	assert.Equal(t, http.StatusBadRequest, httpErr.Code)
+	assert.Contains(t, httpErr.Message, "tunnelRequired")
+
+	var stored v1.MCPServerCatalogEntry
+	require.NoError(t, storage.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &stored))
+	assert.True(t, stored.Spec.Detached)
+	assert.False(t, stored.Spec.Editable)
+	assert.Equal(t, "inventory", stored.Spec.Manifest.EntryKey)
+}
+
 func (f *fakeCapacityInfoProvider) GetCapacityInfo(context.Context) (types.MCPCapacityInfo, error) {
 	return f.info, f.err
 }

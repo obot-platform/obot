@@ -223,6 +223,10 @@ func componentOAuthTargets(vmcp v1.VMCP) map[string]componentOAuthTarget {
 		if component.ID == "" || remote == nil || !vmcpconfig.ComponentOAuthProbed(component) {
 			continue
 		}
+		// Probing would contact the URL directly, without the required tunnel.
+		if remote.ValidateRequiredTunnel() != nil {
+			continue
+		}
 		result[component.ID] = componentOAuthTarget{
 			targetHash: vmcpconfig.ComponentOAuthTargetHash(vmcp, component),
 			tunnelName: remote.TunnelName,

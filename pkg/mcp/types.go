@@ -623,6 +623,11 @@ func configureRemoteRuntime(serverConfig *ServerConfig, remoteConfig *types.Remo
 		return nil, fmt.Errorf("remote runtime requires remote config")
 	}
 
+	// Every MCP request, tool preview, and OAuth discovery path builds through here.
+	if err := remoteConfig.ValidateRequiredTunnel(); err != nil {
+		return nil, err
+	}
+
 	serverConfig.URL = remoteConfig.URL
 	serverConfig.LocalhostCallbackEnabled = remoteConfig.LocalhostCallbackEnabled
 	serverConfig.LocalhostCallbackPath = remoteConfig.LocalhostCallbackPath

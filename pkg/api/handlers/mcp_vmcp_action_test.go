@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -215,6 +216,87 @@ func TestClearOAuthCredentialsVMCPComponentOnlyClearsThatComponent(t *testing.T)
 	var httpErr *types.ErrHTTP
 	require.ErrorAs(t, err, &httpErr)
 	assert.Equal(t, http.StatusNotFound, httpErr.Code)
+}
+
+// TestVMCPOAuthEndpointsWithAComponentMissingARequiredTunnel checks that a component that requires a tunnel it does
+// not have, whose connection is refused, does not fail the OAuth status or reset of the vMCP's other components, and
+// that a reset still deletes the token it saved before it required the tunnel.
+func TestVMCPOAuthEndpointsWithAComponentMissingARequiredTunnel(t *testing.T) {
+	const (
+		vmcpID      = "vmcp1tunnel-required-oauth"
+		userID      = "2006"
+		componentID = "component-a"
+		tunneledID  = "component-tunneled"
+	)
+	vmcp, instance, component, unrelated := vmcpActionObjects(vmcpID, userID, componentID)
+	tunneledComponent := vmcp.Spec.Manifest.Components[0]
+	tunneledComponent.ID = tunneledID
+	tunneledComponent.Name = tunneledID
+	tunneledComponent.MCPServerCatalogEntryID = "entry-tunneled"
+	vmcp.Spec.Manifest.Components = append(vmcp.Spec.Manifest.Components, tunneledComponent)
+	tunneled := component.DeepCopy()
+	tunneled.Name = "ms1component-tunneled"
+	tunneled.Spec.VMCPComponentID = tunneledID
+	tunneled.Spec.Manifest.Name = tunneledID
+	tunneled.Spec.Manifest.RemoteConfig = &types.RemoteRuntimeConfig{URL: "http://10.0.0.5/mcp", TunnelRequired: true}
+	syncedVMCPInstance(instance, vmcp)
+	manager, storage, gatewayClient := newVMCPActionSessionManager(t, vmcp, instance, component, tunneled, unrelated)
+
+	// The tunneled component's token was saved over the direct route, before the entry required a tunnel.
+	for _, server := range []*v1.MCPServer{component, tunneled} {
+		require.NoError(t, gatewayClient.ReplaceMCPOAuthToken(t.Context(), userID, server.Name, server.Spec.Manifest.RemoteConfig.URL, "", &oauth2.Config{}, &oauth2.Token{AccessToken: "token-" + server.Name}))
+	}
+
+	statusReq := httptest.NewRequest(http.MethodGet, "/api/vmcps/"+vmcpID+"/oauth-status", nil)
+	statusReq.SetPathValue("vmcp_id", vmcpID)
+	statusRecorder := httptest.NewRecorder()
+	require.NoError(t, (&MCPHandler{mcpSessionManager: manager}).GetVMCPOAuthStatus(api.Context{
+		ResponseWriter: statusRecorder,
+		Request:        statusReq,
+		Storage:        storage,
+		GatewayClient:  gatewayClient,
+		User:           testUser(userID),
+	}))
+	var status vmcpOAuthStatus
+	require.NoError(t, json.Unmarshal(statusRecorder.Body.Bytes(), &status))
+	assert.Equal(t, []string{componentID}, status.AuthenticatedComponents)
+
+	clearOAuth := func(path string, componentID string) []string {
+		trigger := &recordingMCPServerTrigger{}
+		req := httptest.NewRequest(http.MethodDelete, path, nil)
+		req.SetPathValue("vmcp_id", vmcpID)
+		if componentID != "" {
+			req.SetPathValue("component_id", componentID)
+		}
+		recorder := httptest.NewRecorder()
+		require.NoError(t, (&MCPHandler{
+			mcpSessionManager: manager,
+			controllerBackend: trigger,
+		}).ClearOAuthCredentials(api.Context{
+			ResponseWriter: recorder,
+			Request:        req,
+			Storage:        storage,
+			GatewayClient:  gatewayClient,
+			User:           testUser(userID),
+		}))
+		assert.Equal(t, http.StatusNoContent, recorder.Code)
+		return trigger.keys
+	}
+	tokenExists := func(server *v1.MCPServer) bool {
+		_, err := gatewayClient.GetMCPOAuthToken(t.Context(), userID, server.Name, server.Spec.Manifest.RemoteConfig.URL)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false
+		}
+		require.NoError(t, err)
+		return true
+	}
+
+	assert.Equal(t, []string{tunneled.Name}, clearOAuth("/api/vmcps/"+vmcpID+"/components/"+tunneledID+"/oauth", tunneledID))
+	assert.False(t, tokenExists(tunneled))
+	assert.True(t, tokenExists(component))
+
+	assert.ElementsMatch(t, []string{component.Name, tunneled.Name}, clearOAuth("/api/vmcps/"+vmcpID+"/oauth", ""))
+	assert.False(t, tokenExists(component))
 }
 
 func TestClearOAuthCredentialsVMCPComponentClearsTokenFromPreviousURL(t *testing.T) {

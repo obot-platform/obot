@@ -689,6 +689,24 @@ func TestServerToServerConfig_RemoteTunnelName(t *testing.T) {
 	if config.TunnelName != mcpServer.Spec.Manifest.RemoteConfig.TunnelName {
 		t.Fatalf("TunnelName = %q, want %q", config.TunnelName, mcpServer.Spec.Manifest.RemoteConfig.TunnelName)
 	}
+
+	// A public URL means only the tunnel requirement can refuse this.
+	mcpServer.Spec.Manifest.RemoteConfig.URL = "https://mcp.example.com/mcp"
+	mcpServer.Spec.Manifest.RemoteConfig.TunnelRequired = true
+	mcpServer.Spec.Manifest.RemoteConfig.TunnelName = ""
+	_, _, err = ServerToServerConfig(mcpServer, nil, "test-user-id", "test-scope", "test-catalog", nil, false)
+	if err == nil || !strings.Contains(err.Error(), "MCP tunnel assignment required") {
+		t.Fatalf("error = %v, want tunnel assignment required", err)
+	}
+
+	mcpServer.Spec.Manifest.RemoteConfig.TunnelName = "mcptunnel-office"
+	config, _, err = ServerToServerConfig(mcpServer, nil, "test-user-id", "test-scope", "test-catalog", nil, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if config.TunnelName != "mcptunnel-office" {
+		t.Fatalf("TunnelName = %q, want mcptunnel-office", config.TunnelName)
+	}
 }
 
 func TestServerToServerConfig_WithPrefix(t *testing.T) {

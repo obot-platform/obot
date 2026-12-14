@@ -147,6 +147,16 @@ func TestSyncReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true, "")
+	vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelRequired = true
+	if err := client.Update(t.Context(), vmcp); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "MCP tunnel assignment required")
+	vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelName = "mt1office"
+	if err := client.Update(t.Context(), vmcp); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "")
 	vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.Runtime = types.RuntimeNPX
 	if err := client.Update(t.Context(), vmcp); err != nil {
 		t.Fatal(err)
