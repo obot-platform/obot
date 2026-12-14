@@ -195,17 +195,30 @@ describe('synced catalog entry tunnel picker', () => {
 			.not.toBeInTheDocument();
 	});
 
-	it('synced entries using a hostname keep the picker disabled and do not fetch the assignment', async () => {
-		const { get } = mockAssignment(assigned());
+	it('a synced hostname entry shows its saved tunnel and can remove it, but cannot set one', async () => {
+		const { get, del } = mockAssignment(
+			// GET reports the entry's fixedURL as currentURL, which a hostname entry doesn't have.
+			assigned('t1', {
+				currentURL: '',
+				valid: false,
+				reason: 'tunnel assignments require a literal fixed URL'
+			})
+		);
 		await renderSynced(
 			syncedEntry({
 				manifest: { entryKey: 'acme', remoteConfig: { hostname: 'acme.example' } }
-			}),
-			{ synced: false }
+			})
 		);
 
+		expect(get).toHaveBeenCalled();
+		await expect.element(picker()).toHaveTextContent('Tunnel One');
 		await expect.element(picker()).toHaveAttribute('tabindex', '-1');
-		expect(get).not.toHaveBeenCalled();
+		await expect
+			.element(page.getByText('tunnel assignments require a literal fixed URL'))
+			.toBeVisible();
+		await page.getByRole('button', { name: 'Remove tunnel' }).click();
+		await page.getByRole('button', { name: 'Remove tunnel' }).last().click();
+		await vi.waitFor(() => expect(del).toHaveBeenCalledOnce());
 	});
 
 	it('detached synced entries use the normal form picker', async () => {

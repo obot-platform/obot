@@ -165,7 +165,8 @@
 
 {#snippet syncedTunnelPicker(synced: SyncedTunnelAssignment)}
 	{@const assignment = synced.assignment}
-	{@const disabled = !canEditSyncedTunnel || synced.loading || tunnelsLoading || savingTunnel}
+	{@const disabled =
+		!canEditSyncedTunnel || !synced.settable || synced.loading || tunnelsLoading || savingTunnel}
 	<div class="flex flex-col gap-2" aria-busy={synced.loading || tunnelsLoading}>
 		<label id="remote-tunnel-label" for="remote-tunnel" class="text-sm font-light"
 			>{m.mcps_catalog_remote_remote_tunnel()}</label
@@ -209,7 +210,7 @@
 		</div>
 		{#if canEditSyncedTunnel && assignment}
 			<div class="flex flex-wrap gap-2">
-				{#if synced.urlChanged}
+				{#if synced.urlChanged && synced.settable}
 					<button
 						type="button"
 						class="btn btn-primary btn-sm"

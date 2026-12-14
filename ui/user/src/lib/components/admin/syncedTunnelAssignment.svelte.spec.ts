@@ -20,30 +20,28 @@ function syncedEntry(overrides: Parameters<typeof createMCPCatalogEntry>[0] | ob
 }
 
 describe('isSyncedTunnelEligible', () => {
-	it('accepts a synced remote entry with a literal fixed URL', () => {
+	const hostnameEntry = () =>
+		syncedEntry({ manifest: { entryKey: 'acme', remoteConfig: { hostname: 'acme.example' } } });
+	const envRefEntry = () =>
+		syncedEntry({
+			manifest: { entryKey: 'acme', remoteConfig: { fixedURL: 'https://${API_HOST}/mcp' } }
+		});
+
+	it('accepts any attached synced remote entry, whose saved assignment can be read and removed', () => {
 		expect(isSyncedTunnelEligible(syncedEntry())).toBe(true);
+		expect(isSyncedTunnelEligible(hostnameEntry())).toBe(true);
+		expect(isSyncedTunnelEligible(envRefEntry())).toBe(true);
 	});
 
-	it('rejects detached, hostname and non-synced entries', () => {
+	it('rejects detached and non-synced entries', () => {
 		expect(isSyncedTunnelEligible(syncedEntry({ detached: true }))).toBe(false);
-		expect(
-			isSyncedTunnelEligible(
-				syncedEntry({
-					manifest: { entryKey: 'acme', remoteConfig: { hostname: 'acme.example' } }
-				})
-			)
-		).toBe(false);
 		expect(isSyncedTunnelEligible(syncedEntry({ sourceURL: undefined }))).toBe(false);
 	});
 
-	it('rejects a fixed URL with environment references, which cannot be tunneled', () => {
-		expect(
-			isSyncedTunnelEligible(
-				syncedEntry({
-					manifest: { entryKey: 'acme', remoteConfig: { fixedURL: 'https://${API_HOST}/mcp' } }
-				})
-			)
-		).toBe(false);
+	it('only lets a literal fixed URL be assigned a tunnel', () => {
+		expect(new SyncedTunnelAssignment('default', syncedEntry()).settable).toBe(true);
+		expect(new SyncedTunnelAssignment('default', hostnameEntry()).settable).toBe(false);
+		expect(new SyncedTunnelAssignment('default', envRefEntry()).settable).toBe(false);
 	});
 });
 

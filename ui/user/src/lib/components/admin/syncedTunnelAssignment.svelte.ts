@@ -8,18 +8,20 @@ import {
 } from '$lib/services';
 
 // isSyncedTunnelEligible reports whether an entry's tunnel is managed through the by-key API: a Git-synced, attached
-// remote entry with a literal fixed URL, which is the only shape the backend accepts an assignment for.
+// remote entry. Git can change the URL after a tunnel is assigned, so the saved assignment stays readable and removable
+// whatever the URL; settable says whether a new one can be saved.
 export function isSyncedTunnelEligible(
 	entry: MCPCatalogEntry | MCPCatalogServer | undefined
 ): entry is MCPCatalogEntry {
 	if (!entry || !('isCatalogEntry' in entry) || !entry.sourceURL || entry.detached) return false;
-	const manifest = entry.manifest;
-	const remote = manifest.remoteConfig as RemoteCatalogConfigAdmin | undefined;
+	return !!entry.manifest.entryKey && entry.manifest.runtime === 'remote';
+}
+
+// canTunnelURL matches the backend's rule: only a literal fixed URL, without hostname, template or ${VAR}
+// references (its envVarRefRegex), can be routed through a tunnel.
+function canTunnelURL(remote: RemoteCatalogConfigAdmin | undefined): boolean {
 	return (
-		!!manifest.entryKey &&
-		manifest.runtime === 'remote' &&
 		!!remote?.fixedURL &&
-		// Matches the backend's envVarRefRegex: a URL with ${VAR} references cannot be tunneled.
 		!/\$\{[^}]+\}/.test(remote.fixedURL) &&
 		!remote.hostname &&
 		!remote.urlTemplate
@@ -37,6 +39,7 @@ export class SyncedTunnelAssignment {
 	revealCount = $state(0);
 	readonly fixedURL: string;
 	readonly required: boolean;
+	readonly settable: boolean;
 	readonly #catalogID: string;
 	readonly #sourceURL: string;
 	readonly #entryKey: string;
@@ -48,14 +51,21 @@ export class SyncedTunnelAssignment {
 		this.#entryKey = entry.manifest.entryKey ?? '';
 		this.fixedURL = remote?.fixedURL ?? '';
 		this.required = !!remote?.tunnelRequired;
+		this.settable = canTunnelURL(remote);
 	}
 
 	reveal() {
 		this.revealCount++;
 	}
 
+	// urlChanged means Git moved the literal fixed URL, which can be approved. A URL that can no longer be tunneled
+	// is reported through the assignment's reason instead.
 	get urlChanged(): boolean {
-		return !!this.assignment && this.assignment.currentURL !== this.assignment.expectedURL;
+		return (
+			this.settable &&
+			!!this.assignment &&
+			this.assignment.currentURL !== this.assignment.expectedURL
+		);
 	}
 
 	async load(): Promise<void> {
