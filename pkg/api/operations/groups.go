@@ -86,8 +86,10 @@ func SearchGroupsForAdmin(ctx context.Context, groups GroupDirectory, providers 
 			search.Truncated = true
 			return search, nil
 		}
-		// An empty page or a repeated cursor means the provider is not advancing, so stop rather than loop forever.
+		// An empty page or a repeated cursor means the provider is not advancing, so stop rather than loop forever. A
+		// remaining cursor means the provider still reports more, so the result is incomplete.
 		if page.NextCursor == "" || len(page.Groups) == 0 || page.NextCursor == cursor {
+			search.Truncated = page.NextCursor != ""
 			return search, nil
 		}
 		if len(search.Groups) == MaxGroupSearchResults {
