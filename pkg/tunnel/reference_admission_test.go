@@ -2,9 +2,7 @@ package tunnel
 
 import (
 	"context"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -153,41 +151,94 @@ func TestAdmitSkipsLockWithoutTunnelReference(t *testing.T) {
 	require.Zero(t, locks, "a write with no tunnel reference took the tunnel policy lock")
 }
 
-// TestAdmitLocksEveryVMCPWrite checks that a vMCP write takes the lock even when it names no tunnel: whether it
-// activates a connection's retained route depends on the stored connections, which a concurrent write can change.
-func TestAdmitLocksEveryVMCPWrite(t *testing.T) {
-	vmcp := &v1.VMCP{
-		Name:      "bundle",
-		Namespace: system.DefaultNamespace,
-		Spec:      v1.VMCPSpec{Manifest: types.VMCPManifest{Components: []types.VMCPComponent{{ID: "entry"}}}},
-	}
-	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(vmcp).
-		WithIndex(&v1.VMCPInstance{}, "spec.manifest.vmcpID", func(obj kclient.Object) []string {
-			return []string{obj.(*v1.VMCPInstance).Spec.Manifest.VMCPID}
-		}).Build()
-	locks := 0
-	admission := NewReferenceAdmitter(storage, func(_ context.Context, fn func() error) error {
-		locks++
-		return fn()
-	}, nil)
-
-	require.NoError(t, admission.Admit(t.Context(), vmcp, func() error { return nil }))
-	require.Equal(t, 1, locks)
-}
-
-// TestAdmitSerializesVMCPWithConcurrentConnectionWrite checks the interleaving where a connection gains a retained
-// snapshot while a vMCP update concurrently restores the component it matches. Neither write alone activates the
-// route, so each would see no route from the other's old state; the vMCP write must wait for the connection's and
-// then validate the route it activates.
-func TestAdmitSerializesVMCPWithConcurrentConnectionWrite(t *testing.T) {
-	component := types.VMCPComponent{ID: "entry"}
+// retainedTunnelComponent returns a snapshot of component, as a migrated connection retains it, that routes through
+// tunnelName.
+func retainedTunnelComponent(component types.VMCPComponent, tunnelName string) types.VMCPComponent {
 	legacy := component
 	legacy.SourceDigest = utils.Digest([]any{component, ""})
 	legacy.CatalogEntry.Manifest = types.MCPServerCatalogEntryManifest{
 		Runtime:      types.RuntimeRemote,
-		RemoteConfig: &types.RemoteCatalogConfig{FixedURL: "https://example.com/retained", TunnelName: "mt1missing"},
+		RemoteConfig: &types.RemoteCatalogConfig{FixedURL: "https://example.com/retained", TunnelName: tunnelName},
 	}
-	// The stored vMCP has changed the component, so the retained snapshot does not match it yet.
+	return legacy
+}
+
+// TestAdmitLocksVMCPWriteOnlyWithTunnelRoutes checks that a vMCP write takes the tunnel policy lock only when it could
+// publish a tunnel route: when it names a tunnel itself, or a connection retains a snapshot that does, matching or not.
+func TestAdmitLocksVMCPWriteOnlyWithTunnelRoutes(t *testing.T) {
+	component := types.VMCPComponent{ID: "entry"}
+	tunneled := component
+	tunneled.CatalogEntry.Manifest = types.MCPServerCatalogEntryManifest{
+		Runtime:      types.RuntimeRemote,
+		RemoteConfig: &types.RemoteCatalogConfig{FixedURL: "https://allowed.internal/mcp", TunnelName: "mt1office"},
+	}
+	// The stored component has changed since the connection retained its snapshot, so the snapshot is inactive.
+	changed := component
+	changed.ToolPrefix = "changed_"
+
+	for _, tt := range []struct {
+		name      string
+		component types.VMCPComponent
+		retained  []types.VMCPComponent
+		wantLocks int
+	}{
+		{
+			name:      "no tunnel anywhere",
+			component: changed,
+		},
+		{
+			name:      "retained snapshot without a tunnel",
+			component: changed,
+			retained:  []types.VMCPComponent{retainedTunnelComponent(component, "")},
+		},
+		{
+			name:      "inactive retained snapshot with a tunnel",
+			component: changed,
+			retained:  []types.VMCPComponent{retainedTunnelComponent(component, "mt1office")},
+			wantLocks: 1,
+		},
+		{
+			name:      "component names a tunnel",
+			component: tunneled,
+			wantLocks: 1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			vmcp := &v1.VMCP{
+				Name:      "bundle",
+				Namespace: system.DefaultNamespace,
+				Spec:      v1.VMCPSpec{Manifest: types.VMCPManifest{Components: []types.VMCPComponent{tt.component}}},
+			}
+			instance := &v1.VMCPInstance{
+				Name:      "connection",
+				Namespace: vmcp.Namespace,
+				Spec: v1.VMCPInstanceSpec{
+					Manifest:         types.VMCPInstanceManifest{VMCPID: vmcp.Name},
+					LegacyComponents: tt.retained,
+				},
+			}
+			storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(vmcp, instance, officeTunnel()).
+				WithIndex(instance, "spec.manifest.vmcpID", func(obj kclient.Object) []string {
+					return []string{obj.(*v1.VMCPInstance).Spec.Manifest.VMCPID}
+				}).Build()
+			locks := 0
+			admission := NewReferenceAdmitter(storage, func(_ context.Context, fn func() error) error {
+				locks++
+				return fn()
+			}, nil)
+
+			require.NoError(t, admission.Admit(t.Context(), vmcp, func() error { return nil }))
+			require.Equal(t, tt.wantLocks, locks)
+		})
+	}
+}
+
+// TestAdmitValidatesRetainedRouteWhenConnectionAddsIt checks that a connection's write validates every retained tunnel
+// route it adds, even one whose snapshot does not match the vMCP's current component. A later vMCP update that makes it
+// match again takes no lock if it sees no retained route yet, so the route must be valid from the moment it is retained.
+// A retained route the connection already had is left alone, as any unchanged route is.
+func TestAdmitValidatesRetainedRouteWhenConnectionAddsIt(t *testing.T) {
+	component := types.VMCPComponent{ID: "entry"}
 	vmcp := &v1.VMCP{
 		Name:      "bundle",
 		Namespace: system.DefaultNamespace,
@@ -199,51 +250,24 @@ func TestAdmitSerializesVMCPWithConcurrentConnectionWrite(t *testing.T) {
 		Namespace: vmcp.Namespace,
 		Spec:      v1.VMCPInstanceSpec{Manifest: types.VMCPInstanceManifest{VMCPID: vmcp.Name}},
 	}
-	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(vmcp, instance).
-		WithIndex(instance, "spec.manifest.vmcpID", func(obj kclient.Object) []string {
-			return []string{obj.(*v1.VMCPInstance).Spec.Manifest.VMCPID}
-		}).Build()
-	var lock sync.Mutex
-	admission := NewReferenceAdmitter(storage, func(_ context.Context, fn func() error) error {
-		lock.Lock()
-		defer lock.Unlock()
-		return fn()
-	}, nil)
+	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(vmcp, instance).Build()
+	admission := NewReferenceAdmitter(storage, passThroughLock, nil)
 
-	// The connection's write holds the lock until released.
-	holding, release := make(chan struct{}), make(chan struct{})
-	connection := instance.DeepCopy()
-	connection.Spec.LegacyComponents = []types.VMCPComponent{legacy}
-	connectionDone := make(chan error, 1)
-	go func() {
-		connectionDone <- admission.Admit(t.Context(), connection, func() error {
-			close(holding)
-			<-release
-			return storage.Update(t.Context(), connection)
-		})
-	}()
-	<-holding
+	retaining := instance.DeepCopy()
+	retaining.Spec.LegacyComponents = []types.VMCPComponent{retainedTunnelComponent(component, "mt1missing")}
+	require.ErrorContains(t, admission.Admit(t.Context(), retaining, func() error {
+		t.Fatal("a connection retained a tunnel route nobody checked")
+		return nil
+	}), "failed to get MCP tunnel")
 
-	restored := vmcp.DeepCopy()
-	restored.Spec.Manifest.Components[0] = component
-	vmcpDone := make(chan error, 1)
-	published := make(chan struct{}, 1)
-	go func() {
-		vmcpDone <- admission.Admit(t.Context(), restored, func() error {
-			published <- struct{}{}
-			return nil
-		})
-	}()
-
-	select {
-	case <-vmcpDone:
-		t.Fatal("the vMCP write finished while the connection's write held the lock")
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(release)
-	require.NoError(t, <-connectionDone)
-	require.ErrorContains(t, <-vmcpDone, "failed to get MCP tunnel")
-	require.Empty(t, published, "published a vMCP that activated an unchecked retained route")
+	// Stored as it was before this check existed, the same retained route is unchanged by a later write.
+	require.NoError(t, storage.Update(t.Context(), retaining))
+	published := 0
+	require.NoError(t, admission.Admit(t.Context(), retaining, func() error {
+		published++
+		return nil
+	}))
+	require.Equal(t, 1, published)
 }
 
 func TestAdmitCallsNext(t *testing.T) {

@@ -29,10 +29,8 @@ func (a *ReferenceAdmitter) Admit(ctx context.Context, obj kclient.Object, write
 	}
 	var (
 		old kclient.Object
-		// A vMCP's routes and a connection's retained routes each depend on the other object's stored state: a
-		// retained snapshot counts only while it matches the vMCP's current component. Two concurrent writes could
-		// each read the other's old state, find no routes, and together activate a route nobody checked, so these
-		// always read their routes under the lock.
+		// A vMCP's routes include those of its connections' retained snapshots that match its current components, so
+		// they depend on the stored connections and are read again under the lock.
 		dependent bool
 	)
 	switch obj := obj.(type) {
@@ -51,18 +49,27 @@ func (a *ReferenceAdmitter) Admit(ctx context.Context, obj kclient.Object, write
 		if len(obj.Spec.LegacyComponents) == 0 {
 			return publish()
 		}
-		dependent = true
 	case *v1.VMCP:
 		old = &v1.VMCP{}
-		// An update can reactivate a retained connection snapshot even if
-		// the vMCP's own components contain no tunnel references.
+		// An update can reactivate a connection's retained snapshot even if the vMCP's own components name no tunnel.
+		// A vMCP that names none, and none of whose connections retain a snapshot that does, cannot publish a tunnel
+		// route, so it needs no lock. A retained route a connection gains concurrently was checked by that connection's
+		// write, which validates every retained route it adds whether or not it is active yet.
+		// shortcut: if that connection write and a narrowing of the same tunnel both land between this check and this
+		// vMCP's write, which must also reactivate the snapshot, the reactivated route is not checked again. Connections
+		// gain retained snapshots only in composite migration, so take the lock here if they ever gain them otherwise.
+		if possible, err := a.vmcpMayRouteThroughTunnel(ctx, obj); err != nil {
+			return err
+		} else if !possible {
+			return publish()
+		}
 		dependent = true
 	default:
 		return publish()
 	}
 
-	// A server or catalog entry's routes come from the object alone, so one that publishes none needs neither the
-	// policy lock nor its round trip. The references are read again under the lock for the writes that do, so a
+	// A server, catalog entry or connection's routes come from the object alone (with a catalog entry's catalog), so
+	// one that publishes none needs neither the policy lock nor its round trip. The references are read again under the lock for the writes that do, so a
 	// concurrent change is not missed.
 	if !dependent {
 		if wanted, err := a.references(ctx, obj); err != nil {
@@ -144,13 +151,37 @@ func (a *ReferenceAdmitter) references(ctx context.Context, obj kclient.Object) 
 			}
 		}
 	case *v1.VMCPInstance:
-		var definition v1.VMCP
-		if err := a.storage.Get(ctx, kclient.ObjectKey{Namespace: obj.Namespace, Name: obj.Spec.Manifest.VMCPID}, &definition); err != nil {
-			return nil, kclient.IgnoreNotFound(err)
-		}
-		for _, component := range retainedComponents(&definition, obj) {
+		// Every retained snapshot counts, not only those matching the vMCP's current components. A vMCP update that
+		// makes one match again takes no lock when it sees no retained tunnel route, so a route must be valid from the
+		// moment a connection retains it.
+		for _, component := range obj.Spec.LegacyComponents {
 			add(catalogRoute(component.CatalogEntry.Manifest))
 		}
 	}
 	return refs, nil
+}
+
+// vmcpMayRouteThroughTunnel reports whether the vMCP names a tunnel in its components, or any of its connections
+// retains a snapshot that does, whether or not that snapshot matches a current component.
+func (a *ReferenceAdmitter) vmcpMayRouteThroughTunnel(ctx context.Context, vmcp *v1.VMCP) (bool, error) {
+	for _, component := range vmcp.Spec.Manifest.Components {
+		if catalogRoute(component.CatalogEntry.Manifest).tunnel != "" {
+			return true, nil
+		}
+	}
+	if vmcp.Name == "" {
+		return false, nil
+	}
+	var instances v1.VMCPInstanceList
+	if err := a.storage.List(ctx, &instances, kclient.InNamespace(vmcp.Namespace), kclient.MatchingFields{"spec.manifest.vmcpID": vmcp.Name}); err != nil {
+		return false, err
+	}
+	for _, instance := range instances.Items {
+		for _, component := range instance.Spec.LegacyComponents {
+			if catalogRoute(component.CatalogEntry.Manifest).tunnel != "" {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
