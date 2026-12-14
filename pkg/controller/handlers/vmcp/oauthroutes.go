@@ -9,8 +9,8 @@ import (
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/nah/pkg/untriggered"
-	"github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
@@ -50,7 +50,7 @@ func (h *Handler) ClearPreconfiguredOAuthOnRouteChange(req router.Request, _ rou
 		// Without an entry, or for a component that cannot hold a grant, the current route is taken.
 		if !ok && route != "none" {
 			var err error
-			if previous, ok, err = mcpcatalog.StoredEntryRoute(req.Ctx, req.Client, vmcp.Namespace, entryIDs[id]); err != nil {
+			if previous, ok, err = tunnel.StoredEntryRoute(req.Ctx, req.Client, vmcp.Namespace, entryIDs[id]); err != nil {
 				return fmt.Errorf("failed to read the catalog entry of component %q: %w", id, err)
 			}
 		}

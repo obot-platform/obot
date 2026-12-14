@@ -9,6 +9,7 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/vmcp"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -133,4 +134,28 @@ func retainedComponents(definition *v1.VMCP, instance *v1.VMCPInstance) []types.
 		}
 	}
 	return retained
+}
+
+// StoredEntryRoute returns the route ("direct" or a tunnel name) that the stored catalog entry named name defines
+// itself, before any tunnel assignment is projected onto it, and whether there is such an entry with a remote config.
+// A Git-managed entry can never name a tunnel, so for one with an assignment this is "direct" even while vMCP
+// snapshots use the assigned tunnel.
+func StoredEntryRoute(ctx context.Context, client kclient.Client, namespace, name string) (string, bool, error) {
+	if name == "" {
+		return "", false, nil
+	}
+	var entry v1.MCPServerCatalogEntry
+	if err := client.Get(ctx, kclient.ObjectKey{Namespace: namespace, Name: name}, &entry); apierrors.IsNotFound(err) {
+		return "", false, nil
+	} else if err != nil {
+		return "", false, err
+	}
+	remote := entry.Spec.Manifest.RemoteConfig
+	if remote == nil {
+		return "", false, nil
+	}
+	if remote.TunnelName == "" {
+		return "direct", true, nil
+	}
+	return remote.TunnelName, true, nil
 }

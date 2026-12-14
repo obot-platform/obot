@@ -15,9 +15,9 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/mcp"
-	"github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	"gorm.io/gorm"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -609,7 +609,7 @@ func (h *Handler) ClearOAuthGrantsOnRouteChange(req router.Request, _ router.Res
 	known := annotated
 	if !annotated {
 		var err error
-		if previous, known, err = mcpcatalog.StoredEntryRoute(req.Ctx, req.Client, server.Namespace, server.Spec.MCPServerCatalogEntryName); err != nil {
+		if previous, known, err = tunnel.StoredEntryRoute(req.Ctx, req.Client, server.Namespace, server.Spec.MCPServerCatalogEntryName); err != nil {
 			return fmt.Errorf("failed to read the catalog entry of MCP server %q: %w", server.Name, err)
 		}
 	}
