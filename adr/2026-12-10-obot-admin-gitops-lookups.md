@@ -28,9 +28,11 @@ administrative read access, as in the first release.
 
 - `get_mcp_catalog_entry` blanks sensitive configuration values.
 - `get_vmcp` omits the component catalog-entry snapshot and every policy value.
-  It marks fixed policies `valueSuppliedOutOfBand`.
-- `search_users` returns each user's effective role. The REST admin user view
-  moved to `operations.AdminUserView` and both paths share it.
+  It marks fixed policies without a `secretBinding` as
+  `valueSuppliedOutOfBand`; a Secret-backed fixed policy copies into Git as is.
+- `search_users` returns each user's role names, including implied roles, which
+  match `obotGroup` subject IDs. The REST admin user view moved to
+  `operations.AdminUserView` and both paths share it.
 - `search_groups` resolves the single configured auth provider from server
   state, not from the caller, because the caller's auth-provider details may not
   survive the vMCP hop. It pages through the provider internally up to 500
@@ -38,6 +40,8 @@ administrative read access, as in the first release.
   hits the cap. It attaches the provider's group-ID prefix so live groups pass
   the gateway's validation, reports `degraded` when the gateway fell back to
   groups seen at past sign-ins, and fails if the provider restarts the listing.
+  Once the gateway falls back, it stops paging and marks the result truncated,
+  so a failing provider costs at most one timeout.
 
 Each tool calls a function in `pkg/api/operations` that performs the admin
 check. The admin user view and the catalog-entry manifest normalization
