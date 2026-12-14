@@ -1205,7 +1205,7 @@
 	"mcps_catalog_synced_tunnel_approve": "Approve new URL",
 	"mcps_catalog_synced_tunnel_remove": "Remove tunnel",
 	"mcps_catalog_synced_tunnel_change": "Change tunnel",
-	"mcps_catalog_synced_tunnel_confirm_note": "Users' stored OAuth credentials for this server are deleted, and they will need to authorize again.",
+	"mcps_catalog_synced_tunnel_confirm_note": "OAuth credentials only work through the route they were authorized on. After this change, users must authorize again, and administrators must re-authorize any preconfigured vMCP credentials for this server.",
 	"mcps_catalog_tunnel_required_title": "MCP tunnel assignment required",
 	"mcps_catalog_tunnel_required_description": "This entry requires a tunnel. Users can't connect until an administrator assigns one.",
 	"mcps_catalog_tunnel_invalid_title": "MCP tunnel assignment needs attention",

@@ -1205,7 +1205,7 @@
 	"mcps_catalog_synced_tunnel_approve": "批准新 URL",
 	"mcps_catalog_synced_tunnel_remove": "移除隧道",
 	"mcps_catalog_synced_tunnel_change": "更改隧道",
-	"mcps_catalog_synced_tunnel_confirm_note": "将删除用户为此服务器存储的 OAuth 凭据，用户需要重新授权。",
+	"mcps_catalog_synced_tunnel_confirm_note": "OAuth 凭据只能通过授权时所用的路由使用。此更改后，用户需要重新授权，管理员需要为此服务器重新授权所有预配置的 vMCP 凭据。",
 	"mcps_catalog_tunnel_required_title": "需要分配 MCP 隧道",
 	"mcps_catalog_tunnel_required_description": "此条目需要隧道。在管理员分配隧道之前，用户无法连接。",
 	"mcps_catalog_tunnel_invalid_title": "MCP 隧道分配需要处理",

@@ -1205,7 +1205,7 @@
 	"mcps_catalog_synced_tunnel_approve": "새 URL 승인",
 	"mcps_catalog_synced_tunnel_remove": "터널 제거",
 	"mcps_catalog_synced_tunnel_change": "터널 변경",
-	"mcps_catalog_synced_tunnel_confirm_note": "이 서버에 저장된 사용자의 OAuth 자격 증명이 삭제되며, 사용자는 다시 인증해야 합니다.",
+	"mcps_catalog_synced_tunnel_confirm_note": "OAuth 자격 증명은 인증한 경로를 통해서만 사용할 수 있습니다. 이 변경 후 사용자는 다시 인증해야 하며, 관리자는 이 서버에 대해 미리 구성된 vMCP 자격 증명을 다시 인증해야 합니다.",
 	"mcps_catalog_tunnel_required_title": "MCP 터널 할당 필요",
 	"mcps_catalog_tunnel_required_description": "이 항목에는 터널이 필요합니다. 관리자가 할당할 때까지 사용자는 연결할 수 없습니다.",
 	"mcps_catalog_tunnel_invalid_title": "MCP 터널 할당을 확인하세요",

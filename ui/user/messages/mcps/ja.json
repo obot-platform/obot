@@ -1205,7 +1205,7 @@
 	"mcps_catalog_synced_tunnel_approve": "新しい URL を承認",
 	"mcps_catalog_synced_tunnel_remove": "トンネルを削除",
 	"mcps_catalog_synced_tunnel_change": "トンネルを変更",
-	"mcps_catalog_synced_tunnel_confirm_note": "このサーバーに保存されているユーザーの OAuth 認証情報は削除され、再度認可が必要になります。",
+	"mcps_catalog_synced_tunnel_confirm_note": "OAuth 認証情報は、認可を行ったルート経由でのみ使用できます。この変更後、ユーザーは再度認可する必要があり、管理者はこのサーバーの事前設定済み vMCP 認証情報を再認可する必要があります。",
 	"mcps_catalog_tunnel_required_title": "MCP トンネルの割り当てが必要です",
 	"mcps_catalog_tunnel_required_description": "このエントリにはトンネルが必要です。管理者が割り当てるまでユーザーは接続できません。",
 	"mcps_catalog_tunnel_invalid_title": "MCP トンネルの割り当てを確認してください",
