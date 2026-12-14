@@ -9,6 +9,7 @@ import (
 
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api/operations"
+	"github.com/obot-platform/obot/pkg/auth"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/system"
@@ -22,15 +23,18 @@ type fakeProviders struct {
 }
 
 // fakeGroups serves pages pages of perPage groups each, with a cursor on every page but the last. emptyFrom, when set,
-// makes that page and later ones empty but still carry a cursor; sameCursor makes every cursor identical.
+// makes that page and later ones empty but still carry a cursor; sameCursor makes every cursor identical; resetFrom,
+// when set, reports that page as a restart from the first page.
 type fakeGroups struct {
 	pages      int
 	perPage    int
 	emptyFrom  int
+	resetFrom  int
 	sameCursor bool
 	filters    []string
 	namespace  string
 	name       string
+	prefix     string
 }
 
 func (f fakeProviders) GetConfiguredAuthProvider(context.Context) (string, error) {
@@ -41,11 +45,16 @@ func (fakeProviders) URLForAuthProvider(context.Context, string, string) (url.UR
 	return url.URL{Scheme: "http", Host: "provider"}, nil
 }
 
-func (f *fakeGroups) ListAuthGroups(_ context.Context, _, namespace, name string, opts gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {
+func (fakeProviders) GroupIDPrefixForAuthProvider(context.Context, string, string) (string, error) {
+	return "test/", nil
+}
+
+func (f *fakeGroups) ListAuthGroups(ctx context.Context, _, namespace, name string, opts gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {
 	f.filters = append(f.filters, opts.NameFilter)
 	f.namespace, f.name = namespace, name
+	f.prefix = auth.ProviderGroupIDPrefixFromContext(ctx)
 	page := len(f.filters)
-	result := gclient.ListAuthGroupsResult{}
+	result := gclient.ListAuthGroupsResult{Reset: f.resetFrom > 0 && page >= f.resetFrom}
 	for i := range f.perPage {
 		if f.emptyFrom > 0 && page >= f.emptyFrom {
 			break
@@ -134,6 +143,13 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 			wantCalls: 2,
 		},
 		{
+			name:      "provider restarts the listing",
+			caller:    admin,
+			providers: fakeProviders{name: "github-auth-provider"},
+			groups:    &fakeGroups{pages: 10, perPage: 2, resetFrom: 2},
+			wantErr:   "the auth provider restarted the group listing",
+		},
+		{
 			name:      "basic caller",
 			caller:    basic,
 			providers: fakeProviders{name: "github-auth-provider"},
@@ -164,6 +180,8 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 			if test.wantCalls > 0 {
 				require.Equal(t, system.DefaultNamespace, test.groups.namespace)
 				require.Equal(t, test.providers.name, test.groups.name)
+				// Without the provider's prefix in the context, the gateway rejects every live group.
+				require.Equal(t, "test/", test.groups.prefix)
 			}
 		})
 	}

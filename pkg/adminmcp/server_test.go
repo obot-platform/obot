@@ -395,6 +395,10 @@ func (fakeProviders) URLForAuthProvider(context.Context, string, string) (url.UR
 	return url.URL{}, nil
 }
 
+func (fakeProviders) GroupIDPrefixForAuthProvider(context.Context, string, string) (string, error) {
+	return "github/", nil
+}
+
 func (fakeGroups) ListAuthGroups(context.Context, string, string, string, gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {
 	return gclient.ListAuthGroupsResult{Groups: []gatewaytypes.Group{{ID: "github/1", Name: "eng"}}}, nil
 }

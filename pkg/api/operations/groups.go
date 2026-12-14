@@ -2,8 +2,10 @@ package operations
 
 import (
 	"context"
+	"errors"
 	"net/url"
 
+	"github.com/obot-platform/obot/pkg/auth"
 	"github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/system"
@@ -19,6 +21,7 @@ const (
 type AuthProviderLocator interface {
 	GetConfiguredAuthProvider(ctx context.Context) (string, error)
 	URLForAuthProvider(ctx context.Context, namespace, name string) (url.URL, error)
+	GroupIDPrefixForAuthProvider(ctx context.Context, namespace, name string) (string, error)
 }
 
 // GroupDirectory is the part of the gateway client that lists auth provider groups.
@@ -40,6 +43,12 @@ func SearchGroupsForAdmin(ctx context.Context, groups GroupDirectory, providers 
 	if err != nil {
 		return nil, false, err
 	}
+	// The gateway validates live groups against the provider's prefix, which a vMCP hop's context does not carry.
+	prefix, err := providers.GroupIDPrefixForAuthProvider(ctx, system.DefaultNamespace, name)
+	if err != nil {
+		return nil, false, err
+	}
+	ctx = auth.ContextWithProviderGroupIDPrefix(ctx, prefix)
 
 	var found []types.Group
 	cursor := ""
@@ -51,6 +60,10 @@ func SearchGroupsForAdmin(ctx context.Context, groups GroupDirectory, providers 
 		})
 		if err != nil {
 			return nil, false, err
+		}
+		if page.Reset {
+			// The provider rejected the cursor and started over, so appending would duplicate groups.
+			return nil, false, errors.New("the auth provider restarted the group listing; narrow the query and try again")
 		}
 		found = append(found, page.Groups...)
 		if len(found) > MaxGroupSearchResults {
