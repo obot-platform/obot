@@ -117,7 +117,7 @@
 		if (entity !== 'catalog' || !doesSupportK8sUpdates || !profile.current.hasAdminAccess?.())
 			return false;
 
-		return entry ? 'isCatalogEntry' in entry && entry.manifest.runtime !== 'remote' : true;
+		return entry ? 'isCatalogEntry' in entry && supportsMCPBackendDetails(entry) : true;
 	});
 
 	const hasAdminAccess = $derived(profile.current.hasAdminAccess?.() ?? false);
@@ -504,10 +504,6 @@
 		return `/mcp-servers/s/${d.id}`;
 	}
 
-	function isRestartableServer(d: MCPCatalogServer) {
-		return d.manifest.runtime !== 'remote';
-	}
-
 	function hasEditableDeploymentConfiguration(d: MCPCatalogServer) {
 		const entry = d.catalogEntryID ? entriesMap[d.catalogEntryID] : undefined;
 		return hasEditableConfiguration(entry ?? d);
@@ -765,7 +761,7 @@
 									</button>
 								{/if}
 
-								{#if isRestartableServer(d) && (d.isMyServer || (hasAdminAccess && !readonly))}
+								{#if supportsMCPBackendDetails(d) && (d.isMyServer || (hasAdminAccess && !readonly))}
 									<button
 										class="menu-button"
 										disabled={restarting}

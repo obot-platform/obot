@@ -6,10 +6,15 @@ import (
 	"testing"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/adminmcp"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	"github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apiserver/pkg/authentication/user"
+	kclient "sigs.k8s.io/controller-runtime/pkg/client"
+	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestCheckVMCPComponentAccessUsesOwner(t *testing.T) {
@@ -86,4 +91,60 @@ func TestCheckVMCPComponentAccessUsesOwner(t *testing.T) {
 			func(context.Context, uint) (user.Info, error) { return nil, lookupErr })
 		require.ErrorIs(t, err, lookupErr)
 	})
+}
+
+func TestBuiltinCatalogEntryAccess(t *testing.T) {
+	storage := clientfake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
+	require.NoError(t, adminmcp.EnsureCatalogEntry(t.Context(), storage))
+	var (
+		entry v1.MCPServerCatalogEntry
+		rule  v1.AccessControlRule
+	)
+	require.NoError(t, storage.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: adminmcp.EntryID}, &entry))
+	require.NoError(t, storage.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: adminmcp.AccessRuleID}, &rule))
+	authorizer := newCatalogEntryTestAuthorizer(t, nil, &rule)
+
+	for _, tc := range []struct {
+		name    string
+		groups  []string
+		canRead bool
+	}{
+		{
+			name:   "basic",
+			groups: []string{types.GroupBasic},
+		},
+		{
+			name:   "auditor",
+			groups: []string{types.GroupAuditor, types.GroupBasic},
+		},
+		{
+			name:   "read-only admin",
+			groups: []string{types.GroupAdminReadonly, types.GroupBasic},
+		},
+		{
+			name:    "admin",
+			groups:  []string{types.GroupAdmin, types.GroupAdminReadonly},
+			canRead: true,
+		},
+		{
+			name:    "owner",
+			groups:  []string{types.GroupOwner, types.GroupAdmin, types.GroupAdminReadonly},
+			canRead: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &user.DefaultInfo{UID: "1", Groups: tc.groups, Extra: map[string][]string{"obot_groups": tc.groups}}
+			allowed, err := operations.CanReadCatalogEntry(t.Context(), caller, &entry, authorizer.acrHelper)
+			require.NoError(t, err)
+			require.Equal(t, tc.canRead, allowed)
+
+			// The default rule decides whether a personal vMCP may hold the component.
+			err = CheckVMCPComponentAccess(t.Context(), caller, "1", &entry, authorizer.acrHelper, nil)
+			if tc.canRead {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "access denied to catalog entry")
+			}
+		})
+	}
 }

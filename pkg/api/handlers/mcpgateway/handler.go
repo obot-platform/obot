@@ -26,6 +26,7 @@ import (
 	componenthttp "github.com/obot-platform/mmmcp/component/http"
 	mmmcpconfig "github.com/obot-platform/mmmcp/config"
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/authz"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
@@ -72,6 +73,7 @@ type Handler struct {
 	tokenService              *persistent.TokenService
 	auditLogCollector         proxyAuditCollector
 	composite                 *mmmcp.Composite
+	adminMCP                  http.Handler
 	hookRunner                mcp.HookRunner
 	guardrails                *guardrails.Engine
 	tunnelManager             *tunnel.Manager
@@ -246,6 +248,7 @@ func NewHandler(ctx context.Context, mcpSessionManager *mcp.SessionManager, glob
 		tokenService:              tokenService,
 		auditLogCollector:         auditLogCollector,
 		composite:                 composite,
+		adminMCP:                  adminmcp.NewHandler(),
 		hookRunner:                mcp.NewHookRunner(mcpSessionManager),
 		guardrails:                guardrailEngine,
 		tunnelManager:             tunnelManager,
@@ -521,6 +524,11 @@ func (h *Handler) serve(req api.Context) error {
 		}
 
 		return err
+	}
+
+	if serverConfig.Runtime == types.RuntimeBuiltin {
+		h.serveAdminMCP(req, serverConfig)
+		return nil
 	}
 
 	var (
@@ -943,6 +951,18 @@ func rewriteProxyRequest(r *httputil.ProxyRequest, upstreamURL *url.URL) {
 	r.Out.URL.RawQuery = upstreamQuery.Encode()
 }
 
+// serveAdminMCP serves a built-in component. Authorization has already limited the request to a signed vMCP
+// component connection.
+func (h *Handler) serveAdminMCP(req api.Context, config mcp.ServerConfig) {
+	if config.MCPCatalogEntryName != adminmcp.EntryID {
+		http.Error(req.ResponseWriter, fmt.Sprintf("no built-in MCP server serves catalog entry %q", config.MCPCatalogEntryName), http.StatusForbidden)
+		return
+	}
+
+	// The outer vMCP request applies hooks and records the audit entry.
+	h.adminMCP.ServeHTTP(req.ResponseWriter, adminmcp.WithRequestAccess(req.Request, req.User, req.Storage))
+}
+
 // deploymentError is what a client is told when its server can't be deployed. A plan without room for the server is
 // said as storage said it, since the client shows the message to its user.
 func deploymentError(err error) error {
@@ -971,6 +991,9 @@ func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, err
 	mcpID, mcpServer, mcpServerConfig, missingConfig, err := h.mcpSessionManager.ServerForActionWithConnectIDAllowMissingConfig(req.Context(), mcpID, req.User)
 	if err != nil {
 		return mcp.ServerConfig{}, fmt.Errorf("failed to get mcp server config: %w", err)
+	}
+	if mcpServerConfig.Runtime == types.RuntimeBuiltin {
+		return mcpServerConfig, nil
 	}
 	if mcpServerConfig.Runtime == types.RuntimeVMCP {
 		// Legacy slugs can resolve to vMCPs, which have no deployment of their own.

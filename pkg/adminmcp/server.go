@@ -1,0 +1,190 @@
+package adminmcp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/api/operations"
+	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	"github.com/obot-platform/obot/pkg/system"
+	"github.com/obot-platform/obot/pkg/version"
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	kuser "k8s.io/apiserver/pkg/authentication/user"
+	kclient "sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+const (
+	EntryID = "builtin-obot-admin"
+	// AccessRuleID names the default rule that grants the entry to Admins and Owners.
+	AccessRuleID = system.AccessControlRulePrefix + "-builtin-obot-admin"
+	displayName  = "Obot Admin"
+	description  = "Administer this Obot instance from a coding agent."
+)
+
+var (
+	// tools defines every Obot Admin tool once, so the server and the catalog entry's tool preview list the same tools.
+	tools = []tool{
+		{
+			definition: &mcp.Tool{
+				Name:        "list_mcp_catalog_entries",
+				Description: "List entries in the default MCP catalog.",
+				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+			},
+			register: func(server *mcp.Server, definition *mcp.Tool) {
+				mcp.AddTool(server, definition, listCatalogEntries)
+			},
+		},
+	}
+)
+
+type tool struct {
+	definition *mcp.Tool
+	// register adds the tool with its typed handler, which differs per tool and so cannot be stored as a plain field.
+	register func(*mcp.Server, *mcp.Tool)
+}
+
+type entry struct {
+	ID          string        `json:"id"`
+	CatalogID   string        `json:"catalogID"`
+	Name        string        `json:"name"`
+	Description string        `json:"description,omitempty"`
+	Runtime     types.Runtime `json:"runtime"`
+}
+
+type catalogEntries struct {
+	Items []entry `json:"items"`
+}
+
+type requestAccessKey struct{}
+
+type requestAccess struct {
+	caller  kuser.Info
+	storage kclient.Reader
+}
+
+// EnsureCatalogEntry creates the Obot-owned entry, or updates its stored manifest to match this release. The default
+// access rule is seeded only with a new entry, so admins own it afterwards and deleting it revokes access.
+func EnsureCatalogEntry(ctx context.Context, client kclient.Client) error {
+	manifest := types.MCPServerCatalogEntryManifest{
+		Name:             displayName,
+		ShortDescription: description,
+		Icon:             "/user/images/obot-icon-blue.svg",
+		Runtime:          types.RuntimeBuiltin,
+		ToolPreview:      ToolPreview(),
+	}
+	entry := &v1.MCPServerCatalogEntry{
+		Name:      EntryID,
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: system.DefaultCatalog,
+			Manifest:       manifest,
+		},
+	}
+	err := client.Create(ctx, entry)
+	if apierrors.IsAlreadyExists(err) {
+		return updateCatalogEntry(ctx, client, entry, manifest)
+	} else if err != nil {
+		return err
+	}
+	err = client.Create(ctx, &v1.AccessControlRule{
+		Name:       AccessRuleID,
+		Namespace:  system.DefaultNamespace,
+		Finalizers: []string{v1.AccessControlRuleFinalizer},
+		Spec: v1.AccessControlRuleSpec{
+			MCPCatalogID: system.DefaultCatalog,
+			Generated:    true,
+			Manifest: types.AccessControlRuleManifest{
+				DisplayName: displayName,
+				Subjects:    []types.Subject{{Type: types.SubjectTypeObotGroup, ID: types.GroupAdmin}},
+				Resources:   []types.Resource{{Type: types.ResourceTypeMCPServerCatalogEntry, ID: EntryID}},
+			},
+		},
+	})
+	if err := kclient.IgnoreAlreadyExists(err); err != nil {
+		// Remove the new entry so the next startup seeds the entry and its rule together.
+		return errors.Join(err, client.Delete(ctx, entry))
+	}
+	return nil
+}
+
+// updateCatalogEntry rewrites the stored manifest when this release defines it differently. The entry cannot be edited
+// through the API, so its manifest holds only what Obot wrote.
+func updateCatalogEntry(ctx context.Context, client kclient.Client, entry *v1.MCPServerCatalogEntry, manifest types.MCPServerCatalogEntryManifest) error {
+	if err := client.Get(ctx, kclient.ObjectKeyFromObject(entry), entry); err != nil {
+		return err
+	}
+	if entry.Spec.Manifest.Runtime != types.RuntimeBuiltin {
+		return fmt.Errorf("catalog entry %q exists with runtime %q, not %q", EntryID, entry.Spec.Manifest.Runtime, types.RuntimeBuiltin)
+	}
+	if equality.Semantic.DeepEqual(entry.Spec.Manifest, manifest) {
+		return nil
+	}
+	entry.Spec.Manifest = manifest
+	return client.Update(ctx, entry)
+}
+
+func ToolPreview() []types.MCPServerTool {
+	preview := make([]types.MCPServerTool, 0, len(tools))
+	for _, tool := range tools {
+		preview = append(preview, types.MCPServerTool{
+			ID:          tool.definition.Name,
+			Name:        tool.definition.Name,
+			Description: tool.definition.Description,
+		})
+	}
+	return preview
+}
+
+func NewHandler() http.Handler {
+	server := mcp.NewServer(&mcp.Implementation{Name: displayName, Version: version.Get().String()}, nil)
+	for _, tool := range tools {
+		tool.register(server, tool.definition)
+	}
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
+		Stateless:    true,
+		JSONResponse: true,
+		// The gateway dispatches directly after authenticating the scoped component request.
+		DisableLocalhostProtection: true,
+	})
+}
+
+// WithRequestAccess carries the authenticated loopback caller to the tool's authorization check.
+func WithRequestAccess(r *http.Request, caller kuser.Info, storage kclient.Reader) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), requestAccessKey{}, requestAccess{
+		caller:  caller,
+		storage: storage,
+	}))
+}
+
+func listCatalogEntries(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, catalogEntries, error) {
+	access, _ := ctx.Value(requestAccessKey{}).(requestAccess)
+	entries, err := operations.ListDefaultCatalogEntriesForAdmin(ctx, access.storage, access.caller)
+	if err != nil {
+		if status, ok := errors.AsType[*types.ErrHTTP](err); ok && status.Code == http.StatusForbidden {
+			return nil, catalogEntries{}, errors.New(status.Message)
+		}
+		slog.Error("failed to list MCP catalog entries", "error", err)
+		return nil, catalogEntries{}, errors.New("failed to list MCP catalog entries")
+	}
+
+	result := catalogEntries{Items: make([]entry, 0, len(entries))}
+	for _, item := range entries {
+		if !item.DeletionTimestamp.IsZero() {
+			continue
+		}
+		result.Items = append(result.Items, entry{
+			ID:          item.Name,
+			CatalogID:   item.Spec.MCPCatalogName,
+			Name:        item.Spec.Manifest.Name,
+			Description: item.Spec.Manifest.ShortDescription,
+			Runtime:     item.Spec.Manifest.Runtime,
+		})
+	}
+	return nil, result, nil
+}

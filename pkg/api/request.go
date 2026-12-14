@@ -226,7 +226,7 @@ func (r *Context) UserCanReadAsAdmin() bool {
 // UserCanViewAdmin reports whether the user may read the admin area: owners, admins, admin read-only users and
 // auditors. It grants no change; check UserIsAdmin for that.
 func (r *Context) UserCanViewAdmin() bool {
-	return r.UserCanReadAsAdmin() || r.UserIsAuditor()
+	return principal.CanViewAdmin(r.User.GetGroups())
 }
 
 func (r *Context) UserIsPowerUser() bool {

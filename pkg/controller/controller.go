@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/controller/data"
 	"github.com/obot-platform/obot/pkg/controller/handlers/adminworkspace"
 	"github.com/obot-platform/obot/pkg/controller/handlers/agentinstance"
@@ -254,6 +255,11 @@ func (c *Controller) PostStart(ctx context.Context, client kclient.Client) {
 
 	if err := c.mcpCatalogHandler.SetUpDefaultMCPCatalog(ctx, client); err != nil {
 		panic(fmt.Errorf("failed to set up default mcp catalog: %w", err))
+	}
+
+	if err := adminmcp.EnsureCatalogEntry(ctx, client); err != nil {
+		// Obot Admin is optional, so its absence until the next startup must not stop Obot from starting.
+		slog.Error("failed to seed Obot Admin; it will be retried on the next startup", "error", err)
 	}
 
 	if err := c.mcpCatalogHandler.SetUpDefaultSystemMCPCatalog(ctx, client); err != nil {

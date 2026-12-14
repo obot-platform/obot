@@ -101,6 +101,7 @@
 	"core_mcp_value_deployed": "已部署",
 	"core_mcp_value_deployment": "部署",
 	"core_mcp_value_global_registry": "全局注册表",
+	"core_mcp_value_builtin": "内置",
 	"core_mcp_value_hosted": "托管",
 	"core_mcp_value_my_registry": "我的注册表",
 	"core_mcp_value_needs_scheduling_update": "需要更新调度",

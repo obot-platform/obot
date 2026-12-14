@@ -36,6 +36,32 @@ describe('catalog entry hydration', () => {
 	});
 });
 
+it('shows the tool preview of a built-in entry', async () => {
+	const entry = createMCPCatalogEntry({
+		id: 'builtin-obot-admin',
+		name: 'Obot Admin',
+		runtime: 'builtin',
+		manifest: {
+			toolPreview: [
+				{
+					id: 'list_mcp_catalog_entries',
+					name: 'list_mcp_catalog_entries',
+					description: 'List entries in the default MCP catalog.'
+				}
+			]
+		}
+	});
+	worker.use(
+		http.get(`/api/mcp-catalogs/default/entries/${entry.id}`, () => HttpResponse.json(entry))
+	);
+	await preparePageData({ profile: createMockProfile([Group.ADMIN]) });
+	const { component } = await render(ViewModifyCatalogEntry);
+	await component.open(entry);
+	await expect
+		.element(page.getByText('list_mcp_catalog_entries', { exact: true }).first())
+		.toBeVisible();
+});
+
 describe('OpenAPI creation', () => {
 	it.each([
 		{ groups: [Group.ADMIN], collection: 'mcp-catalogs' },

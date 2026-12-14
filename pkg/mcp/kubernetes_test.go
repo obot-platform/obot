@@ -384,8 +384,8 @@ func TestK8sObjects_DoesNotCreateShimContainer(t *testing.T) {
 	}
 }
 
-func TestK8sObjects_RemoteAndVMCPCreateNoObjects(t *testing.T) {
-	for _, runtime := range []types.Runtime{types.RuntimeRemote, types.RuntimeVMCP} {
+func TestK8sObjects_RuntimesWithoutDeploymentsCreateNoObjects(t *testing.T) {
+	for _, runtime := range []types.Runtime{types.RuntimeRemote, types.RuntimeVMCP, types.RuntimeBuiltin} {
 		t.Run(string(runtime), func(t *testing.T) {
 			k := newTestKubernetesBackend(t)
 

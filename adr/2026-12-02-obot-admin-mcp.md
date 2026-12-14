@@ -1,6 +1,6 @@
 # 2026-12-02: Initial Obot Admin MCP server
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
 - **Supersedes:** None
 - **Superseded by:** None
@@ -26,21 +26,25 @@ The vMCP profile controls access to the component and its tools. The first
 release exposes one read-only tool that lists entries in the default MCP
 catalog. It uses the same administrative read permissions and entry visibility
 as the catalog API's admin view. Calling the tool requires both a vMCP grant for
-the tool and a current role of Admin, Owner, Read-Only Admin, or auditor. Obot
-records the call in the existing MCP audit log.
+the tool and a current role of Admin, Owner, Read-Only Admin, or auditor. The
+role is read from the user's stored role on every call, so an API key's scopes
+can neither raise nor lower it; as for any vMCP component, a key reaches the tool
+when it may connect to the vMCP. Obot records
+the call in the existing MCP audit log.
 
 ### Catalog discovery and storage
 
 After setting up the default MCP catalog, the elected controller ensures that
 one Obot-owned `MCPServerCatalogEntry` exists in it under a reserved, stable ID.
-Startup creates the entry only when it is missing. The entry is non-editable and
-has no source URL, so catalog sync leaves it alone.
+Startup creates the entry when it is missing and otherwise updates its manifest
+to match the running release. The entry is non-editable and has no source URL,
+so catalog sync leaves it alone and no admin changes are lost.
 
 An access control rule governs the entry like any other catalog entry. The
 controller also creates a default rule in the default catalog that grants the
 entry to the Obot Admin group, which includes Admins and Owners. Admins can edit
-the rule like any other. Startup creates it only when it is missing, so a
-deleted rule returns on the next startup.
+the rule like any other. Startup creates it only with a new entry, so deleting
+the rule revokes access.
 
 The vMCP designer discovers the entry through its existing catalog API for
 users the rules grant it to. Adding it uses the existing vMCP component
@@ -87,9 +91,8 @@ components when they need both. Each tool checks the authenticated caller's
 permissions for its operation.
 
 The component shares Obot's process and privileges. Administrators choose
-which vMCPs contain it. Changes to the seeded metadata in a future release
-require an explicit update to the stored entry. Automatic vMCP provisioning,
-additional authentication modes, and GitOps authoring are outside this release.
+which vMCPs contain it. Automatic vMCP provisioning, additional authentication
+modes, and GitOps authoring are outside this release.
 
 ## References
 

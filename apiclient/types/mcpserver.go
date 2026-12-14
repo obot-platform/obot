@@ -16,6 +16,7 @@ const (
 	RuntimeOpenAPI       Runtime = "openapi"
 	RuntimeRemote        Runtime = "remote"
 	RuntimeVMCP          Runtime = "vmcp"
+	RuntimeBuiltin       Runtime = "builtin"
 
 	// RuntimeComposite is retained only to identify legacy resources during migration.
 	RuntimeComposite Runtime = "composite"
@@ -735,6 +736,8 @@ func MapCatalogEntryToServer(catalogEntry MCPServerCatalogEntryManifest, userURL
 			}
 		}
 		serverManifest.OpenAPIConfig = catalogConfiguration.OpenAPIConfig
+	case RuntimeBuiltin:
+		// The built-in runtime has no deployment configuration.
 	case RuntimeUVX:
 		if catalogEntry.UVXConfig == nil {
 			return serverManifest, RuntimeValidationError{

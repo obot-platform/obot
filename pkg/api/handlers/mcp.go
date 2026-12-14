@@ -18,6 +18,7 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
 	"github.com/obot-platform/obot/pkg/api"
+	"github.com/obot-platform/obot/pkg/api/operations"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -180,16 +181,7 @@ func (m *MCPHandler) ListEntriesFromAllSources(req api.Context) error {
 	// Apply ACR filtering for regular users and for admins without ?all=true
 	entries := make([]types.MCPServerCatalogEntry, 0, len(list.Items))
 	for _, entry := range list.Items {
-		var (
-			err       error
-			hasAccess bool
-		)
-
-		if entry.Spec.MCPCatalogName != "" {
-			hasAccess, err = m.acrHelper.UserHasAccessToMCPServerCatalogEntryInCatalog(req.User, entry.Name, entry.Spec.MCPCatalogName)
-		} else if entry.Spec.PowerUserWorkspaceID != "" {
-			hasAccess, err = m.acrHelper.UserHasAccessToMCPServerCatalogEntryInWorkspace(req.Context(), req.User, entry.Name, entry.Spec.PowerUserWorkspaceID)
-		}
+		hasAccess, err := operations.CanReadCatalogEntry(req.Context(), req.User, &entry, m.acrHelper)
 		if err != nil {
 			return err
 		}
@@ -197,7 +189,7 @@ func (m *MCPHandler) ListEntriesFromAllSources(req api.Context) error {
 		if hasAccess {
 			// Hide entries that require OAuth credentials that haven't been configured (non-admins only).
 			// Workspace owners can always see their own entries (they need to configure the OAuth credentials).
-			if !req.UserIsAdmin() && entryRequiresStaticOAuthCreds(entry) {
+			if !req.UserIsAdmin() && operations.CatalogEntryRequiresStaticOAuthCredentials(entry) {
 				// Check if this is a workspace entry owned by the current user
 				if entry.Spec.PowerUserWorkspaceID != system.GetPowerUserWorkspaceID(req.User.GetUID()) {
 					// Either the entry is not in a workspace, or it's in a workspace not owned by the user. Omit it.
@@ -1372,8 +1364,8 @@ func (m *MCPHandler) GetServerDetails(req api.Context) error {
 		return err
 	}
 
-	if server.Spec.Manifest.Runtime == types.RuntimeRemote || server.Spec.Manifest.Runtime == types.RuntimeVMCP {
-		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support details retrieval", server.Name, server.Spec.Manifest.Runtime)
+	if runtime := server.Spec.Manifest.Runtime; mcp.DeploysNothing(runtime) {
+		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support details retrieval", server.Name, runtime)
 	}
 
 	if !req.UserCanViewAdmin() {
@@ -1432,8 +1424,8 @@ func (m *MCPHandler) RestartServerDeployment(req api.Context) error {
 		return err
 	}
 
-	if server.Spec.Manifest.Runtime == types.RuntimeRemote || server.Spec.Manifest.Runtime == types.RuntimeVMCP {
-		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support restart", server.Name, server.Spec.Manifest.Runtime)
+	if runtime := server.Spec.Manifest.Runtime; mcp.DeploysNothing(runtime) {
+		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support restart", server.Name, runtime)
 	}
 
 	if !req.UserIsAdmin() {
@@ -1783,7 +1775,7 @@ func (m *MCPHandler) StreamServerLogs(req api.Context) error {
 		return err
 	}
 
-	if runtime := server.Spec.Manifest.Runtime; runtime == types.RuntimeRemote || runtime == types.RuntimeVMCP {
+	if runtime := server.Spec.Manifest.Runtime; mcp.DeploysNothing(runtime) {
 		return types.NewErrBadRequest("MCP server %s has runtime %s, which does not support log retrieval", server.Name, runtime)
 	}
 
