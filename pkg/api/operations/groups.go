@@ -81,6 +81,11 @@ func SearchGroupsForAdmin(ctx context.Context, groups GroupDirectory, providers 
 			search.Groups, search.Truncated = search.Groups[:MaxGroupSearchResults], true
 			return search, nil
 		}
+		if page.Degraded && page.NextCursor != "" {
+			// Each later page would wait out the failing provider again before reading the cache, so stop here.
+			search.Truncated = true
+			return search, nil
+		}
 		// An empty page or a repeated cursor means the provider is not advancing, so stop rather than loop forever.
 		if page.NextCursor == "" || len(page.Groups) == 0 || page.NextCursor == cursor {
 			return search, nil
