@@ -119,8 +119,8 @@ func setComponentTunnel(t *testing.T, client kclient.Client, componentID, tunnel
 }
 
 // newOAuthRouteClient builds a fake controller client that, like the controller's, accepts nah's untriggered wrappers.
-func newOAuthRouteClient(vmcp *v1.VMCP) kclient.WithWatch {
-	return fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(vmcp).
+func newOAuthRouteClient(vmcp *v1.VMCP, objects ...kclient.Object) kclient.WithWatch {
+	return fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(append(objects, vmcp)...).
 		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c kclient.WithWatch, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
 			return c.Get(ctx, key, untriggered.Unwrap(obj).(kclient.Object), opts...)
 		}}).
@@ -169,6 +169,57 @@ func TestClearPreconfiguredOAuthClearsAgainWhenRouteRevertsBeforeItIsRecorded(t 
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"remote": "direct"}, routes)
 	assert.False(t, hasGrant(t, gateway, "remote"))
+}
+
+// TestClearPreconfiguredOAuthWithoutARecordComparesWithTheCatalogEntryRoute checks a vMCP's first reconcile after
+// upgrade, when it has no recorded routes. A tunnel that catalog sync adopted from an assignment before then is a change
+// from the direct route the component's Git entry defines, so a grant obtained directly is cleared. A tunnel the entry
+// names itself is not.
+func TestClearPreconfiguredOAuthWithoutARecordComparesWithTheCatalogEntryRoute(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		entryTunnel string
+		noEntry     bool
+		wantCleared bool
+	}{
+		{
+			name:        "adopted tunnel",
+			wantCleared: true,
+		},
+		{
+			name:        "entry names the tunnel",
+			entryTunnel: "t1",
+		},
+		{
+			name:    "entry missing",
+			noEntry: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			gateway := newOAuthRouteGateway(t)
+			component := remoteComponent("remote", "t1")
+			component.MCPServerCatalogEntryID = "entry"
+			var objects []kclient.Object
+			if !tt.noEntry {
+				objects = append(objects, &v1.MCPServerCatalogEntry{
+					Name:      "entry",
+					Namespace: "default",
+					Spec: v1.MCPServerCatalogEntrySpec{Manifest: types.MCPServerCatalogEntryManifest{
+						Runtime:      types.RuntimeRemote,
+						RemoteConfig: &types.RemoteCatalogConfig{FixedURL: oauthRouteURL, TunnelName: tt.entryTunnel},
+					}},
+				})
+			}
+			client := newOAuthRouteClient(oauthRouteVMCP(t, nil, component), objects...)
+			seedGrant(t, gateway, "remote")
+
+			routes, err := clearGrantsOnRouteChange(t.Context(), t, gateway, client)
+			require.NoError(t, err)
+
+			assert.Equal(t, map[string]string{"remote": "t1"}, routes)
+			assert.Equal(t, !tt.wantCleared, hasGrant(t, gateway, "remote"))
+		})
+	}
 }
 
 func TestClearPreconfiguredOAuthRecordsRoutesWithoutClearing(t *testing.T) {

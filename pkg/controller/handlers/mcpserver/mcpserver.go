@@ -15,6 +15,7 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/mcp"
+	"github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	"gorm.io/gorm"
@@ -595,13 +596,24 @@ func (h *Handler) ClearOAuthGrantsOnRouteChange(req router.Request, _ router.Res
 	}
 
 	route := cmp.Or(server.Spec.Manifest.RemoteConfig.TunnelName, "direct")
-	recorded, ok := server.Annotations[v1.MCPServerOAuthRouteAnnotation]
-	if recorded == route {
+	previous, annotated := server.Annotations[v1.MCPServerOAuthRouteAnnotation]
+	if annotated && previous == route {
 		return nil
 	}
 
-	// A server without the annotation predates it or is new, so its grants are taken to match its current route.
-	if ok {
+	// A server without the annotation predates it or is new. Its grants are taken to have been obtained on the route its
+	// catalog entry defines, not its current one: on upgrade, catalog sync can adopt a tunnel assignment saved earlier
+	// into the server before this first runs, and taking the adopted tunnel as the grants' route would leave grants
+	// obtained directly usable through it. A Git-managed entry never names a tunnel itself, so that adoption counts as
+	// a change; an entry that names its own tunnel keeps its grants. Without an entry, the current route is taken.
+	known := annotated
+	if !annotated {
+		var err error
+		if previous, known, err = mcpcatalog.StoredEntryRoute(req.Ctx, req.Client, server.Namespace, server.Spec.MCPServerCatalogEntryName); err != nil {
+			return fmt.Errorf("failed to read the catalog entry of MCP server %q: %w", server.Name, err)
+		}
+	}
+	if known && previous != route {
 		mcpIDs := []string{server.Name}
 
 		// Read from storage: a connection created moments ago can be missing from the cache, and once the new route is

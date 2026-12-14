@@ -636,6 +636,56 @@ func TestClearOAuthGrantsClearsAgainWhenRouteRevertsBeforeItIsRecorded(t *testin
 	assert.False(t, hasOAuthToken(t, gateway, "user", "server"))
 }
 
+// TestClearOAuthGrantsWithoutARecordComparesWithTheCatalogEntryRoute checks a server's first reconcile after upgrade,
+// when it has no recorded route. A tunnel that catalog sync adopted from an assignment before then is a change from the
+// direct route its Git entry defines, so grants obtained directly are cleared. A tunnel the entry names itself is not.
+func TestClearOAuthGrantsWithoutARecordComparesWithTheCatalogEntryRoute(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		entryTunnel string
+		noEntry     bool
+		wantCleared bool
+	}{
+		{
+			name:        "adopted tunnel",
+			wantCleared: true,
+		},
+		{
+			name:        "entry names the tunnel",
+			entryTunnel: "t1",
+		},
+		{
+			name:    "entry missing",
+			noEntry: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			gateway := newTestGatewayClient(t)
+			server := newRemoteServer("server", "t1", "")
+			server.Spec.MCPServerCatalogEntryName = "entry"
+			objects := []kclient.Object{server}
+			if !tt.noEntry {
+				objects = append(objects, &v1.MCPServerCatalogEntry{
+					Name:      "entry",
+					Namespace: "default",
+					Spec: v1.MCPServerCatalogEntrySpec{Manifest: types.MCPServerCatalogEntryManifest{
+						Runtime:      types.RuntimeRemote,
+						RemoteConfig: &types.RemoteCatalogConfig{FixedURL: oauthRouteTestURL, TunnelName: tt.entryTunnel},
+					}},
+				})
+			}
+			client := newFakeClient(t, objects...)
+			seedOAuthToken(t, gateway, "user", "server")
+
+			stored, err := clearOAuthGrants(t.Context(), t, gateway, client, "server")
+			require.NoError(t, err)
+
+			assert.Equal(t, "t1", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+			assert.Equal(t, !tt.wantCleared, hasOAuthToken(t, gateway, "user", "server"))
+		})
+	}
+}
+
 func TestClearOAuthGrantsRecordsRouteWithoutClearing(t *testing.T) {
 	gateway := newTestGatewayClient(t)
 	client := newFakeClient(t, newRemoteServer("server", "t1", ""))

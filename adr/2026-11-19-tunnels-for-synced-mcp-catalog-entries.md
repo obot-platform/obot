@@ -112,6 +112,7 @@ This covers users' own grants and their connections' grants through a multi-user
 When a shared vMCP's component changes route, including when it stops or starts being remote, Obot also deletes the vMCP's preconfigured grant for that component, whether the component is served by one shared server or by a server per user.
 Grants are cleared when the controller reconciles the route change (the server's, or the vMCP's for its preconfigured grants), so there is a short window between the change and the clear.
 Users and administrators then authorize again.
+A server or vMCP component with no recorded route, such as on its first reconcile after upgrade, is compared with the route its catalog entry defines, so a tunnel adopted from an assignment saved before the upgrade still clears grants obtained directly.
 A URL change already requires new authorization because grants are stored per URL.
 A preconfigured authorization started before the change is refused at its callback, because its definition hash covers the component's remote config.
 Accepted limitation: a user authorization started on the old route whose callback completes after the clear is stored and used on the new route.

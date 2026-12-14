@@ -9,6 +9,7 @@ import (
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/nah/pkg/untriggered"
+	"github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -34,10 +35,26 @@ func (h *Handler) ClearPreconfiguredOAuthOnRouteChange(req router.Request, _ rou
 		}
 	}
 
+	entryIDs := make(map[string]string, len(vmcp.Spec.Manifest.Components))
+	for _, component := range vmcp.Spec.Manifest.Components {
+		entryIDs[component.ID] = component.MCPServerCatalogEntryID
+	}
 	routes := componentOAuthRoutes(vmcp)
 	for id, route := range routes {
-		// A component without a recorded route predates the annotation or is new, so its grant is taken to match it.
-		if previous, ok := recorded[id]; ok && previous != route {
+		previous, ok := recorded[id]
+		// A component without a recorded route predates the annotation or is new. Its grant is taken to have been
+		// obtained on the route its catalog entry defines, not its current one: on upgrade, catalog sync can adopt a
+		// tunnel assignment saved earlier into the snapshot before this first runs, and taking the adopted tunnel as the
+		// grant's route would leave a grant obtained directly usable through it. A Git-managed entry never names a
+		// tunnel itself, so that adoption counts as a change; an entry that names its own tunnel keeps its grant.
+		// Without an entry, or for a component that cannot hold a grant, the current route is taken.
+		if !ok && route != "none" {
+			var err error
+			if previous, ok, err = mcpcatalog.StoredEntryRoute(req.Ctx, req.Client, vmcp.Namespace, entryIDs[id]); err != nil {
+				return fmt.Errorf("failed to read the catalog entry of component %q: %w", id, err)
+			}
+		}
+		if ok && previous != route {
 			if err := h.oauthTokens.DeleteMCPOAuthTokenForAllUsers(req.Ctx, vmcpconfig.PreconfiguredOAuthMCPID(vmcp.Name, id)); err != nil {
 				return fmt.Errorf("failed to delete the preconfigured OAuth grant for component %q: %w", id, err)
 			}
