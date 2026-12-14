@@ -901,7 +901,15 @@ export interface RemoteCatalogConfigAdmin {
 	hostname?: string;
 	staticOAuthRequired?: boolean;
 	tunnelName?: string;
+	tunnelRequired?: boolean;
 	urlTemplate?: string;
+}
+export interface CatalogEntryTunnelAssignment {
+	tunnelName: string;
+	expectedURL: string;
+	currentURL: string;
+	valid: boolean;
+	reason?: string;
 }
 export interface LegacyRemoteCatalogConfigAdmin extends RemoteCatalogConfigAdmin {
 	headers?: MCPCatalogEntryFieldManifest[];
