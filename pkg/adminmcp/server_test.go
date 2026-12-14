@@ -31,6 +31,8 @@ type fakeProviders struct{ name string }
 
 type fakeGroups struct{}
 
+type resetGroups struct{}
+
 func TestEnsureCatalogEntry(t *testing.T) {
 	client := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 	ctx := t.Context()
@@ -400,7 +402,11 @@ func (fakeProviders) GroupIDPrefixForAuthProvider(context.Context, string, strin
 }
 
 func (fakeGroups) ListAuthGroups(context.Context, string, string, string, gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {
-	return gclient.ListAuthGroupsResult{Groups: []gatewaytypes.Group{{ID: "github/1", Name: "eng"}}}, nil
+	return gclient.ListAuthGroupsResult{Groups: []gatewaytypes.Group{{ID: "github/1", Name: "eng"}}, Degraded: true}, nil
+}
+
+func (resetGroups) ListAuthGroups(context.Context, string, string, string, gclient.ListAuthGroupsOptions) (gclient.ListAuthGroupsResult, error) {
+	return gclient.ListAuthGroupsResult{Reset: true}, nil
 }
 
 func TestSearchGroupsTool(t *testing.T) {
@@ -409,7 +415,12 @@ func TestSearchGroupsTool(t *testing.T) {
 
 	_, got, err := searchGroups(fakeProviders{name: "p"})(req.Context(), nil, searchInput{Query: "eng"})
 	require.NoError(t, err)
-	require.Equal(t, groupList{Items: []groupItem{{ID: "github/1", Name: "eng", SubjectType: "group"}}}, got)
+	require.Equal(t, groupList{Items: []groupItem{{ID: "github/1", Name: "eng", SubjectType: "group"}}, Degraded: true}, got)
+
+	// The restart advice reaches the agent instead of the generic failure.
+	resetReq := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, nil, nil, resetGroups{})
+	_, _, err = searchGroups(fakeProviders{name: "p"})(resetReq.Context(), nil, searchInput{Query: "eng"})
+	require.EqualError(t, err, "the auth provider restarted the group listing; narrow the query and try again")
 
 	// Without a gateway or provider locator the tool errors instead of panicking.
 	_, _, err = searchGroups(nil)(req.Context(), nil, searchInput{})

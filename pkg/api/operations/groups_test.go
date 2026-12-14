@@ -24,17 +24,19 @@ type fakeProviders struct {
 
 // fakeGroups serves pages pages of perPage groups each, with a cursor on every page but the last. emptyFrom, when set,
 // makes that page and later ones empty but still carry a cursor; sameCursor makes every cursor identical; resetFrom,
-// when set, reports that page as a restart from the first page.
+// when set, reports that page as a restart from the first page; degradedFrom marks that page and later ones as
+// cache fallbacks.
 type fakeGroups struct {
-	pages      int
-	perPage    int
-	emptyFrom  int
-	resetFrom  int
-	sameCursor bool
-	filters    []string
-	namespace  string
-	name       string
-	prefix     string
+	pages        int
+	perPage      int
+	emptyFrom    int
+	resetFrom    int
+	degradedFrom int
+	sameCursor   bool
+	filters      []string
+	namespace    string
+	name         string
+	prefix       string
 }
 
 func (f fakeProviders) GetConfiguredAuthProvider(context.Context) (string, error) {
@@ -54,7 +56,10 @@ func (f *fakeGroups) ListAuthGroups(ctx context.Context, _, namespace, name stri
 	f.namespace, f.name = namespace, name
 	f.prefix = auth.ProviderGroupIDPrefixFromContext(ctx)
 	page := len(f.filters)
-	result := gclient.ListAuthGroupsResult{Reset: f.resetFrom > 0 && page >= f.resetFrom}
+	result := gclient.ListAuthGroupsResult{
+		Reset:    f.resetFrom > 0 && page >= f.resetFrom,
+		Degraded: f.degradedFrom > 0 && page >= f.degradedFrom,
+	}
 	for i := range f.perPage {
 		if f.emptyFrom > 0 && page >= f.emptyFrom {
 			break
@@ -82,6 +87,7 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 		groups        *fakeGroups
 		wantCount     int
 		wantTruncated bool
+		wantDegraded  bool
 		wantCalls     int
 		wantErr       string
 	}{
@@ -143,6 +149,15 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 			wantCalls: 2,
 		},
 		{
+			name:         "provider falls back to cached groups",
+			caller:       admin,
+			providers:    fakeProviders{name: "github-auth-provider"},
+			groups:       &fakeGroups{pages: 2, perPage: 2, degradedFrom: 2},
+			wantCount:    4,
+			wantDegraded: true,
+			wantCalls:    2,
+		},
+		{
 			name:      "provider restarts the listing",
 			caller:    admin,
 			providers: fakeProviders{name: "github-auth-provider"},
@@ -165,14 +180,15 @@ func TestSearchGroupsForAdmin(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, truncated, err := operations.SearchGroupsForAdmin(t.Context(), test.groups, test.providers, test.caller, "eng")
+			got, err := operations.SearchGroupsForAdmin(t.Context(), test.groups, test.providers, test.caller, "eng")
 			if test.wantErr != "" {
 				require.ErrorContains(t, err, test.wantErr)
 				return
 			}
 			require.NoError(t, err)
-			require.Len(t, got, test.wantCount)
-			require.Equal(t, test.wantTruncated, truncated)
+			require.Len(t, got.Groups, test.wantCount)
+			require.Equal(t, test.wantTruncated, got.Truncated)
+			require.Equal(t, test.wantDegraded, got.Degraded)
 			require.Len(t, test.groups.filters, test.wantCalls)
 			for _, f := range test.groups.filters {
 				require.Equal(t, "eng", f)

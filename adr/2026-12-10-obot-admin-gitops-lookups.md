@@ -35,7 +35,9 @@ administrative read access, as in the first release.
   state, not from the caller, because the caller's auth-provider details may not
   survive the vMCP hop. It pages through the provider internally up to 500
   groups, stops on an empty or repeated page, and reports `truncated` when it
-  hits the cap.
+  hits the cap. It attaches the provider's group-ID prefix so live groups pass
+  the gateway's validation, reports `degraded` when the gateway fell back to
+  groups seen at past sign-ins, and fails if the provider restarts the listing.
 
 Each tool calls a function in `pkg/api/operations` that performs the admin
 check. The admin user view and the catalog-entry manifest normalization

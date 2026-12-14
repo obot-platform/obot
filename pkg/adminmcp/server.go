@@ -170,6 +170,7 @@ type groupItem struct {
 type groupList struct {
 	Items     []groupItem `json:"items"`
 	Truncated bool        `json:"truncated"`
+	Degraded  bool        `json:"degraded" jsonschema:"true when the auth provider could not be listed, so only groups seen at past sign-ins are included"`
 }
 
 type vmcpItem struct {
@@ -320,9 +321,10 @@ func callerAccess(ctx context.Context) requestAccess {
 	return access
 }
 
-// toolError exposes the message of a 403 or 404 and hides anything else behind fallback.
+// toolError exposes the message of a client error (4xx), which tells the caller what to change, and hides anything else
+// behind fallback.
 func toolError(err error, fallback string) error {
-	if status, ok := errors.AsType[*types.ErrHTTP](err); ok && (status.Code == http.StatusForbidden || status.Code == http.StatusNotFound) {
+	if status, ok := errors.AsType[*types.ErrHTTP](err); ok && status.Code >= http.StatusBadRequest && status.Code < http.StatusInternalServerError {
 		return errors.New(status.Message)
 	}
 	slog.Error(fallback, "error", err)
@@ -423,12 +425,12 @@ func searchGroups(providers operations.AuthProviderLocator) mcp.ToolHandlerFor[s
 		if access.groups == nil || providers == nil {
 			return nil, groupList{}, errors.New("failed to search groups")
 		}
-		groups, truncated, err := operations.SearchGroupsForAdmin(ctx, access.groups, providers, access.caller, in.Query)
+		search, err := operations.SearchGroupsForAdmin(ctx, access.groups, providers, access.caller, in.Query)
 		if err != nil {
 			return nil, groupList{}, toolError(err, "failed to search groups")
 		}
-		result := groupList{Items: make([]groupItem, 0, len(groups)), Truncated: truncated}
-		for _, g := range groups {
+		result := groupList{Items: make([]groupItem, 0, len(search.Groups)), Truncated: search.Truncated, Degraded: search.Degraded}
+		for _, g := range search.Groups {
 			result.Items = append(result.Items, groupItem{ID: g.ID, Name: g.Name, SubjectType: string(types.SubjectTypeGroup)})
 		}
 		return nil, result, nil
