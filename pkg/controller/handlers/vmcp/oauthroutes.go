@@ -50,9 +50,9 @@ func (h *Handler) ClearPreconfiguredOAuthOnRouteChange(req router.Request, _ rou
 
 	// Recorded only after the deletes succeed, so a failed delete is retried on the next reconcile. Another write to the
 	// vMCP in between, such as the status update that records a new authorization, makes this write conflict. Retrying
-	// the whole handler would delete again, including that authorization, so the routes are recorded on a fresh read
-	// instead, as long as that read still has the routes the grants were cleared for. If it has others, the reconcile
-	// for that change clears again.
+	// the whole handler would delete again, including that authorization, so the routes the grants were cleared for are
+	// recorded on a fresh read instead. If that read has other routes, even those recorded before, the next reconcile
+	// sees them differ from the recorded ones and clears again.
 	data, err := json.Marshal(routes)
 	if err != nil {
 		return err
@@ -70,9 +70,6 @@ func (h *Handler) ClearPreconfiguredOAuthOnRouteChange(req router.Request, _ rou
 		var latest v1.VMCP
 		if err := req.Client.Get(req.Ctx, key, untriggered.UncachedGet(&latest)); err != nil {
 			return err
-		}
-		if !maps.Equal(componentOAuthRoutes(&latest), routes) {
-			return nil
 		}
 		vmcp = &latest
 		return err

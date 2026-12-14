@@ -614,6 +614,28 @@ func TestClearOAuthGrantsKeepsGrantAuthorizedBeforeRouteIsRecorded(t *testing.T)
 	assert.True(t, hasOAuthToken(t, gateway, "user", "server"))
 }
 
+// TestClearOAuthGrantsClearsAgainWhenRouteRevertsBeforeItIsRecorded checks a route that changes back while the new one
+// is being recorded. The route the grants were cleared for is still recorded, so the next reconcile sees the revert as
+// a change and clears the grant authorized through the route in between.
+func TestClearOAuthGrantsClearsAgainWhenRouteRevertsBeforeItIsRecorded(t *testing.T) {
+	gateway := newTestGatewayClient(t)
+	base := newFakeClient(t, newRemoteServer("server", "t1", "direct"))
+	client := &writeBeforeUpdateClient{WithWatch: base, before: func() {
+		seedOAuthToken(t, gateway, "user", "server")
+		setTunnel(t, base, "server", "")
+	}}
+
+	stored, err := clearOAuthGrants(t.Context(), t, gateway, client, "server")
+	require.NoError(t, err)
+	assert.Equal(t, "t1", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+	assert.True(t, hasOAuthToken(t, gateway, "user", "server"))
+
+	stored, err = clearOAuthGrants(t.Context(), t, gateway, base, "server")
+	require.NoError(t, err)
+	assert.Equal(t, "direct", stored.Annotations[v1.MCPServerOAuthRouteAnnotation])
+	assert.False(t, hasOAuthToken(t, gateway, "user", "server"))
+}
+
 func TestClearOAuthGrantsRecordsRouteWithoutClearing(t *testing.T) {
 	gateway := newTestGatewayClient(t)
 	client := newFakeClient(t, newRemoteServer("server", "t1", ""))

@@ -626,9 +626,9 @@ func (h *Handler) ClearOAuthGrantsOnRouteChange(req router.Request, _ router.Res
 
 	// Recorded only after the deletes succeed, so a failed delete is retried on the next reconcile. Another write to the
 	// server in between, such as a status update, makes this write conflict. Retrying the whole handler would delete
-	// again, including grants authorized through the new route since, so the route is recorded on a fresh read instead,
-	// as long as that read still has the route the grants were cleared for. If it has another, the reconcile for that
-	// change clears again.
+	// again, including grants authorized through the new route since, so the route the grants were cleared for is
+	// recorded on a fresh read instead. If that read has another route, even the one recorded before, the next
+	// reconcile sees it differ from the recorded one and clears again.
 	key := kclient.ObjectKeyFromObject(server)
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		if server.Annotations == nil {
@@ -642,9 +642,6 @@ func (h *Handler) ClearOAuthGrantsOnRouteChange(req router.Request, _ router.Res
 		var latest v1.MCPServer
 		if err := req.Client.Get(req.Ctx, key, untriggered.UncachedGet(&latest)); err != nil {
 			return err
-		}
-		if latest.Spec.Manifest.RemoteConfig == nil || cmp.Or(latest.Spec.Manifest.RemoteConfig.TunnelName, "direct") != route {
-			return nil
 		}
 		server = &latest
 		return err

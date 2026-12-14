@@ -149,6 +149,28 @@ func TestClearPreconfiguredOAuthKeepsGrantAuthorizedBeforeRoutesAreRecorded(t *t
 	assert.True(t, hasGrant(t, gateway, "remote"))
 }
 
+// TestClearPreconfiguredOAuthClearsAgainWhenRouteRevertsBeforeItIsRecorded checks a route that changes back while the
+// new one is being recorded. The routes the grant was cleared for are still recorded, so the next reconcile sees the
+// revert as a change and clears the grant authorized through the route in between.
+func TestClearPreconfiguredOAuthClearsAgainWhenRouteRevertsBeforeItIsRecorded(t *testing.T) {
+	gateway := newOAuthRouteGateway(t)
+	base := newOAuthRouteClient(oauthRouteVMCP(t, map[string]string{"remote": "direct"}, remoteComponent("remote", "t1")))
+	client := &writeBeforeUpdateClient{WithWatch: base, before: func() {
+		seedGrant(t, gateway, "remote")
+		setComponentTunnel(t, base, "remote", "")
+	}}
+
+	routes, err := clearGrantsOnRouteChange(t.Context(), t, gateway, client)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"remote": "t1"}, routes)
+	assert.True(t, hasGrant(t, gateway, "remote"))
+
+	routes, err = clearGrantsOnRouteChange(t.Context(), t, gateway, base)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"remote": "direct"}, routes)
+	assert.False(t, hasGrant(t, gateway, "remote"))
+}
+
 func TestClearPreconfiguredOAuthRecordsRoutesWithoutClearing(t *testing.T) {
 	tests := []struct {
 		name   string
