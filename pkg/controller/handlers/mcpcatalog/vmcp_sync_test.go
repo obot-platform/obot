@@ -1361,9 +1361,11 @@ func TestDeployedSnapshotFallbackIgnoresLegacyDigests(t *testing.T) {
 		ComponentCatalogReferences: existing.Spec.ComponentCatalogReferences,
 	}}
 
+	// The fallback changes resolved in place, so compare with the component as resolved.
+	legacy := resolved.Spec.Manifest.Components[0]
 	fallback := deployedSnapshotFallback(resolved, existing)
 	require.NotNil(t, fallback)
-	require.Equal(t, resolved.Spec.Manifest.Components[0], fallback.Spec.Manifest.Components[0])
+	require.Equal(t, legacy, fallback.Spec.Manifest.Components[0])
 	require.Equal(t, existing.Spec.Manifest.Components[1], fallback.Spec.Manifest.Components[1])
 }
 

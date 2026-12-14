@@ -218,7 +218,8 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 // configuration, does not hold back Git's other changes. It returns the vMCP to apply, and the
 // first error in kept when the retry succeeded.
 func (h *Handler) validateWithSnapshotFallback(ctx context.Context, vmcp, existing *v1.VMCP, agentIDs *catalogAgentIDs) (applied *v1.VMCP, kept, err error) {
-	// Validation rewrites the manifest, so keep the resolved one for a retry.
+	// Validation rewrites the manifest, so keep the resolved one for a retry. The retry changes
+	// this copy in place.
 	resolved := vmcp.DeepCopy()
 	err = h.validateAndStoreCatalogVMCP(ctx, vmcp, existing, agentIDs)
 	if err == nil {
@@ -410,23 +411,22 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 	return kept, versionSkipped
 }
 
-// deployedSnapshotFallback returns a copy of vmcp whose components with a changed snapshot are
-// replaced by their deployed ones, or nil when no component qualifies. NeedsUpdate also accepts
-// the legacy digest forms of an unchanged snapshot.
+// deployedSnapshotFallback replaces vmcp's components that have a changed snapshot with their
+// deployed ones, in place, and returns vmcp, or nil when no component qualifies. NeedsUpdate also
+// accepts the legacy digest forms of an unchanged snapshot.
 func deployedSnapshotFallback(vmcp, existing *v1.VMCP) *v1.VMCP {
-	fallback := vmcp.DeepCopy()
 	var replaced bool
-	for index, component := range fallback.Spec.Manifest.Components {
-		deployed, ok := deployedComponent(existing, component.ID, fallback.Spec.ComponentCatalogReferences[component.ID])
+	for index, component := range vmcp.Spec.Manifest.Components {
+		deployed, ok := deployedComponent(existing, component.ID, vmcp.Spec.ComponentCatalogReferences[component.ID])
 		if ok && vmcpconfig.NeedsUpdate(deployed, component.CatalogEntry) {
-			fallback.Spec.Manifest.Components[index] = deployed
+			vmcp.Spec.Manifest.Components[index] = deployed
 			replaced = true
 		}
 	}
 	if !replaced {
 		return nil
 	}
-	return fallback
+	return vmcp
 }
 
 // deployedComponent returns the deployed component a failed component can fall back to. Only a
