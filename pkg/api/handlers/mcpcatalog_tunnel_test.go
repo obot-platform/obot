@@ -232,6 +232,77 @@ func TestDeleteTunnelAssignmentClearsAnAssignmentThatIsNotCurrent(t *testing.T) 
 	}
 }
 
+// TestTunnelAssignmentResolvesTheObjectHoldingTheAssignment checks the state left when Git renames an entry and then
+// renames it back during a partial sync: sync moved the assignment back to the older object, and the newer one is a
+// leftover. GET and PUT must resolve the older object. Writing to the newer one would be thrown away by the next sync,
+// which keeps the assignment the object Git defines already holds.
+func TestTunnelAssignmentResolvesTheObjectHoldingTheAssignment(t *testing.T) {
+	const (
+		source = "https://example.com/catalog"
+		target = "https://inventory.example/mcp"
+	)
+	catalog := &v1.MCPCatalog{
+		Name:      system.DefaultCatalog,
+		Namespace: system.DefaultNamespace,
+	}
+	catalog.SetSources([]string{source})
+	holder := &v1.MCPServerCatalogEntry{
+		Name:              "inventory",
+		Namespace:         system.DefaultNamespace,
+		CreationTimestamp: metav1.NewTime(time.Now().Add(-time.Hour)),
+		Annotations:       map[string]string{v1.CatalogEntryTunnelSourceRevisionAnnotation: catalog.TunnelSourceRevision(source)},
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: catalog.Name,
+			SourceURL:      source,
+			Manifest: types.MCPServerCatalogEntryManifest{
+				EntryKey:     "inventory",
+				Runtime:      types.RuntimeRemote,
+				RemoteConfig: &types.RemoteCatalogConfig{FixedURL: target},
+			},
+			TunnelAssignment: &v1.CatalogEntryTunnelAssignment{
+				SourceURL:   source,
+				EntryKey:    "inventory",
+				TunnelName:  "mt1office",
+				ExpectedURL: target,
+			},
+		},
+	}
+	leftover := holder.DeepCopy()
+	leftover.Name = "warehouse-inventory"
+	leftover.CreationTimestamp = metav1.Now()
+	leftover.Annotations = nil
+	leftover.Spec.TunnelAssignment = nil
+	tunnels := []kclient.Object{}
+	for _, name := range []string{"mt1office", "mt1other"} {
+		tunnels = append(tunnels, &v1.MCPTunnel{
+			Name:      name,
+			Namespace: system.DefaultNamespace,
+			Spec:      v1.MCPTunnelSpec{Manifest: types.MCPTunnelManifest{DisplayName: name, AllowedURLs: []string{target}}},
+		})
+	}
+	storage := fake.NewClientBuilder().WithScheme(storagescheme.Scheme).
+		WithIndex(holder, "spec.mcpCatalogName", func(obj kclient.Object) []string {
+			return []string{obj.(*v1.MCPServerCatalogEntry).Spec.MCPCatalogName}
+		}).
+		WithObjects(append(tunnels, catalog, holder, leftover)...).Build()
+	handler := &MCPCatalogHandler{}
+	path := "/api/mcp-catalogs/" + catalog.Name + "/entries/by-key/inventory/tunnel?sourceURL=" + url.QueryEscape(source)
+	values := map[string]string{"catalog_id": catalog.Name, "entry_key": "inventory"}
+
+	req, response := catalogEntryRequest(t, storage, nil, http.MethodGet, path, nil, values)
+	require.NoError(t, handler.GetTunnelAssignment(req))
+	var state catalogTunnelAssignmentResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &state))
+	require.Equal(t, "mt1office", state.TunnelName)
+
+	req, _ = catalogEntryRequest(t, storage, nil, http.MethodPut, path, catalogTunnelAssignmentRequest{TunnelName: "mt1other", ExpectedURL: target}, values)
+	require.NoError(t, handler.PutTunnelAssignment(req))
+	require.NoError(t, storage.Get(t.Context(), kclient.ObjectKeyFromObject(holder), holder))
+	require.Equal(t, "mt1other", holder.Spec.TunnelAssignment.TunnelName)
+	require.NoError(t, storage.Get(t.Context(), kclient.ObjectKeyFromObject(leftover), leftover))
+	require.Nil(t, leftover.Spec.TunnelAssignment)
+}
+
 // TestCatalogTunnelAssignmentSeparatesInvalidFromUnchecked checks that an assignment to a tunnel that does not exist is
 // reported as invalid, while a tunnel read that fails is returned as an error: it says nothing about the assignment,
 // and automation reading the API must not take it for one.

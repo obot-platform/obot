@@ -7,6 +7,7 @@ import (
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
+	catalogvalidation "github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
@@ -311,6 +312,27 @@ func TestCatalogSyncMovesAssignmentDuringPartialSync(t *testing.T) {
 
 	writeRemoteEntry(t, dir, "inventory", "Inventory")
 	syncCatalog(t, handler, client, catalog)
+	require.Equal(t, []string{"Inventory"}, assignedNames())
+
+	// The assignment is back on the older object, which Git defines again, while the newer one is a leftover. The API
+	// must resolve the older object: a change written to the leftover would be dropped by the next sync, which keeps
+	// the assignment the object Git defines already holds.
+	resolved, err := catalogvalidation.ResolveSourceEntry(t.Context(), client, catalog, dir, "inventory")
+	require.NoError(t, err)
+	require.Equal(t, "Inventory", resolved.Spec.Manifest.Name)
+	other := officeTunnel()
+	other.Name = "mt1other"
+	require.NoError(t, client.Create(t.Context(), other))
+	resolved.Spec.TunnelAssignment.TunnelName = other.Name
+	require.NoError(t, client.Update(t.Context(), resolved))
+
+	syncCatalog(t, handler, client, catalog)
+	for _, entry := range listEntries(t, client) {
+		if catalog.CurrentTunnelAssignment(&entry) != nil {
+			require.Equal(t, "Inventory", entry.Spec.Manifest.Name)
+			require.Equal(t, other.Name, entry.Spec.TunnelAssignment.TunnelName)
+		}
+	}
 	require.Equal(t, []string{"Inventory"}, assignedNames())
 }
 

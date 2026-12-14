@@ -15,8 +15,12 @@ import (
 // path.
 //
 // A rename leaves the old object in place until a sync that parsed the whole source removes it, so for a while two
-// objects can match. The replacement is the one created last. Objects created at the same time cannot be told apart,
-// and are reported as ambiguous.
+// objects can match. The one holding the current assignment is resolved: after each sync, a current assignment is on
+// the object Git defines, or stays on a superseded one only until sync can move it, so it is the object an
+// administrator's change must reach. The newest object is not always that one: renaming an entry back during a partial
+// sync moves the assignment to the older object. When no object, or more than one, holds a current assignment, the
+// replacement is the one created last. Both hold one only for a moment while sync moves it, and the replacement then
+// already has it. Objects created at the same time cannot be told apart, and are reported as ambiguous.
 func ResolveSourceEntry(ctx context.Context, client kclient.Client, catalog *v1.MCPCatalog, sourceURL, entryKey string) (*v1.MCPServerCatalogEntry, error) {
 	parsed, err := url.Parse(sourceURL)
 	if err != nil || parsed.User != nil {
@@ -31,13 +35,19 @@ func ResolveSourceEntry(ctx context.Context, client kclient.Client, catalog *v1.
 		return nil, err
 	}
 	var (
-		match *v1.MCPServerCatalogEntry
-		tied  bool
+		match   *v1.MCPServerCatalogEntry
+		tied    bool
+		holders []*v1.MCPServerCatalogEntry
 	)
 	for i := range entries.Items {
 		entry := &entries.Items[i]
 		if !entry.IsGitManaged() || entry.Spec.SourceURL != sourceURL || entry.Spec.Manifest.EntryKey != entryKey {
 			continue
+		}
+		// A stale assignment, such as one saved before the source was removed and added again, is not current, so it
+		// cannot make an object win.
+		if catalog.CurrentTunnelAssignment(entry) != nil {
+			holders = append(holders, entry)
 		}
 		switch {
 		case match == nil || entry.CreationTimestamp.After(match.CreationTimestamp.Time):
@@ -48,6 +58,9 @@ func ResolveSourceEntry(ctx context.Context, client kclient.Client, catalog *v1.
 	}
 	if match == nil {
 		return nil, types.NewErrNotFound("synced catalog entry not found")
+	}
+	if len(holders) == 1 {
+		return holders[0], nil
 	}
 	if tied {
 		return nil, types.NewErrAlreadyExists("synced catalog entry key is ambiguous")
