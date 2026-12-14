@@ -249,7 +249,7 @@ describe('synced entry tunnel assignment', () => {
 		});
 	}
 
-	function mockAssignment(response: HttpResponse<never> | object) {
+	function mockAssignment(response: Response | object) {
 		worker.use(
 			http.get('/api/mcp-tunnels', () =>
 				HttpResponse.json({ items: [{ id: 't1', manifest: { displayName: 'Tunnel One' } }] })
