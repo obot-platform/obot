@@ -1197,5 +1197,21 @@
 	"mcps_inject_headers_user_email": "Email carried by the authenticated principal. Omitted when unavailable; does not guarantee the address is verified.",
 	"mcps_inject_headers_idp_user_id": "User identifier assigned by the authentication provider. For API keys, identifies the key owner. Omitted when unavailable or ambiguous across linked identities.",
 	"mcps_inject_headers_idp_groups": "Comma-separated list of the caller’s IdP group IDs stored by Obot, including provider prefixes. For API keys, uses the owner’s memberships. Excludes Obot roles and group display names; omitted when empty.",
-	"mcps_copy_gitops_reference_tooltip": "Copy GitOps reference (obot::<id>)"
+	"mcps_copy_gitops_reference_tooltip": "Copy GitOps reference (obot::<id>)",
+	"mcps_catalog_synced_tunnel_hint": "This entry is managed in Git. Its tunnel is saved separately and applies after the catalog syncs.",
+	"mcps_catalog_synced_tunnel_none": "No tunnel assigned.",
+	"mcps_catalog_synced_tunnel_valid": "Tunnel assignment is valid.",
+	"mcps_catalog_synced_tunnel_url_changed": "The URL in Git changed to {url}. Approve it to keep routing through this tunnel.",
+	"mcps_catalog_synced_tunnel_approve": "Approve new URL",
+	"mcps_catalog_synced_tunnel_remove": "Remove tunnel",
+	"mcps_catalog_synced_tunnel_change": "Change tunnel",
+	"mcps_catalog_synced_tunnel_confirm_note": "Users' stored OAuth credentials for this server are deleted, and they will need to authorize again.",
+	"mcps_catalog_tunnel_required_title": "MCP tunnel assignment required",
+	"mcps_catalog_tunnel_required_description": "This entry requires a tunnel. Users can't connect until an administrator assigns one.",
+	"mcps_catalog_tunnel_invalid_title": "MCP tunnel assignment needs attention",
+	"mcps_catalog_tunnel_assigned_title": "Routed through tunnel {tunnel}",
+	"mcps_catalog_tunnel_assigned_description": "This entry requires a tunnel, and its assignment is valid.",
+	"mcps_catalog_tunnel_assign": "Assign tunnel",
+	"mcps_catalog_tunnel_manage": "Manage tunnel",
+	"mcps_entries_tunnel_required": "Tunnel required"
 }

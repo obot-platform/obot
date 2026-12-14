@@ -1197,5 +1197,21 @@
 	"mcps_inject_headers_user_email": "인증된 주체에 포함된 이메일 주소입니다. 사용할 수 없으면 생략되며, 주소가 검증되었음을 보장하지 않습니다.",
 	"mcps_inject_headers_idp_user_id": "인증 공급자가 할당한 사용자 식별자입니다. API 키의 경우 키 소유자를 식별합니다. 사용할 수 없거나 연결된 여러 ID 중 하나를 특정할 수 없으면 생략됩니다.",
 	"mcps_inject_headers_idp_groups": "Obot에 저장된 호출자의 IdP 그룹 ID를 공급자 접두사를 포함한 쉼표로 구분된 목록으로 전달합니다. API 키는 소유자의 그룹을 사용합니다. Obot 역할 및 그룹 표시 이름은 제외하며 비어 있으면 생략됩니다.",
-	"mcps_copy_gitops_reference_tooltip": "GitOps 참조 복사 (obot::<id>)"
+	"mcps_copy_gitops_reference_tooltip": "GitOps 참조 복사 (obot::<id>)",
+	"mcps_catalog_synced_tunnel_hint": "이 항목은 Git에서 관리됩니다. 터널은 별도로 저장되며 카탈로그 동기화 후 적용됩니다.",
+	"mcps_catalog_synced_tunnel_none": "할당된 터널이 없습니다.",
+	"mcps_catalog_synced_tunnel_valid": "터널 할당이 유효합니다.",
+	"mcps_catalog_synced_tunnel_url_changed": "Git의 URL이 {url}(으)로 변경되었습니다. 이 터널을 계속 사용하려면 승인하세요.",
+	"mcps_catalog_synced_tunnel_approve": "새 URL 승인",
+	"mcps_catalog_synced_tunnel_remove": "터널 제거",
+	"mcps_catalog_synced_tunnel_change": "터널 변경",
+	"mcps_catalog_synced_tunnel_confirm_note": "이 서버에 저장된 사용자의 OAuth 자격 증명이 삭제되며, 사용자는 다시 인증해야 합니다.",
+	"mcps_catalog_tunnel_required_title": "MCP 터널 할당 필요",
+	"mcps_catalog_tunnel_required_description": "이 항목에는 터널이 필요합니다. 관리자가 할당할 때까지 사용자는 연결할 수 없습니다.",
+	"mcps_catalog_tunnel_invalid_title": "MCP 터널 할당을 확인하세요",
+	"mcps_catalog_tunnel_assigned_title": "터널 {tunnel}을(를) 통해 라우팅",
+	"mcps_catalog_tunnel_assigned_description": "이 항목에는 터널이 필요하며 할당이 유효합니다.",
+	"mcps_catalog_tunnel_assign": "터널 할당",
+	"mcps_catalog_tunnel_manage": "터널 관리",
+	"mcps_entries_tunnel_required": "터널 필요"
 }

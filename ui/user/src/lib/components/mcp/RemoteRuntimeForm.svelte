@@ -11,9 +11,11 @@
 	} from '$lib/services/admin/types';
 	import { hasSecretBinding } from '$lib/services/user/mcp';
 	import { version } from '$lib/stores';
+	import Confirm from '../Confirm.svelte';
 	import InfoTooltip from '../InfoTooltip.svelte';
 	import Select from '../Select.svelte';
 	import Toggle from '../Toggle.svelte';
+	import type { SyncedTunnelAssignment } from '../admin/syncedTunnelAssignment.svelte';
 	import IconButton from '../primitives/IconButton.svelte';
 	import Label from './CatalogFormLabel.svelte';
 	import CustomConfigurationOptions from './CustomConfigurationOptions.svelte';
@@ -41,6 +43,9 @@
 		secretBindingTargets?: MCPAllowedSecretBindingTarget[];
 		tunnels?: MCPTunnel[];
 		tunnelsLoading?: boolean;
+		// syncedTunnel manages a Git-synced entry's tunnel through the by-key API, outside the read-only form.
+		syncedTunnel?: SyncedTunnelAssignment;
+		canEditSyncedTunnel?: boolean;
 		hideHeaders?: boolean;
 		injectObotHeaders?: ObotHeader[];
 		children?: Snippet;
@@ -61,6 +66,8 @@
 		secretBindingTargets,
 		tunnels,
 		tunnelsLoading = false,
+		syncedTunnel,
+		canEditSyncedTunnel = false,
 		hideHeaders = false,
 		injectObotHeaders = $bindable(),
 		children,
@@ -84,6 +91,42 @@
 	);
 	let canResetAdvanced = $derived(variant === 'catalog' && !readonly);
 
+	// The assignment loads after the form renders, so open Advanced Configuration once there is one to show.
+	$effect(() => {
+		if (syncedTunnel?.required || syncedTunnel?.assignment) showAdvanced = true;
+	});
+
+	type TunnelChange =
+		| { kind: 'set'; tunnelName: string }
+		| { kind: 'clear' }
+		| { kind: 'approve'; tunnelName: string };
+	let syncedTunnelValue = $state<string>();
+	let pendingTunnelChange = $state<TunnelChange>();
+	let savingTunnel = $state(false);
+	$effect(() => {
+		syncedTunnelValue = syncedTunnel?.assignment?.tunnelName;
+	});
+
+	function cancelTunnelChange() {
+		pendingTunnelChange = undefined;
+		syncedTunnelValue = syncedTunnel?.assignment?.tunnelName;
+	}
+
+	async function applyTunnelChange() {
+		if (!syncedTunnel || !pendingTunnelChange) return;
+		const change = pendingTunnelChange;
+		savingTunnel = true;
+		try {
+			if (change.kind === 'clear') await syncedTunnel.clear();
+			else if (change.kind === 'approve')
+				await syncedTunnel.set(change.tunnelName, syncedTunnel.assignment?.currentURL);
+			else await syncedTunnel.set(change.tunnelName);
+		} finally {
+			savingTunnel = false;
+			cancelTunnelChange();
+		}
+	}
+
 	let selectedType = $state<'fixedURL' | 'hostname' | 'urlTemplate'>(
 		(config as RemoteCatalogConfigAdmin).urlTemplate &&
 			(config as RemoteCatalogConfigAdmin).urlTemplate!.length > 0
@@ -99,7 +142,9 @@
 			id: tunnel.id,
 			label: tunnel.manifest.displayName?.trim() || tunnel.id
 		}));
-		const selectedTunnel = (config as RemoteCatalogConfigAdmin).tunnelName;
+		const selectedTunnel = syncedTunnel
+			? syncedTunnel.assignment?.tunnelName
+			: (config as RemoteCatalogConfigAdmin).tunnelName;
 
 		if (selectedTunnel && !options.some((option) => option.id === selectedTunnel)) {
 			options.push({ id: selectedTunnel, label: selectedTunnel });
@@ -115,6 +160,97 @@
 		return Boolean(field.secretBinding) || field.secretBindingSource === 'secret';
 	}
 </script>
+
+{#snippet syncedTunnelPicker(synced: SyncedTunnelAssignment)}
+	{@const assignment = synced.assignment}
+	{@const disabled = !canEditSyncedTunnel || synced.loading || tunnelsLoading || savingTunnel}
+	<div class="flex flex-col gap-2" aria-busy={synced.loading || tunnelsLoading}>
+		<label id="remote-tunnel-label" for="remote-tunnel" class="text-sm font-light"
+			>{m.mcps_catalog_remote_remote_tunnel()}</label
+		>
+		<Select
+			id="remote-tunnel"
+			ariaLabelledby="remote-tunnel-label"
+			options={tunnelOptions}
+			bind:selected={syncedTunnelValue}
+			placeholder={tunnelsLoading
+				? m.mcps_catalog_remote_remote_loading_tunnels()
+				: m.mcps_catalog_remote_remote_no_tunnel()}
+			{disabled}
+			searchInDropdown={tunnelOptions.length > 8}
+			onSelect={(option) => {
+				const tunnelName = String(option.id);
+				if (tunnelName === assignment?.tunnelName) return;
+				pendingTunnelChange = { kind: 'set', tunnelName };
+			}}
+		/>
+		<div class="flex flex-col gap-1 text-xs font-light">
+			{#if synced.loading}
+				<span class="text-muted-content flex items-center gap-1.5" role="status">
+					<Loading class="size-3.5" />
+				</span>
+			{:else if !assignment}
+				<p class="text-muted-content">{m.mcps_catalog_synced_tunnel_none()}</p>
+			{:else if synced.urlChanged}
+				<p class="text-warning">
+					{m.mcps_catalog_synced_tunnel_url_changed({ url: assignment.currentURL })}
+				</p>
+			{:else if !assignment.valid}
+				<p class="text-error">{assignment.reason}</p>
+			{:else}
+				<p class="text-muted-content">{m.mcps_catalog_synced_tunnel_valid()}</p>
+			{/if}
+			{#if synced.error}
+				<p class="text-error" role="alert">{synced.error}</p>
+			{/if}
+			<p class="text-muted-content">{m.mcps_catalog_synced_tunnel_hint()}</p>
+		</div>
+		{#if canEditSyncedTunnel && assignment}
+			<div class="flex flex-wrap gap-2">
+				{#if synced.urlChanged}
+					<button
+						type="button"
+						class="btn btn-primary btn-sm"
+						disabled={savingTunnel}
+						onclick={() =>
+							(pendingTunnelChange = { kind: 'approve', tunnelName: assignment.tunnelName })}
+					>
+						{m.mcps_catalog_synced_tunnel_approve()}
+					</button>
+				{/if}
+				<button
+					type="button"
+					class="btn btn-secondary btn-sm"
+					disabled={savingTunnel}
+					onclick={() => (pendingTunnelChange = { kind: 'clear' })}
+				>
+					{m.mcps_catalog_synced_tunnel_remove()}
+				</button>
+			</div>
+		{/if}
+	</div>
+	<Confirm
+		show={!!pendingTunnelChange}
+		type="info"
+		title={pendingTunnelChange?.kind === 'clear'
+			? m.mcps_catalog_synced_tunnel_remove()
+			: pendingTunnelChange?.kind === 'approve'
+				? m.mcps_catalog_synced_tunnel_approve()
+				: m.mcps_catalog_synced_tunnel_change()}
+		msg={pendingTunnelChange?.kind === 'approve'
+			? m.mcps_catalog_synced_tunnel_url_changed({ url: assignment?.currentURL ?? '' })
+			: m.mcps_catalog_synced_tunnel_hint()}
+		note={m.mcps_catalog_synced_tunnel_confirm_note()}
+		submitText={pendingTunnelChange?.kind === 'clear'
+			? m.mcps_catalog_synced_tunnel_remove()
+			: pendingTunnelChange?.kind === 'approve'
+				? m.mcps_catalog_synced_tunnel_approve()
+				: m.mcps_catalog_synced_tunnel_change()}
+		loading={savingTunnel}
+		onsuccess={applyTunnelChange}
+		oncancel={cancelTunnelChange}
+	/>
+{/snippet}
 
 {#snippet remoteHeaders(showUrlTemplateHelp: boolean)}
 	<div id={CATALOG_SERVER_FIELD_IDS.remoteHeaders} class="flex w-full flex-col gap-8" in:slide>
@@ -580,14 +716,17 @@
 				</div>
 			{/if}
 
-			{#if tunnels !== undefined || tunnelsLoading}
+			{#if syncedTunnel && (tunnels !== undefined || tunnelsLoading)}
+				{@render syncedTunnelPicker(syncedTunnel)}
+			{:else if tunnels !== undefined || tunnelsLoading}
 				{@const remoteConfig = config as RemoteCatalogConfigAdmin}
 				<div class="flex flex-col gap-2" aria-busy={tunnelsLoading}>
-					<label for="remote-tunnel" class="text-sm font-light"
+					<label id="remote-tunnel-label" for="remote-tunnel" class="text-sm font-light"
 						>{m.mcps_catalog_remote_remote_tunnel()}</label
 					>
 					<Select
 						id="remote-tunnel"
+						ariaLabelledby="remote-tunnel-label"
 						options={tunnelOptions}
 						selected={remoteConfig.tunnelName}
 						placeholder={tunnelsLoading

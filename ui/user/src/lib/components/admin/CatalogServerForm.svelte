@@ -45,6 +45,7 @@
 	import CatalogServerSections from './CatalogServerSections.svelte';
 	import SelectMcpAccessControlRules from './SelectMcpAccessControlRules.svelte';
 	import { setCatalogFormContext } from './catalogFormContext';
+	import type { SyncedTunnelAssignment } from './syncedTunnelAssignment.svelte';
 	import { Info } from '@lucide/svelte';
 	import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
 
@@ -61,6 +62,7 @@
 		readonlyMessage?: Snippet;
 		onConfigureOAuth?: () => void;
 		canConfigureOAuthCredentials?: boolean;
+		syncedTunnel?: SyncedTunnelAssignment;
 	}
 
 	let {
@@ -74,7 +76,8 @@
 		onSubmit,
 		readonlyMessage,
 		onConfigureOAuth,
-		canConfigureOAuthCredentials = true
+		canConfigureOAuthCredentials = true,
+		syncedTunnel
 	}: Props = $props();
 	function getType(entry?: MCPCatalogEntry | MCPCatalogServer) {
 		if (!entry) return undefined;
@@ -142,7 +145,9 @@
 
 	const isAtLeastPowerUserPlus = $derived(profile.current?.groups.includes(Group.POWERUSER_PLUS));
 	const canConfigureTunnels = $derived(
-		entity === 'catalog' && type === 'remote' && Boolean(profile.current.isAdmin?.())
+		entity === 'catalog' &&
+			type === 'remote' &&
+			Boolean(profile.current.isAdmin?.() || (syncedTunnel && profile.current.isAdminReadonly?.()))
 	);
 	const showEgressDomains = $derived(!!version.current.mcpNetworkPolicyEnabled);
 	const secretBoundHeaders = $derived(
@@ -868,6 +873,9 @@
 		},
 		get canConfigureTunnels() {
 			return canConfigureTunnels;
+		},
+		get syncedTunnel() {
+			return syncedTunnel;
 		},
 		get editableSecretBindingTargets() {
 			return editableSecretBindingTargets;

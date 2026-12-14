@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { CATALOG_SERVER_FIELD_IDS } from '$lib/constants';
 	import type { RuntimeFormData } from '$lib/services';
-	import { version } from '$lib/stores';
+	import { profile, version } from '$lib/stores';
 	import type { FieldProps, FieldView } from '../form/defineForm';
 	import CatalogConfigurationForm from '../mcp/CatalogConfigurationForm.svelte';
 	import ContainerizedRuntimeForm from '../mcp/ContainerizedRuntimeForm.svelte';
@@ -142,6 +142,8 @@
 				hideHeaders={ctx.type !== 'multi'}
 				tunnels={ctx.canConfigureTunnels ? ctx.mcpTunnels : undefined}
 				tunnelsLoading={ctx.canConfigureTunnels && ctx.mcpTunnels === undefined}
+				syncedTunnel={ctx.syncedTunnel}
+				canEditSyncedTunnel={!!profile.current.isAdmin?.()}
 				{readonly}
 				{showRequired}
 				{showInvalid}

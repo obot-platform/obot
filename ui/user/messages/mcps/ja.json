@@ -1197,5 +1197,21 @@
 	"mcps_inject_headers_user_email": "認証されたプリンシパルのメールアドレス。取得できない場合は省略されます。アドレスの検証済み状態を保証するものではありません。",
 	"mcps_inject_headers_idp_user_id": "認証プロバイダーが割り当てたユーザー識別子。API キーではキー所有者を識別します。取得できない場合や、複数の連携 ID から特定できない場合は省略されます。",
 	"mcps_inject_headers_idp_groups": "Obot に保存された呼び出し元の IdP グループ ID のカンマ区切りのリスト。プロバイダーのプレフィックスを含みます。API キーでは所有者の所属を使用します。Obot のロールやグループ表示名は含まず、空の場合は省略されます。",
-	"mcps_copy_gitops_reference_tooltip": "GitOps 参照をコピー (obot::<id>)"
+	"mcps_copy_gitops_reference_tooltip": "GitOps 参照をコピー (obot::<id>)",
+	"mcps_catalog_synced_tunnel_hint": "このエントリは Git で管理されています。トンネルは別途保存され、カタログの同期後に適用されます。",
+	"mcps_catalog_synced_tunnel_none": "トンネルが割り当てられていません。",
+	"mcps_catalog_synced_tunnel_valid": "トンネルの割り当ては有効です。",
+	"mcps_catalog_synced_tunnel_url_changed": "Git の URL が {url} に変更されました。このトンネル経由のルーティングを続けるには承認してください。",
+	"mcps_catalog_synced_tunnel_approve": "新しい URL を承認",
+	"mcps_catalog_synced_tunnel_remove": "トンネルを削除",
+	"mcps_catalog_synced_tunnel_change": "トンネルを変更",
+	"mcps_catalog_synced_tunnel_confirm_note": "このサーバーに保存されているユーザーの OAuth 認証情報は削除され、再度認可が必要になります。",
+	"mcps_catalog_tunnel_required_title": "MCP トンネルの割り当てが必要です",
+	"mcps_catalog_tunnel_required_description": "このエントリにはトンネルが必要です。管理者が割り当てるまでユーザーは接続できません。",
+	"mcps_catalog_tunnel_invalid_title": "MCP トンネルの割り当てを確認してください",
+	"mcps_catalog_tunnel_assigned_title": "トンネル {tunnel} 経由でルーティング",
+	"mcps_catalog_tunnel_assigned_description": "このエントリにはトンネルが必要で、その割り当ては有効です。",
+	"mcps_catalog_tunnel_assign": "トンネルを割り当て",
+	"mcps_catalog_tunnel_manage": "トンネルを管理",
+	"mcps_entries_tunnel_required": "トンネルが必要"
 }
