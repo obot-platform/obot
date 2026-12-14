@@ -25499,6 +25499,19 @@ func schema_storage_apis_obotobotai_v1_MCPServerCatalogEntryStatus(ref common.Re
 							Ref:         ref(metav1.Time{}.OpenAPIModelName()),
 						},
 					},
+					"toolPreview": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ToolPreview is the live tools/list result observed for this catalog entry. It is stored on status so it is never written to the spec or back to a Git source, and it survives catalog syncs. It is only populated for entries whose spec cannot be edited.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref("github.com/obot-platform/obot/apiclient/types.MCPServerTool"),
+									},
+								},
+							},
+						},
+					},
 					"manifestHash": {
 						SchemaProps: spec.SchemaProps{
 							Description: "ManifestHash is a SHA256 hash of the catalog entry configuration used to detect changes.",
@@ -25531,7 +25544,7 @@ func schema_storage_apis_obotobotai_v1_MCPServerCatalogEntryStatus(ref common.Re
 			},
 		},
 		Dependencies: []string{
-			metav1.Time{}.OpenAPIModelName()},
+			"github.com/obot-platform/obot/apiclient/types.MCPServerTool", metav1.Time{}.OpenAPIModelName()},
 	}
 }
 

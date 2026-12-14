@@ -220,6 +220,12 @@ func ConvertMCPServerCatalogEntryWithWorkspace(entry v1.MCPServerCatalogEntry, p
 	addExtractedEnvVarsToCatalogEntry(&entry)
 	entry.Spec.Manifest.OpenAPIConfig = withoutOpenAPISchema(entry.Spec.Manifest.OpenAPIConfig)
 
+	// Observed previews are stored on status for entries whose spec cannot be edited, such as
+	// entries synced from Git. Prefer the observation; fall back to the manifest's preview.
+	if !entry.Spec.Editable && len(entry.Status.ToolPreview) > 0 {
+		entry.Spec.Manifest.ToolPreview = entry.Status.ToolPreview
+	}
+
 	return types.MCPServerCatalogEntry{
 		Metadata:                  MetadataFrom(&entry),
 		Manifest:                  entry.Spec.Manifest,
@@ -240,6 +246,8 @@ func ConvertMCPServerCatalogEntryWithWorkspace(entry v1.MCPServerCatalogEntry, p
 func convertMCPServerCatalogEntryForList(entry v1.MCPServerCatalogEntry, powerUserWorkspaceID, powerUserID string, minimal bool) types.MCPServerCatalogEntry {
 	if minimal {
 		minimizeMCPServerCatalogEntryManifest(&entry.Spec.Manifest)
+		// Observed previews are merged into the manifest by the conversion, so drop them too.
+		entry.Status.ToolPreview = nil
 	}
 	return ConvertMCPServerCatalogEntryWithWorkspace(entry, powerUserWorkspaceID, powerUserID)
 }

@@ -91,6 +91,7 @@
 			entry={catalogEntry}
 			type={catalogEntry?.manifest.runtime === 'remote' ? 'remote' : 'hosted'}
 			readonly={isAdminReadonly || isSourcedEntry}
+			allowToolPreviewGeneration={isSourcedEntry && !isAdminReadonly}
 			id={serverScopeID}
 			entity={serverScopeEntity}
 			limitViews={preview ? ['overview', 'tools'] : undefined}
