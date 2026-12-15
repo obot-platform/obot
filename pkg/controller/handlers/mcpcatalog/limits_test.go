@@ -163,6 +163,8 @@ func TestApplyWithinLimitsAppliesGitAccessWhenRefused(t *testing.T) {
 		failKept error
 		// wantError is part of the sync error that explains why access was not applied, if it was not.
 		wantError string
+		// wantNote is part of the sync error that explains an access change that applied only in part.
+		wantNote  string
 		wantTools []types.ToolOverride
 	}{
 		{
@@ -182,6 +184,7 @@ func TestApplyWithinLimitsAppliesGitAccessWhenRefused(t *testing.T) {
 			deployed:  desired("Search", everyone, find, references),
 			update:    desired("Bigger", user42, []types.ToolOverride{{Name: "find", Enabled: true}, {Name: "fetch", Enabled: false}}, references),
 			wantTools: find,
+			wantNote:  "tool access changes from Git wait for room in the plan",
 		},
 		{
 			name:      "a failed access write is reported, not fatal",
@@ -217,6 +220,71 @@ func TestApplyWithinLimitsAppliesGitAccessWhenRefused(t *testing.T) {
 			}
 			require.Equal(t, []types.Subject{user42}, stored.Spec.Manifest.Profiles[0].Subjects)
 			require.True(t, stored.Spec.Manifest.Profiles[0].Permissions.AllowAllComponents, "the deployed component is still Git's")
+			if tt.wantNote != "" {
+				require.Contains(t, refused["https://example.com/a"], tt.wantNote)
+			} else {
+				require.NotContains(t, refused["https://example.com/a"], "access changes")
+			}
 		})
 	}
+}
+
+func TestApplyWithinLimitsGrantsOnlyDeployedToolsWhenRefused(t *testing.T) {
+	catalog := testCatalog()
+	client := newCatalogFakeClient(catalog)
+	desired := func(name string, fetch bool) *v1.VMCP {
+		return &v1.VMCP{
+			Name:      "too-big",
+			Namespace: catalog.Namespace,
+			Spec: v1.VMCPSpec{
+				SourceURL: "https://example.com/a",
+				Manifest: types.VMCPManifest{
+					DisplayName: "Bundle",
+					Components: []types.VMCPComponent{{
+						ID:                      "search",
+						Name:                    name,
+						MCPServerCatalogEntryID: "entry",
+						ToolOverrides:           []types.ToolOverride{{Name: "find", Enabled: true}, {Name: "fetch", Enabled: fetch}},
+					}},
+					Profiles: []types.VMCPProfile{{
+						Name:     "readers",
+						Subjects: []types.Subject{{Type: types.SubjectTypeSelector, ID: "*"}},
+						Permissions: types.VMCPProfilePermissions{AllowedComponents: map[string]types.VMCPComponentSet{
+							"search": {AllowedTools: []string{"fetch"}},
+						}},
+					}},
+				},
+				ComponentCatalogReferences: map[string]string{"search": "src::search"},
+			},
+		}
+	}
+	deployed := desired("Search", false)
+	deployed.Spec.Manifest.Profiles[0].Permissions.AllowedComponents["search"] = types.VMCPComponentSet{AllowedTools: []string{"find"}}
+	app := &limitedApply{client: client}
+	_, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{deployed})
+	require.NoError(t, err)
+
+	// Git enables fetch and grants only it. The tool flag change is refused, so fetch stays
+	// disabled on the deployed component, and the grant of it grants nothing rather than every tool.
+	app.refuse = []string{"too-big"}
+	refused, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{desired("Bigger", true)})
+	require.NoError(t, err)
+	require.Contains(t, refused["https://example.com/a"], "tool access changes from Git wait for room in the plan")
+	var stored v1.VMCP
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: catalog.Namespace, Name: "too-big"}, &stored))
+	require.Equal(t, deployed.Spec.Manifest.Components[0].ToolOverrides, stored.Spec.Manifest.Components[0].ToolOverrides)
+	require.Equal(t, map[string]types.VMCPComponentSet{"search": {AllowedTools: []string{}}}, stored.Spec.Manifest.Profiles[0].Permissions.AllowedComponents)
+}
+
+func TestApplyWithinLimitsRefusedNewVMCPHasNoAccessWrite(t *testing.T) {
+	catalog := testCatalog()
+	client := newCatalogFakeClient(catalog)
+	app := &limitedApply{client: client, refuse: []string{"too-big"}}
+	vmcp := &v1.VMCP{Name: "too-big", Namespace: catalog.Namespace, Spec: v1.VMCPSpec{SourceURL: "https://example.com/a"}}
+
+	refused, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{vmcp})
+	require.NoError(t, err)
+	require.Contains(t, refused["https://example.com/a"], "There isn't room in the plan for this.")
+	require.NotContains(t, refused["https://example.com/a"], "access changes")
+	require.True(t, apierrors.IsNotFound(client.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &v1.VMCP{})))
 }

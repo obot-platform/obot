@@ -376,8 +376,8 @@ func applyWithinLimits(ctx context.Context, c kclient.Client, app apply.Apply, c
 		err := app.Apply(ctx, catalog, vmcp)
 		if refusal, ok := mcp.ComputeLimitRefusal(err); ok {
 			addSyncError(refused, vmcp.Spec.SourceURL, fmt.Sprintf("vMCP %s: %s", vmcp.Name, refusal))
-			if reason := applyGitAccessOnRefusal(ctx, c, app, catalog, vmcp); reason != "" {
-				addSyncError(refused, vmcp.Spec.SourceURL, fmt.Sprintf("vMCP %s: access changes from Git were not applied: %s", vmcp.Name, reason))
+			if note := applyGitAccessOnRefusal(ctx, c, app, catalog, vmcp); note != "" {
+				addSyncError(refused, vmcp.Spec.SourceURL, fmt.Sprintf("vMCP %s: %s", vmcp.Name, note))
 			}
 		} else if err != nil {
 			return nil, err
@@ -389,35 +389,40 @@ func applyWithinLimits(ctx context.Context, c kclient.Client, app apply.Apply, c
 // applyGitAccessOnRefusal applies Git's access to the deployed vMCP when the compute limit refuses
 // its update, so revocations in Git do not wait for room in the plan. A tool flag change counts as
 // a server change, so when the limit refuses that too, Git's profiles are applied alone, which keeps
-// the vMCP's servers. It returns why the access changes were not applied, if they were not, rather
-// than failing the sync: a refused vMCP does not hold back the others.
+// the vMCP's servers. It returns a note for the sync error when the access changes applied only in
+// part or not at all, rather than failing the sync: a refused vMCP does not hold back the others.
 func applyGitAccessOnRefusal(ctx context.Context, c kclient.Client, app apply.Apply, catalog *v1.MCPCatalog, vmcp *v1.VMCP) string {
+	notApplied := func(reason string) string { return "access changes from Git were not applied: " + reason }
 	var existing v1.VMCP
 	if err := c.Get(ctx, kclient.ObjectKeyFromObject(vmcp), &existing); apierrors.IsNotFound(err) {
 		return ""
 	} else if err != nil {
-		return err.Error()
+		return notApplied(err.Error())
 	}
 	var reason string
 	for _, profilesOnly := range []bool{false, true} {
 		updated, err := gitAccessOnDeployed(&existing, vmcp, catalog.Name, gitAccessOptions{resolved: true, profilesOnly: profilesOnly})
 		if err != nil {
-			return err.Error()
+			return notApplied(err.Error())
 		}
 		if updated == nil {
 			return ""
 		}
 		err = app.Apply(ctx, catalog, updated)
+		if err == nil && profilesOnly {
+			// Tools Git disabled stay enabled on the deployed components until the update fits.
+			return "Git's profiles were applied, but tool access changes from Git wait for room in the plan"
+		}
 		if err == nil {
 			return ""
 		}
 		refusal, ok := mcp.ComputeLimitRefusal(err)
 		if !ok {
-			return err.Error()
+			return notApplied(err.Error())
 		}
 		reason = refusal
 	}
-	return reason
+	return notApplied(reason)
 }
 
 func addSyncError(syncErrors map[string]string, sourceURL, errMsg string) {

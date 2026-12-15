@@ -500,7 +500,8 @@ func gitAccessOnDeployed(existing, git *v1.VMCP, catalogName string, options git
 			return valid && deployedReference == sourceRef(refSourceID, entryKey)
 		}
 		if deployedReference == "" {
-			// A vMCP stored before catalog references matches as resolution does: by the entry it snapshots.
+			// A component with no stored reference, such as one stored before catalog references,
+			// matches as resolution does: by the entry it snapshots.
 			return next.MCPServerCatalogEntryID == deployed.MCPServerCatalogEntryID
 		}
 		return deployedReference == git.Spec.ComponentCatalogReferences[next.ID]
