@@ -62,8 +62,12 @@ Failed automatic updates retain the last working snapshot and report the
 failure; new vMCPs remain undeployed. A component whose catalog entry fails to
 resolve or validate keeps its deployed snapshot when its ID and catalog
 reference are unchanged, and the rest of the Git definition applies if the
-result validates; otherwise the update is refused as a whole. Confirmed Git
-removal of definitions still applies despite update failures. Confirm removals
+result validates; otherwise the update is refused as a whole. Access changes in
+Git still apply: a kept component takes Git's tool flags for the tools it lists,
+and a refused update applies Git's profiles to the deployed components. Git's
+grants reach only deployed components Git still defines with the same catalog
+reference, and tools the deployed form enables. Confirmed Git removal of
+definitions also applies despite update failures. Confirm removals
 from successful, sufficiently complete source reads; failed or incomplete reads
 do not establish deletion.
 

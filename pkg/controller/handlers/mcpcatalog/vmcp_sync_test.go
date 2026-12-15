@@ -1144,9 +1144,14 @@ profiles:
 	require.Equal(t, second.Spec.Manifest, duplicate.Spec.Manifest)
 	require.NoError(t, os.Remove(filepath.Join(dir, "duplicate.yaml")))
 
+	// The incomplete read refuses removing the extra component, but Git's access still applies.
 	write("incomplete.yaml", "invalid: [")
 	require.NotEmpty(t, sync()[dir])
-	require.Equal(t, second.Spec.Manifest, get("bundle").Spec.Manifest)
+	incomplete := get("bundle")
+	require.Equal(t, second.Spec.Manifest.Components, incomplete.Spec.Manifest.Components)
+	require.Len(t, incomplete.Spec.Manifest.Profiles, 2)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, incomplete.Spec.Manifest.Profiles[0].Subjects)
+	require.Equal(t, []string{"find"}, incomplete.Spec.Manifest.Profiles[0].Permissions.AllowedComponents["search"].AllowedTools)
 	removed := get("remove")
 	require.True(t, removed.DeletionTimestamp.IsZero())
 
@@ -1297,7 +1302,13 @@ profiles:
 	errs := f.sync(t)
 	require.Contains(t, errs, "required configuration")
 	require.Contains(t, errs, `unknown tool component "missing"`)
-	require.Equal(t, deployed.Spec.Manifest, f.vmcp(t).Spec.Manifest)
+	// The update is refused, but Git's access applies; its grant to a component that is not
+	// deployed grants nothing.
+	got := f.vmcp(t)
+	require.Equal(t, deployed.Spec.Manifest.Components, got.Spec.Manifest.Components)
+	require.Len(t, got.Spec.Manifest.Profiles, 1)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, got.Spec.Manifest.Profiles[0].Subjects)
+	require.Empty(t, got.Spec.Manifest.Profiles[0].Permissions.AllowedComponents)
 }
 
 func TestCatalogSyncDoesNotKeepSnapshotOnConfigurationStorageError(t *testing.T) {
@@ -1369,16 +1380,194 @@ func TestDeployedSnapshotFallbackIgnoresLegacyDigests(t *testing.T) {
 	require.Equal(t, existing.Spec.Manifest.Components[1], fallback.Spec.Manifest.Components[1])
 }
 
+func TestCatalogSyncAppliesGitProfilesWhenUpdateRefused(t *testing.T) {
+	f := newObotEntryVMCPFixture(t)
+	deployed := f.vmcp(t)
+
+	// One push revokes access and adds a component whose entry key has a typo. The update is
+	// refused, but the revocation applies to the deployed vMCP. A grant to the component that was
+	// never deployed grants nothing.
+	f.write(t, `components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+  - id: extra
+    name: Extra
+    mcpServerCatalogEntryKey: obot::default-serch-abcde
+profiles:
+  - name: readers
+    subjects:
+      - type: user
+        id: "42"
+    vmcpPermissions:
+      allowedComponents:
+        search: {}
+        extra: {}
+`)
+	require.Contains(t, f.sync(t), "default-serch-abcde")
+	got := f.vmcp(t)
+	require.Equal(t, deployed.Spec.Manifest.Components, got.Spec.Manifest.Components)
+	require.Len(t, got.Spec.Manifest.Profiles, 1)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, got.Spec.Manifest.Profiles[0].Subjects)
+	require.Equal(t, map[string]types.VMCPComponentSet{"search": {}}, got.Spec.Manifest.Profiles[0].Permissions.AllowedComponents)
+}
+
+func TestCatalogSyncAppliesGitToolAccessToKeptComponent(t *testing.T) {
+	f := newObotEntryVMCPFixture(t)
+	tools := func(fetch bool) string {
+		return fmt.Sprintf(`components:
+  - id: search
+    mcpServerCatalogEntryKey: obot::default-search-abcde
+    toolOverrides:
+      - name: find
+        enabled: true
+      - name: fetch
+        enabled: %t
+profiles:
+  - name: readers
+    subjects:
+      - type: selector
+        id: "*"
+    vmcpPermissions:
+      allowAllComponents: true
+`, fetch)
+	}
+	f.write(t, tools(true))
+	require.Empty(t, f.sync(t))
+	deployed := f.vmcp(t).Spec.Manifest.Components[0]
+
+	// The entry is deleted, so the component keeps its deployed form, but Git's tool disable applies.
+	require.NoError(t, f.client.Delete(t.Context(), f.entry))
+	f.write(t, tools(false))
+	require.Contains(t, f.sync(t), "was not found")
+	got := f.vmcp(t).Spec.Manifest.Components[0]
+	require.Equal(t, deployed.SourceDigest, got.SourceDigest)
+	require.Equal(t, []types.ToolOverride{{Name: "find", Enabled: true}, {Name: "fetch", Enabled: false}}, got.ToolOverrides)
+}
+
+func TestGitAccessOnDeployed(t *testing.T) {
+	catalog := testCatalog()
+	sourceURL := "https://example.com/src"
+	ref := func(key string) string { return sourceRef(mcp.SourceIDForURL(sourceURL), key) }
+	component := func(id, key string) types.VMCPComponent {
+		return types.VMCPComponent{ID: id, Name: id, MCPServerCatalogEntryID: key}
+	}
+	deployedFiles := component("files", "fs-write")
+	deployedFiles.ToolOverrides = []types.ToolOverride{{Name: "find", Enabled: true}}
+	existing := &v1.VMCP{
+		Name: "bundle",
+		OwnerReferences: []metav1.OwnerReference{{
+			APIVersion: v1.SchemeGroupVersion.String(),
+			Kind:       "MCPCatalog",
+			Name:       catalog.Name,
+		}},
+		Spec: v1.VMCPSpec{
+			SourceURL: sourceURL,
+			Manifest: types.VMCPManifest{
+				DisplayName: "Bundle",
+				Components:  []types.VMCPComponent{component("search", "search"), deployedFiles},
+			},
+			ComponentCatalogReferences: map[string]string{"search": ref("search"), "files": ref("fs-write")},
+		},
+	}
+	everyone := []types.Subject{{Type: types.SubjectTypeSelector, ID: "*"}}
+	git := &v1.VMCP{Spec: v1.VMCPSpec{
+		SourceURL: sourceURL,
+		Manifest: types.VMCPManifest{
+			DisplayName: "Bundle",
+			// Git points files at another entry, so the deployed files component is not what Git grants.
+			Components: []types.VMCPComponent{component("search", "search"), component("files", "fs-readonly")},
+			Profiles: []types.VMCPProfile{
+				{
+					Name:        "all",
+					Subjects:    everyone,
+					Permissions: types.VMCPProfilePermissions{AllowAllComponents: true},
+				},
+				{
+					Name:     "files",
+					Subjects: everyone,
+					Permissions: types.VMCPProfilePermissions{AllowedComponents: map[string]types.VMCPComponentSet{
+						"search": {AllowedTools: []string{"query", "new-tool"}},
+						"files":  {},
+					}},
+				},
+			},
+		},
+	}}
+	// A tool the deployed form does not enable is not a reason to drop Git's access changes.
+	existing.Spec.Manifest.Components[0].ToolOverrides = []types.ToolOverride{{Name: "query", Enabled: true}}
+
+	got, err := gitAccessOnDeployed(existing, git, catalog.Name)
+	require.NoError(t, err)
+	profiles := got.Spec.Manifest.Profiles
+	require.Len(t, profiles, 2)
+	require.False(t, profiles[0].Permissions.AllowAllComponents)
+	require.Equal(t, map[string]types.VMCPComponentSet{"search": {}}, profiles[0].Permissions.AllowedComponents)
+	require.Equal(t, map[string]types.VMCPComponentSet{"search": {AllowedTools: []string{"query"}}}, profiles[1].Permissions.AllowedComponents)
+	require.Equal(t, existing.Spec.Manifest.Components, got.Spec.Manifest.Components)
+}
+
+func TestWithGitToolFlags(t *testing.T) {
+	find, fetch := types.ToolOverride{Name: "find", Enabled: true}, types.ToolOverride{Name: "fetch", Enabled: true}
+	tests := []struct {
+		name     string
+		deployed []types.ToolOverride
+		git      []types.ToolOverride
+		want     []types.ToolOverride
+	}{
+		{
+			name:     "git restricts a component that enables every tool",
+			deployed: nil,
+			git:      []types.ToolOverride{{Name: "find", Enabled: true, OverrideName: "lookup"}},
+			want:     []types.ToolOverride{find},
+		},
+		{
+			name:     "git disables a tool",
+			deployed: []types.ToolOverride{find, fetch},
+			git:      []types.ToolOverride{find, {Name: "fetch", Enabled: false}},
+			want:     []types.ToolOverride{find, {Name: "fetch", Enabled: false}},
+		},
+		{
+			name:     "a tool git leaves out is disabled",
+			deployed: []types.ToolOverride{find, fetch},
+			git:      []types.ToolOverride{find},
+			want:     []types.ToolOverride{find, {Name: "fetch", Enabled: false}},
+		},
+		{
+			name:     "git enabling every tool enables the deployed ones",
+			deployed: []types.ToolOverride{find, {Name: "fetch", Enabled: false}},
+			git:      nil,
+			want:     []types.ToolOverride{find, fetch},
+		},
+		{
+			name:     "a tool the deployed form does not list is ignored",
+			deployed: []types.ToolOverride{find},
+			git:      []types.ToolOverride{find, {Name: "new", Enabled: true}},
+			want:     []types.ToolOverride{find},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			deployed := types.VMCPComponent{ID: "search", ToolOverrides: slices.Clone(tt.deployed)}
+			got := withGitToolFlags(deployed, types.VMCPComponent{ID: "search", ToolOverrides: tt.git})
+			require.Equal(t, tt.want, got.ToolOverrides)
+			require.Equal(t, tt.deployed, deployed.ToolOverrides, "the deployed component is not changed")
+		})
+	}
+}
+
 func TestCatalogSyncDoesNotKeepSnapshotWhenReferenceChanges(t *testing.T) {
 	tests := []struct {
 		name       string
 		components string
+		// allowAll is whether Git's all-components grant still covers the deployed component.
+		allowAll bool
 	}{
 		{
 			name: "reference changed",
 			components: `  - id: search
     mcpServerCatalogEntryKey: obot::default-missing-zzzzz
 `,
+			allowAll: false,
 		},
 		{
 			name: "new component",
@@ -1388,6 +1577,7 @@ func TestCatalogSyncDoesNotKeepSnapshotWhenReferenceChanges(t *testing.T) {
     name: Extra
     mcpServerCatalogEntryKey: obot::default-missing-zzzzz
 `,
+			allowAll: true,
 		},
 	}
 	for _, tt := range tests {
@@ -1403,7 +1593,14 @@ func TestCatalogSyncDoesNotKeepSnapshotWhenReferenceChanges(t *testing.T) {
       allowAllComponents: true
 `)
 			require.Contains(t, f.sync(t), "default-missing-zzzzz")
-			require.Equal(t, deployed.Spec.Manifest, f.vmcp(t).Spec.Manifest)
+			// The update is refused, but Git's access applies to the deployed components.
+			got := f.vmcp(t)
+			require.Equal(t, deployed.Spec.Manifest.Components, got.Spec.Manifest.Components)
+			require.Len(t, got.Spec.Manifest.Profiles, 1)
+			require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, got.Spec.Manifest.Profiles[0].Subjects)
+			// Git's grant was written for the new reference, so it does not reach the deployed component on the old one.
+			require.Equal(t, tt.allowAll, got.Spec.Manifest.Profiles[0].Permissions.AllowAllComponents)
+			require.Equal(t, tt.allowAll, vmcpconfig.ProfileGrantsComponent(got.Spec.Manifest.Profiles[0], "search"))
 		})
 	}
 }

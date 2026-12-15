@@ -167,6 +167,8 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 
 		seenNames[vmcp.Name] = struct{}{}
 		vmcpconfig.AssignDerivedProfileIDs(vmcp.Name, &vmcp.Spec.Manifest)
+		// Resolution and validation rewrite vmcp; a refused update still applies Git's access.
+		git := vmcp.DeepCopy()
 		_, incomplete := incompleteSources[sourceURL]
 		var (
 			kept []error
@@ -194,6 +196,11 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			}
 			if existing != nil {
 				retained[existing.Name] = struct{}{}
+				if updated, accessErr := gitAccessOnDeployed(existing, git, catalog.Name); accessErr != nil {
+					addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: access changes from Git were not applied: %v", vmcp.Spec.Manifest.DisplayName, accessErr))
+				} else if updated != nil {
+					entries = append(entries, updated)
+				}
 			}
 			continue
 		}
@@ -202,7 +209,7 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			if errors.Is(reason, errComponentVersionSkipped) {
 				slog.Info("Keeping the deployed snapshot of a vMCP component whose catalog entry is outside supported Obot version range", "vmcp", vmcp.Spec.Manifest.DisplayName, "error", reason)
 			} else {
-				addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q kept a deployed component snapshot: %v", vmcp.Spec.Manifest.DisplayName, reason))
+				addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q kept the deployed version of a component, without Git's changes to it other than tool access: %v", vmcp.Spec.Manifest.DisplayName, reason))
 			}
 		}
 		if len(kept) > 0 {
@@ -329,7 +336,7 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 				reason = fmt.Errorf("component %q: %w", component.MCPServerCatalogEntryID, errComponentVersionSkipped)
 			}
 			if deployed, ok := deployedComponent(existing, component.ID, reference); ok {
-				*component = deployed
+				*component = withGitToolFlags(deployed, *component)
 				vmcp.Spec.ComponentCatalogReferences[component.ID] = reference
 				kept = append(kept, reason)
 				continue
@@ -419,7 +426,7 @@ func deployedSnapshotFallback(vmcp, existing *v1.VMCP) *v1.VMCP {
 	for index, component := range vmcp.Spec.Manifest.Components {
 		deployed, ok := deployedComponent(existing, component.ID, vmcp.Spec.ComponentCatalogReferences[component.ID])
 		if ok && vmcpconfig.NeedsUpdate(deployed, component.CatalogEntry) {
-			vmcp.Spec.Manifest.Components[index] = deployed
+			vmcp.Spec.Manifest.Components[index] = withGitToolFlags(deployed, component)
 			replaced = true
 		}
 	}
@@ -427,6 +434,89 @@ func deployedSnapshotFallback(vmcp, existing *v1.VMCP) *v1.VMCP {
 		return nil
 	}
 	return vmcp
+}
+
+// withGitToolFlags returns the deployed component with the tool access Git defines for it, so a tool
+// Git disables does not stay available while the component keeps its deployed form. Snapshots do
+// not record their tools, so a deployed component that enables every tool takes Git's overrides,
+// which can only restrict it, and one that lists its tools takes Git's flags for those tools and
+// ignores the rest.
+func withGitToolFlags(deployed, git types.VMCPComponent) types.VMCPComponent {
+	if len(deployed.ToolOverrides) == 0 {
+		if len(git.ToolOverrides) == 0 {
+			return deployed
+		}
+		// Only tool access is taken from Git; its tool names and descriptions are not.
+		deployed.ToolOverrides = make([]types.ToolOverride, 0, len(git.ToolOverrides))
+		for _, tool := range git.ToolOverrides {
+			deployed.ToolOverrides = append(deployed.ToolOverrides, types.ToolOverride{Name: tool.Name, Enabled: tool.Enabled})
+		}
+		return deployed
+	}
+	deployed.ToolOverrides = slices.Clone(deployed.ToolOverrides)
+	for i := range deployed.ToolOverrides {
+		tool := &deployed.ToolOverrides[i]
+		// Without overrides Git enables every tool; with them, a tool it leaves out is disabled.
+		tool.Enabled = len(git.ToolOverrides) == 0 || slices.ContainsFunc(git.ToolOverrides, func(next types.ToolOverride) bool {
+			return next.Name == tool.Name && next.Enabled
+		})
+	}
+	return deployed
+}
+
+// gitAccessOnDeployed returns the deployed vMCP with the access Git defines: Git's profiles and
+// tool flags, limited to the deployed components Git still defines with the same catalog
+// reference. Access changes in Git, revocations included, then apply even when the rest of the
+// update is refused. Git's grants never reach a deployed component Git removed or points at another
+// entry, and grants of tools the deployed form does not enable grant nothing. It returns nil for a
+// vMCP the catalog does not manage yet, such as an orphan awaiting adoption, and an error when
+// Git's access does not validate against the deployed components.
+func gitAccessOnDeployed(existing, git *v1.VMCP, catalogName string) (*v1.VMCP, error) {
+	if !catalogOwnsVMCP(existing, catalogName) || existing.Spec.Adopted != nil && !*existing.Spec.Adopted {
+		return nil, nil
+	}
+	updated := existing.DeepCopy()
+	manifest := &updated.Spec.Manifest
+	sourceID := mcp.SourceIDForURL(git.Spec.SourceURL)
+	// Git's access applies only to the components it still means.
+	matched := make(map[string]struct{}, len(manifest.Components))
+	for index, component := range manifest.Components {
+		for _, next := range git.Spec.Manifest.Components {
+			refSourceID, entryKey, _, valid := parseSourceRef(sourceID, next.MCPServerCatalogEntryID)
+			if next.ID == component.ID && valid && existing.Spec.ComponentCatalogReferences[component.ID] == sourceRef(refSourceID, entryKey) {
+				manifest.Components[index] = withGitToolFlags(component, next)
+				matched[component.ID] = struct{}{}
+			}
+		}
+	}
+	manifest.Profiles = git.DeepCopy().Spec.Manifest.Profiles
+	for index := range manifest.Profiles {
+		permissions := &manifest.Profiles[index].Permissions
+		if permissions.AllowAllComponents && len(matched) < len(manifest.Components) {
+			permissions.AllowAllComponents = false
+			permissions.AllowedComponents = make(map[string]types.VMCPComponentSet, len(matched))
+			for id := range matched {
+				permissions.AllowedComponents[id] = types.VMCPComponentSet{}
+			}
+		}
+		for id, grant := range permissions.AllowedComponents {
+			if _, ok := matched[id]; !ok {
+				delete(permissions.AllowedComponents, id)
+				continue
+			}
+			if grant.AllowedTools != nil {
+				// A non-nil empty list grants no tools, so dropping unknown tools fails closed.
+				grant.AllowedTools = slices.DeleteFunc(slices.Clone(grant.AllowedTools), func(tool string) bool {
+					return manifest.ValidateToolReference(types.VMCPToolReference{ComponentID: id, Name: tool}) != nil
+				})
+				permissions.AllowedComponents[id] = grant
+			}
+		}
+	}
+	if err := manifest.Validate(); err != nil {
+		return nil, err
+	}
+	return updated, nil
 }
 
 // deployedComponent returns the deployed component a failed component can fall back to. Only a
