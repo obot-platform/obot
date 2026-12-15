@@ -94,6 +94,9 @@ separately as a follow-up.
 Catalog edits can change deployments without a Git change. Entry deletion
 interrupts all referencing vMCPs. Environment promotion requires local
 references; reverting Git alone does not restore earlier catalog configuration.
+Catalog source committers can redirect a referenced entry's static
+configuration, including secrets, to a host they choose, because values fixed in
+Git can change the host of the entry's URL template.
 
 ## References
 
