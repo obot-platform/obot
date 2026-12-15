@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"github.com/obot-platform/nah/pkg/apply"
+	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -19,20 +21,22 @@ import (
 type applier = apply.Apply
 
 // limitedApply applies objects like storage with a compute limit: an apply that includes a vMCP in refuse fails as a
-// whole, and failWith fails every apply.
+// whole, and failWith fails every apply. With client set, it applies through the catalog's apply on that client, and
+// like storage allows a refused vMCP's write that keeps its stored components.
 type limitedApply struct {
 	applier
+	client   kclient.Client
 	refuse   []string
 	failWith error
 	applied  []string
 }
 
-func (a *limitedApply) Apply(_ context.Context, _ kclient.Object, objs ...kclient.Object) error {
+func (a *limitedApply) Apply(ctx context.Context, owner kclient.Object, objs ...kclient.Object) error {
 	if a.failWith != nil {
 		return a.failWith
 	}
 	for _, obj := range objs {
-		if _, ok := obj.(*v1.VMCP); ok && slices.Contains(a.refuse, obj.GetName()) {
+		if vmcp, ok := obj.(*v1.VMCP); ok && slices.Contains(a.refuse, obj.GetName()) && !a.keepsComponents(ctx, vmcp) {
 			return &apierrors.StatusError{ErrStatus: metav1.Status{
 				Code:    http.StatusPaymentRequired,
 				Message: "There isn't room in the plan for this.",
@@ -42,7 +46,21 @@ func (a *limitedApply) Apply(_ context.Context, _ kclient.Object, objs ...kclien
 	for _, obj := range objs {
 		a.applied = append(a.applied, obj.GetName())
 	}
-	return nil
+	if a.client == nil {
+		return nil
+	}
+	return apply.New(a.client).WithOwnerSubContext("catalog-"+owner.GetName()).WithNoPrune().Apply(ctx, owner, objs...)
+}
+
+func (a *limitedApply) keepsComponents(ctx context.Context, vmcp *v1.VMCP) bool {
+	if a.client == nil {
+		return false
+	}
+	var stored v1.VMCP
+	if err := a.client.Get(ctx, kclient.ObjectKeyFromObject(vmcp), &stored); err != nil {
+		return false
+	}
+	return equality.Semantic.DeepEqual(stored.Spec.Manifest.Components, vmcp.Spec.Manifest.Components)
 }
 
 func TestApplyWithinLimits(t *testing.T) {
@@ -95,7 +113,7 @@ func TestApplyWithinLimits(t *testing.T) {
 				failWith: tt.failWith,
 			}
 
-			refused, err := applyWithinLimits(t.Context(), app, &v1.MCPCatalog{}, objs)
+			refused, err := applyWithinLimits(t.Context(), newCatalogFakeClient(), app, &v1.MCPCatalog{}, objs)
 			require.ErrorIs(t, err, tt.wantErr)
 			require.Equal(t, tt.wantApplied, app.applied)
 			if len(tt.wantRefused) == 0 {
@@ -105,4 +123,41 @@ func TestApplyWithinLimits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestApplyWithinLimitsAppliesGitAccessWhenRefused(t *testing.T) {
+	catalog := testCatalog()
+	client := newCatalogFakeClient(catalog)
+	desired := func(name string, subject types.Subject) *v1.VMCP {
+		return &v1.VMCP{
+			Name:      "too-big",
+			Namespace: catalog.Namespace,
+			Spec: v1.VMCPSpec{
+				SourceURL: "https://example.com/a",
+				Manifest: types.VMCPManifest{
+					DisplayName: "Bundle",
+					Components:  []types.VMCPComponent{{ID: "search", Name: name, MCPServerCatalogEntryID: "entry"}},
+					Profiles: []types.VMCPProfile{{
+						Name:        "readers",
+						Subjects:    []types.Subject{subject},
+						Permissions: types.VMCPProfilePermissions{AllowAllComponents: true},
+					}},
+				},
+				ComponentCatalogReferences: map[string]string{"search": "src::search"},
+			},
+		}
+	}
+	app := &limitedApply{client: client}
+	_, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{desired("Search", types.Subject{Type: types.SubjectTypeSelector, ID: "*"})})
+	require.NoError(t, err)
+
+	// The update grows the vMCP and is refused, but its revocation applies to the deployed components.
+	app.refuse = []string{"too-big"}
+	refused, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{desired("Bigger", types.Subject{Type: types.SubjectTypeUser, ID: "42"})})
+	require.NoError(t, err)
+	require.Contains(t, refused["https://example.com/a"], "There isn't room in the plan for this.")
+	var stored v1.VMCP
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: catalog.Namespace, Name: "too-big"}, &stored))
+	require.Equal(t, "Search", stored.Spec.Manifest.Components[0].Name)
+	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, stored.Spec.Manifest.Profiles[0].Subjects)
 }

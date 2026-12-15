@@ -478,12 +478,21 @@ func gitAccessOnDeployed(existing, git *v1.VMCP, catalogName string) (*v1.VMCP, 
 	updated := existing.DeepCopy()
 	manifest := &updated.Spec.Manifest
 	sourceID := mcp.SourceIDForURL(git.Spec.SourceURL)
-	// Git's access applies only to the components it still means.
+	// A vMCP read from Git names its entries by key; a resolved one records its references.
+	gitReference := func(component types.VMCPComponent) (string, bool) {
+		if git.Spec.ComponentCatalogReferences != nil {
+			reference, ok := git.Spec.ComponentCatalogReferences[component.ID]
+			return reference, ok
+		}
+		refSourceID, entryKey, _, valid := parseSourceRef(sourceID, component.MCPServerCatalogEntryID)
+		return sourceRef(refSourceID, entryKey), valid
+	}
+	// Git's access applies only to the deployed components Git still defines with the same ID and
+	// catalog reference.
 	matched := make(map[string]struct{}, len(manifest.Components))
 	for index, component := range manifest.Components {
 		for _, next := range git.Spec.Manifest.Components {
-			refSourceID, entryKey, _, valid := parseSourceRef(sourceID, next.MCPServerCatalogEntryID)
-			if next.ID == component.ID && valid && existing.Spec.ComponentCatalogReferences[component.ID] == sourceRef(refSourceID, entryKey) {
+			if reference, ok := gitReference(next); next.ID == component.ID && ok && existing.Spec.ComponentCatalogReferences[component.ID] == reference {
 				manifest.Components[index] = withGitToolFlags(component, next)
 				matched[component.ID] = struct{}{}
 			}
