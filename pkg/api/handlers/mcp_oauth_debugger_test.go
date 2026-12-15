@@ -102,6 +102,16 @@ func TestOAuthDebuggerMetadataErrors(t *testing.T) {
 			expectedContains: "authorization_endpoint",
 		},
 		{
+			name: "authorization endpoint with a script scheme",
+			oauthMetadata: &v1.OAuthMetadata{
+				AuthorizationServerMetadata: runtime.RawExtension{Raw: mustJSON(t, mcp.AuthorizationServerMetadata{
+					AuthorizationEndpoint: "javascript:alert(1)",
+					TokenEndpoint:         "https://auth.example.com/token",
+				})},
+			},
+			expectedContains: "must be an http or https URL",
+		},
+		{
 			name: "missing token endpoint",
 			oauthMetadata: &v1.OAuthMetadata{
 				AuthorizationServerMetadata: runtime.RawExtension{Raw: mustJSON(t, mcp.AuthorizationServerMetadata{
@@ -204,13 +214,16 @@ func TestOAuthDebuggerStaticClient(t *testing.T) {
 		TokenEndpoint:         "https://auth.example.com/token",
 	}
 
-	client := oauthDebuggerStaticClient("client-id", "client-secret", authServer)
+	client := oauthDebuggerStaticClient("client-id", authServer)
 
 	if !client.Static {
 		t.Fatal("expected static client")
 	}
-	if client.ClientID != "client-id" || client.ClientSecret != "client-secret" {
-		t.Fatalf("expected static credentials to be set, got %q/%q", client.ClientID, client.ClientSecret)
+	if client.ClientID != "client-id" {
+		t.Fatalf("expected static client ID to be set, got %q", client.ClientID)
+	}
+	if client.ClientSecret != "" {
+		t.Fatal("static client secret must not be returned")
 	}
 	if client.AuthorizeURL != authServer.AuthorizationEndpoint || client.TokenURL != authServer.TokenEndpoint {
 		t.Fatalf("expected auth server URLs to be set")

@@ -20,9 +20,10 @@
 	import type { OpenAPIImportDraft } from '$lib/services/openapi';
 	import {
 		getMCPDisplayName,
-		getManifestConfiguration,
 		getServerTypeLabel,
 		getSource,
+		getTemporaryInstanceBody,
+		getTemporaryInstanceForm,
 		isMultiUserCatalogEntry,
 		isDeprecatedMCPServer,
 		isMultiUserServer,
@@ -447,18 +448,6 @@
 		}
 	}
 
-	function compileTemporaryInstanceBody() {
-		return {
-			url: configureForm?.url,
-			config: [...(configureForm?.headers ?? []), ...(configureForm?.envs ?? [])].reduce<
-				Record<string, string>
-			>((acc, curr) => {
-				acc[curr.key] = curr.value;
-				return acc;
-			}, {})
-		};
-	}
-
 	async function handleVisibilityChange() {
 		if (!entry || !id) return;
 		if (document.visibilityState !== 'visible' || isMcpLoginURL(oauthURL ?? '')) return;
@@ -490,7 +479,7 @@
 		error = undefined;
 		showButtonInlineError = false;
 		saving = true;
-		const body = compileTemporaryInstanceBody();
+		const body = getTemporaryInstanceBody(configureForm);
 		try {
 			const result =
 				entity === 'workspace'
@@ -544,31 +533,9 @@
 	function handleInitTemporaryInstance() {
 		if (!entry) return;
 
-		const hostname =
-			entry?.manifest?.remoteConfig &&
-			'hostname' in entry.manifest.remoteConfig &&
-			entry.manifest.remoteConfig.hostname;
-
-		const { env, headers } = getManifestConfiguration(entry.manifest);
-		configureForm = {
-			name: '',
-			envs: env.map((env) => ({
-				...env,
-				value: ''
-			})),
-			headers: headers.map((header) => ({
-				...header,
-				value: ''
-			})),
-			...(hostname ? { hostname, url: '' } : {})
-		};
-
-		const needsEnvValue = configureForm.envs?.some((env) => !env.value);
-		const needsHeaderValue = configureForm.headers?.some((header) => !header.value);
-		const hasConfigFields =
-			type !== 'multi' &&
-			(needsEnvValue || needsHeaderValue || (configureForm as LaunchFormData).hostname);
-		if (hasConfigFields) {
+		const { form, needsForm } = getTemporaryInstanceForm(entry.manifest);
+		configureForm = form;
+		if (type !== 'multi' && needsForm) {
 			configDialog?.open();
 		} else {
 			handleLaunchTemporaryInstance(true);
@@ -1243,7 +1210,7 @@
 {/snippet}
 
 {#snippet troubleshootingView()}
-	<McpServerEntryTroubleshooting {entry} {server} servers={ownedDeployments} />
+	<McpServerEntryTroubleshooting {entry} {server} {id} {entity} />
 {/snippet}
 
 <Confirm
