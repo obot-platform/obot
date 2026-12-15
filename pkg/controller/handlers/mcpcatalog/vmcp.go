@@ -31,6 +31,15 @@ var (
 // with its definition, so keeping deployed snapshots would not help.
 type configurationStorageError struct{ error }
 
+// gitAccessOptions says how gitAccessOnDeployed reads Git's vMCP and what it changes.
+type gitAccessOptions struct {
+	// resolved is whether Git's vMCP was resolved: its components name entries by object, and it
+	// records their catalog references.
+	resolved bool
+	// profilesOnly keeps the deployed components, tool flags included, so the vMCP keeps its servers.
+	profilesOnly bool
+}
+
 // catalogAgentIDs holds the IDs of every agent of the deployment, deleted ones included, read at most once per sync,
 // and only when a catalog vMCP names an agent. ids is nil when they could not be read.
 type catalogAgentIDs struct {
@@ -196,7 +205,7 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			}
 			if existing != nil {
 				retained[existing.Name] = struct{}{}
-				if updated, accessErr := gitAccessOnDeployed(existing, git, catalog.Name); accessErr != nil {
+				if updated, accessErr := gitAccessOnDeployed(existing, git, catalog.Name, gitAccessOptions{}); accessErr != nil {
 					addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: access changes from Git were not applied: %v", vmcp.Spec.Manifest.DisplayName, accessErr))
 				} else if updated != nil {
 					entries = append(entries, updated)
@@ -471,29 +480,38 @@ func withGitToolFlags(deployed, git types.VMCPComponent) types.VMCPComponent {
 // entry, and grants of tools the deployed form does not enable grant nothing. It returns nil for a
 // vMCP the catalog does not manage yet, such as an orphan awaiting adoption, and an error when
 // Git's access does not validate against the deployed components.
-func gitAccessOnDeployed(existing, git *v1.VMCP, catalogName string) (*v1.VMCP, error) {
+func gitAccessOnDeployed(existing, git *v1.VMCP, catalogName string, options gitAccessOptions) (*v1.VMCP, error) {
 	if !catalogOwnsVMCP(existing, catalogName) || existing.Spec.Adopted != nil && !*existing.Spec.Adopted {
 		return nil, nil
 	}
 	updated := existing.DeepCopy()
 	manifest := &updated.Spec.Manifest
 	sourceID := mcp.SourceIDForURL(git.Spec.SourceURL)
-	// A vMCP read from Git names its entries by key; a resolved one records its references.
-	gitReference := func(component types.VMCPComponent) (string, bool) {
-		if git.Spec.ComponentCatalogReferences != nil {
-			reference, ok := git.Spec.ComponentCatalogReferences[component.ID]
-			return reference, ok
-		}
-		refSourceID, entryKey, _, valid := parseSourceRef(sourceID, component.MCPServerCatalogEntryID)
-		return sourceRef(refSourceID, entryKey), valid
-	}
 	// Git's access applies only to the deployed components Git still defines with the same ID and
 	// catalog reference.
+	sameComponent := func(deployed, next types.VMCPComponent) bool {
+		if next.ID != deployed.ID {
+			return false
+		}
+		deployedReference := existing.Spec.ComponentCatalogReferences[deployed.ID]
+		if !options.resolved {
+			// A vMCP read from Git names its entries by key.
+			refSourceID, entryKey, _, valid := parseSourceRef(sourceID, next.MCPServerCatalogEntryID)
+			return valid && deployedReference == sourceRef(refSourceID, entryKey)
+		}
+		if deployedReference == "" {
+			// A vMCP stored before catalog references matches as resolution does: by the entry it snapshots.
+			return next.MCPServerCatalogEntryID == deployed.MCPServerCatalogEntryID
+		}
+		return deployedReference == git.Spec.ComponentCatalogReferences[next.ID]
+	}
 	matched := make(map[string]struct{}, len(manifest.Components))
 	for index, component := range manifest.Components {
 		for _, next := range git.Spec.Manifest.Components {
-			if reference, ok := gitReference(next); next.ID == component.ID && ok && existing.Spec.ComponentCatalogReferences[component.ID] == reference {
-				manifest.Components[index] = withGitToolFlags(component, next)
+			if sameComponent(component, next) {
+				if !options.profilesOnly {
+					manifest.Components[index] = withGitToolFlags(component, next)
+				}
 				matched[component.ID] = struct{}{}
 			}
 		}

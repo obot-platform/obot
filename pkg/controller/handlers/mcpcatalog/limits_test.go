@@ -28,6 +28,8 @@ type limitedApply struct {
 	client   kclient.Client
 	refuse   []string
 	failWith error
+	// failKept fails a refused vMCP's write that keeps its stored components.
+	failKept error
 	applied  []string
 }
 
@@ -36,11 +38,16 @@ func (a *limitedApply) Apply(ctx context.Context, owner kclient.Object, objs ...
 		return a.failWith
 	}
 	for _, obj := range objs {
-		if vmcp, ok := obj.(*v1.VMCP); ok && slices.Contains(a.refuse, obj.GetName()) && !a.keepsComponents(ctx, vmcp) {
-			return &apierrors.StatusError{ErrStatus: metav1.Status{
-				Code:    http.StatusPaymentRequired,
-				Message: "There isn't room in the plan for this.",
-			}}
+		if vmcp, ok := obj.(*v1.VMCP); ok && slices.Contains(a.refuse, obj.GetName()) {
+			if !a.keepsComponents(ctx, vmcp) {
+				return &apierrors.StatusError{ErrStatus: metav1.Status{
+					Code:    http.StatusPaymentRequired,
+					Message: "There isn't room in the plan for this.",
+				}}
+			}
+			if a.failKept != nil {
+				return a.failKept
+			}
 		}
 	}
 	for _, obj := range objs {
@@ -126,38 +133,90 @@ func TestApplyWithinLimits(t *testing.T) {
 }
 
 func TestApplyWithinLimitsAppliesGitAccessWhenRefused(t *testing.T) {
-	catalog := testCatalog()
-	client := newCatalogFakeClient(catalog)
-	desired := func(name string, subject types.Subject) *v1.VMCP {
+	everyone, user42 := types.Subject{Type: types.SubjectTypeSelector, ID: "*"}, types.Subject{Type: types.SubjectTypeUser, ID: "42"}
+	desired := func(name string, subject types.Subject, tools []types.ToolOverride, references map[string]string) *v1.VMCP {
 		return &v1.VMCP{
 			Name:      "too-big",
-			Namespace: catalog.Namespace,
+			Namespace: testCatalog().Namespace,
 			Spec: v1.VMCPSpec{
 				SourceURL: "https://example.com/a",
 				Manifest: types.VMCPManifest{
 					DisplayName: "Bundle",
-					Components:  []types.VMCPComponent{{ID: "search", Name: name, MCPServerCatalogEntryID: "entry"}},
+					Components:  []types.VMCPComponent{{ID: "search", Name: name, MCPServerCatalogEntryID: "entry", ToolOverrides: tools}},
 					Profiles: []types.VMCPProfile{{
 						Name:        "readers",
 						Subjects:    []types.Subject{subject},
 						Permissions: types.VMCPProfilePermissions{AllowAllComponents: true},
 					}},
 				},
-				ComponentCatalogReferences: map[string]string{"search": "src::search"},
+				ComponentCatalogReferences: references,
 			},
 		}
 	}
-	app := &limitedApply{client: client}
-	_, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{desired("Search", types.Subject{Type: types.SubjectTypeSelector, ID: "*"})})
-	require.NoError(t, err)
+	references := map[string]string{"search": "src::search"}
+	find := []types.ToolOverride{{Name: "find", Enabled: true}, {Name: "fetch", Enabled: true}}
+	tests := []struct {
+		name string
+		// deployed is the stored vMCP, applied before the refused update.
+		deployed *v1.VMCP
+		update   *v1.VMCP
+		failKept error
+		// wantError is part of the sync error that explains why access was not applied, if it was not.
+		wantError string
+		wantTools []types.ToolOverride
+	}{
+		{
+			name:      "profile change",
+			deployed:  desired("Search", everyone, nil, references),
+			update:    desired("Bigger", user42, nil, references),
+			wantTools: nil,
+		},
+		{
+			name:     "a vMCP stored before catalog references",
+			deployed: desired("Search", everyone, nil, nil),
+			update:   desired("Bigger", user42, nil, references),
+		},
+		{
+			// The tool flag change counts as a server change and is refused, but the revocation applies.
+			name:      "profile and tool flag change",
+			deployed:  desired("Search", everyone, find, references),
+			update:    desired("Bigger", user42, []types.ToolOverride{{Name: "find", Enabled: true}, {Name: "fetch", Enabled: false}}, references),
+			wantTools: find,
+		},
+		{
+			name:      "a failed access write is reported, not fatal",
+			deployed:  desired("Search", everyone, nil, references),
+			update:    desired("Bigger", user42, nil, references),
+			failKept:  errors.New("conflict"),
+			wantError: "access changes from Git were not applied: conflict",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			catalog := testCatalog()
+			client := newCatalogFakeClient(catalog)
+			app := &limitedApply{client: client}
+			_, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{tt.deployed})
+			require.NoError(t, err)
 
-	// The update grows the vMCP and is refused, but its revocation applies to the deployed components.
-	app.refuse = []string{"too-big"}
-	refused, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{desired("Bigger", types.Subject{Type: types.SubjectTypeUser, ID: "42"})})
-	require.NoError(t, err)
-	require.Contains(t, refused["https://example.com/a"], "There isn't room in the plan for this.")
-	var stored v1.VMCP
-	require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: catalog.Namespace, Name: "too-big"}, &stored))
-	require.Equal(t, "Search", stored.Spec.Manifest.Components[0].Name)
-	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, stored.Spec.Manifest.Profiles[0].Subjects)
+			app.refuse, app.failKept = []string{"too-big"}, tt.failKept
+			later := &v1.VMCP{Name: "later", Namespace: catalog.Namespace, Spec: v1.VMCPSpec{SourceURL: "https://example.com/a"}}
+			refused, err := applyWithinLimits(t.Context(), client, app, catalog, []kclient.Object{tt.update, later})
+			require.NoError(t, err)
+			require.Contains(t, refused["https://example.com/a"], "There isn't room in the plan for this.")
+			require.Contains(t, app.applied, "later", "a refused vMCP does not stop the others")
+
+			var stored v1.VMCP
+			require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: catalog.Namespace, Name: "too-big"}, &stored))
+			require.Equal(t, "Search", stored.Spec.Manifest.Components[0].Name)
+			require.Equal(t, tt.wantTools, stored.Spec.Manifest.Components[0].ToolOverrides)
+			if tt.wantError != "" {
+				require.Contains(t, refused["https://example.com/a"], tt.wantError)
+				require.Equal(t, []types.Subject{everyone}, stored.Spec.Manifest.Profiles[0].Subjects)
+				return
+			}
+			require.Equal(t, []types.Subject{user42}, stored.Spec.Manifest.Profiles[0].Subjects)
+			require.True(t, stored.Spec.Manifest.Profiles[0].Permissions.AllowAllComponents, "the deployed component is still Git's")
+		})
+	}
 }

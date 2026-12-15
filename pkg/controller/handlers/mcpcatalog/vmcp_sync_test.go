@@ -1496,7 +1496,7 @@ func TestGitAccessOnDeployed(t *testing.T) {
 	// A tool the deployed form does not enable is not a reason to drop Git's access changes.
 	existing.Spec.Manifest.Components[0].ToolOverrides = []types.ToolOverride{{Name: "query", Enabled: true}}
 
-	got, err := gitAccessOnDeployed(existing, git, catalog.Name)
+	got, err := gitAccessOnDeployed(existing, git, catalog.Name, gitAccessOptions{})
 	require.NoError(t, err)
 	profiles := got.Spec.Manifest.Profiles
 	require.Len(t, profiles, 2)
