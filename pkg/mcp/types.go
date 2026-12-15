@@ -71,6 +71,10 @@ type ServerConfig struct {
 	// digest.
 	Internal bool `json:"-"`
 
+	// HostHeader is the Host to send to a hosted container in place of the dialed address, set when the container
+	// rejected that address during readiness. Not serialized, so it never changes a server's ID or digest.
+	HostHeader string `json:"-"`
+
 	// Containerized configuration.
 	ContainerImage string `json:"containerImage"`
 	ContainerPort  int    `json:"containerPort"`

@@ -5187,7 +5187,7 @@ func schema_obot_platform_obot_apiclient_types_ContainerizedRuntimeConfig(ref co
 					},
 					"egressDomains": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Optional: HTTP path to check for readiness instead of probing the MCP endpoint",
+							Description: "Optional: HTTP path whose check decides readiness; the MCP endpoint is then probed only to choose the Host header",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{

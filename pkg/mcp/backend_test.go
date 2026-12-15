@@ -1,10 +1,15 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -266,19 +271,76 @@ func TestEnsureServerReadyUsesHealthzPath(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 
-	if err := ensureServerReady(ctx, server.URL, ServerConfig{
+	host, err := ensureServerReady(ctx, server.URL, ServerConfig{
 		Runtime:       types.RuntimeContainerized,
+		ContainerPort: 8000,
 		ContainerPath: "/mcp",
 		HealthzPath:   "/ready",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if host != "" {
+		t.Fatalf("expected the dialed Host, got %q", host)
 	}
 
 	if healthzCalls != 1 {
 		t.Fatalf("expected exactly one healthz call, got %d", healthzCalls)
 	}
-	if mcpCalls != 0 {
-		t.Fatalf("expected MCP endpoint not to be probed, got %d calls", mcpCalls)
+	// The MCP endpoint is probed only to choose the Host; its 500 does not affect readiness.
+	if mcpCalls != 1 {
+		t.Fatalf("expected the MCP endpoint to be probed once, got %d calls", mcpCalls)
+	}
+}
+
+func TestEnsureServerReadyHealthzPathDecidesReadiness(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ready" {
+			// Nanobot's answer when tool listing permanently fails: the health check fails at once.
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	_, err := ensureServerReady(ctx, server.URL, ServerConfig{
+		Runtime:       types.RuntimeContainerized,
+		ContainerPort: 8000,
+		ContainerPath: "/mcp",
+		HealthzPath:   "/ready",
+	})
+	if !errors.Is(err, ErrHealthCheckFailed) {
+		t.Fatalf("ensureServerReady() error = %v, want the failed health check even with a working MCP endpoint", err)
+	}
+}
+
+func TestEnsureServerReadyCancelledDuringHostProbe(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		// The caller goes away while the MCP endpoint is probed for its Host.
+		cancel()
+		http.Error(w, "Invalid Host header", http.StatusMisdirectedRequest)
+	}))
+	defer server.Close()
+
+	host, err := ensureServerReady(ctx, server.URL, ServerConfig{
+		Runtime:       types.RuntimeContainerized,
+		ContainerPort: 8000,
+		ContainerPath: "/mcp",
+		HealthzPath:   "/health",
+	})
+	// An error keeps callers from caching a Host the probe never finished choosing.
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ensureServerReady() = %q, %v, want a context.Canceled error", host, err)
 	}
 }
 
@@ -305,12 +367,455 @@ func TestEnsureServerReadyHealthzPathWaitsForOK(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 
-	if err := ensureServerReady(ctx, server.URL+"/", ServerConfig{HealthzPath: "healthz"}); err != nil {
+	if _, err := ensureServerReady(ctx, server.URL+"/", ServerConfig{HealthzPath: "healthz"}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	if calls != 2 {
 		t.Fatalf("expected two healthz calls, got %d", calls)
+	}
+}
+
+// TestEnsureServerReadyHostedContainerHost covers containerized images that accept only their own loopback Host, as
+// mcp-grafana does to guard against DNS rebinding. Readiness keeps the dialed Host unless the server rejects it.
+// answerSlowly answers after the readiness probe client's 1s timeout, or returns once the client gives up.
+func answerSlowly(w http.ResponseWriter, r *http.Request) {
+	// The server notices the client going away only once the body is read.
+	_, _ = io.Copy(io.Discard, r.Body)
+	select {
+	case <-r.Context().Done():
+	case <-time.After(1500 * time.Millisecond):
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+func TestEnsureServerReadyHostedContainerHost(t *testing.T) {
+	const loopbackHost = "localhost:8000"
+	rejectUnlessLoopback := func(status int) func(http.ResponseWriter, *http.Request, int) {
+		return func(w http.ResponseWriter, r *http.Request, _ int) {
+			if r.Host != loopbackHost {
+				http.Error(w, "forbidden: host not allowed", status)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}
+	}
+
+	tests := []struct {
+		name string
+		// The test server dials 127.0.0.1:<port>, so ContainerPort 8000 tells the loopback Host from the dialed one.
+		config ServerConfig
+		// handle answers request n (from 1) of the readiness check.
+		handle         func(w http.ResponseWriter, r *http.Request, n int)
+		timeout        time.Duration
+		wantHost       string
+		wantErr        bool
+		wantDeleteHost string
+		// wantNoLoopback means the server never rejected the dialed Host, so the loopback Host is never tried.
+		wantNoLoopback bool
+		// wantErrContains, when set, must appear in the error.
+		wantErrContains string
+		// wantRequests, when set, is the number of requests the server receives.
+		wantRequests int
+	}{
+		{
+			name: "streamable HTTP rejecting the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				if r.Host != loopbackHost {
+					http.Error(w, "forbidden: host not allowed", http.StatusForbidden)
+					return
+				}
+				if r.Method == http.MethodPost {
+					w.Header().Set("Mcp-Session-Id", "probe")
+				}
+				w.WriteHeader(http.StatusOK)
+			},
+			wantHost:       loopbackHost,
+			wantDeleteHost: loopbackHost,
+		},
+		{
+			name: "SSE only, rejecting the dialed Host on the GET",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/sse",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				switch {
+				case r.Method == http.MethodPost:
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				case r.Host != loopbackHost:
+					http.Error(w, "forbidden: host not allowed", http.StatusForbidden)
+				default:
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = w.Write([]byte("event: endpoint\ndata: /messages\n\n"))
+				}
+			},
+			wantHost: loopbackHost,
+		},
+		{
+			name: "421 Misdirected Request, as the Python MCP SDK answers",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+			},
+			handle:   rejectUnlessLoopback(http.StatusMisdirectedRequest),
+			wantHost: loopbackHost,
+		},
+		{
+			// Assumes the image checks Host on its healthz endpoint too, as mcp-grafana does.
+			name: "healthz path rejecting the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				HealthzPath:   "/healthz",
+			},
+			handle:   rejectUnlessLoopback(http.StatusForbidden),
+			wantHost: loopbackHost,
+		},
+		{
+			// The Python MCP SDK checks Host in its MCP transport, so a custom health route skips the check.
+			name: "open healthz path, MCP endpoint rejecting the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+				HealthzPath:   "/health",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				switch {
+				case r.URL.Path == "/health":
+					w.WriteHeader(http.StatusOK)
+				case r.Host != loopbackHost:
+					http.Error(w, "Invalid Host header", http.StatusMisdirectedRequest)
+				default:
+					if r.Method == http.MethodPost {
+						w.Header().Set("Mcp-Session-Id", "probe")
+					}
+					w.WriteHeader(http.StatusOK)
+				}
+			},
+			wantHost:       loopbackHost,
+			wantDeleteHost: loopbackHost,
+		},
+		{
+			name: "open healthz path, MCP endpoint needing auth keeps the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+				HealthzPath:   "/health",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				if r.URL.Path == "/health" {
+					w.WriteHeader(http.StatusOK)
+					return
+				}
+				w.WriteHeader(http.StatusUnauthorized)
+			},
+			wantNoLoopback: true,
+		},
+		{
+			name: "open healthz path, MCP endpoint rejecting both Hosts keeps the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+				HealthzPath:   "/health",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				if r.URL.Path == "/health" {
+					w.WriteHeader(http.StatusOK)
+					return
+				}
+				http.Error(w, "forbidden", http.StatusForbidden)
+			},
+		},
+		{
+			name: "open healthz path, MCP endpoint answering 503 before rejecting the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+				HealthzPath:   "/health",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, n int) {
+				switch {
+				case r.URL.Path == "/health":
+					w.WriteHeader(http.StatusOK)
+				case n == 2:
+					// The first MCP request, while the server is still starting.
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case r.Host != loopbackHost:
+					http.Error(w, "Invalid Host header", http.StatusMisdirectedRequest)
+				default:
+					w.WriteHeader(http.StatusOK)
+				}
+			},
+			wantHost: loopbackHost,
+		},
+		{
+			// A Host-routing proxy answers 502 for a Host it cannot route, which does not show the server accepts it.
+			name: "open healthz path, loopback Host answering 502 keeps the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+				HealthzPath:   "/health",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				switch {
+				case r.URL.Path == "/health":
+					w.WriteHeader(http.StatusOK)
+				case r.Host != loopbackHost:
+					http.Error(w, "RBAC: access denied", http.StatusForbidden)
+				default:
+					w.WriteHeader(http.StatusBadGateway)
+				}
+			},
+		},
+		{
+			name: "open healthz path, slow answer to the loopback Host after a 421",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+				HealthzPath:   "/health",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				switch {
+				case r.URL.Path == "/health":
+					w.WriteHeader(http.StatusOK)
+				case r.Host != loopbackHost:
+					http.Error(w, "Invalid Host header", http.StatusMisdirectedRequest)
+				default:
+					answerSlowly(w, r)
+				}
+			},
+			wantHost:     loopbackHost,
+			wantRequests: 3,
+		},
+		{
+			name: "open healthz path, slow answer to the dialed Host is probed once",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+				HealthzPath:   "/health",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				if r.URL.Path == "/health" {
+					w.WriteHeader(http.StatusOK)
+					return
+				}
+				answerSlowly(w, r)
+			},
+			wantNoLoopback: true,
+			wantRequests:   2,
+		},
+		{
+			name: "open healthz path, dropped connection before rejecting the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+				HealthzPath:   "/health",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, n int) {
+				switch {
+				case r.URL.Path == "/health":
+					w.WriteHeader(http.StatusOK)
+				case n == 2:
+					// The first MCP request: the connection drops without an answer.
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err == nil {
+						_ = conn.Close()
+					}
+				case r.Host != loopbackHost:
+					http.Error(w, "Invalid Host header", http.StatusMisdirectedRequest)
+				default:
+					w.WriteHeader(http.StatusOK)
+				}
+			},
+			wantHost: loopbackHost,
+		},
+		{
+			// Envoy answers 404 for a Host it has no route for, which does not show the server accepts it.
+			name: "open healthz path, loopback Host answering 404 keeps the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+				HealthzPath:   "/health",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				switch {
+				case r.URL.Path == "/health":
+					w.WriteHeader(http.StatusOK)
+				case r.Host != loopbackHost:
+					http.Error(w, "RBAC: access denied", http.StatusForbidden)
+				default:
+					http.NotFound(w, r)
+				}
+			},
+		},
+		{
+			name: "wrong healthz path reports both Hosts' answers",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				HealthzPath:   "/wrong-health",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				if r.Host != loopbackHost {
+					http.Error(w, "forbidden: host not allowed", http.StatusForbidden)
+					return
+				}
+				http.NotFound(w, r)
+			},
+			timeout:         500 * time.Millisecond,
+			wantErr:         true,
+			wantErrContains: "dialed Host: unexpected status code 403: forbidden: host not allowed; Host localhost:8000: unexpected status code 404: 404 page not found",
+		},
+		{
+			name: "wrong path reports both Hosts' answers",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/wrong",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				if r.Host != loopbackHost {
+					http.Error(w, "forbidden: host not allowed", http.StatusForbidden)
+					return
+				}
+				http.NotFound(w, r)
+			},
+			timeout:         500 * time.Millisecond,
+			wantErr:         true,
+			wantErrContains: "dialed Host: unexpected status code [403]: forbidden: host not allowed; Host localhost:8000: unexpected status code [404]: 404 page not found",
+		},
+		{
+			name: "server accepting any Host keeps the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+			},
+			handle: func(w http.ResponseWriter, _ *http.Request, _ int) {
+				w.WriteHeader(http.StatusOK)
+			},
+			wantNoLoopback: true,
+		},
+		{
+			name: "503 while starting never tries the loopback Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+			},
+			handle: func(w http.ResponseWriter, _ *http.Request, n int) {
+				// Requests 1 and 2 are the first attempt's POST and SSE fallback.
+				if n <= 2 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			},
+			wantNoLoopback: true,
+		},
+		{
+			name: "transient rejection keeps the dialed Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeContainerized,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+			},
+			handle: func(w http.ResponseWriter, r *http.Request, n int) {
+				switch {
+				case r.Method == http.MethodGet:
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				case n == 1:
+					http.Error(w, "RBAC: access denied", http.StatusForbidden)
+				case r.Host == loopbackHost:
+					// A Host-routing proxy in front of the server matches no route for the loopback Host.
+					w.WriteHeader(http.StatusBadGateway)
+				default:
+					w.WriteHeader(http.StatusOK)
+				}
+			},
+		},
+		{
+			name: "runtime without a container Host never sends the loopback Host",
+			config: ServerConfig{
+				Runtime:       types.RuntimeNPX,
+				ContainerPort: 8000,
+				ContainerPath: "/mcp",
+			},
+			handle:         rejectUnlessLoopback(http.StatusForbidden),
+			timeout:        500 * time.Millisecond,
+			wantErr:        true,
+			wantNoLoopback: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				mu          sync.Mutex
+				requests    int
+				hosts       []string
+				deleteHosts []string
+			)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				requests++
+				n := requests
+				hosts = append(hosts, r.Host)
+				if r.Method == http.MethodDelete {
+					deleteHosts = append(deleteHosts, r.Host)
+				}
+				mu.Unlock()
+				tt.handle(w, r, n)
+			}))
+			defer server.Close()
+			dialedHost := strings.TrimPrefix(server.URL, "http://")
+
+			ctx, cancel := context.WithTimeout(t.Context(), cmp.Or(tt.timeout, 2*time.Second))
+			defer cancel()
+
+			host, err := ensureServerReady(ctx, server.URL, tt.config)
+			if tt.wantErr != (err != nil) {
+				t.Fatalf("ensureServerReady() error = %v, want error %t", err, tt.wantErr)
+			}
+			if tt.wantErrContains != "" && !strings.Contains(err.Error(), tt.wantErrContains) {
+				t.Fatalf("ensureServerReady() error = %v, want it to contain %q", err, tt.wantErrContains)
+			}
+			if host != tt.wantHost {
+				t.Fatalf("ensureServerReady() host = %q, want %q", host, tt.wantHost)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if hosts[0] != dialedHost {
+				t.Fatalf("first request Host = %q, want the dialed %q", hosts[0], dialedHost)
+			}
+			if tt.wantNoLoopback && slices.Contains(hosts, loopbackHost) {
+				t.Fatalf("request Hosts = %v, want none to be %q", hosts, loopbackHost)
+			}
+			if tt.wantRequests != 0 && requests != tt.wantRequests {
+				t.Fatalf("server received %d requests (Hosts %v), want %d", requests, hosts, tt.wantRequests)
+			}
+			if tt.wantDeleteHost != "" && !slices.Equal(deleteHosts, []string{tt.wantDeleteHost}) {
+				t.Fatalf("probe session DELETE Hosts = %v, want [%q]", deleteHosts, tt.wantDeleteHost)
+			}
+		})
 	}
 }
 
@@ -347,6 +852,45 @@ func TestMMMCPConfigDisablesNPXAudit(t *testing.T) {
 
 			if got := config.Servers[0].Env["NPM_CONFIG_AUDIT"]; got != tt.want {
 				t.Fatalf("NPM_CONFIG_AUDIT = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHostedContainerHostSkipsProxiedServers(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://proxy.example.com:3128")
+	t.Setenv("http_proxy", "")
+	t.Setenv("REQUEST_METHOD", "")
+
+	server := ServerConfig{Runtime: types.RuntimeContainerized, ContainerPort: 8000}
+	for _, tt := range []struct {
+		name    string
+		url     string
+		noProxy string
+		want    string
+	}{
+		{
+			name: "Service reached through the proxy",
+			url:  "http://srv.obot-mcp.svc.cluster.local/mcp",
+			want: "",
+		},
+		{
+			name:    "Service excluded by NO_PROXY",
+			url:     "http://srv.obot-mcp.svc.cluster.local/mcp",
+			noProxy: ".svc.cluster.local",
+			want:    "localhost:8000",
+		},
+		{
+			name: "loopback address, never proxied",
+			url:  "http://127.0.0.1:32768/mcp",
+			want: "localhost:8000",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("NO_PROXY", tt.noProxy)
+			t.Setenv("no_proxy", "")
+			if got := hostedContainerHost(server, tt.url); got != tt.want {
+				t.Fatalf("hostedContainerHost() = %q, want %q", got, tt.want)
 			}
 		})
 	}

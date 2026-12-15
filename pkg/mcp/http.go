@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -16,6 +17,15 @@ type HTTPClientOptions struct {
 	TokenSource   oauth2.TokenSource
 	Timeout       time.Duration
 	DirectConnect bool
+}
+
+// hostHeaderTransport sends hostHeader as the Host of requests to the hosted server at serverHost, and leaves requests
+// to anywhere else, such as Obot's own gateway or a redirect, alone. base still dials and checks the URL's address.
+// Readiness never picks a hostHeader for a server reached through a proxy, which would take its target from Host.
+type hostHeaderTransport struct {
+	base       http.RoundTripper
+	serverHost string
+	hostHeader string
 }
 
 // egressTransports are the connection pools of HTTPClientForServer, one per address policy, shared by every
@@ -81,10 +91,25 @@ func (sm *SessionManager) HTTPClientForServer(server ServerConfig, opts HTTPClie
 			}
 		}
 	}
+	roundTripper := transport.RoundTripper(headers, opts.TokenSource)
+	if server.HostHeader != "" {
+		if serverURL, err := url.Parse(server.URL); err == nil {
+			roundTripper = hostHeaderTransport{base: roundTripper, serverHost: serverURL.Host, hostHeader: server.HostHeader}
+		}
+	}
 	return &http.Client{
 		Timeout:   opts.Timeout,
-		Transport: transport.RoundTripper(headers, opts.TokenSource),
+		Transport: roundTripper,
 	}, nil
+}
+
+func (t hostHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Compare as given: the Kubernetes Service URL has no port, and the proxied request's URL comes from the same string.
+	if req.URL.Host == t.serverHost {
+		req = req.Clone(req.Context())
+		req.Host = t.hostHeader
+	}
+	return t.base.RoundTrip(req)
 }
 
 // OAuthClientForServer returns the client for the server's OAuth requests: metadata
