@@ -150,13 +150,16 @@ func TestFindGroups(t *testing.T) {
 			wantCalls:     2,
 		},
 		{
-			name:         "provider falls back to cached groups",
-			caller:       admin,
-			providers:    pagedProviders{name: "github-auth-provider"},
-			groups:       &pagedGroups{pages: 2, perPage: 2, degradedFrom: 2},
-			wantCount:    4,
-			wantDegraded: true,
-			wantCalls:    2,
+			// As the gateway does when the provider fails after page 1: the cache cannot use the provider's cursor, so it
+			// restarts (Reset) and is a fallback (Degraded).
+			name:          "provider fails after the first page",
+			caller:        admin,
+			providers:     pagedProviders{name: "github-auth-provider"},
+			groups:        &pagedGroups{pages: 3, perPage: 2, degradedFrom: 2, resetFrom: 2},
+			wantCount:     2,
+			wantTruncated: true,
+			wantDegraded:  true,
+			wantCalls:     2,
 		},
 		{
 			name:          "degraded page stops paging",

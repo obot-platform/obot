@@ -72,8 +72,14 @@ func findGroups(ctx context.Context, groups GroupDirectory, providers AuthProvid
 		if err != nil {
 			return groupSearch{}, err
 		}
+		if page.Reset && page.Degraded {
+			// The provider failed after the first page and the gateway restarted from its cache, which cannot use the
+			// provider's cursor. Keep what the provider returned; the cache's first page would overlap it.
+			search.Degraded, search.Truncated = true, true
+			return search, nil
+		}
 		if page.Reset {
-			// The provider rejected the cursor and started over, so appending would duplicate groups.
+			// The provider rejected its own cursor and started over, so appending would duplicate groups.
 			return groupSearch{}, types2.NewErrHTTP(http.StatusConflict, "the auth provider restarted the group listing; narrow the query and try again")
 		}
 		search.Degraded = search.Degraded || page.Degraded
