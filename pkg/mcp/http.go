@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -81,10 +82,37 @@ func (sm *SessionManager) HTTPClientForServer(server ServerConfig, opts HTTPClie
 			}
 		}
 	}
+	roundTripper := transport.RoundTripper(headers, opts.TokenSource)
+	if server.HostHeader != "" {
+		if serverURL, err := url.Parse(server.URL); err == nil && serverURL.Host != "" {
+			roundTripper = hostHeaderTransport{
+				base:       roundTripper,
+				targetHost: serverURL.Host,
+				hostHeader: server.HostHeader,
+			}
+		}
+	}
 	return &http.Client{
 		Timeout:   opts.Timeout,
-		Transport: transport.RoundTripper(headers, opts.TokenSource),
+		Transport: roundTripper,
 	}, nil
+}
+
+// hostHeaderTransport sends hostHeader to the hosted server itself, leaving requests that the
+// same client makes to Obot's gateway alone. A hosted HTTP container may accept only the loopback
+// Host its image listens on, while Obot reaches it through a Service name.
+type hostHeaderTransport struct {
+	base       http.RoundTripper
+	targetHost string
+	hostHeader string
+}
+
+func (t hostHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL != nil && req.URL.Host == t.targetHost {
+		req = req.Clone(req.Context())
+		req.Host = t.hostHeader
+	}
+	return t.base.RoundTrip(req)
 }
 
 // OAuthClientForServer returns the client for the server's OAuth requests: metadata

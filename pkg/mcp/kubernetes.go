@@ -266,6 +266,7 @@ func (k *kubernetesBackend) ensureServerDeployment(ctx context.Context, server S
 		Runtime:                 types.RuntimeRemote,
 		ContainerPort:           server.ContainerPort,
 		ContainerPath:           server.ContainerPath,
+		HostHeader:              hostedContainerHostHeader(server),
 		PassthroughHeaderNames:  server.PassthroughHeaderNames,
 		Headers:                 server.hostedConnectionHeaders(),
 		InjectObotHeaders:       server.hostedConnectionObotHeaders(),
