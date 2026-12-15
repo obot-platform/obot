@@ -151,7 +151,7 @@ func TestOpenAPIDeploymentReadiness(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 
-			err := ensureServerReady(ctx, wrapper.URL, config)
+			_, err := ensureServerReady(ctx, wrapper.URL, config)
 			if test.status == http.StatusOK {
 				require.NoError(t, err)
 			} else {

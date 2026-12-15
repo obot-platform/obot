@@ -61,7 +61,7 @@ type ContainerizedRuntimeConfig struct {
 	Args                  []string `json:"args,omitempty"`                  // Optional: Container arguments
 	Port                  int      `json:"port"`                            // Required: Container port
 	Path                  string   `json:"path"`                            // Required: HTTP path for MCP endpoint
-	HealthzPath           string   `json:"healthzPath,omitempty"`           // Optional: HTTP path to check for readiness instead of probing the MCP endpoint
+	HealthzPath           string   `json:"healthzPath,omitempty"`           // Optional: HTTP path whose check decides readiness; the MCP endpoint is then probed only to choose the Host header
 	EgressDomains         []string `json:"egressDomains,omitempty"`         // Optional: Empty means allow all, otherwise allow only the listed domains when network policy enforcement is enabled
 	DenyAllEgress         *bool    `json:"denyAllEgress,omitempty"`         // Optional: Deny all egress when network policy enforcement is enabled
 	StartupTimeoutSeconds int      `json:"startupTimeoutSeconds,omitempty"` // Optional: Timeout to start and connect to the MCP server, in seconds. Defaults to 60s, max 600s.

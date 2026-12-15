@@ -1087,10 +1087,10 @@ func TestUpdatedMCPPodName_SucceededPodFailsImmediately(t *testing.T) {
 				mcpNamespace: "obot-mcp",
 			}
 
-			_, err := k.updatedMCPPodName(t.Context(), "http://mcp.example.com", "test-server", ServerConfig{
+			_, _, err := k.updatedMCPPodName(t.Context(), "http://mcp.example.com", "test-server", ServerConfig{
 				Runtime:        types.RuntimeRemote,
 				StartupTimeout: time.Second,
-			}, "")
+			}, "", "")
 			if !errors.Is(err, ErrHealthCheckTimeout) {
 				t.Fatalf("updatedMCPPodName() error = %v, want %v", err, ErrHealthCheckTimeout)
 			}
@@ -1160,10 +1160,10 @@ func TestUpdatedMCPPodName_ContainerStartupDeadlineExceeded(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 
-	_, err := k.updatedMCPPodName(ctx, "http://mcp.example.com", "test-server", ServerConfig{
+	_, _, err := k.updatedMCPPodName(ctx, "http://mcp.example.com", "test-server", ServerConfig{
 		Runtime:        types.RuntimeRemote,
 		StartupTimeout: time.Second,
-	}, "")
+	}, "", "")
 	if !errors.Is(err, ErrHealthCheckTimeout) {
 		t.Fatalf("updatedMCPPodName() error = %v, want %v", err, ErrHealthCheckTimeout)
 	}

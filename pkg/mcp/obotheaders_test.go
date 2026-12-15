@@ -76,7 +76,8 @@ func TestReadinessProbesExcludeConfiguredAttribution(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			require.NoError(t, ensureServerReady(ctx, backend.URL, config))
+			_, err := ensureServerReady(ctx, backend.URL, config)
+			require.NoError(t, err)
 			for _, method := range []string{http.MethodPost, tt.lastMethod} {
 				select {
 				case request := <-received:

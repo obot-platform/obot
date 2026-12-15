@@ -421,7 +421,7 @@ func (d *dockerBackend) ensureDeployment(ctx context.Context, server ServerConfi
 				containerPort = server.ContainerPort
 			}
 
-			if err = d.ensureServerReady(ctx, existing, server, containerPort); err != nil {
+			if server.HostHeader, err = d.ensureServerReady(ctx, existing, server, containerPort); err != nil {
 				return ServerConfig{}, fmt.Errorf("server running, but readiness check failed: %w", err)
 			}
 
@@ -952,6 +952,7 @@ func (d *dockerBackend) buildServerConfig(server ServerConfig, c *container.Summ
 	return ServerConfig{
 		URL:                     url,
 		Internal:                true,
+		HostHeader:              server.HostHeader,
 		ContainerPort:           containerPort,
 		MCPServerNamespace:      server.MCPServerNamespace,
 		MCPServerName:           server.MCPServerName,
@@ -988,7 +989,7 @@ func (d *dockerBackend) createAndStartAndWaitForContainer(ctx context.Context, s
 		return retConfig, fmt.Errorf("failed to get container after starting: %w", err)
 	}
 
-	if err = d.ensureServerReady(ctx, c, server, containerPort); err != nil {
+	if server.HostHeader, err = d.ensureServerReady(ctx, c, server, containerPort); err != nil {
 		return retConfig, fmt.Errorf("server readiness check failed: %w", err)
 	}
 
@@ -1254,27 +1255,29 @@ func analyzeContainerState(state *container.State) (bool, error) {
 	}
 }
 
-func (d *dockerBackend) ensureServerReady(ctx context.Context, c *container.Summary, server ServerConfig, containerPort int) error {
+// ensureServerReady returns the Host the server answered readiness to, as the package-level ensureServerReady does.
+func (d *dockerBackend) ensureServerReady(ctx context.Context, c *container.Summary, server ServerConfig, containerPort int) (string, error) {
 	var (
-		host string
-		err  error
-		port = containerPort
+		host       string
+		hostHeader string
+		err        error
+		port       = containerPort
 	)
 	if d.containerEnv {
 		if c == nil || c.NetworkSettings == nil {
-			return fmt.Errorf("container %s not found or has no network settings", server.MCPServerName)
+			return "", fmt.Errorf("container %s not found or has no network settings", server.MCPServerName)
 		}
 
 		n, ok := c.NetworkSettings.Networks[d.network]
 		if !ok || n.IPAddress == "" {
-			return fmt.Errorf("container %s is not connected to %s network", server.MCPServerName, d.network)
+			return "", fmt.Errorf("container %s is not connected to %s network", server.MCPServerName, d.network)
 		}
 
 		host = n.IPAddress
 	} else {
 		port, err = d.getHostPort(c, containerPort)
 		if err != nil {
-			return fmt.Errorf("failed to get host port: %w", err)
+			return "", fmt.Errorf("failed to get host port: %w", err)
 		}
 
 		host = "localhost"
@@ -1285,13 +1288,16 @@ func (d *dockerBackend) ensureServerReady(ctx context.Context, c *container.Summ
 			return d.client.ContainerInspect(ctx, c.ID)
 		},
 		func(ctx context.Context) error {
-			return ensureServerReady(ctx, fmt.Sprintf("http://%s:%d", host, port), server)
+			// hostHeader is read only after monitorContainerReadiness returns nil, which receives this result first.
+			h, err := ensureServerReady(ctx, fmt.Sprintf("http://%s:%d", host, port), server)
+			hostHeader = h
+			return err
 		},
 	); err != nil {
-		return fmt.Errorf("server readiness check failed: %w", err)
+		return "", fmt.Errorf("server readiness check failed: %w", err)
 	}
 
-	return nil
+	return hostHeader, nil
 }
 
 // monitorContainerReadiness keeps checking the Docker workload while the MCP
