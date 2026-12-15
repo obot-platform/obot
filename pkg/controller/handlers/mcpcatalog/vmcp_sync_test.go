@@ -1325,7 +1325,7 @@ func TestCatalogSyncDoesNotKeepSnapshotOnConfigurationStorageError(t *testing.T)
 	errs := f.sync(t)
 	require.Contains(t, errs, "failed to read configuration")
 	require.NotContains(t, errs, "with deployed component snapshots")
-	require.NotContains(t, errs, "kept a deployed component snapshot")
+	require.NotContains(t, errs, "kept the deployed version of a component")
 	require.Equal(t, deployed.Spec.Manifest, f.vmcp(t).Spec.Manifest)
 }
 
