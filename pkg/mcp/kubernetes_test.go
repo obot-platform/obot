@@ -420,6 +420,7 @@ func TestK8sObjects_UVXAndNPXUseMMMCP(t *testing.T) {
 				Command:              strings.ToLower(string(runtime)),
 				Args:                 []string{"example"},
 				Env:                  []string{"TOKEN=secret"},
+				StartupTimeout:       2 * time.Minute,
 			})
 			if err != nil {
 				t.Fatalf("k8sObjects() error = %v", err)
@@ -450,7 +451,7 @@ func TestK8sObjects_UVXAndNPXUseMMMCP(t *testing.T) {
 			if err != nil {
 				t.Fatalf("generated mmmcp config is invalid: %v\n%s", err, data)
 			}
-			if len(cfg.Servers) != 1 || cfg.Servers[0].Command != strings.ToLower(string(runtime)) || strings.Join(cfg.Servers[0].Args, " ") != "example" || cfg.Servers[0].Env["TOKEN"] != "secret" {
+			if len(cfg.Servers) != 1 || cfg.Servers[0].Command != strings.ToLower(string(runtime)) || strings.Join(cfg.Servers[0].Args, " ") != "example" || cfg.Servers[0].Env["TOKEN"] != "secret" || cfg.Servers[0].Timeout != 2*time.Minute {
 				t.Fatalf("unexpected mmmcp config: %#v", cfg)
 			}
 		})

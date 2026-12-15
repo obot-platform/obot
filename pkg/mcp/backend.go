@@ -76,6 +76,7 @@ type mmmcpFileServer struct {
 	Command            string            `json:"command,omitempty" yaml:"command,omitempty"`
 	Args               []string          `json:"args,omitempty" yaml:"args,omitempty"`
 	Env                map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
+	Timeout            string            `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 }
 
 func IsKubernetesBackend(backend string) bool {
@@ -368,6 +369,7 @@ func MMMCPConfig(server ServerConfig, env map[string][]byte) *mmmcpconfig.Config
 		Command:            server.Command,
 		Args:               slices.Clone(server.Args),
 		Env:                completeEnv,
+		Timeout:            server.StartupTimeout,
 	}}
 
 	return config
@@ -396,6 +398,11 @@ func constructMCPServerMMMCPYAML(server ServerConfig, env map[string][]byte) ([]
 			env[key] = escapeMMMCPInterpolation(value)
 		}
 
+		var timeout string
+		if server.Timeout > 0 {
+			timeout = server.Timeout.String()
+		}
+
 		fileConfig.Servers = append(fileConfig.Servers, mmmcpFileServer{
 			Name:               server.Name,
 			URL:                escapeMMMCPInterpolation(server.URL),
@@ -404,6 +411,7 @@ func constructMCPServerMMMCPYAML(server ServerConfig, env map[string][]byte) ([]
 			Command:            escapeMMMCPInterpolation(server.Command),
 			Args:               args,
 			Env:                env,
+			Timeout:            timeout,
 		})
 	}
 

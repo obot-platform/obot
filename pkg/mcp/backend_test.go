@@ -49,6 +49,51 @@ func TestConstructMCPServerMMMCPYAML(t *testing.T) {
 	}
 }
 
+func TestConstructMCPServerMMMCPYAMLPassesStartupTimeout(t *testing.T) {
+	tests := []struct {
+		name           string
+		runtime        types.Runtime
+		startupTimeout time.Duration
+	}{
+		{
+			name:           "npx",
+			runtime:        types.RuntimeNPX,
+			startupTimeout: 2 * time.Minute,
+		},
+		{
+			name:           "uvx",
+			runtime:        types.RuntimeUVX,
+			startupTimeout: 5 * time.Minute,
+		},
+		{
+			name:    "unset",
+			runtime: types.RuntimeNPX,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := constructMCPServerMMMCPYAML(ServerConfig{
+				Runtime:        tt.runtime,
+				MCPServerName:  "test-server",
+				Command:        string(tt.runtime),
+				StartupTimeout: tt.startupTimeout,
+			}, nil)
+			if err != nil {
+				t.Fatalf("constructMCPServerMMMCPYAML() error = %v", err)
+			}
+
+			cfg, err := mmmcpconfig.Load(data, mmmcpconfig.LoadOptions{LookupEnv: func(string) (string, bool) { return "", false }})
+			if err != nil {
+				t.Fatalf("generated mmmcp config is invalid: %v\n%s", err, data)
+			}
+			if got := cfg.Servers[0].Timeout; got != tt.startupTimeout {
+				t.Fatalf("timeout = %s, want %s", got, tt.startupTimeout)
+			}
+		})
+	}
+}
+
 func TestMMMCPConfigTreatsVMCPAsAggregate(t *testing.T) {
 	config := MMMCPConfig(ServerConfig{
 		Runtime:                types.RuntimeVMCP,
