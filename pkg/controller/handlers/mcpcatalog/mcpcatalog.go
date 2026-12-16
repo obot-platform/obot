@@ -203,7 +203,6 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		toAdd = append(toAdd, objs...)
 	}
 
-	incompleteSources := maps.Clone(mcpCatalog.Status.SyncErrors)
 	toAdd, conflictErrors, err := filterConflictingCatalogEntries(req.Ctx, req.Client, mcpCatalog.Namespace, toAdd)
 	if err != nil {
 		return fmt.Errorf("failed to check catalog entry conflicts: %w", err)
@@ -231,7 +230,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			removedEntries[entry.Name] = struct{}{}
 		}
 	}
-	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, incompleteSources, removedEntries)
+	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, removedEntries)
 	if err != nil {
 		return err
 	}
@@ -310,7 +309,13 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		return nil
 	}
 
-	if err := reconcileRemovedVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, retainedVMCPs, incompleteSources); err != nil {
+	// Missing entries cannot be reconciled safely from a partial desired set.
+	if len(mcpCatalog.Status.SyncErrors) > 0 {
+		slog.Info("Applying MCP catalog entries without reconciling missing entries due to source errors", "catalog", mcpCatalog.Name, "entries", len(toAdd), "sourceErrors", len(mcpCatalog.Status.SyncErrors))
+		return applyObjects()
+	}
+
+	if err := reconcileRemovedVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, retainedVMCPs); err != nil {
 		return err
 	}
 
@@ -922,13 +927,12 @@ func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, source
 	errs := []error{err}
 	uniqueEntryKeys := make(map[string]struct{})
 	duplicateKeys := make(map[sourceEntryKey]struct{})
-	vmcpIndexes := make(map[string]int)
+	uniqueVMCPKeys := make(map[string]struct{})
 	versionSkippedRefs := make(map[string]struct{})
 	for _, item := range items {
 		var header struct {
-			Type        string `json:"type"`
-			EntryKey    string `json:"entryKey"`
-			DisplayName string `json:"displayName"`
+			Type     string `json:"type"`
+			EntryKey string `json:"entryKey"`
 		}
 		if err := yaml.Unmarshal(item, &header); err != nil {
 			errs = append(errs, fmt.Errorf("invalid catalog item: %w", err))
@@ -936,33 +940,30 @@ func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, source
 		}
 
 		if header.Type == "vmcp" {
-			if err := catalogvalidation.ValidateEntryKey(header.EntryKey); err != nil {
-				errs = append(errs, fmt.Errorf("invalid vMCP catalog item: %w", err))
-				continue
-			}
-			key := catalogvalidation.VMCPEntryKey(header.EntryKey, header.DisplayName)
-			// Without an entryKey or displayName there is no identity to duplicate; the
-			// displayName check below reports it.
-			if previous, exists := vmcpIndexes[key]; exists && (header.EntryKey != "" || header.DisplayName != "") {
-				// Neither definition is authoritative when the source repeats an identity.
-				objs[previous] = nil
-				errs = append(errs, fmt.Errorf("duplicate vMCP source entry key %q", key))
-				continue
-			}
-			vmcpIndexes[key] = len(objs)
-			objs = append(objs, nil)
 			manifest, err := catalogvalidation.DecodeVMCPManifest(item)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("invalid vMCP catalog item: %w", err))
 				continue
 			}
+
 			if manifest.DisplayName == "" {
 				errs = append(errs, fmt.Errorf("vMCP displayName is required"))
 				continue
 			}
+			if err := catalogvalidation.ValidateEntryKey(header.EntryKey); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+
+			key := catalogvalidation.VMCPEntryKey(header.EntryKey, manifest.DisplayName)
+			if _, exists := uniqueVMCPKeys[key]; exists {
+				errs = append(errs, fmt.Errorf("duplicate vMCP source entry key %q", key))
+				continue
+			}
+			uniqueVMCPKeys[key] = struct{}{}
 
 			manifest.Default(false)
-			objs[vmcpIndexes[key]] = &v1.VMCP{
+			objs = append(objs, &v1.VMCP{
 				Name:       catalogvalidation.VMCPName(catalogName, sourceURL, key, manifest.DisplayName),
 				Namespace:  system.DefaultNamespace,
 				Finalizers: []string{v1.VMCPFinalizer},
@@ -970,7 +971,7 @@ func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, source
 					SourceURL: sourceURL,
 					Manifest:  manifest,
 				},
-			}
+			})
 
 			continue
 		}
@@ -1076,7 +1077,7 @@ func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, source
 		objs = append(objs, &catalogEntry)
 	}
 
-	return slices.DeleteFunc(objs, func(obj kclient.Object) bool { return obj == nil }), versionSkippedRefs, duplicateKeys, errors.Join(errs...)
+	return objs, versionSkippedRefs, duplicateKeys, errors.Join(errs...)
 }
 
 // inObotVersionRange reports whether a catalog item applies to the running Obot version. Only the

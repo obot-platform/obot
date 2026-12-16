@@ -17,8 +17,6 @@ import (
 	"github.com/obot-platform/obot/pkg/version"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	"github.com/stretchr/testify/require"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -319,23 +317,6 @@ components:
 	}
 	client := newCatalogFakeClient(catalog, migrated)
 	handler := newParseTestHandler(t)
-	// The invalid replacement would remove the old component if a fallback adopted it.
-	vmcpPath := filepath.Join(dir, "vmcp.yaml")
-	invalid := strings.NewReplacer("original-component", "replacement", "mcpServerCatalogEntryKey: search", "mcpServerCatalogEntryKey: missing").Replace(vmcp)
-	require.NoError(t, os.WriteFile(vmcpPath, []byte(invalid), 0o600))
-	require.NoError(t, handler.SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
-	var orphan v1.VMCP
-	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(migrated), &orphan))
-	require.Equal(t, new(false), orphan.Spec.Adopted)
-	require.False(t, catalogOwnsVMCP(&orphan, catalog.Name))
-	require.NoError(t, os.Remove(vmcpPath))
-	require.NoError(t, handler.SyncNow(t.Context(), client, kclient.ObjectKeyFromObject(catalog)))
-	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(migrated), &orphan))
-	require.True(t, orphan.DeletionTimestamp.IsZero())
-	require.NoError(t, os.WriteFile(vmcpPath, []byte(vmcp), 0o600))
-	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
-	catalog.Annotations[v1.MCPCatalogSyncAnnotation] = "true"
-	require.NoError(t, client.Update(t.Context(), catalog))
 	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
 	require.Empty(t, catalog.Status.SyncErrors)
 
@@ -457,7 +438,7 @@ func TestCatalogSyncDoesNotOverwriteUnmanagedVMCP(t *testing.T) {
 		},
 	}
 
-	objects, _, syncErrors, err := (&Handler{}).prepareCatalogVMCPs(t.Context(), newCatalogFakeClient(existing), catalog, []kclient.Object{desired}, nil, nil, nil)
+	objects, _, syncErrors, err := (&Handler{}).prepareCatalogVMCPs(t.Context(), newCatalogFakeClient(existing), catalog, []kclient.Object{desired}, nil, nil)
 	require.NoError(t, err)
 	require.Empty(t, objects)
 	require.Contains(t, syncErrors["source"], "conflicts")
@@ -573,8 +554,7 @@ func TestCatalogVMCPComponentReferenceMatching(t *testing.T) {
 				MCPServerCatalogEntryID: "search",
 			}}}}}
 			entry := &v1.MCPServerCatalogEntry{Name: "renamed-entry"}
-			err := resolveCatalogVMCPComponents(desired, existing, "source", map[string]*v1.MCPServerCatalogEntry{"source::search": entry}, nil)
-			require.NoError(t, err)
+			require.NoError(t, resolveCatalogVMCPComponents(desired, existing, "source", map[string]*v1.MCPServerCatalogEntry{"source::search": entry}, nil))
 			component := desired.Spec.Manifest.Components[0]
 			if source == "source" {
 				require.Equal(t, "stable-id", component.ID)
@@ -670,13 +650,6 @@ components:
   - name: Future
     id: future
     mcpServerCatalogEntryKey: %s
-profiles:
-  - name: readers
-    subjects:
-      - type: selector
-        id: "*"
-    vmcpPermissions:
-      allowAllComponents: true
 `, sourceRef(mcp.SourceIDForURL(entriesDir), "future"))
 	require.NoError(t, os.WriteFile(filepath.Join(vmcpsDir, "vmcp.yaml"), []byte(vmcp), 0o600))
 
@@ -709,14 +682,9 @@ profiles:
 
 	// On an older version, the out-of-range entry is left out without a sync error, so unrelated
 	// removals from the catalog are still reconciled. The existing vMCP that depends on it is kept
-	// unchanged, including Git's profile change in the same sync, and the entry is detached so it
-	// keeps serving.
+	// as it is, with its servers and configuration, and the entry is detached so it keeps serving.
 	version.Tag = "v0.20.0"
 	writeEntries(future)
-	deployed := vmcps.Items[0].Spec.Manifest
-	require.NoError(t, os.WriteFile(filepath.Join(vmcpsDir, "vmcp.yaml"), []byte(strings.Replace(vmcp, `type: selector
-        id: "*"`, `type: user
-        id: "42"`, 1)), 0o600))
 	require.Empty(t, sync().Status.SyncErrors)
 	require.NoError(t, client.List(t.Context(), &entries))
 	require.Len(t, entries.Items, 1)
@@ -725,7 +693,6 @@ profiles:
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Len(t, vmcps.Items, 1)
 	require.Nil(t, vmcps.Items[0].DeletionTimestamp)
-	require.Equal(t, deployed, vmcps.Items[0].Spec.Manifest)
 	retained := vmcps.Items[0]
 
 	// Back in range, the entry is reattached and the kept vMCP is synced again.
@@ -738,7 +705,6 @@ profiles:
 	require.Len(t, vmcps.Items, 1)
 	require.Equal(t, retained.Name, vmcps.Items[0].Name)
 	require.Nil(t, vmcps.Items[0].DeletionTimestamp)
-	require.Equal(t, []types.Subject{{Type: types.SubjectTypeUser, ID: "42"}}, vmcps.Items[0].Spec.Manifest.Profiles[0].Subjects)
 
 	// Removing the vMCP from its source still deletes it.
 	require.NoError(t, os.Remove(filepath.Join(vmcpsDir, "vmcp.yaml")))
@@ -1070,28 +1036,13 @@ profiles:
 `)
 	require.NoError(t, os.Remove(filepath.Join(dir, "remove.yaml")))
 
-	// Competing definitions cannot establish which profile changes were intended.
-	write("duplicate.yaml", vmcp)
-	require.Contains(t, sync()[dir], "duplicate vMCP source entry key")
-	duplicate := get("bundle")
-	require.Equal(t, second.Spec.Manifest, duplicate.Spec.Manifest)
-	require.NoError(t, os.Remove(filepath.Join(dir, "duplicate.yaml")))
-
-	// The incomplete read refuses removing the extra component, so the vMCP stays as deployed.
-	write("incomplete.yaml", "invalid: [")
-	require.NotEmpty(t, sync()[dir])
-	incomplete := get("bundle")
-	require.Equal(t, second.Spec.Manifest, incomplete.Spec.Manifest)
-	removed := get("remove")
-	require.True(t, removed.DeletionTimestamp.IsZero())
-
-	require.NoError(t, os.Remove(filepath.Join(dir, "incomplete.yaml")))
 	require.Contains(t, sync()[dir], "required configuration")
 	refused := get("bundle")
 	require.Equal(t, second.Spec.Manifest, refused.Spec.Manifest)
 	require.True(t, refused.DeletionTimestamp.IsZero())
-	removed = get("remove")
-	require.False(t, removed.DeletionTimestamp.IsZero())
+	// vMCPs removed from Git are deleted only by a sync without errors.
+	removed := get("remove")
+	require.True(t, removed.DeletionTimestamp.IsZero())
 
 	// Once the entry is deleted, the vMCP is still kept as deployed.
 	require.NoError(t, client.Delete(t.Context(), entry))
@@ -1192,53 +1143,6 @@ components:
 			require.Empty(t, vmcps.Items)
 			require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
 			require.Contains(t, catalog.Status.SyncErrors[dir], "was not found")
-		})
-	}
-}
-
-func TestReconcileRemovedVMCPsSparesFailedSources(t *testing.T) {
-	tests := []struct {
-		name              string
-		vmcpSourceURL     string
-		incompleteSources map[string]string
-		wantDeleted       bool
-	}{
-		{
-			name:          "unconfigured source, all sources read",
-			vmcpSourceURL: "github.com/obot-platform/old-catalog",
-			wantDeleted:   true,
-		},
-		{
-			name:              "unconfigured source, a source failed to read",
-			vmcpSourceURL:     "github.com/obot-platform/old-catalog",
-			incompleteSources: map[string]string{"github.com/obot-platform/catalog": "clone failed"},
-		},
-		{
-			name:              "respelled source failed to read",
-			vmcpSourceURL:     "https://github.com/obot-platform/catalog/",
-			incompleteSources: map[string]string{"github.com/obot-platform/catalog": "clone failed"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			catalog := testCatalog()
-			vmcp := &v1.VMCP{
-				Name:      "default-bundle",
-				Namespace: catalog.Namespace,
-				OwnerReferences: []metav1.OwnerReference{{
-					APIVersion: v1.SchemeGroupVersion.String(),
-					Kind:       "MCPCatalog",
-					Name:       catalog.Name,
-					UID:        catalog.UID,
-				}},
-				Spec: v1.VMCPSpec{SourceURL: tt.vmcpSourceURL},
-			}
-			c := newCatalogFakeClient(catalog, vmcp)
-
-			require.NoError(t, reconcileRemovedVMCPs(t.Context(), c, catalog, nil, nil, tt.incompleteSources))
-
-			err := c.Get(t.Context(), kclient.ObjectKeyFromObject(vmcp), &v1.VMCP{})
-			require.Equal(t, tt.wantDeleted, apierrors.IsNotFound(err))
 		})
 	}
 }
