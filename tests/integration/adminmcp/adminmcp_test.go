@@ -136,7 +136,8 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	var logs types.AuditLogEventResponse
 	require.Eventually(t, func() bool {
 		owner.Get(t, "/api/mcp-audit-logs?event_type=mcp_call&mcp_id="+vmcp.ID+"&call_identifier="+tool.Name, &logs)
-		return len(logs.Items) == 1
+		// The row is persisted with the request before the response's status is merged in, and reads as unknown until then.
+		return len(logs.Items) == 1 && logs.Items[0].Outcome.Status != types.AuditLogOutcomeStatusUnknown
 	}, 10*time.Second, 200*time.Millisecond)
 	var ownerUser types.User
 	owner.Get(t, "/api/me", &ownerUser)
