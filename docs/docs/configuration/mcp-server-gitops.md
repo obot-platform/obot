@@ -216,17 +216,12 @@ components:
 On successful sync, the vMCP adopts the latest valid entry configuration, even
 if its Git definition has not changed. Catalogs sync hourly or when refreshed, so
 an entry edit reaches the vMCP at the next sync. If a referenced entry can't be
-resolved or no longer validates, that component keeps its last working snapshot
-and the rest of the vMCP definition still applies. This applies only when the
-component's `id` and `mcpServerCatalogEntryKey` are unchanged; a new component
-or a changed reference that fails blocks the whole update. Otherwise, a failed update
-keeps the vMCP's components as last synced. Access changes still apply: a kept
-component takes Git's tool `enabled` flags, and a failed update applies Git's
-profiles to the deployed components. Until the update succeeds, Git's grants
-reach only deployed components whose `id` and `mcpServerCatalogEntryKey` are
-unchanged, and only tools those components enable. The vMCP still shows
-**Update Available**, but it can't be updated from the UI; its update dialog
-shows admins why the last sync kept each component on its last working snapshot.
+resolved or no longer validates, or the update is refused for any other reason,
+the vMCP stays exactly as last synced, including its components, profiles, and
+tool access, until a sync succeeds. Access changes in Git, such as removing a
+user from a profile, therefore wait for the whole update to succeed. The reason
+appears in the catalog source's sync errors. The vMCP shows
+**Update Available**, but it can't be updated from the UI.
 If a referenced catalog entry is deleted, the vMCP stops serving and retains its
 configuration for repair, and admins see **Catalog Entry Missing** on it.
 
