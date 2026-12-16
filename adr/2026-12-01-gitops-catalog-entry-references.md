@@ -58,10 +58,10 @@ The catalog entry details page has a copy icon for the full `obot::<id>`
 reference. The ID is also the path segment after `/mcp-servers/c/` in the
 details URL and is available from the API.
 
-Failed automatic updates leave the vMCP as last deployed, including its access,
-until a sync succeeds, and report the failure; new vMCPs remain undeployed.
-Access reductions in Git therefore wait for the whole update to succeed: applying
-them separately from a refused update proved too complex to keep correct.
+Failed synchronization is handled as it already is for GitOps vMCPs: a failed
+automatic update, including one caused by a referenced entry that fails to
+resolve or validate, leaves the vMCP as last deployed, including its access,
+until a sync succeeds, and reports the failure; new vMCPs remain undeployed.
 Confirmed Git removal of definitions still applies despite update failures.
 Confirm removals from successful, sufficiently complete source reads; failed or
 incomplete reads do not establish deletion.
@@ -88,6 +88,12 @@ for the initial implementation: revision management adds complexity and can
 leave deployed entries outdated. Optional revision pinning may be considered
 separately as a follow-up.
 
+Applying parts of a failed update was considered: keeping a failing component on
+its deployed snapshot while the rest of the Git definition applies, and applying
+access reductions in Git to the deployed vMCP. Both proved too complex to keep
+correct across validation failures, version skips, and compute-limit refusals,
+so failed updates keep the existing all-or-nothing behavior.
+
 ## Consequences
 
 Catalog edits can change deployments without a Git change. Entry deletion
@@ -96,6 +102,10 @@ references; reverting Git alone does not restore earlier catalog configuration.
 Catalog source committers can redirect a referenced entry's static
 configuration, including secrets, to a host they choose, because values fixed in
 Git can change the host of the entry's URL template.
+Because a failed update applies nothing, an access reduction in Git, such as
+removing a user from a profile, waits until the whole update succeeds. An entry
+edit that breaks validation therefore also holds back unrelated access changes
+to every vMCP that references it.
 
 ## References
 
