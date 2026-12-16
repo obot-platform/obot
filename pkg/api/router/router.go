@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/obot-platform/obot/pkg/adminmcp"
 	"github.com/obot-platform/obot/pkg/api/handlers"
 	"github.com/obot-platform/obot/pkg/api/handlers/mcpgateway"
 	"github.com/obot-platform/obot/pkg/api/handlers/mcpgateway/oauth"
@@ -61,6 +62,11 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 	oauthChecker := oauth.NewMCPOAuthHandlerFactory(services.ServerURL, services.MCPSessionManager, services.StorageClient, services.GatewayClient, services.MCPOAuthTokenStorage, services.MCPSecretBindingAllowedLabel, services.ForceDynamicClient, services.VMCPPreconfiguredOAuth)
 	vmcpPreconfiguredOAuth := handlers.NewVMCPPreconfiguredOAuthHandler(oauthChecker, services.VMCPPreconfiguredOAuth)
 
+	// Pass a nil interface, not a nil *Dispatcher, so the tool can tell no provider locator is available.
+	var adminAuthProviders adminmcp.AuthProviderLocator
+	if services.ProviderDispatcher != nil {
+		adminAuthProviders = services.ProviderDispatcher
+	}
 	mcpGateway, err := mcpgateway.NewHandler(
 		ctx,
 		services.MCPSessionManager,
@@ -73,6 +79,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 		services.TunnelManager,
 		oauthChecker.ClaudeAuthorizationURLs,
 		services.GuardrailEngine,
+		adminAuthProviders,
 	)
 	if err != nil {
 		return nil, err

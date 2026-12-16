@@ -10,11 +10,14 @@
 - [#98 · Initial built-in server](https://github.com/obot-platform/field-issues-CONFIDENTIAL/issues/98)
 - [#88 · Obot Admin MCP epic](https://github.com/obot-platform/field-issues-CONFIDENTIAL/issues/88)
 - [#89 · GitOps authoring follow-up](https://github.com/obot-platform/field-issues-CONFIDENTIAL/issues/89)
+- [#81 · Git vMCPs referencing UI/API-created entries](https://github.com/obot-platform/field-issues-CONFIDENTIAL/issues/81)
 
 ## Context
 
 The first release needs to show that a coding agent can connect to Obot and
-read catalog metadata through the existing vMCP flow.
+read catalog metadata through the existing vMCP flow. It also needs to let an
+admin's coding agent author a GitOps vMCP definition, with profiles for named
+users and groups, without copying IDs from the UI.
 
 ## Decision
 
@@ -23,14 +26,40 @@ catalog access to it adds it to a vMCP in the Obot UI and gives the vMCP URL to
 a coding agent. The agent connects using the existing browser OAuth flow.
 
 The vMCP profile controls access to the component and its tools. The first
-release exposes one read-only tool that lists entries in the default MCP
-catalog. It uses the same administrative read permissions and entry visibility
-as the catalog API's admin view. Calling the tool requires both a vMCP grant for
-the tool and a current role of Admin, Owner, Read-Only Admin, or auditor. The
-role is read from the user's stored role on every call, so an API key's scopes
-can neither raise nor lower it; as for any vMCP component, a key reaches the tool
-when it may connect to the vMCP. Obot records
-the call in the existing MCP audit log.
+release exposes six read-only tools: `search_mcp_catalog_entries`,
+`get_mcp_catalog_entry`, `search_users`, `search_groups`, `search_vmcps`, and
+`get_vmcp`. Each search takes an optional case-insensitive `query`. Calling any
+tool requires both a vMCP grant for the tool and a current role of Admin,
+Owner, Read-Only Admin, or auditor. The role is read from the user's stored
+role on every call, so an API key's scopes can neither raise nor lower it; as
+for any vMCP component, a key reaches the tools when it may connect to the
+vMCP. Obot records each call in the existing MCP audit log.
+
+The tools return what an agent needs to write GitOps definitions, and no secret
+material:
+
+- Catalog entries use the catalog API's admin view. `get_mcp_catalog_entry`
+  returns the manifest as the REST single-entry view does and blanks sensitive
+  configuration values. Both catalog tools return a `catalogReference`, the
+  value a Git vMCP component uses, built as catalog sync resolves it:
+  `sourceID::entryKey` for an entry synced from Git with an entry key, and
+  `obot::<entry-id>` for any other entry. A detached entry, kept only for
+  running servers, and a Power User workspace entry have none, because sync
+  refuses them.
+- `get_vmcp` returns the full definition without component catalog-entry
+  snapshots or any configured value. Each component's `catalogReference` is the
+  one catalog sync stored or, for a vMCP built in the UI or API, the reference
+  of its catalog entry. It marks fixed policies without a
+  `secretBinding` as `valueSuppliedOutOfBand`, because those values must be
+  supplied again when the vMCP is copied into Git.
+- `search_users` returns each user's role names, which match `obotGroup`
+  subject IDs.
+- `search_groups` searches the configured auth provider, resolved from server
+  state with its group-ID prefix rather than from the caller, whose provider
+  details may not survive the vMCP hop. It returns at most 500 groups and
+  reports `truncated` when the result may be incomplete and `degraded` when the
+  provider could not be listed and only groups seen at past sign-ins are
+  included.
 
 ### Catalog discovery and storage
 
@@ -60,10 +89,10 @@ authenticated caller to the handler so each tool can enforce its own access
 policy. Clients connect to the vMCP's existing URL.
 
 The built-in handler uses stateless Streamable HTTP with JSON responses. The
-tool reuses the catalog query and entry visibility logic from the REST catalog
-list handler, shared through `pkg/api/operations`. It returns compact entry
-metadata. The enclosing vMCP owns the coding agent's MCP session and event
-streams.
+tools reuse REST code where it exists, shared through `pkg/api/operations`: the
+catalog query and entry visibility, the admin user view, and the catalog-entry
+manifest normalization. Reads only the tools need live in `pkg/adminmcp`. The
+enclosing vMCP owns the coding agent's MCP session and event streams.
 
 ## Rationale
 
@@ -92,7 +121,7 @@ permissions for its operation.
 
 The component shares Obot's process and privileges. Administrators choose
 which vMCPs contain it. Automatic vMCP provisioning, additional authentication
-modes, and GitOps authoring are outside this release.
+modes, and write tools are outside this release.
 
 ## References
 

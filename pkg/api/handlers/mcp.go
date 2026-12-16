@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -26,10 +25,6 @@ import (
 	"github.com/obot-platform/obot/pkg/wait"
 	"gorm.io/gorm"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
-)
-
-var (
-	envVarRegex = regexp.MustCompile(`\${([^}]+)}`)
 )
 
 // MCPOAuthChecker will check the OAuth status for an MCP server. This interface breaks an import cycle.
@@ -212,8 +207,8 @@ func ConvertMCPServerCatalogEntry(entry v1.MCPServerCatalogEntry) types.MCPServe
 
 func ConvertMCPServerCatalogEntryWithWorkspace(entry v1.MCPServerCatalogEntry, powerUserWorkspaceID, powerUserID string) types.MCPServerCatalogEntry {
 	// Add extracted env vars directly to the entry
-	addExtractedEnvVarsToCatalogEntry(&entry)
-	entry.Spec.Manifest.OpenAPIConfig = withoutOpenAPISchema(entry.Spec.Manifest.OpenAPIConfig)
+	operations.AddExtractedEnvVarsToCatalogEntryManifest(&entry.Spec.Manifest)
+	entry.Spec.Manifest.OpenAPIConfig = operations.WithoutOpenAPISchema(entry.Spec.Manifest.OpenAPIConfig)
 
 	return types.MCPServerCatalogEntry{
 		Metadata:                  MetadataFrom(&entry),
@@ -825,23 +820,6 @@ func toolsForServer(ctx context.Context, mcpSessionManager *mcp.SessionManager, 
 	return mcp.ConvertTools(gTools, server.Spec.UnsupportedTools)
 }
 
-func extractEnvVars(text string) []string {
-	if text == "" {
-		return nil
-	}
-
-	matches := envVarRegex.FindAllStringSubmatch(text, -1)
-
-	vars := make([]string, 0, len(matches))
-	for _, match := range matches {
-		if len(match) > 1 {
-			vars = append(vars, match[1])
-		}
-	}
-
-	return vars
-}
-
 // addExtractedEnvVars extracts and adds environment variables to the server definition
 func addExtractedEnvVars(server *v1.MCPServer) {
 	// Keep track of existing env vars in the spec to avoid duplicates
@@ -878,7 +856,7 @@ func addExtractedEnvVars(server *v1.MCPServer) {
 	}
 
 	for _, v := range toExtract {
-		for _, env := range extractEnvVars(v) {
+		for _, env := range operations.ExtractEnvVars(v) {
 			if _, exists := existing[env]; !exists {
 				server.Spec.Manifest.Config = append(server.Spec.Manifest.Config, types.MCPConfig{
 					Name:        env,
@@ -888,76 +866,6 @@ func addExtractedEnvVars(server *v1.MCPServer) {
 					Required:    true,
 					Usage:       types.Env,
 				})
-			}
-		}
-	}
-}
-
-// addExtractedEnvVarsToCatalogEntry extracts and adds environment variables to the catalog entry manifest
-func addExtractedEnvVarsToCatalogEntry(entry *v1.MCPServerCatalogEntry) {
-	addExtractedEnvVarsToCatalogEntryManifest(&entry.Spec.Manifest)
-}
-
-func addExtractedEnvVarsToCatalogEntryManifest(manifest *types.MCPServerCatalogEntryManifest) {
-	if manifest == nil {
-		return
-	}
-	// Keep track of existing env vars in the manifest to avoid duplicates
-	existing := make(map[string]struct{})
-	for _, env := range manifest.Config {
-		existing[env.Key] = struct{}{}
-	}
-
-	// Extract variables based on runtime type
-	var toExtract []string
-
-	switch manifest.Runtime {
-	case types.RuntimeUVX:
-		if manifest.UVXConfig != nil {
-			toExtract = append(toExtract, manifest.UVXConfig.Command)
-			if len(manifest.UVXConfig.Args) > 0 {
-				toExtract = append(toExtract, manifest.UVXConfig.Args...)
-			}
-		}
-	case types.RuntimeNPX:
-		if manifest.NPXConfig != nil && len(manifest.NPXConfig.Args) > 0 {
-			toExtract = append(toExtract, manifest.NPXConfig.Args...)
-		}
-	case types.RuntimeContainerized:
-		if manifest.ContainerizedConfig != nil {
-			toExtract = append(toExtract, manifest.ContainerizedConfig.Command)
-			if len(manifest.ContainerizedConfig.Args) > 0 {
-				toExtract = append(toExtract, manifest.ContainerizedConfig.Args...)
-			}
-		}
-	case types.RuntimeRemote:
-		if manifest.RemoteConfig != nil {
-			toExtract = append(toExtract, manifest.RemoteConfig.URLTemplate)
-		}
-	}
-
-	for _, v := range toExtract {
-		for _, env := range extractEnvVars(v) {
-			if _, exists := existing[env]; !exists {
-				if manifest.Runtime != types.RuntimeRemote {
-					manifest.Config = append(manifest.Config, types.MCPConfig{
-						Name:        env,
-						Key:         env,
-						Description: "Automatically detected variable",
-						Sensitive:   true,
-						Required:    true,
-						Usage:       types.Env,
-					})
-				} else if manifest.RemoteConfig != nil {
-					manifest.Config = append(manifest.Config, types.MCPConfig{
-						Name:        env,
-						Key:         env,
-						Description: "Automatically detected variable",
-						Sensitive:   false,
-						Required:    true,
-						Usage:       types.Header,
-					})
-				}
 			}
 		}
 	}
@@ -1009,7 +917,7 @@ func ConvertMCPServer(server v1.MCPServer, credEnv map[string]string) types.MCPS
 		})
 	}
 
-	server.Spec.Manifest.OpenAPIConfig = withoutOpenAPISchema(server.Spec.Manifest.OpenAPIConfig)
+	server.Spec.Manifest.OpenAPIConfig = operations.WithoutOpenAPISchema(server.Spec.Manifest.OpenAPIConfig)
 
 	converted := types.MCPServer{
 		Metadata:                    MetadataFrom(&server),

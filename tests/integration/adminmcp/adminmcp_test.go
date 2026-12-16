@@ -19,6 +19,10 @@ import (
 	"golang.org/x/oauth2"
 )
 
+var (
+	adminToolNames = []string{"search_mcp_catalog_entries", "get_mcp_catalog_entry", "search_users", "search_groups", "search_vmcps", "get_vmcp"}
+)
+
 func TestAdminMCPThroughVMCP(t *testing.T) {
 	const (
 		ownerEmail = "owner@integration.example.com"
@@ -107,9 +111,9 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	ownerClient := connect(t, owner, vmcp.ID, endpoint)
 	tools, err := ownerClient.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 1)
-	tool := tools.Tools[0]
-	require.Equal(t, "list_mcp_catalog_entries", tool.Name)
+	require.ElementsMatch(t, adminToolNames, toolNames(tools))
+	i := slices.IndexFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == "search_mcp_catalog_entries" })
+	tool := tools.Tools[i]
 	require.True(t, tool.Annotations.ReadOnlyHint)
 	result, err := ownerClient.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name})
 	require.NoError(t, err)
@@ -119,10 +123,21 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	require.True(t, ok)
 	require.Contains(t, text.Text, entry.ID)
 
+	// Each lookup reaches its data through the gateway wiring, not only the catalog listing.
+	require.Contains(t, callTool(t, ownerClient, "get_mcp_catalog_entry", map[string]any{"id": entry.ID}), entry.ID)
+	require.Contains(t, callTool(t, ownerClient, "search_users", map[string]any{"query": ownerEmail}), ownerEmail)
+	// Local auth does not list groups, so the configured provider yields none, but the search must succeed.
+	require.Contains(t, callTool(t, ownerClient, "search_groups", nil), `"degraded":false`)
+	require.Contains(t, callTool(t, ownerClient, "search_vmcps", nil), vmcp.ID)
+	vmcpDetails := callTool(t, ownerClient, "get_vmcp", map[string]any{"id": vmcp.ID})
+	require.Contains(t, vmcpDetails, vmcp.ID)
+	require.Contains(t, vmcpDetails, builtin.ID)
+
 	var logs types.AuditLogEventResponse
 	require.Eventually(t, func() bool {
 		owner.Get(t, "/api/mcp-audit-logs?event_type=mcp_call&mcp_id="+vmcp.ID+"&call_identifier="+tool.Name, &logs)
-		return len(logs.Items) == 1
+		// The row is persisted with the request before the response's status is merged in, and reads as unknown until then.
+		return len(logs.Items) == 1 && logs.Items[0].Outcome.Status != types.AuditLogOutcomeStatusUnknown
 	}, 10*time.Second, 200*time.Millisecond)
 	var ownerUser types.User
 	owner.Get(t, "/api/me", &ownerUser)
@@ -175,9 +190,12 @@ func TestAdminMCPThroughVMCP(t *testing.T) {
 	memberClient := connect(t, member, vmcp.ID, endpoint)
 	tools, err = memberClient.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 1)
-	require.Equal(t, tool.Name, tools.Tools[0].Name)
+	require.ElementsMatch(t, adminToolNames, toolNames(tools))
 	requireCatalogListingDenied(t, memberClient, tool.Name)
+	result, err = memberClient.CallTool(t.Context(), &mcp.CallToolParams{Name: "search_users", Arguments: map[string]any{}})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Equal(t, "administrative read access is required to search users", result.Content[0].(*mcp.TextContent).Text)
 	// A Basic member's key cannot reach past the member's role.
 	member.Post(t, "/api/api-keys", map[string]any{
 		"name":         "Obot Admin MCP member key test",
@@ -268,6 +286,25 @@ func requireCatalogListingDenied(t *testing.T, session *mcp.ClientSession, name 
 	message, ok := result.Content[0].(*mcp.TextContent)
 	require.True(t, ok)
 	require.Equal(t, "administrative read access is required to list MCP catalog entries", message.Text)
+}
+
+func callTool(t *testing.T, session *mcp.ClientSession, name string, args map[string]any) string {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+	require.NoError(t, err)
+	require.Len(t, result.Content, 1)
+	text, ok := result.Content[0].(*mcp.TextContent)
+	require.True(t, ok)
+	require.False(t, result.IsError, text.Text)
+	return text.Text
+}
+
+func toolNames(result *mcp.ListToolsResult) []string {
+	names := make([]string, 0, len(result.Tools))
+	for _, tool := range result.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
 }
 
 func entryIDs(list types.MCPServerCatalogEntryList) []string {

@@ -77,14 +77,3 @@ func (h *MCPCatalogHandler) prepareOpenAPIEntry(ctx context.Context, manifest *t
 	manifest.OpenAPIConfig = &config
 	return nil
 }
-
-// withoutOpenAPISchema omits the stored snapshot from API responses. Clients
-// never use it, and it can be up to 1 MiB per entry or server.
-func withoutOpenAPISchema(config *types.OpenAPIRuntimeConfig) *types.OpenAPIRuntimeConfig {
-	if config == nil || config.Schema == nil {
-		return config
-	}
-	c := *config
-	c.Schema = nil
-	return &c
-}
