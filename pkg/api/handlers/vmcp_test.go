@@ -90,7 +90,7 @@ func TestVMCPHandlerRejectsProhibitedRequiredConfiguration(t *testing.T) {
 				err = handler.TriggerUpdate(ctx)
 			}
 			var httpErr *types.ErrHTTP
-			if !errors.As(err, &httpErr) || httpErr.Code != http.StatusBadRequest || !strings.Contains(httpErr.Message, `required configuration "TOKEN" cannot be prohibited`) {
+			if !errors.As(err, &httpErr) || httpErr.Code != http.StatusBadRequest || !strings.Contains(httpErr.Message, `requires configuration "TOKEN": set its policy to fixed (with a value) or userAllowed`) {
 				t.Fatalf("expected 400 for prohibited required configuration, got %v", err)
 			}
 		})

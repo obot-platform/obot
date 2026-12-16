@@ -1036,7 +1036,7 @@ profiles:
 `)
 	require.NoError(t, os.Remove(filepath.Join(dir, "remove.yaml")))
 
-	require.Contains(t, sync()[dir], "required configuration")
+	require.Contains(t, sync()[dir], `requires configuration "TOKEN"`)
 	refused := get("bundle")
 	require.Equal(t, second.Spec.Manifest, refused.Spec.Manifest)
 	require.True(t, refused.DeletionTimestamp.IsZero())
