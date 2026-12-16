@@ -2659,3 +2659,84 @@ func TestVMCPForUserReportsHiddenMissingSource(t *testing.T) {
 		})
 	}
 }
+
+func TestVMCPTriggerUpdateLeavesCatalogSyncedSnapshotsToSync(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// outdatedConnection gives a connection an outdated snapshot to release.
+		outdatedConnection bool
+		wantErr            bool
+	}{
+		{
+			name:    "an outdated component is refused",
+			wantErr: true,
+		},
+		{
+			name:               "an outdated connection snapshot is released",
+			outdatedConnection: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := vmcpCatalogEntryForTest("entry")
+			entry.Spec.Manifest.RemoteConfig = &types.RemoteCatalogConfig{FixedURL: "https://example.com/v1"}
+			storage := newVMCPTestStorage(entry)
+			handler := vmcpHandlerForTest(t, storage)
+			u := principaltest.AsUser(&user.DefaultInfo{UID: "user-1"})
+			created := callVMCPCreate(t, storage, newHandlerTestGateway(t), handler, testVMCPManifest(), u)
+			var parent v1.VMCP
+			require.NoError(t, storage.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: created.ID}, &parent))
+			parent.Spec.SourceURL = "https://github.com/example/catalog"
+			require.NoError(t, storage.Update(t.Context(), &parent))
+			component := parent.Spec.Manifest.Components[0]
+
+			// The entry changes, so the component is behind it. Only catalog sync may adopt that.
+			entry.Spec.Manifest.RemoteConfig = &types.RemoteCatalogConfig{FixedURL: "https://example.com/v2"}
+			require.NoError(t, storage.Update(t.Context(), entry))
+
+			var instance *v1.VMCPInstance
+			if tc.outdatedConnection {
+				legacy := *component.DeepCopy()
+				legacy.SourceDigest = utils.Digest([]any{component, parent.Spec.ComponentStaticConfigurationHashes[component.ID]})
+				legacy.ToolPrefix = "mine_"
+				legacy.CatalogEntry.Manifest.RemoteConfig = &types.RemoteCatalogConfig{FixedURL: "https://example.com/v0"}
+				instance = &v1.VMCPInstance{
+					Name:      "outdated",
+					Namespace: system.DefaultNamespace,
+					Spec: v1.VMCPInstanceSpec{
+						UserID:           "user-1",
+						LegacySlug:       "outdated",
+						Manifest:         types.VMCPInstanceManifest{VMCPID: parent.Name},
+						LegacyComponents: []types.VMCPComponent{legacy},
+					},
+				}
+				require.NoError(t, storage.Create(t.Context(), instance))
+			}
+
+			request := httptest.NewRequest(http.MethodPost, "/api/vmcps/"+created.ID+"/trigger-update", nil)
+			request.SetPathValue("vmcp_id", created.ID)
+			err := handler.TriggerUpdate(api.Context{
+				ResponseWriter: httptest.NewRecorder(),
+				Request:        request,
+				Storage:        storage,
+				User:           u,
+			})
+			if tc.wantErr {
+				var httpErr *types.ErrHTTP
+				require.ErrorAs(t, err, &httpErr)
+				require.Equal(t, http.StatusBadRequest, httpErr.Code)
+				require.Contains(t, httpErr.Message, "catalog sync")
+			} else {
+				require.NoError(t, err)
+			}
+
+			var stored v1.VMCP
+			require.NoError(t, storage.Get(t.Context(), kclient.ObjectKeyFromObject(&parent), &stored))
+			require.Equal(t, parent.Spec.Manifest, stored.Spec.Manifest, "the vMCP keeps its deployed snapshot")
+			if instance != nil {
+				var got v1.VMCPInstance
+				require.NoError(t, storage.Get(t.Context(), kclient.ObjectKeyFromObject(instance), &got))
+				require.Empty(t, got.Spec.LegacyComponents, "the outdated connection snapshot is released")
+			}
+		})
+	}
+}

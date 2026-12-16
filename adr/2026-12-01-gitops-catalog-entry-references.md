@@ -34,6 +34,10 @@ for running servers, are not eligible either.
 Follow latest: adopt configuration updates on successful synchronization and
 validation even without a Git change. This extends current GitOps update
 behavior.
+Catalog-synced vMCPs adopt entry configuration only through synchronization,
+which checks what Git must provide, such as newly required configuration. The
+manual update action only releases outdated snapshots that migrated connections
+retain.
 
 Use `mcpServerCatalogEntryKey` with the existing `sourceID::entryKey` syntax.
 Reserve `obot` as the source ID for references to Obot-managed entries. The
