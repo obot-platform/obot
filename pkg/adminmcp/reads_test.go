@@ -173,35 +173,47 @@ func TestFindUsers(t *testing.T) {
 }
 
 func TestCatalogReference(t *testing.T) {
+	now := metav1.Now()
 	for _, tc := range []struct {
-		name string
-		spec v1.MCPServerCatalogEntrySpec
-		want string
+		name  string
+		entry v1.MCPServerCatalogEntry
+		want  string
 	}{
 		{
-			name: "synced from Git",
-			spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog/", Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}},
-			want: "git.example/catalog::github",
+			name:  "synced from Git",
+			entry: v1.MCPServerCatalogEntry{ObjectMeta: metav1.ObjectMeta{Name: "e1"}, Spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog/", Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}}},
+			want:  "git.example/catalog::github",
 		},
 		{
-			name: "detached after removal from Git",
-			spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog", Detached: true, Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}},
+			name:  "synced from Git without entry key",
+			entry: v1.MCPServerCatalogEntry{ObjectMeta: metav1.ObjectMeta{Name: "e1"}, Spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog"}},
+			want:  "obot::e1",
 		},
 		{
-			name: "source URL without entry key",
-			spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog"},
+			name:  "created in the UI or API",
+			entry: v1.MCPServerCatalogEntry{ObjectMeta: metav1.ObjectMeta{Name: "e1"}, Spec: v1.MCPServerCatalogEntrySpec{Editable: true, Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}}},
+			want:  "obot::e1",
 		},
 		{
-			name: "entry key without source URL",
-			spec: v1.MCPServerCatalogEntrySpec{Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}},
+			name:  "editable with source URL",
+			entry: v1.MCPServerCatalogEntry{ObjectMeta: metav1.ObjectMeta{Name: "e1"}, Spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog", Editable: true, Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}}},
+			want:  "obot::e1",
 		},
 		{
-			name: "editable entry",
-			spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog", Editable: true, Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}},
+			name:  "detached after removal from Git",
+			entry: v1.MCPServerCatalogEntry{ObjectMeta: metav1.ObjectMeta{Name: "e1"}, Spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog", Detached: true, Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}}},
+		},
+		{
+			name:  "Power User workspace",
+			entry: v1.MCPServerCatalogEntry{ObjectMeta: metav1.ObjectMeta{Name: "e1"}, Spec: v1.MCPServerCatalogEntrySpec{PowerUserWorkspaceID: "w1"}},
+		},
+		{
+			name:  "being deleted",
+			entry: v1.MCPServerCatalogEntry{ObjectMeta: metav1.ObjectMeta{Name: "e1", DeletionTimestamp: &now}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, catalogReference(v1.MCPServerCatalogEntry{Spec: tc.spec}))
+			require.Equal(t, tc.want, catalogReference(tc.entry))
 		})
 	}
 }

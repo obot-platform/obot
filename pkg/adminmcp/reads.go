@@ -81,14 +81,18 @@ func findUsers(ctx context.Context, users operations.UserDirectory, caller kuser
 	return slices.DeleteFunc(all, func(u types.User) bool { return !matches(query, u.DisplayName, u.Username, u.Email) }), nil
 }
 
-// catalogReference returns the reference a Git vMCP uses for entry, as catalog sync matches it: the source ID, then the
-// entry key. Sync resolves only entries in Git now, so an entry without an entry key, or one no longer synced from Git
-// (such as a detached entry kept for running servers), cannot be referenced.
+// catalogReference returns the reference a Git vMCP uses for entry, as catalog sync resolves it: sourceID::entryKey for
+// an entry synced from Git with an entry key, and obot::<id> for any other stored entry. Sync refuses detached entries
+// (kept only for running servers), Power User workspace entries, and entries being deleted, so those have none.
 func catalogReference(entry v1.MCPServerCatalogEntry) string {
-	if !entry.IsGitManaged() || entry.Spec.Manifest.EntryKey == "" {
+	switch {
+	case entry.Spec.Detached || entry.Spec.PowerUserWorkspaceID != "" || !entry.DeletionTimestamp.IsZero():
 		return ""
+	case entry.IsGitManaged() && entry.Spec.Manifest.EntryKey != "":
+		return mcp.SourceIDForURL(entry.Spec.SourceURL) + "::" + entry.Spec.Manifest.EntryKey
+	default:
+		return mcp.ObotCatalogSourceID + "::" + entry.Name
 	}
-	return mcp.SourceIDForURL(entry.Spec.SourceURL) + "::" + entry.Spec.Manifest.EntryKey
 }
 
 // componentCatalogReference returns the stored reference of component, or, for a vMCP catalog sync never wrote (one

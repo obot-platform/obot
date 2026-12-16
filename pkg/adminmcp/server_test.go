@@ -266,8 +266,8 @@ func TestSearchCatalogEntries(t *testing.T) {
 					// The reference a Git vMCP needs: the source ID (no scheme, no trailing slash), then the entry key.
 					require.Equal(t, "git.example/catalog::github", item.CatalogReference)
 				case "jira":
-					// An entry without a Git source cannot be referenced from Git.
-					require.Empty(t, item.CatalogReference)
+					// An entry without a Git source is referenced by its stored ID.
+					require.Equal(t, "obot::jira", item.CatalogReference)
 				}
 			}
 			require.ElementsMatch(t, test.want, ids)
@@ -355,7 +355,7 @@ func TestGetCatalogEntry(t *testing.T) {
 
 	_, got, err = getCatalogEntry(req.Context(), nil, getInput{ID: "bare"})
 	require.NoError(t, err)
-	require.Empty(t, got.CatalogReference)
+	require.Equal(t, "obot::bare", got.CatalogReference)
 	require.False(t, got.ToolPreviewAvailable)
 	require.Empty(t, got.Tools)
 }

@@ -115,7 +115,7 @@ type entry struct {
 	SourceURL   string        `json:"sourceURL,omitempty"`
 	EntryKey    string        `json:"entryKey,omitempty"`
 	// CatalogReference is what an agent writes into Git; the raw source URL and entry key do not join into it.
-	CatalogReference string `json:"catalogReference,omitempty" jsonschema:"value for a Git vMCP component's mcpServerCatalogEntryKey; absent when the entry is not synced from Git or has no entry key, in which case a Git vMCP cannot reference it"`
+	CatalogReference string `json:"catalogReference,omitempty" jsonschema:"value for a Git vMCP component's mcpServerCatalogEntryKey; sourceID::entryKey for an entry synced from Git, otherwise obot::<id>; absent for a detached or Power User workspace entry, which a Git vMCP cannot reference"`
 }
 
 type catalogEntries struct {
@@ -208,7 +208,7 @@ type vmcpComponent struct {
 	Name                    string               `json:"name"`
 	MCPCatalogID            string               `json:"mcpCatalogID"`
 	MCPServerCatalogEntryID string               `json:"mcpServerCatalogEntryID"`
-	CatalogReference        string               `json:"catalogReference,omitempty" jsonschema:"value for a Git vMCP component's mcpServerCatalogEntryKey; absent when the entry is not synced from Git or has no entry key, in which case a Git vMCP cannot reference it"`
+	CatalogReference        string               `json:"catalogReference,omitempty" jsonschema:"value for a Git vMCP component's mcpServerCatalogEntryKey; sourceID::entryKey for an entry synced from Git, otherwise obot::<id>; absent for a detached or Power User workspace entry, which a Git vMCP cannot reference"`
 	Configuration           []policyItem         `json:"configuration"`
 	ForceSingleUser         bool                 `json:"forceSingleUser,omitempty"`
 	ToolPrefix              string               `json:"toolPrefix,omitempty"`
