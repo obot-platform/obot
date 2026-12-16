@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -61,6 +62,9 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 	if len(vmcp.Spec.Manifest.Components) == 0 {
 		return ServerConfig{}, types.NewErrBadRequest("cannot connect to a VMCP without components")
 	}
+	if err := checkVMCPComponentSources(vmcp); err != nil {
+		return ServerConfig{}, err
+	}
 	vmcpID := vmcp.Name
 	if instance == nil {
 		instance, err = vmcpaccess.FindInstance(ctx, sm.storageClient, vmcp.Namespace, vmcp.Name, userID)
@@ -73,7 +77,7 @@ func (sm *SessionManager) serverConfigForVMCP(ctx context.Context, vmcp *v1.VMCP
 	}
 
 	if instance == nil {
-		if instance, err = CreateVMCPConnection(ctx, sm.storageClient, vmcp, userID); err != nil {
+		if instance, err = createVMCPConnection(ctx, sm.storageClient, vmcp, userID); err != nil {
 			return ServerConfig{}, err
 		}
 	}
@@ -384,6 +388,13 @@ func contributingProfileIDs(user kuser.Info, vmcp v1.VMCP) []string {
 // CreateVMCPConnection creates userID's connection to vmcp and waits briefly for the controller's first configuration
 // check, so that a slow or stuck controller fails a first connect rather than holding it open.
 func CreateVMCPConnection(ctx context.Context, client kclient.WithWatch, vmcp *v1.VMCP, userID string) (*v1.VMCPInstance, error) {
+	if err := checkVMCPComponentSources(vmcp); err != nil {
+		return nil, err
+	}
+	return createVMCPConnection(ctx, client, vmcp, userID)
+}
+
+func createVMCPConnection(ctx context.Context, client kclient.WithWatch, vmcp *v1.VMCP, userID string) (*v1.VMCPInstance, error) {
 	instance, err := wait.For(ctx, client, newVMCPConnection(vmcp, userID), func(i *v1.VMCPInstance) (bool, error) {
 		return i.Status.ConfigurationCheckHash != "", nil
 	}, wait.Option{Timeout: 15 * time.Second, Create: true})
@@ -391,6 +402,22 @@ func CreateVMCPConnection(ctx context.Context, client kclient.WithWatch, vmcp *v
 		return nil, fmt.Errorf("failed to create vMCP connection: %w", err)
 	}
 	return instance, nil
+}
+
+// checkVMCPComponentSources refuses a GitOps vMCP whose catalog entry was deleted.
+// DetectDrift sets SourceMissing when an entry it read changes, so this needs no
+// storage reads. Personal and UI-managed vMCPs retain their snapshot behavior.
+func checkVMCPComponentSources(vmcp *v1.VMCP) error {
+	if vmcp.Spec.SourceURL == "" {
+		return nil
+	}
+	for _, status := range vmcp.Status.Components {
+		if status.SourceMissing {
+			// Callers may not be allowed to see the component, so the message does not name it.
+			return types.NewErrHTTP(http.StatusServiceUnavailable, "vMCP is unavailable because a catalog entry it uses is missing")
+		}
+	}
+	return nil
 }
 
 func newVMCPConnection(vmcp *v1.VMCP, userID string) *v1.VMCPInstance {

@@ -133,6 +133,7 @@ func (a *App) Stop() error {
 }
 
 func serverConfig(httpPort, storagePort int, workDir string) services.Config {
+	// The SQLite driver only honors _pragma DSN params. Starting in WAL keeps the composite MCP store's WAL switch from failing against startup writes.
 	return services.Config{
 		GitMaxRepoSizeMB:                  100,
 		HTTPListenPort:                    httpPort,
@@ -141,7 +142,7 @@ func serverConfig(httpPort, storagePort int, workDir string) services.Config {
 		MCPOAuthClientExpiration:          "30d",
 		DisableUpdateCheck:                true,
 		StorageListenPort:                 storagePort,
-		DSN:                               "sqlite://file:" + filepath.Join(workDir, "obot.db") + "?_journal=WAL&_busy_timeout=30000",
+		DSN:                               "sqlite://file:" + filepath.Join(workDir, "obot.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(30000)",
 		DailyUserInputTokenLimit:          -1,
 		DailyUserOutputTokenLimit:         -1,
 		UnauthenticatedRateLimit:          100,

@@ -175,6 +175,10 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	mcpCatalog.Status.SyncErrors = make(map[string]string)
 
 	for _, sourceURL := range mcpCatalog.Spec.SourceURLs {
+		if mcp.SourceIDForURL(sourceURL) == mcp.ObotCatalogSourceID {
+			addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, fmt.Sprintf("catalog source ID %q is reserved", mcp.ObotCatalogSourceID))
+			continue
+		}
 		credentialID := mcpCatalog.Spec.SourceURLGitCredentialIDs[sourceURL]
 		token, err := gitcredential.ResolveOrReveal(req.Ctx, req.Client, h.gatewayClient, mcpCatalog.Namespace, credentialID, sourceURL, mcpCatalog.Name, CatalogCredentialToolName)
 		if errors.Is(err, gitcredential.ErrLegacyCredential) {
@@ -213,7 +217,20 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	for sourceURL, errMsg := range staticConfigurationErrors {
 		addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, errMsg)
 	}
-	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs)
+	// Entries removed from complete reads cannot be referenced, even though they are only
+	// deleted once the whole sync succeeds.
+	var removedEntries map[string]struct{}
+	if len(mcpCatalog.Status.SyncErrors) == 0 {
+		removed, err := removedCatalogEntries(req.Ctx, req.Client, mcpCatalog, toAdd)
+		if err != nil {
+			return err
+		}
+		removedEntries = make(map[string]struct{}, len(removed))
+		for _, entry := range removed {
+			removedEntries[entry.Name] = struct{}{}
+		}
+	}
+	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, removedEntries)
 	if err != nil {
 		return err
 	}
@@ -257,6 +274,21 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		if err != nil {
 			return fmt.Errorf("failed to move tunnel assignments to renamed entries: %w", err)
 		}
+		// Missing entries cannot be reconciled safely from a partial desired set, and a vMCP
+		// retained after an error or refusal may still snapshot them. Deleting after the apply
+		// keeps a vMCP that moves to another entry from briefly referencing a deleted one.
+		if len(mcpCatalog.Status.SyncErrors) == 0 {
+			// The old object of a renamed entry holds its assignment until the move takes it, so it is kept this pass:
+			// deleting or detaching it first would leave a moment with no assignment, when a tunnel change could pass its
+			// checks, and would lose an administrator's change made before the move.
+			kept := slices.Clone(toAdd)
+			for _, move := range moves {
+				kept = append(kept, &v1.MCPServerCatalogEntry{Name: move.from.Name, Namespace: move.from.Namespace})
+			}
+			if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, kept, retainedVMCPs); err != nil {
+				return err
+			}
+		}
 		// A full sync kept the old objects of moved assignments; sync again so it removes them now that they hold none.
 		resync := moved && len(mcpCatalog.Status.SyncErrors) == 0
 		if forceSync || resync {
@@ -283,16 +315,6 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		return applyObjects()
 	}
 
-	// The old object of a renamed entry holds its assignment until the move takes it, so it is kept this pass: deleting
-	// or detaching it first would leave a moment with no assignment, when a tunnel change could pass its checks, and
-	// would lose an administrator's change made before the move.
-	retained := slices.Clone(toAdd)
-	for _, move := range moves {
-		retained = append(retained, &v1.MCPServerCatalogEntry{Name: move.from.Name, Namespace: move.from.Namespace})
-	}
-	if err := reconcileRemovedEntries(req.Ctx, req.Client, mcpCatalog, retained); err != nil {
-		return err
-	}
 	if err := reconcileRemovedVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, retainedVMCPs); err != nil {
 		return err
 	}
@@ -585,33 +607,42 @@ func clearTunnelAssignment(ctx context.Context, c kclient.Client, key kclient.Ob
 	})
 }
 
-func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object) error {
+// removedCatalogEntries returns the catalog's source-managed entries that are not desired.
+func removedCatalogEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object) ([]v1.MCPServerCatalogEntry, error) {
 	desiredNames := make(map[string]struct{}, len(desired))
 	for _, obj := range desired {
 		if entry, ok := obj.(*v1.MCPServerCatalogEntry); ok {
 			desiredNames[entry.Name] = struct{}{}
 		}
 	}
+	var entries v1.MCPServerCatalogEntryList
+	if err := c.List(ctx, &entries, kclient.InNamespace(catalog.Namespace), kclient.MatchingFields{"spec.mcpCatalogName": catalog.Name}); err != nil {
+		return nil, fmt.Errorf("failed to list catalog entries: %w", err)
+	}
+	var removed []v1.MCPServerCatalogEntry
+	for _, entry := range entries.Items {
+		if _, ok := desiredNames[entry.Name]; !ok && entry.Spec.SourceURL != "" {
+			removed = append(removed, entry)
+		}
+	}
+	return removed, nil
+}
+
+// reconcileRemovedEntries deletes entries no longer in the desired set, detaching those still used
+// by servers or by retained vMCPs, which keep serving their saved snapshots.
+func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, desired []kclient.Object, retained map[string]struct{}) error {
+	removed, err := removedCatalogEntries(ctx, c, catalog, desired)
+	if err != nil {
+		return err
+	}
 	configuredSources := make(map[string]struct{}, len(catalog.Spec.SourceURLs))
 	for _, sourceURL := range catalog.Spec.SourceURLs {
 		configuredSources[mcp.SourceIDForURL(sourceURL)] = struct{}{}
 	}
 
-	var entries v1.MCPServerCatalogEntryList
-	if err := c.List(ctx, &entries, kclient.InNamespace(catalog.Namespace), kclient.MatchingFields{"spec.mcpCatalogName": catalog.Name}); err != nil {
-		return fmt.Errorf("failed to list catalog entries: %w", err)
-	}
-
 	missingNames := make(map[string]struct{})
-	for i := range entries.Items {
-		entry := &entries.Items[i]
-		if _, ok := desiredNames[entry.Name]; ok {
-			continue
-		}
-		if entry.Spec.SourceURL == "" {
-			continue
-		}
-
+	for i := range removed {
+		entry := &removed[i]
 		if _, configured := configuredSources[mcp.SourceIDForURL(entry.Spec.SourceURL)]; !configured {
 			if err := c.Delete(ctx, entry); err != nil && !apierrors.IsNotFound(err) {
 				return fmt.Errorf("failed to delete catalog entry %q from removed source: %w", entry.Name, err)
@@ -640,6 +671,29 @@ func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.
 		}
 	}
 
+	// Component servers name their entry only once created (shared ones with the vMCP, per-user
+	// ones on first connection), so the server check above misses components without one.
+	// Pruning only runs without sync errors, so retained vMCPs here are the version-skipped ones;
+	// detaching their entries keeps them serving their snapshots instead of reporting them missing.
+	if len(retained) > 0 {
+		var vmcps v1.VMCPList
+		if err := c.List(ctx, &vmcps, kclient.InNamespace(catalog.Namespace)); err != nil {
+			return fmt.Errorf("failed to list vMCPs for removed catalog entries: %w", err)
+		}
+		for _, vmcp := range vmcps.Items {
+			if _, ok := retained[vmcp.Name]; !ok {
+				continue
+			}
+			for _, component := range vmcp.Spec.Manifest.Components {
+				entryName := component.MCPServerCatalogEntryID
+				if _, missing := missingNames[entryName]; missing {
+					referencedNames = append(referencedNames, entryName)
+					delete(missingNames, entryName)
+				}
+			}
+		}
+	}
+
 	for entryName := range missingNames {
 		entry := &v1.MCPServerCatalogEntry{Name: entryName, Namespace: catalog.Namespace}
 		if err := c.Delete(ctx, entry); err != nil && !apierrors.IsNotFound(err) {
@@ -652,7 +706,7 @@ func reconcileRemovedEntries(ctx context.Context, c kclient.Client, catalog *v1.
 		if err := detachCatalogEntry(ctx, c, catalog, entryName); err != nil {
 			return fmt.Errorf("failed to detach catalog entry %q: %w", entryName, err)
 		}
-		slog.Info("Detached removed MCP catalog entry with active servers", "catalog", catalog.Name, "entry", entryName)
+		slog.Info("Detached removed MCP catalog entry still in use", "catalog", catalog.Name, "entry", entryName)
 	}
 
 	return nil

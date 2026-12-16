@@ -70,6 +70,13 @@ func (h *Handler) SyncStatus(req router.Request, _ router.Response) error {
 		if err, ok := errors.AsType[*types.ErrHTTP](component.CatalogEntry.Manifest.RemoteConfig.ValidateRequiredTunnel()); status.Error == "" && ok {
 			status.Error = err.Message
 		}
+		if vmcp.Spec.SourceURL != "" && status.SourceMissing {
+			status.Error = strings.Join(slices.DeleteFunc([]string{
+				fmt.Sprintf("catalog entry %q is missing", component.MCPServerCatalogEntryID),
+				// The configuration or tunnel error reported so far.
+				status.Error,
+			}, func(message string) bool { return message == "" }), "; ")
+		}
 		if ref := vmcpconfig.ComponentOAuthCredentialReference(component); status.Error == "" && ref != "" {
 			checkHash, err := vmcpconfig.OAuthCredentialCheckHash(req, vmcp.Namespace, ref, component.MCPServerCatalogEntryID)
 			if err != nil {

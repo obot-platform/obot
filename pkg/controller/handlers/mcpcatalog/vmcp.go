@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
@@ -36,7 +38,7 @@ type catalogAgentIDs struct {
 // versionSkippedRefs are unavailable on this Obot version, like the entry, and are left out
 // without reporting a sync error. An existing vMCP left out this way is returned in retained, so
 // that it is kept as it is rather than removed, with its servers and configuration.
-func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
+func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}, removedEntries map[string]struct{}) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
 	entries := make([]kclient.Object, 0, len(objs))
 	vmcps := make([]*v1.VMCP, 0)
 	entriesByRef := make(map[string]*v1.MCPServerCatalogEntry)
@@ -83,6 +85,49 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		}
 
 		existingByName[existing.Name] = existing
+	}
+
+	// The reserved source resolves stored resource IDs across Obot's catalogs.
+	if slices.ContainsFunc(vmcps, func(vmcp *v1.VMCP) bool {
+		return slices.ContainsFunc(vmcp.Spec.Manifest.Components, func(component types.VMCPComponent) bool {
+			return strings.HasPrefix(component.MCPServerCatalogEntryID, sourceRef(mcp.ObotCatalogSourceID, ""))
+		})
+	}) {
+		var stored v1.MCPServerCatalogEntryList
+		if err := c.List(ctx, &stored, kclient.InNamespace(catalog.Namespace)); err != nil {
+			return nil, nil, nil, fmt.Errorf("failed to list Obot catalog entries: %w", err)
+		}
+		deletingEntries := make(map[string]struct{})
+		versionSkippedRefs = maps.Clone(versionSkippedRefs)
+		for i := range stored.Items {
+			entry := &stored.Items[i]
+			// A Git entry of this catalog that is outside the supported Obot version range is
+			// version-skipped under its obot:: ID too. Check before the exclusions below, which
+			// would otherwise report it as missing, including once it has been detached.
+			if entry.Spec.MCPCatalogName == catalog.Name && entry.Spec.SourceURL != "" && entry.Spec.Manifest.EntryKey != "" {
+				if _, skipped := versionSkippedRefs[sourceRef(mcp.SourceIDForURL(entry.Spec.SourceURL), entry.Spec.Manifest.EntryKey)]; skipped {
+					versionSkippedRefs[sourceRef(mcp.ObotCatalogSourceID, entry.Name)] = struct{}{}
+					continue
+				}
+			}
+			// Power User workspace entries are personal, and detached entries were removed from
+			// their source and only kept for running servers, so Git sources cannot reference them.
+			if _, removed := removedEntries[entry.Name]; removed || entry.Spec.PowerUserWorkspaceID != "" || entry.Spec.Detached {
+				continue
+			}
+			if entry.DeletionTimestamp.IsZero() {
+				entriesByRef[sourceRef(mcp.ObotCatalogSourceID, entry.Name)] = entry
+			} else {
+				deletingEntries[entry.Name] = struct{}{}
+			}
+		}
+		for _, obj := range entries {
+			entry := obj.(*v1.MCPServerCatalogEntry)
+			ref := sourceRef(mcp.ObotCatalogSourceID, entry.Name)
+			if _, deleting := deletingEntries[entry.Name]; !deleting {
+				entriesByRef[ref] = entry
+			}
+		}
 	}
 
 	retained = make(map[string]struct{})
@@ -193,6 +238,9 @@ func validateCatalogVMCPStaticConfiguration(manifest types.VMCPManifest, staticC
 func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL string, entriesByRef map[string]*v1.MCPServerCatalogEntry, versionSkippedRefs map[string]struct{}) error {
 	sourceID := mcp.SourceIDForURL(sourceURL)
 	vmcp.Spec.ComponentCatalogReferences = make(map[string]string)
+	// A version skip is reported only once every other component resolves, so it cannot hide a
+	// real resolution error that blocks pruning, such as a component whose source was removed.
+	var versionSkipped error
 	for index := range vmcp.Spec.Manifest.Components {
 		component := &vmcp.Spec.Manifest.Components[index]
 		refSourceID, entryKey, _, valid := parseSourceRef(sourceID, component.MCPServerCatalogEntryID)
@@ -201,10 +249,11 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 		}
 		reference := sourceRef(refSourceID, entryKey)
 		entry := entriesByRef[reference]
-		if _, skipped := versionSkippedRefs[reference]; entry == nil && skipped {
-			return fmt.Errorf("component %q: %w", component.MCPServerCatalogEntryID, errComponentVersionSkipped)
-		}
 		if entry == nil {
+			if _, skipped := versionSkippedRefs[reference]; skipped {
+				versionSkipped = fmt.Errorf("component %q: %w", component.MCPServerCatalogEntryID, errComponentVersionSkipped)
+				continue
+			}
 			return fmt.Errorf("component catalog entry %q was not found", component.MCPServerCatalogEntryID)
 		}
 
@@ -266,7 +315,7 @@ func resolveCatalogVMCPComponents(vmcp *v1.VMCP, existing *v1.VMCP, sourceURL st
 		}
 		vmcp.Spec.ComponentCatalogReferences[component.ID] = reference
 	}
-	return nil
+	return versionSkipped
 }
 
 func existingComponents(vmcp *v1.VMCP) []types.VMCPComponent {

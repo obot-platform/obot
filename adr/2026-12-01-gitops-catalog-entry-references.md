@@ -1,6 +1,6 @@
 # 2026-12-01: Compose GitOps vMCPs from Obot-managed catalog entries
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
 - **Supersedes:** None
 - **Superseded by:** None
@@ -21,15 +21,23 @@ vMCP definition is unchanged.
 The [original draft](https://github.com/obot-platform/obot/pull/8585) informed
 this proposal.
 
-## Proposed decision
+## Decision
 
 Allow GitOps vMCPs to compose Obot-managed and Git-sourced entries.
 
-Any MCP server catalog entry in Obot is eligible to be referenced.
+Any MCP server catalog entry in an Obot catalog is eligible to be referenced.
+Entries in Power User workspaces are not, because a catalog source's
+committers would otherwise be able to expose a Power User's personal servers.
+Detached entries, which were removed from their Git source and are kept only
+for running servers, are not eligible either.
 
 Follow latest: adopt configuration updates on successful synchronization and
 validation even without a Git change. This extends current GitOps update
 behavior.
+Catalog-synced vMCPs adopt entry configuration only through synchronization,
+which checks what Git must provide, such as newly required configuration. The
+manual update action only releases outdated snapshots that migrated connections
+retain.
 
 Use `mcpServerCatalogEntryKey` with the existing `sourceID::entryKey` syntax.
 Reserve `obot` as the source ID for references to Obot-managed entries. The
@@ -50,14 +58,16 @@ components:
     mcpServerCatalogEntryKey: obot::default-internal-search-k7q9m
 ```
 
-Consider a copy-ID button on the catalog entry details page so administrators
-can obtain the reference without extracting it from the URL.
+The catalog entry details page has a copy icon for the full `obot::<id>`
+reference. The ID is also the path segment after `/mcp-servers/c/` in the
+details URL and is available from the API.
 
-Failed automatic updates retain the last working snapshot and report the
-failure; new vMCPs remain undeployed. Valid access reductions and confirmed Git
-removal of definitions or components still apply despite update failures.
-Confirm removals from successful, sufficiently complete source reads; failed or
-incomplete reads do not establish deletion.
+Failed synchronization is handled as it already is for GitOps vMCPs: a failed
+automatic update, including one caused by a referenced entry that fails to
+resolve or validate, leaves the vMCP as last deployed, including its access,
+until a sync succeeds, and reports the failure; new vMCPs remain undeployed.
+As before, definitions and entries removed from Git are deleted only by a sync
+without errors.
 
 Confirmed entry deletion makes the entire referencing vMCP unavailable. Retain
 configuration for repair and report the missing source through existing status
@@ -81,11 +91,31 @@ for the initial implementation: revision management adds complexity and can
 leave deployed entries outdated. Optional revision pinning may be considered
 separately as a follow-up.
 
+Applying parts of a failed sync was considered: keeping a failing component on
+its deployed snapshot while the rest of the Git definition applies, applying
+access reductions in Git to the deployed vMCP, and deleting definitions removed
+from Git while other parts of the sync fail. These proved too complex to keep
+correct across validation failures, version skips, incomplete source reads, and
+compute-limit refusals, so failed syncs keep the existing all-or-nothing
+behavior.
+
 ## Consequences
 
 Catalog edits can change deployments without a Git change. Entry deletion
 interrupts all referencing vMCPs. Environment promotion requires local
 references; reverting Git alone does not restore earlier catalog configuration.
+Values fixed in Git get the same URL template host check as a user's values for
+`obot::` components. When the entry's template pins a domain, catalog source
+committers cannot send its static configuration or OAuth credential to a host
+the entry does not allow. A template whose whole host is a variable, such as
+`https://${HOST}/mcp` or `${BASE_URL}/mcp`, lets users choose the host, so it
+also lets committers send those secrets to any host. Committers can still expose
+the entry to the vMCP's users and set its other configuration.
+Because a failed update applies nothing, an access reduction in Git, such as
+removing a user from a profile, waits until the whole update succeeds. An entry
+edit that breaks validation therefore also holds back unrelated access changes
+to every vMCP that references it, and any sync error in the catalog holds back
+deleting vMCPs and entries removed from Git.
 
 ## References
 

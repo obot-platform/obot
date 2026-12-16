@@ -147,6 +147,12 @@ func vmcpForUser(req api.Context, vmcp v1.VMCP) v1.VMCP {
 	}
 	manifest.Profiles = vmcpconfig.CallerProfiles(req.User, vmcp)
 
+	// A GitOps vMCP with a missing catalog entry refuses every connection, including ones that
+	// only use visible components, so check before hiding statuses.
+	sourceMissing := vmcp.Spec.SourceURL != "" && slices.ContainsFunc(vmcp.Status.Components, func(status v1.VMCPComponentStatus) bool {
+		return status.SourceMissing
+	})
+
 	// Component statuses are keyed by name. Readiness only reflects the visible components.
 	visible := make(map[string]struct{}, len(manifest.Components))
 	for _, component := range manifest.Components {
@@ -156,7 +162,7 @@ func vmcpForUser(req api.Context, vmcp v1.VMCP) v1.VMCP {
 		_, ok := visible[status.Name]
 		return !ok
 	})
-	vmcp.Status.Ready = len(vmcp.Status.Components) == len(manifest.Components) && !slices.ContainsFunc(vmcp.Status.Components, func(status v1.VMCPComponentStatus) bool {
+	vmcp.Status.Ready = !sourceMissing && len(vmcp.Status.Components) == len(manifest.Components) && !slices.ContainsFunc(vmcp.Status.Components, func(status v1.VMCPComponentStatus) bool {
 		return !status.Ready
 	})
 	return vmcp
@@ -356,8 +362,16 @@ func (h *VMCPHandler) Update(req api.Context) error {
 
 // TriggerUpdate adopts current catalog snapshots in one resource update. It does
 // not change policies or credentials; ordinary edits never refresh snapshots.
+// A catalog-synced vMCP adopts snapshots only through catalog sync, which checks
+// what Git must provide, so for one it only releases outdated connection snapshots.
 func (h *VMCPHandler) TriggerUpdate(req api.Context) error {
 	var vmcp v1.VMCP
+	if err := req.Get(&vmcp, req.PathValue("vmcp_id")); err != nil {
+		return err
+	}
+	if vmcp.Spec.SourceURL != "" {
+		return releaseCatalogVMCPConnectionSnapshots(req, vmcp)
+	}
 	// Controllers write the vMCP's status concurrently, so reload and retry on conflict.
 	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 		if err := req.Get(&vmcp, req.PathValue("vmcp_id")); err != nil {
@@ -380,6 +394,22 @@ func (h *VMCPHandler) TriggerUpdate(req api.Context) error {
 	}
 	// Release snapshots only after the update is published. Drift detection keeps reporting
 	// snapshots that remain, so a failed release is completed by triggering the update again.
+	return releaseOutdatedLegacyComponents(req, vmcp)
+}
+
+// releaseCatalogVMCPConnectionSnapshots releases the outdated snapshots that a catalog-synced vMCP's
+// connections retain, and refuses the update when there are none, since only catalog sync updates
+// the vMCP itself.
+func releaseCatalogVMCPConnectionSnapshots(req api.Context, vmcp v1.VMCP) error {
+	var instances v1.VMCPInstanceList
+	if err := req.List(&instances, kclient.MatchingFields{"spec.manifest.vmcpID": vmcp.Name}); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(instances.Items, func(instance v1.VMCPInstance) bool {
+		return releaseOutdatedLegacyComponentsOf(vmcp, instance.DeepCopy())
+	}) {
+		return types.NewErrBadRequest("catalog synced vMCP %s is updated by catalog sync", vmcp.Name)
+	}
 	return releaseOutdatedLegacyComponents(req, vmcp)
 }
 

@@ -51,6 +51,19 @@
 		<span class="status status-warning" aria-hidden="true"></span>
 		<span>{m.core_mcp_value_configuration_required()}</span>
 	</div>
+{:else if openUpdateConfirm && ctx.missingCatalogEntry && ctx.canUpdate}
+	<button
+		class={twMerge(badgeClass, 'badge-warning')}
+		onclick={(e) => {
+			e.stopPropagation();
+			// The update dialog explains catalog ownership and the recorded reasons. It re-reads the
+			// vMCP, so if sync restored the entry it can offer the real update instead.
+			openUpdateConfirm(vmcp, () => updateVMcp(vmcp, onUpdated, () => destroyed));
+		}}
+	>
+		<span class="status status-warning"></span>
+		{m.vmcps_catalog_entry_missing()}
+	</button>
 {:else if openUpdateConfirm && ctx.needsUpdate && ctx.canUpdate}
 	<button
 		class={twMerge(badgeClass, 'badge-primary')}

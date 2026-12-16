@@ -210,6 +210,37 @@ func TestComponentTargetChecksTheTemplateHost(t *testing.T) {
 	require.True(t, errors.As(err, &httpErr), "error %v", err)
 	require.Equal(t, http.StatusBadRequest, httpErr.Code)
 	require.NotContains(t, httpErr.Message, "datadoghq.eu")
+
+	// A GitOps vMCP's fixed values come from its catalog source's committers. For a component that
+	// references an entry of the same catalog's sources they still count as admin text, but an obot::
+	// reference reaches any catalog's entries, so there they cannot move the entry's host.
+	for _, tc := range []struct {
+		reference string
+		wantErr   bool
+	}{
+		{
+			reference: "example.com/catalog::templated",
+		},
+		{
+			reference: "obot::templated",
+			wantErr:   true,
+		},
+	} {
+		vmcp = f.vmcp(t)
+		vmcp.Spec.UserID = ""
+		vmcp.Spec.SourceURL = "https://example.com/catalog"
+		vmcp.Spec.ComponentCatalogReferences = map[string]string{"templated": tc.reference}
+		require.NoError(t, f.storage.Update(t.Context(), &vmcp))
+		fix(f.vmcp(t))
+		result, err = f.sm.ComponentTarget(t.Context(), f.vmcp(t), f.component(t, "templated"))
+		if !tc.wantErr {
+			require.NoError(t, err, tc.reference)
+			require.Equal(t, vmcpaccess.ComponentTarget{URL: "https://acme.mcp.datadoghq.eu/mcp"}, result, tc.reference)
+			continue
+		}
+		require.True(t, errors.As(err, &httpErr), "%s: error %v", tc.reference, err)
+		require.Equal(t, http.StatusBadRequest, httpErr.Code, tc.reference)
+	}
 }
 
 // TestComponentHopRefusesAGrantForAnotherURL connects agent 7 to its dedicated server of a hostname-constrained
