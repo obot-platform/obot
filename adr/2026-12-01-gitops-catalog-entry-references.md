@@ -105,10 +105,12 @@ Catalog edits can change deployments without a Git change. Entry deletion
 interrupts all referencing vMCPs. Environment promotion requires local
 references; reverting Git alone does not restore earlier catalog configuration.
 Values fixed in Git get the same URL template host check as a user's values for
-`obot::` components, so catalog source committers cannot send a referenced
-entry's static configuration or OAuth credential to a host the entry does not
-allow. They can still expose the entry to the vMCP's users and set its other
-configuration.
+`obot::` components. When the entry's template pins a domain, catalog source
+committers cannot send its static configuration or OAuth credential to a host
+the entry does not allow. A template whose whole host is a variable, such as
+`https://${HOST}/mcp` or `${BASE_URL}/mcp`, lets users choose the host, so it
+also lets committers send those secrets to any host. Committers can still expose
+the entry to the vMCP's users and set its other configuration.
 Because a failed update applies nothing, an access reduction in Git, such as
 removing a user from a profile, waits until the whole update succeeds. An entry
 edit that breaks validation therefore also holds back unrelated access changes

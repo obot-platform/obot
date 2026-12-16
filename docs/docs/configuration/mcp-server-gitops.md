@@ -199,10 +199,14 @@ details URL (`/mcp-servers/c/<id>`) and the entry's `id` in the API.
 An `obot::` reference can name any entry in an Obot catalog, including other
 catalogs, and no access check applies. Anyone who can push to a catalog source
 can therefore expose those entries, with their OAuth configuration, to the
-users in the vMCP's profiles. Values a vMCP fixes in Git cannot change the host
-of an `obot::` entry's URL template unless they match one of the entry's
-options, but they can still set the entry's other configuration. Only add
-sources whose committers you trust with the entries' secrets. Entries in Power User
+users in the vMCP's profiles. When an `obot::` entry's URL template pins a
+domain, as in `https://${REGION}.api.example.com/mcp`, values a vMCP fixes in
+Git cannot change that domain unless they match one of the entry's options. A
+template whose whole host is a variable, such as `https://${HOST}/mcp` or
+`${BASE_URL}/mcp`, lets committers send the entry's static configuration and
+OAuth credentials to any host. Committers can also set the entry's other
+configuration. Only add sources whose committers you trust with the entries'
+secrets. Entries in Power User
 workspaces cannot be referenced, nor can entries removed from Git that Obot
 keeps only for running servers.
 :::
