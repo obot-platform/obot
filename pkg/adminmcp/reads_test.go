@@ -171,3 +171,37 @@ func TestFindUsers(t *testing.T) {
 	_, err := findUsers(t.Context(), directoryUsers{}, basic, "")
 	require.ErrorContains(t, err, "search users")
 }
+
+func TestCatalogReference(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		spec v1.MCPServerCatalogEntrySpec
+		want string
+	}{
+		{
+			name: "synced from Git",
+			spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog/", Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}},
+			want: "git.example/catalog::github",
+		},
+		{
+			name: "detached after removal from Git",
+			spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog", Detached: true, Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}},
+		},
+		{
+			name: "source URL without entry key",
+			spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog"},
+		},
+		{
+			name: "entry key without source URL",
+			spec: v1.MCPServerCatalogEntrySpec{Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}},
+		},
+		{
+			name: "editable entry",
+			spec: v1.MCPServerCatalogEntrySpec{SourceURL: "https://git.example/catalog", Editable: true, Manifest: types.MCPServerCatalogEntryManifest{EntryKey: "github"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, catalogReference(v1.MCPServerCatalogEntry{Spec: tc.spec}))
+		})
+	}
+}

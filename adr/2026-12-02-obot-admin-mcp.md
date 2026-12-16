@@ -42,7 +42,8 @@ material:
   returns the manifest as the REST single-entry view does and blanks sensitive
   configuration values. Both catalog tools return a `catalogReference`, the
   `sourceID::entryKey` value a Git vMCP component uses, built as catalog sync
-  matches it; an entry without a Git source and entry key has none.
+  matches it; an entry without an entry key, or no longer synced from Git
+  (such as one detached and kept only for running servers), has none.
 - `get_vmcp` returns the full definition without component catalog-entry
   snapshots or any configured value. Each component's `catalogReference` is the
   one catalog sync stored or, for a vMCP built in the UI or API, the reference

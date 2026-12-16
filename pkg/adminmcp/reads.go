@@ -82,9 +82,10 @@ func findUsers(ctx context.Context, users operations.UserDirectory, caller kuser
 }
 
 // catalogReference returns the reference a Git vMCP uses for entry, as catalog sync matches it: the source ID, then the
-// entry key. An entry without both cannot be referenced from Git.
+// entry key. Sync resolves only entries in Git now, so an entry without an entry key, or one no longer synced from Git
+// (such as a detached entry kept for running servers), cannot be referenced.
 func catalogReference(entry v1.MCPServerCatalogEntry) string {
-	if entry.Spec.SourceURL == "" || entry.Spec.Manifest.EntryKey == "" {
+	if !entry.IsGitManaged() || entry.Spec.Manifest.EntryKey == "" {
 		return ""
 	}
 	return mcp.SourceIDForURL(entry.Spec.SourceURL) + "::" + entry.Spec.Manifest.EntryKey
