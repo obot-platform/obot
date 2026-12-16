@@ -105,13 +105,6 @@ export function vmcpNeedsCatalogSync(vmcp: VMCP): boolean {
 	);
 }
 
-// Components whose catalog update is blocked, with why catalog sync kept their last working version.
-export function vmcpUpdateErrors(vmcp: VMCP): { name: string; error: string }[] {
-	return (vmcp.status?.components ?? []).flatMap((component) =>
-		component.updateError ? [{ name: component.name, error: component.updateError }] : []
-	);
-}
-
 export function mcpServerNeedsStaticOAuthConfiguration(entry: MCPCatalogEntry): boolean {
 	return Boolean(
 		entry.manifest.runtime === 'remote' &&

@@ -35,7 +35,6 @@ import {
 	vmcpHasMissingCatalogEntry,
 	vmcpNeedsAdminConfiguration,
 	vmcpNeedsCatalogSync,
-	vmcpUpdateErrors,
 	vmcpNeedsUpdate,
 	vmcpOutdatedComponents,
 	vmcpUpdateConfigurationTargets
@@ -1140,20 +1139,6 @@ describe('configurationWithRevealedValues', () => {
 				secretBinding: { name: 'gitlab-secret', key: 'gitlab_key' }
 			}
 		]);
-	});
-});
-
-describe('vmcpUpdateErrors', () => {
-	it('lists the components whose update is blocked', () => {
-		const vmcp = createVMCP({
-			status: {
-				components: [
-					{ name: 'GitHub', needsUpdate: true, updateError: 'boom' },
-					{ name: 'Jira', needsUpdate: true }
-				]
-			}
-		});
-		expect(vmcpUpdateErrors(vmcp)).toEqual([{ name: 'GitHub', error: 'boom' }]);
 	});
 });
 

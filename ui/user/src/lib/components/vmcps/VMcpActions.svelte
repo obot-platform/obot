@@ -17,8 +17,7 @@
 		vmcpComponentId,
 		vmcpManifest,
 		vmcpNeedsCatalogSync,
-		vmcpUpdateConfigurationTargets,
-		vmcpUpdateErrors
+		vmcpUpdateConfigurationTargets
 	} from '$lib/services/vmcps/utils';
 	import { notifications, mcpServersAndEntries, profile, vmcpInstances } from '$lib/stores';
 	import Confirm from '../Confirm.svelte';
@@ -321,7 +320,6 @@
 />
 
 {#if pendingUpdateVMcp && isCatalogSyncedVMcp(pendingUpdateVMcp) && vmcpNeedsCatalogSync(pendingUpdateVMcp)}
-	{@const blocked = vmcpUpdateErrors(pendingUpdateVMcp)}
 	<!-- Catalog sync owns this vMCP, so explain instead of offering an update that the API refuses. -->
 	<Confirm
 		show={showUpdateConfirm}
@@ -334,17 +332,7 @@
 		hideCancelButton
 	>
 		{#snippet msgContent()}
-			<div class="flex flex-col gap-2 text-left text-sm">
-				<p>{m.vmcps_catalog_synced_update_description()}</p>
-				{#if blocked.length > 0}
-					<p>{m.vmcps_catalog_synced_update_reasons()}</p>
-					<ul class="list-disc pl-5">
-						{#each blocked as item (item.name)}
-							<li class="break-words">{item.name}: {item.error}</li>
-						{/each}
-					</ul>
-				{/if}
-			</div>
+			<p class="text-left text-sm">{m.vmcps_catalog_synced_update_description()}</p>
 		{/snippet}
 	</Confirm>
 {:else}

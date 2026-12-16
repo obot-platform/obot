@@ -787,8 +787,6 @@ export interface VMCPComponentStatus {
 	ready?: boolean;
 	needsUpdate?: boolean;
 	sourceMissing?: boolean;
-	/** Why catalog sync kept the component's deployed snapshot. Only administrators see it. */
-	updateError?: string;
 }
 
 export interface VMCP extends VMCPManifest {

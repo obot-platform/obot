@@ -489,9 +489,7 @@ describe('VMcpCard.svelte', () => {
 			...createNeedsUpdateVmcp(),
 			sourceURL: 'https://github.com/example/catalog',
 			status: {
-				components: [
-					{ name: 'GitHub', needsUpdate: true, updateError: 'required configuration "TOKEN"' }
-				]
+				components: [{ name: 'GitHub', needsUpdate: true }]
 			}
 		};
 		worker.use(
@@ -514,7 +512,8 @@ describe('VMcpCard.svelte', () => {
 		await expect.element(page.getByText('Managed by Catalog Sync')).toBeVisible();
 		await expect.element(page.getByText(/permanent and cannot be undone/)).not.toBeInTheDocument();
 		await expect.element(page.getByText(/managed by its catalog source/)).toBeVisible();
-		await expect.element(page.getByText('GitHub: required configuration "TOKEN"')).toBeVisible();
+		await expect.element(page.getByText(/check the catalog source's sync errors/)).toBeVisible();
+		await expect.element(page.getByRole('listitem')).not.toBeInTheDocument();
 		await expect
 			.element(page.getByRole('button', { name: "Yes, I'm sure", exact: true }))
 			.not.toBeInTheDocument();
@@ -602,8 +601,7 @@ describe('VMcpCard.svelte', () => {
 				components: [
 					{
 						name: 'GitHub',
-						sourceMissing: true,
-						updateError: 'component catalog entry "obot::github" was not found'
+						sourceMissing: true
 					}
 				]
 			}
@@ -621,9 +619,7 @@ describe('VMcpCard.svelte', () => {
 		await page.getByRole('button', { name: 'Catalog Entry Missing' }).click();
 
 		await expect.element(page.getByText('Managed by Catalog Sync')).toBeVisible();
-		await expect
-			.element(page.getByText('GitHub: component catalog entry "obot::github" was not found'))
-			.toBeVisible();
+		await expect.element(page.getByText(/check the catalog source's sync errors/)).toBeVisible();
 	});
 
 	it('updates when the missing catalog entry was restored before the dialog opened', async () => {
