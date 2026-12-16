@@ -7,6 +7,7 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api/operations"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
+	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -78,4 +79,28 @@ func findUsers(ctx context.Context, users operations.UserDirectory, caller kuser
 		return nil, err
 	}
 	return slices.DeleteFunc(all, func(u types.User) bool { return !matches(query, u.DisplayName, u.Username, u.Email) }), nil
+}
+
+// catalogReference returns the reference a Git vMCP uses for entry, as catalog sync matches it: the source ID, then the
+// entry key. An entry without both cannot be referenced from Git.
+func catalogReference(entry v1.MCPServerCatalogEntry) string {
+	if entry.Spec.SourceURL == "" || entry.Spec.Manifest.EntryKey == "" {
+		return ""
+	}
+	return mcp.SourceIDForURL(entry.Spec.SourceURL) + "::" + entry.Spec.Manifest.EntryKey
+}
+
+// componentCatalogReference returns the stored reference of component, or, for a vMCP catalog sync never wrote (one
+// built in the UI or API), the reference of its catalog entry. A missing entry yields none.
+func componentCatalogReference(ctx context.Context, storage kclient.Reader, vmcp v1.VMCP, component types.VMCPComponent) (string, error) {
+	if reference := vmcp.Spec.ComponentCatalogReferences[component.ID]; reference != "" || component.MCPServerCatalogEntryID == "" {
+		return reference, nil
+	}
+	var entry v1.MCPServerCatalogEntry
+	if err := storage.Get(ctx, kclient.ObjectKey{Namespace: vmcp.Namespace, Name: component.MCPServerCatalogEntryID}, &entry); apierrors.IsNotFound(err) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	return catalogReference(entry), nil
 }

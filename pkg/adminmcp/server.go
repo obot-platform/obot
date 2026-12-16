@@ -114,6 +114,8 @@ type entry struct {
 	Runtime     types.Runtime `json:"runtime"`
 	SourceURL   string        `json:"sourceURL,omitempty"`
 	EntryKey    string        `json:"entryKey,omitempty"`
+	// CatalogReference is what an agent writes into Git; the raw source URL and entry key do not join into it.
+	CatalogReference string `json:"catalogReference,omitempty" jsonschema:"value for a Git vMCP component's mcpServerCatalogEntryKey; absent when the entry has no Git source and entry key, in which case a Git vMCP cannot reference it"`
 }
 
 type catalogEntries struct {
@@ -206,7 +208,7 @@ type vmcpComponent struct {
 	Name                    string               `json:"name"`
 	MCPCatalogID            string               `json:"mcpCatalogID"`
 	MCPServerCatalogEntryID string               `json:"mcpServerCatalogEntryID"`
-	CatalogReference        string               `json:"catalogReference,omitempty"`
+	CatalogReference        string               `json:"catalogReference,omitempty" jsonschema:"value for a Git vMCP component's mcpServerCatalogEntryKey; absent when the entry has no Git source and entry key, in which case a Git vMCP cannot reference it"`
 	Configuration           []policyItem         `json:"configuration"`
 	ForceSingleUser         bool                 `json:"forceSingleUser,omitempty"`
 	ToolPrefix              string               `json:"toolPrefix,omitempty"`
@@ -354,13 +356,14 @@ func searchCatalogEntries(ctx context.Context, _ *mcp.CallToolRequest, in search
 			continue
 		}
 		result.Items = append(result.Items, entry{
-			ID:          item.Name,
-			CatalogID:   item.Spec.MCPCatalogName,
-			Name:        m.Name,
-			Description: m.ShortDescription,
-			Runtime:     m.Runtime,
-			SourceURL:   item.Spec.SourceURL,
-			EntryKey:    m.EntryKey,
+			ID:               item.Name,
+			CatalogID:        item.Spec.MCPCatalogName,
+			Name:             m.Name,
+			Description:      m.ShortDescription,
+			Runtime:          m.Runtime,
+			SourceURL:        item.Spec.SourceURL,
+			EntryKey:         m.EntryKey,
+			CatalogReference: catalogReference(item),
 		})
 	}
 	return nil, result, nil
@@ -387,6 +390,7 @@ func getCatalogEntry(ctx context.Context, _ *mcp.CallToolRequest, in getInput) (
 		Runtime:                   m.Runtime,
 		SourceURL:                 item.Spec.SourceURL,
 		EntryKey:                  m.EntryKey,
+		CatalogReference:          catalogReference(item),
 		UnsupportedTools:          item.Spec.UnsupportedTools,
 		OAuthCredentialConfigured: item.Status.OAuthCredentialConfigured,
 		ToolPreviewAvailable:      m.ToolPreview != nil,
@@ -495,12 +499,16 @@ func getVMCP(ctx context.Context, _ *mcp.CallToolRequest, in getVMCPInput) (*mcp
 		details.Profiles = []types.VMCPProfile{}
 	}
 	for _, c := range m.Components {
+		reference, err := componentCatalogReference(ctx, access.storage, v, c)
+		if err != nil {
+			return nil, vmcpDetails{}, toolError(err, "failed to get vMCP")
+		}
 		out := vmcpComponent{
 			ID:                      c.ID,
 			Name:                    c.Name,
 			MCPCatalogID:            c.MCPCatalogID,
 			MCPServerCatalogEntryID: c.MCPServerCatalogEntryID,
-			CatalogReference:        v.Spec.ComponentCatalogReferences[c.ID],
+			CatalogReference:        reference,
 			Configuration:           make([]policyItem, 0, len(c.Configuration)),
 			ForceSingleUser:         c.ForceSingleUser,
 			ToolPrefix:              c.ToolPrefix,

@@ -40,9 +40,13 @@ material:
 
 - Catalog entries use the catalog API's admin view. `get_mcp_catalog_entry`
   returns the manifest as the REST single-entry view does and blanks sensitive
-  configuration values.
+  configuration values. Both catalog tools return a `catalogReference`, the
+  `sourceID::entryKey` value a Git vMCP component uses, built as catalog sync
+  matches it; an entry without a Git source and entry key has none.
 - `get_vmcp` returns the full definition without component catalog-entry
-  snapshots or any configured value. It marks fixed policies without a
+  snapshots or any configured value. Each component's `catalogReference` is the
+  one catalog sync stored or, for a vMCP built in the UI or API, the reference
+  of its catalog entry. It marks fixed policies without a
   `secretBinding` as `valueSuppliedOutOfBand`, because those values must be
   supplied again when the vMCP is copied into Git.
 - `search_users` returns each user's role names, which match `obotGroup`
@@ -115,7 +119,9 @@ permissions for its operation.
 The component shares Obot's process and privileges. Administrators choose
 which vMCPs contain it. Automatic vMCP provisioning, additional authentication
 modes, write tools, and Git references to catalog entries created through the
-UI or API are outside this release.
+UI or API are outside this release. #8712 adds `obot::<entry-id>` references
+for those entries; once both changes ship, the catalog tools and `get_vmcp`
+return that form for them.
 
 ## References
 

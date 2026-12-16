@@ -259,9 +259,15 @@ func TestSearchCatalogEntries(t *testing.T) {
 			var ids []string
 			for _, item := range result.Items {
 				ids = append(ids, item.ID)
-				if item.ID == "github" {
+				switch item.ID {
+				case "github":
 					require.Equal(t, "https://git.example/catalog", item.SourceURL)
 					require.Equal(t, "github", item.EntryKey)
+					// The reference a Git vMCP needs: the source ID (no scheme, no trailing slash), then the entry key.
+					require.Equal(t, "git.example/catalog::github", item.CatalogReference)
+				case "jira":
+					// An entry without a Git source cannot be referenced from Git.
+					require.Empty(t, item.CatalogReference)
 				}
 			}
 			require.ElementsMatch(t, test.want, ids)
@@ -276,9 +282,11 @@ func TestGetCatalogEntry(t *testing.T) {
 				Name: "github", Namespace: system.DefaultNamespace,
 				Spec: v1.MCPServerCatalogEntrySpec{
 					MCPCatalogName:   system.DefaultCatalog,
+					SourceURL:        "https://git.example/catalog",
 					UnsupportedTools: []string{"x"},
 					Manifest: types.MCPServerCatalogEntryManifest{
-						Name: "GitHub",
+						Name:     "GitHub",
+						EntryKey: "github",
 						Config: []types.MCPConfig{
 							{Key: "API_KEY", Sensitive: true, Value: "s3cret"},
 							{Key: "REGION", Value: "us"},
@@ -325,6 +333,7 @@ func TestGetCatalogEntry(t *testing.T) {
 	require.Equal(t, []toolSummary{{Name: "create_issue", Description: "Create"}}, got.Tools)
 	require.Equal(t, []string{"x"}, got.UnsupportedTools)
 	require.True(t, got.OAuthCredentialConfigured)
+	require.Equal(t, "git.example/catalog::github", got.CatalogReference)
 
 	var stored v1.MCPServerCatalogEntry
 	require.NoError(t, storage.Get(req.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: "github"}, &stored))
@@ -346,6 +355,7 @@ func TestGetCatalogEntry(t *testing.T) {
 
 	_, got, err = getCatalogEntry(req.Context(), nil, getInput{ID: "bare"})
 	require.NoError(t, err)
+	require.Empty(t, got.CatalogReference)
 	require.False(t, got.ToolPreviewAvailable)
 	require.Empty(t, got.Tools)
 }
@@ -479,7 +489,24 @@ func TestGetVMCP(t *testing.T) {
 			AllowedComponents: map[string]types.VMCPComponentSet{"c1": {AllowedTools: []string{"create_issue"}}},
 		},
 	}
-	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(&v1.VMCP{
+	storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(&v1.MCPServerCatalogEntry{
+		Name: "git-entry", Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: system.DefaultCatalog,
+			SourceURL:      "https://git.example/catalog/",
+			Manifest:       types.MCPServerCatalogEntryManifest{Name: "Jira", EntryKey: "jira"},
+		},
+	}, &v1.VMCP{
+		// Built in the UI, so catalog sync stored no references.
+		Name: "ui", Namespace: system.DefaultNamespace,
+		Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{
+			DisplayName: "UI",
+			Components: []types.VMCPComponent{
+				{ID: "c1", Name: "Jira", MCPServerCatalogEntryID: "git-entry"},
+				{ID: "c2", Name: "Gone", MCPServerCatalogEntryID: "deleted-entry"},
+			},
+		}},
+	}, &v1.VMCP{
 		Name: "v", Namespace: system.DefaultNamespace,
 		Spec: v1.VMCPSpec{
 			ComponentCatalogReferences: map[string]string{"c1": "src::github"},
@@ -520,6 +547,13 @@ func TestGetVMCP(t *testing.T) {
 		require.Equal(t, want[c.Key], c.ValueSuppliedOutOfBand, c.Key)
 	}
 	require.Equal(t, []types.VMCPProfile{profile}, got.Profiles)
+
+	// Without a stored reference, the reference is built from the component's catalog entry, as catalog sync does.
+	_, got, err = getVMCP(req.Context(), nil, getVMCPInput{ID: "ui"})
+	require.NoError(t, err)
+	require.Len(t, got.Components, 2)
+	require.Equal(t, "git.example/catalog::jira", got.Components[0].CatalogReference)
+	require.Empty(t, got.Components[1].CatalogReference)
 
 	_, _, err = getVMCP(req.Context(), nil, getVMCPInput{ID: "nope"})
 	require.ErrorContains(t, err, "not found")
