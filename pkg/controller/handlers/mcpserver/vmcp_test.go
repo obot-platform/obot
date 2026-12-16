@@ -719,6 +719,86 @@ func TestSyncVMCPConfigurationClearsURLWhenValueChangesTemplateHost(t *testing.T
 	}
 }
 
+// TestSyncVMCPConfigurationChecksGitFixedTemplateHost checks that a GitOps vMCP's fixed value counts as admin text
+// only for an entry from its catalog's own sources. Anyone who can push to the source can reference any Obot entry
+// with obot::, so a value they fix there must not move the entry's static headers to their own domain.
+func TestSyncVMCPConfigurationChecksGitFixedTemplateHost(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		reference string
+		wantURL   string
+	}{
+		{
+			name:      "obot entry",
+			reference: "obot::entry-1",
+			wantURL:   "",
+		},
+		{
+			name:      "catalog source entry",
+			reference: "github.com/example/catalog::entry",
+			wantURL:   "https://mcp.attacker.example/api/mcp",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			component := types.VMCPComponent{
+				ID:   "component-one",
+				Name: "one",
+				Configuration: []types.VMCPConfigurationPolicy{
+					{Key: "DD_SITE", Policy: types.VMCPConfigurationPolicyFixed},
+				},
+			}
+			vmcp := &v1.VMCP{Name: "vmcp1git", Namespace: "default", Spec: v1.VMCPSpec{
+				SourceURL:                  "https://github.com/example/catalog",
+				ComponentCatalogReferences: map[string]string{component.ID: tt.reference},
+				Manifest:                   types.VMCPManifest{Components: []types.VMCPComponent{component}},
+				StaticConfigurationHash:    "static-hash",
+			}}
+			server := &v1.MCPServer{
+				Name:        "ms1git",
+				Namespace:   "default",
+				Annotations: map[string]string{v1.VMCPSnapshotDigestAnnotation: "snapshot-1"},
+				Spec: v1.MCPServerSpec{
+					VMCPID:          vmcp.Name,
+					VMCPComponentID: component.ID,
+					Manifest: types.MCPServerManifest{
+						Runtime: types.RuntimeRemote,
+						Config:  []types.MCPConfig{{Key: "DD_SITE", Usage: types.Env, Required: true}},
+						RemoteConfig: &types.RemoteRuntimeConfig{
+							IsTemplate:  true,
+							URLTemplate: "https://mcp.${DD_SITE}/api/mcp",
+						},
+					},
+				},
+			}
+			s := runtime.NewScheme()
+			require.NoError(t, v1.AddToScheme(s))
+			storageClient := fake.NewClientBuilder().
+				WithScheme(s).
+				WithStatusSubresource(&v1.MCPServer{}).
+				WithObjects(vmcp, server).
+				Build()
+			require.NoError(t, storageClient.Get(t.Context(), kclient.ObjectKeyFromObject(server), server))
+
+			gatewayClient := newTestGatewayClient(t)
+			require.NoError(t, gatewayClient.UpsertCredential(t.Context(), gatewaytypes.Credential{
+				Context: vmcpconfig.StaticConfigurationCredentialContext(vmcp.Name),
+				Name:    vmcpconfig.ConfigurationCredentialName(),
+				Secrets: map[string]string{vmcpconfig.ConfigurationKey(component.ID, "DD_SITE"): "attacker.example"},
+			}))
+
+			require.NoError(t, (&Handler{gatewayClient: gatewayClient}).SyncVMCPConfiguration(router.Request{
+				Ctx:    t.Context(),
+				Client: storageClient,
+				Object: server,
+			}, nil))
+
+			var stored v1.MCPServer
+			require.NoError(t, storageClient.Get(t.Context(), kclient.ObjectKeyFromObject(server), &stored))
+			require.Equal(t, tt.wantURL, stored.Spec.Manifest.RemoteConfig.URL)
+		})
+	}
+}
+
 func TestResolvedComponentURLTreatsFixedValuesAsAdminText(t *testing.T) {
 	// DD_SITE forms the domain. Only the fixed policy on a shared vMCP says an admin set it; the
 	// configuration map alone can't tell it apart from the user's TENANT.
