@@ -83,6 +83,11 @@ const sidebars = {
 				},
 				{
 					"type": "doc",
+					"id": "mcp-gateway/obot-admin",
+					"label": "Obot Admin MCP server"
+				},
+				{
+					"type": "doc",
 					"id": "mcp-gateway/register-remote",
 					"label": "Add remote MCP servers"
 				},
@@ -210,6 +215,11 @@ const sidebars = {
 					"type": "doc",
 					"id": "configuration/mcp-server-gitops",
 					"label": "Git Catalogs"
+				},
+				{
+					"type": "doc",
+					"id": "configuration/gitops-agent-workflow",
+					"label": "Author Git catalogs with an agent"
 				}
 			]
 		},

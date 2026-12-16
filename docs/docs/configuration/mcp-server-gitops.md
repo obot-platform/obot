@@ -179,7 +179,7 @@ components:
 
 With `toolSearch: true`, clients discover tools through `search_tools` and invoke them through `call_tool`. See [Tool search](../mcp-gateway/server-types.md#tool-search) for client behavior and access controls.
 
-Each component's `mcpServerCatalogEntryKey` names an entry's `entryKey` in the same source. To refer to an entry in another source of the same catalog, use `sourceID::entryKey`, where `sourceID` is the source URL without `http://` or `https://` and trailing slashes. Git-sourced entries referenced by key need an `entryKey`. A vMCP can be in its own file or in a YAML/JSON list alongside entries.
+Each component's `mcpServerCatalogEntryKey` names an entry's `entryKey` in the same source. To refer to an entry in another source of the same catalog, use `sourceID::entryKey`, where `sourceID` is the source URL without `http://` or `https://` and trailing slashes. Git-sourced entries referenced by key need an `entryKey`. A vMCP can be in its own file or in a YAML/JSON list alongside entries. To have a coding agent look up these references and the user and group IDs for profiles, see [Author Git catalogs with an agent](./gitops-agent-workflow.md).
 
 For example, to reference `entryKey: search` from the catalog source `https://github.com/example/shared-catalog/`:
 
