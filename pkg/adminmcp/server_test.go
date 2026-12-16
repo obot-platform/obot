@@ -512,6 +512,7 @@ func TestGetVMCP(t *testing.T) {
 			ComponentCatalogReferences: map[string]string{"c1": "src::github"},
 			Manifest: types.VMCPManifest{
 				DisplayName: "V",
+				Icon:        "https://example.com/v.svg",
 				Components: []types.VMCPComponent{{
 					ID:   "c1",
 					Name: "GitHub",
@@ -547,6 +548,7 @@ func TestGetVMCP(t *testing.T) {
 		require.Equal(t, want[c.Key], c.ValueSuppliedOutOfBand, c.Key)
 	}
 	require.Equal(t, []types.VMCPProfile{profile}, got.Profiles)
+	require.Equal(t, "https://example.com/v.svg", got.Icon)
 
 	// Without a stored reference, the reference is built from the component's catalog entry, as catalog sync does.
 	_, got, err = getVMCP(req.Context(), nil, getVMCPInput{ID: "ui"})

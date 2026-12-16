@@ -219,6 +219,7 @@ type vmcpDetails struct {
 	ID          string              `json:"id"`
 	DisplayName string              `json:"displayName"`
 	Description string              `json:"description,omitempty"`
+	Icon        string              `json:"icon,omitempty"`
 	ToolSearch  bool                `json:"toolSearch"`
 	SourceURL   string              `json:"sourceURL,omitempty"`
 	Personal    bool                `json:"personal"`
@@ -489,6 +490,7 @@ func getVMCP(ctx context.Context, _ *mcp.CallToolRequest, in getVMCPInput) (*mcp
 		ID:          v.Name,
 		DisplayName: m.DisplayName,
 		Description: m.Description,
+		Icon:        m.Icon,
 		ToolSearch:  m.ToolSearch,
 		SourceURL:   v.Spec.SourceURL,
 		Personal:    v.Spec.UserID != "",
