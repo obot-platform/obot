@@ -806,13 +806,13 @@ The command generates definitions for every vMCP it can, even when some vMCPs ca
 Either every orphaned vMCP from that source has already been adopted, or the URL doesn't match the source the composites were synced from. Check the URL on the **Git Source URLs** tab, including any branch path.
 
 **`Skipping vMCP "<name>": ...`**
-A catalog vMCP can only reference catalog entries that are synced from a Git source and have an `entryKey`. Fix the cause shown in the message, then run the command again:
+The generator references only catalog entries that are synced from a Git source and have an `entryKey`. Fix the cause shown in the message, then run the command again:
 
 | Message ends with | Fix |
 |-------------------|-----|
 | `which has no entryKey; add an entryKey to that entry so the vMCP can reference it` | Add an `entryKey` to that entry in its source, sync the catalog, and run the command again. |
 | `which is no longer a source of catalog "default"; sync the catalog and generate the YAML again` | The entry still reports a source URL that the catalog no longer uses. Sync the catalog and run the command again. |
-| `which is not synced from a catalog source` | The component uses an entry created in the Obot UI. Move that entry into a Git source, or keep managing this vMCP in Obot. |
+| `which is not synced from a catalog source` | The component uses an entry created in the Obot UI. Move that entry into a Git source, write the vMCP's definition yourself with an [`obot::<id>` reference](#vmcp-definitions) to the entry, or keep managing this vMCP in Obot. |
 | `uses multi-user MCP server ...` or `which no longer exists` | There is no catalog entry the definition can reference. Keep managing this vMCP in Obot. |
 
 **Sync reports `component catalog entry "<sourceID>::<entryKey>" was not found`**

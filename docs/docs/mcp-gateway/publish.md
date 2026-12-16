@@ -27,7 +27,7 @@ For a **Git-managed vMCP**, a successful catalog sync resolves its component def
 For example, an administrator changes a catalog entry from container image version 1 to version 2. Existing vMCPs continue to use the version 1 image reference until their owner or administrator applies the available update. Users connecting to a shared vMCP do not need to recreate their client connection; the administrator manages that update.
 
 - Obot indicates when a newer catalog definition is available. The vMCP owner or administrator decides when to apply it.
-- Deleting the catalog entry does not automatically stop existing vMCPs that use its saved definition. Delete the affected vMCP when it must no longer run.
+- Deleting the catalog entry does not stop vMCPs managed in Obot, which keep using its saved definition. Delete the affected vMCP when it must no longer run. A Git-managed vMCP that uses the entry stops serving until its definition is changed.
 - Security fixes to a catalog definition also need to be applied to existing vMCPs.
 
 This saved copy is called a **snapshot**. It preserves the server definition, not everything the server depends on. An image tag can still point to a different image, a remote service can change, and a Kubernetes Secret binding still reads from the referenced Secret. Pin container images by digest when the deployed image must stay fixed.

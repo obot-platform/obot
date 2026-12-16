@@ -46,7 +46,7 @@ Some resources contain copies of other resources. Removing the source or changin
 
 | Action | Effect |
 |---|---|
-| Delete an MCP catalog entry | Existing vMCPs can keep using their saved snapshot of the entry. Review, update, or delete the affected vMCPs separately. See [vMCP snapshots and updates](../mcp-gateway/publish.md#virtual-mcps-snapshots-and-updates). |
+| Delete an MCP catalog entry | vMCPs managed in Obot can keep using their saved snapshot of the entry. A Git-managed vMCP that uses the entry stops serving until its definition is changed. Review, update, or delete the affected vMCPs separately. See [vMCP snapshots and updates](../mcp-gateway/publish.md#virtual-mcps-snapshots-and-updates). |
 | Remove a Git-managed vMCP definition from its catalog source | A successful sync deletes that vMCP. This differs from deleting a catalog entry used by an independently managed vMCP. See [Git-managed vMCPs](../mcp-gateway/publish.md#virtual-mcps-snapshots-and-updates). |
 | Remove a skill source or a regular user's last access grant | The affected skills are no longer available to that user for discovery or installation through Obot. Copies already installed on clients remain. See [skill access](../registries/publish-skills.md#skills-access-control). |
 
