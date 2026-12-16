@@ -101,7 +101,7 @@ func (h *Handler) SyncVMCPConfiguration(req router.Request, _ router.Response) e
 	if err != nil {
 		return err
 	}
-	if url, owned := resolvedComponentURL(*component, &resolvedServer, configuration, vmcp.Spec.UserID == ""); owned && server.Spec.Manifest.RemoteConfig.URL != url {
+	if url, owned := resolvedComponentURL(*component, &resolvedServer, configuration, mcp.FixedValuesAreAdminText(vmcp, component.ID)); owned && server.Spec.Manifest.RemoteConfig.URL != url {
 		server.Spec.Manifest.RemoteConfig.URL = url
 		if err := req.Client.Update(req.Ctx, server); err != nil {
 			return fmt.Errorf("store resolved URL for MCPServer %q: %w", server.Name, err)
@@ -128,7 +128,7 @@ func (h *Handler) SyncVMCPConfiguration(req router.Request, _ router.Response) e
 // not stored on it; each user's values travel on that user's component connection (see
 // vmcpconfig.ConnectionConfiguration). A template referencing one of those has no single answer,
 // so it is left to the runtime.
-func resolvedComponentURL(component types.VMCPComponent, server *v1.MCPServer, configuration map[string]string, sharedVMCP bool) (string, bool) {
+func resolvedComponentURL(component types.VMCPComponent, server *v1.MCPServer, configuration map[string]string, adminFixedValues bool) (string, bool) {
 	manifest := server.Spec.Manifest
 	if manifest.Runtime != types.RuntimeRemote || manifest.RemoteConfig == nil || manifest.RemoteConfig.URLTemplate == "" {
 		return "", false
@@ -147,13 +147,12 @@ func resolvedComponentURL(component types.VMCPComponent, server *v1.MCPServer, c
 	// cleared so the runtime expands the template itself and rejects the connection, rather than
 	// connecting to the stored host with the entry's static headers.
 	//
-	// On a shared vMCP, which only admins can create, fixed values were set by an admin, so the
-	// host check treats them as template text the admin wrote. A personal vMCP's owner sets its
-	// fixed values and may be any user, so there they get the same check as a user's value;
-	// otherwise the owner could fix a value that moves the entry's static headers to their own
-	// domain. That includes an admin's personal vMCP, which only loses the exemption.
+	// When an admin set the fixed values (mcp.FixedValuesAreAdminText), the host check treats them
+	// as template text the admin wrote. Otherwise they get the same check as a user's value, so a
+	// personal vMCP's owner, or a GitOps vMCP's committer for an obot:: entry, cannot fix a value
+	// that moves the entry's static headers to their own domain.
 	var adminKeys []string
-	if sharedVMCP {
+	if adminFixedValues {
 		for _, policy := range component.Configuration {
 			if policy.Policy == types.VMCPConfigurationPolicyFixed {
 				adminKeys = append(adminKeys, policy.Key)

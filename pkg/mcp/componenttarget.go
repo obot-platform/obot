@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/obot-platform/obot/apiclient/types"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
@@ -86,11 +87,10 @@ func (t ComponentTargets) ComponentTarget(ctx context.Context, vmcp v1.VMCP, com
 		if err != nil {
 			return vmcpaccess.ComponentTarget{}, err
 		}
-		// As the MCPServer controller expands it for the server (resolvedComponentURL): only a shared vMCP's fixed
-		// values, which only admins set, count as text the admin wrote, and values that change the template's host are
-		// refused rather than reached.
+		// As the MCPServer controller expands it for the server (resolvedComponentURL): only fixed values an admin
+		// set count as text the admin wrote, and values that change the template's host are refused rather than reached.
 		var adminKeys []string
-		if vmcp.Spec.UserID == "" {
+		if FixedValuesAreAdminText(vmcp, component.ID) {
 			for _, policy := range component.Configuration {
 				if policy.Policy == types.VMCPConfigurationPolicyFixed {
 					adminKeys = append(adminKeys, policy.Key)
@@ -126,4 +126,16 @@ func (t ComponentTargets) fixedURLValues(ctx context.Context, vmcp v1.VMCP, comp
 		}
 		return credential.Secrets, nil
 	})
+}
+
+// FixedValuesAreAdminText reports whether a vMCP's fixed values for a component count as text an admin wrote when a
+// URL template's host is checked. A shared vMCP's fixed values do, since only admins create one. A personal vMCP's
+// owner may be any user. A GitOps vMCP's fixed values come from its catalog source's committers, which is accepted for
+// entries of the catalog's own sources, but an obot:: reference reaches entries of any catalog, with their admins'
+// secrets and OAuth credentials, so there they must not move the entry's host.
+func FixedValuesAreAdminText(vmcp v1.VMCP, componentID string) bool {
+	if vmcp.Spec.UserID != "" {
+		return false
+	}
+	return vmcp.Spec.SourceURL == "" || !strings.HasPrefix(vmcp.Spec.ComponentCatalogReferences[componentID], ObotCatalogSourceID+"::")
 }
