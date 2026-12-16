@@ -136,8 +136,6 @@ func vmcpForUser(req api.Context, vmcp v1.VMCP) v1.VMCP {
 	}
 
 	vmcp = *vmcp.DeepCopy()
-	// Update errors name catalog entries, which only administrators manage.
-	vmcp.Spec.ComponentUpdateErrors = nil
 	manifest := &vmcp.Spec.Manifest
 	manifest.Components = vmcpconfig.EnabledComponents(req.User, vmcp, manifest.Components)
 	// Only the profiles grant tools here. An instance's selection narrows its own
@@ -726,25 +724,14 @@ func convertVMCP(vmcp v1.VMCP) types.VMCP {
 		}
 	}
 
-	// Statuses are keyed by component name; update errors by component ID.
-	componentIDs := make(map[string]string, len(vmcp.Spec.Manifest.Components))
-	for _, component := range vmcp.Spec.Manifest.Components {
-		componentIDs[component.Name] = component.ID
-	}
 	componentStatuses := make([]types.VMCPComponentStatus, 0, len(vmcp.Status.Components))
 	for _, status := range vmcp.Status.Components {
-		updateError := vmcp.Spec.ComponentUpdateErrors[componentIDs[status.Name]]
-		if updateError == "" && (status.NeedsUpdate || status.SourceMissing) {
-			// A refused update blocks every outdated component, and every one whose entry is missing.
-			updateError = vmcp.Spec.ComponentUpdateErrors[""]
-		}
 		componentStatuses = append(componentStatuses, types.VMCPComponentStatus{
 			Name:               status.Name,
 			Ready:              status.Ready,
 			Error:              status.Error,
 			SourceMissing:      status.SourceMissing,
 			NeedsUpdate:        status.NeedsUpdate,
-			UpdateError:        updateError,
 			ConnectionSnapshot: status.ConnectionSnapshot,
 		})
 	}

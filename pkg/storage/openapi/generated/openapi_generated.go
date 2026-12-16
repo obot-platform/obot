@@ -20924,13 +20924,6 @@ func schema_obot_platform_obot_apiclient_types_VMCPComponentStatus(ref common.Re
 							Format: "",
 						},
 					},
-					"updateError": {
-						SchemaProps: spec.SchemaProps{
-							Description: "UpdateError is why catalog sync kept the component's deployed snapshot. Only administrators see it.",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
 					"connectionSnapshot": {
 						SchemaProps: spec.SchemaProps{
 							Description: "ConnectionSnapshot is an outdated snapshot that migrated connections retain when the component itself is current. Updating the vMCP releases it.",
@@ -31633,21 +31626,6 @@ func schema_storage_apis_obotobotai_v1_VMCPSpec(ref common.ReferenceCallback) co
 					"componentCatalogReferences": {
 						SchemaProps: spec.SchemaProps{
 							Description: "ComponentCatalogReferences maps component IDs to normalized sourceID::entryKey references.",
-							Type:        []string{"object"},
-							AdditionalProperties: &spec.SchemaOrBool{
-								Allows: true,
-								Schema: &spec.Schema{
-									SchemaProps: spec.SchemaProps{
-										Type:   []string{"string"},
-										Format: "",
-									},
-								},
-							},
-						},
-					},
-					"componentUpdateErrors": {
-						SchemaProps: spec.SchemaProps{
-							Description: "ComponentUpdateErrors records why catalog sync kept a component's deployed snapshot, by component ID. The empty key holds why catalog sync refused the whole update. Catalog sync rewrites it on every sync, so it clears once the component updates.",
 							Type:        []string{"object"},
 							AdditionalProperties: &spec.SchemaOrBool{
 								Allows: true,
