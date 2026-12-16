@@ -62,9 +62,8 @@ Failed synchronization is handled as it already is for GitOps vMCPs: a failed
 automatic update, including one caused by a referenced entry that fails to
 resolve or validate, leaves the vMCP as last deployed, including its access,
 until a sync succeeds, and reports the failure; new vMCPs remain undeployed.
-Confirmed Git removal of definitions still applies despite update failures.
-Confirm removals from successful, sufficiently complete source reads; failed or
-incomplete reads do not establish deletion.
+As before, definitions and entries removed from Git are deleted only by a sync
+without errors.
 
 Confirmed entry deletion makes the entire referencing vMCP unavailable. Retain
 configuration for repair and report the missing source through existing status
@@ -88,11 +87,13 @@ for the initial implementation: revision management adds complexity and can
 leave deployed entries outdated. Optional revision pinning may be considered
 separately as a follow-up.
 
-Applying parts of a failed update was considered: keeping a failing component on
-its deployed snapshot while the rest of the Git definition applies, and applying
-access reductions in Git to the deployed vMCP. Both proved too complex to keep
-correct across validation failures, version skips, and compute-limit refusals,
-so failed updates keep the existing all-or-nothing behavior.
+Applying parts of a failed sync was considered: keeping a failing component on
+its deployed snapshot while the rest of the Git definition applies, applying
+access reductions in Git to the deployed vMCP, and deleting definitions removed
+from Git while other parts of the sync fail. These proved too complex to keep
+correct across validation failures, version skips, incomplete source reads, and
+compute-limit refusals, so failed syncs keep the existing all-or-nothing
+behavior.
 
 ## Consequences
 
@@ -105,7 +106,8 @@ Git can change the host of the entry's URL template.
 Because a failed update applies nothing, an access reduction in Git, such as
 removing a user from a profile, waits until the whole update succeeds. An entry
 edit that breaks validation therefore also holds back unrelated access changes
-to every vMCP that references it.
+to every vMCP that references it, and any sync error in the catalog holds back
+deleting vMCPs and entries removed from Git.
 
 ## References
 

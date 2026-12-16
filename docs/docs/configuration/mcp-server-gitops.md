@@ -220,8 +220,10 @@ resolved or no longer validates, or the update is refused for any other reason,
 the vMCP stays exactly as last synced, including its components, profiles, and
 tool access, until a sync succeeds. Access changes in Git, such as removing a
 user from a profile, therefore wait for the whole update to succeed. The reason
-appears in the catalog source's sync errors. The vMCP shows
-**Update Available**, but it can't be updated from the UI.
+appears in the catalog source's sync errors, except for an entry outside the
+supported Obot version range, which is skipped without an error. If a component
+is behind its entry, the vMCP shows **Update Available**, but it can't be
+updated from the UI.
 If a referenced catalog entry is deleted, the vMCP stops serving and retains its
 configuration for repair, and admins see **Catalog Entry Missing** on it.
 
