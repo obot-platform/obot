@@ -32,7 +32,9 @@ import {
 	vmcpConnectURL,
 	vmcpHasUserAllowedConfiguration,
 	vmcpInstanceNeedsUserConfiguration,
+	vmcpHasMissingCatalogEntry,
 	vmcpNeedsAdminConfiguration,
+	vmcpNeedsCatalogSync,
 	vmcpNeedsUpdate,
 	vmcpOutdatedComponents,
 	vmcpUpdateConfigurationTargets
@@ -1137,5 +1139,60 @@ describe('configurationWithRevealedValues', () => {
 				secretBinding: { name: 'gitlab-secret', key: 'gitlab_key' }
 			}
 		]);
+	});
+});
+
+describe('vmcpNeedsCatalogSync', () => {
+	const connectionSnapshot = { manifest: { name: 'GitHub', runtime: 'npx' as const } };
+
+	it('is false when outdated components only hold older connection snapshots', () => {
+		const vmcp = createVMCP({
+			status: {
+				components: [
+					{ name: 'GitHub', needsUpdate: true, connectionSnapshot },
+					{ name: 'Jira', needsUpdate: false }
+				]
+			}
+		});
+		expect(vmcpNeedsCatalogSync(vmcp)).toBe(false);
+	});
+
+	it('is true when a component catalog entry is missing', () => {
+		const vmcp = createVMCP({
+			status: {
+				components: [
+					{ name: 'GitHub', needsUpdate: true, connectionSnapshot },
+					{ name: 'Jira', sourceMissing: true }
+				]
+			}
+		});
+		expect(vmcpNeedsCatalogSync(vmcp)).toBe(true);
+	});
+
+	it('is true when a component is behind its catalog entry', () => {
+		const vmcp = createVMCP({
+			status: {
+				components: [
+					{ name: 'GitHub', needsUpdate: true, connectionSnapshot },
+					{ name: 'Jira', needsUpdate: true }
+				]
+			}
+		});
+		expect(vmcpNeedsCatalogSync(vmcp)).toBe(true);
+	});
+});
+
+describe('vmcpHasMissingCatalogEntry', () => {
+	it('reports a component whose catalog entry is missing', () => {
+		expect(
+			vmcpHasMissingCatalogEntry(
+				createVMCP({ status: { components: [{ name: 'Jira', sourceMissing: true }] } })
+			)
+		).toBe(true);
+		expect(
+			vmcpHasMissingCatalogEntry(
+				createVMCP({ status: { components: [{ name: 'Jira', needsUpdate: true }] } })
+			)
+		).toBe(false);
 	});
 });

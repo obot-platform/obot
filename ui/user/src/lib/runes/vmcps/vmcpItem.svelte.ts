@@ -5,6 +5,7 @@ import {
 	isCatalogSyncedVMcp,
 	vmcpHasUserAllowedConfiguration,
 	vmcpInstanceNeedsUserConfiguration,
+	vmcpHasMissingCatalogEntry,
 	vmcpNeedsAdminConfiguration,
 	vmcpNeedsUpdate
 } from '$lib/services/vmcps/utils';
@@ -60,6 +61,9 @@ export function vmcpItemContext(vmcp: VMCP) {
 		canUpdate,
 		canConnect,
 		needsUpdate: vmcpNeedsUpdate(vmcp),
+		// Only catalog sync can restore a catalog-synced vMCP's missing entry, so it is explained
+		// rather than offered as an update.
+		missingCatalogEntry: isCatalogSyncedVMcp(vmcp) && vmcpHasMissingCatalogEntry(vmcp),
 		needsAdminConfiguration: vmcpNeedsAdminConfiguration(vmcp),
 		myInstances,
 		connected: myInstances.length > 0,

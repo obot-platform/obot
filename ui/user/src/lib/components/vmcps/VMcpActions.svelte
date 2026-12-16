@@ -13,8 +13,10 @@
 	import {
 		configurationForSnapshotUpdate,
 		configurationWithRevealedValues,
+		isCatalogSyncedVMcp,
 		vmcpComponentId,
 		vmcpManifest,
+		vmcpNeedsCatalogSync,
 		vmcpUpdateConfigurationTargets
 	} from '$lib/services/vmcps/utils';
 	import { notifications, mcpServersAndEntries, profile, vmcpInstances } from '$lib/stores';
@@ -317,30 +319,48 @@
 	onClose={handleConfigurationClose}
 />
 
-<Confirm
-	show={showUpdateConfirm}
-	onsuccess={async () => {
-		updating = true;
-		try {
-			await confirmUpdate();
-		} finally {
-			updating = false;
-		}
-	}}
-	oncancel={() => (showUpdateConfirm = false)}
-	loading={updating}
-	type="info"
-	title={m.vmcps_confirm_update()}
->
-	{#snippet msgContent()}
-		<h4 class="flex items-center justify-center gap-2 text-lg font-semibold">
-			<CircleAlert class="size-5" />
-			{m.vmcps_continue_with_update()}
-		</h4>
-	{/snippet}
-	{#snippet note()}
-		<p class="text-sm font-light">
-			{m.vmcps_update_confirm_note({ name: updateName })}
-		</p>
-	{/snippet}
-</Confirm>
+{#if pendingUpdateVMcp && isCatalogSyncedVMcp(pendingUpdateVMcp) && vmcpNeedsCatalogSync(pendingUpdateVMcp)}
+	<!-- Catalog sync owns this vMCP, so explain instead of offering an update that the API refuses. -->
+	<Confirm
+		show={showUpdateConfirm}
+		onsuccess={() => (showUpdateConfirm = false)}
+		oncancel={() => (showUpdateConfirm = false)}
+		type="info"
+		title={m.vmcps_catalog_synced_update_title()}
+		note=""
+		submitText={m.core_close()}
+		hideCancelButton
+	>
+		{#snippet msgContent()}
+			<p class="text-left text-sm">{m.vmcps_catalog_synced_update_description()}</p>
+		{/snippet}
+	</Confirm>
+{:else}
+	<Confirm
+		show={showUpdateConfirm}
+		onsuccess={async () => {
+			updating = true;
+			try {
+				await confirmUpdate();
+			} finally {
+				updating = false;
+			}
+		}}
+		oncancel={() => (showUpdateConfirm = false)}
+		loading={updating}
+		type="info"
+		title={m.vmcps_confirm_update()}
+	>
+		{#snippet msgContent()}
+			<h4 class="flex items-center justify-center gap-2 text-lg font-semibold">
+				<CircleAlert class="size-5" />
+				{m.vmcps_continue_with_update()}
+			</h4>
+		{/snippet}
+		{#snippet note()}
+			<p class="text-sm font-light">
+				{m.vmcps_update_confirm_note({ name: updateName })}
+			</p>
+		{/snippet}
+	</Confirm>
+{/if}

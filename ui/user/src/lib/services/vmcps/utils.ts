@@ -88,6 +88,23 @@ export function vmcpNeedsUpdate(vmcp: VMCP) {
 	return vmcp.status?.components?.some((component) => component.needsUpdate) ?? false;
 }
 
+// Whether a component's catalog entry is missing, so the vMCP refuses connections.
+export function vmcpHasMissingCatalogEntry(vmcp: VMCP): boolean {
+	return vmcp.status?.components?.some((component) => component.sourceMissing) ?? false;
+}
+
+// Whether a component is behind its catalog entry, or its entry is missing, which only catalog
+// sync can resolve for a catalog-synced vMCP. A component whose connections only hold older
+// snapshots is current, and updating the vMCP releases those.
+export function vmcpNeedsCatalogSync(vmcp: VMCP): boolean {
+	return (
+		vmcp.status?.components?.some(
+			(component) =>
+				component.sourceMissing || (component.needsUpdate && !component.connectionSnapshot)
+		) ?? false
+	);
+}
+
 export function mcpServerNeedsStaticOAuthConfiguration(entry: MCPCatalogEntry): boolean {
 	return Boolean(
 		entry.manifest.runtime === 'remote' &&
