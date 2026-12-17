@@ -51,6 +51,7 @@
 	} from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 	import { slide } from 'svelte/transition';
+	import { twMerge } from 'tailwind-merge';
 
 	type Item = ReturnType<typeof convertEntriesToTableData>[number];
 
@@ -337,16 +338,14 @@
 								{#if d.status.toLowerCase() === 'deployed'}
 									<span class="badge badge-xs badge-secondary">{m.mcps_servers_deployed()}</span>
 								{/if}
-								{#if 'isCatalogEntry' in d.data && d.data.manifest.remoteConfig?.tunnelRequired}
-									<!-- A synced entry's assignment isn't in the listed manifest, so only a detached entry can be known to lack one. -->
-									{@const missingTunnel =
-										d.data.detached && !d.data.manifest.remoteConfig.tunnelName}
-									{#if missingTunnel || !d.data.detached}
-										<span
-											class="badge badge-xs {missingTunnel ? 'badge-warning' : 'badge-secondary'}"
-											>{m.mcps_entries_tunnel_required()}</span
-										>
-									{/if}
+								<!-- A synced entry's assignment isn't in the listed manifest, so only a detached entry can be known to lack one. -->
+								{#if 'isCatalogEntry' in d.data && d.data.manifest.remoteConfig?.tunnelRequired && !(d.data.detached && d.data.manifest.remoteConfig.tunnelName)}
+									<span
+										class={twMerge(
+											'badge badge-xs',
+											d.data.detached ? 'badge-warning' : 'badge-secondary'
+										)}>{m.mcps_entries_tunnel_required()}</span
+									>
 								{/if}
 								{#if entity === 'catalog'}
 									<McpDetachedNotice
