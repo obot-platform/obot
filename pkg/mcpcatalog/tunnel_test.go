@@ -250,6 +250,18 @@ func TestComponentManifest(t *testing.T) {
 			deployed: deployedThrough("mt1office"),
 		},
 		{
+			name:  "renamed, then the URL changed and the replacement was approved for it: keeps the deployed route",
+			entry: detach(newEntry("entry", source, "", 1)),
+			others: []kclient.Object{func() kclient.Object {
+				replacement := newEntry("renamed", source, "mt1office", 2)
+				replacement.Spec.Manifest.RemoteConfig.FixedURL = "https://1.1.1.1/changed"
+				replacement.Spec.TunnelAssignment.ExpectedURL = "https://1.1.1.1/changed"
+				return replacement
+			}()},
+			deployed:   deployedThrough("mt1office"),
+			wantTunnel: "mt1office",
+		},
+		{
 			name:       "removed: keeps the deployed tunnel",
 			entry:      detach(newEntry("entry", source, "", 1)),
 			deployed:   deployedThrough("mt1office"),

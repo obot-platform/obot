@@ -67,17 +67,20 @@ func EffectiveManifest(ctx context.Context, client kclient.Client, desired, save
 //
 // An entry Git removed is detached, and no object holds its key anymore, so nothing can assign it a tunnel. Its component
 // keeps the tunnel it deploys, checked again so that a tunnel that no longer allows the URL is reported instead of kept.
-// While Git still defines the key, the replacement's assignment, or its absence, decides.
+// While Git still defines the key, the replacement's assignment, or its absence, decides, with one exception: a detached
+// entry's URL is frozen, so a replacement assignment that approves a different URL, after Git also changed it, cannot
+// apply to it. That component keeps the route it deploys, the same way, until it is pointed at the replacement.
 func ComponentManifest(ctx context.Context, client kclient.Client, entry *v1.MCPServerCatalogEntry, deployed *types.MCPServerCatalogEntryManifest) (types.MCPServerCatalogEntryManifest, error) {
 	manifest := entry.Spec.Manifest
 	assignment, defined, err := assignmentForSourceEntry(ctx, client, entry)
 	if err != nil {
 		return manifest, err
 	}
-	if assignment != nil {
+	frozenURLDiffers := entry.Spec.Detached && assignment != nil && manifest.RemoteConfig != nil && assignment.ExpectedURL != manifest.RemoteConfig.FixedURL
+	if assignment != nil && !frozenURLDiffers {
 		return ManifestWithTunnel(ctx, client, manifest, assignment.TunnelName, assignment.ExpectedURL)
 	}
-	if entry.Spec.Detached && !defined && deployed != nil && deployed.RemoteConfig != nil && deployed.RemoteConfig.TunnelName != "" {
+	if entry.Spec.Detached && (!defined || frozenURLDiffers) && deployed != nil && deployed.RemoteConfig != nil && deployed.RemoteConfig.TunnelName != "" {
 		return ManifestWithTunnel(ctx, client, manifest, deployed.RemoteConfig.TunnelName, deployed.RemoteConfig.FixedURL)
 	}
 	return manifest, nil

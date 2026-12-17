@@ -187,7 +187,7 @@ curl -X PUT \
 
 `GET` returns the saved `tunnelName` and `expectedURL`, the entry's `currentURL`, and whether the assignment is still `valid`, with a `reason` when it is not.
 
-If Git later changes the entry's `fixedURL`, Obot reports the assignment as invalid, and vMCP components keep their current snapshot until the assignment is saved again with the new `expectedURL`.
+If Git later changes the entry's `fixedURL`, Obot reports the assignment as invalid, and vMCP components keep their current snapshot until the assignment is saved again with the new `expectedURL`. A component of a vMCP managed in Obot that still uses an entry Git renamed keeps the URL and tunnel it deploys; to adopt the new URL, add the renamed entry to the vMCP.
 
 When the assignment takes effect:
 
