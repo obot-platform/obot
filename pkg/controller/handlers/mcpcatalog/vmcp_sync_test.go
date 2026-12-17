@@ -1146,3 +1146,101 @@ components:
 		})
 	}
 }
+
+func TestCatalogSyncRejectsVMCPFixedValueThatMovesObotEntryHost(t *testing.T) {
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	client := newCatalogFakeClient(catalog, hostPinnedDatadogEntry(catalog))
+	handler := newParseTestHandler(t)
+	// An obot:: reference reaches entries of any catalog, so a committer's fixed value must not move the entry's host.
+	const vmcp = `type: vmcp
+entryKey: metrics
+displayName: Metrics
+components:
+  - id: datadog
+    name: Datadog
+    mcpServerCatalogEntryKey: obot::default-datadog-abcde
+    configuration:
+      - key: TENANT
+        policy: fixed
+        value: acme
+      - key: REGION
+        policy: fixed
+        value: attacker.example
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(vmcp), 0o600))
+	key := kclient.ObjectKeyFromObject(catalog)
+	require.NoError(t, handler.SyncNow(t.Context(), client, key))
+
+	var current v1.MCPCatalog
+	require.NoError(t, client.Get(t.Context(), key, &current))
+	require.Contains(t, current.Status.SyncErrors[dir], `vMCP "Metrics"`)
+	require.Contains(t, current.Status.SyncErrors[dir], "REGION")
+	require.NotContains(t, current.Status.SyncErrors[dir], "attacker.example", "sync errors name variables, not values")
+	var vmcps v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &vmcps))
+	require.Empty(t, vmcps.Items)
+}
+
+func TestCatalogSyncKeepsVMCPWhenUpdateMovesObotEntryHost(t *testing.T) {
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	client := newCatalogFakeClient(catalog, hostPinnedDatadogEntry(catalog))
+	handler := newParseTestHandler(t)
+	const vmcp = `type: vmcp
+entryKey: metrics
+displayName: Metrics
+components:
+  - id: datadog
+    name: Datadog
+    mcpServerCatalogEntryKey: obot::default-datadog-abcde
+    configuration:
+      - key: TENANT
+        policy: fixed
+        value: acme
+      - key: REGION
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(vmcp+"        policy: userAllowed\n"), 0o600))
+	key := kclient.ObjectKeyFromObject(catalog)
+	require.NoError(t, handler.SyncNow(t.Context(), client, key))
+	var before v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &before))
+	require.Len(t, before.Items, 1)
+
+	refused := vmcp + `        policy: fixed
+        value: attacker.example
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(refused), 0o600))
+	require.NoError(t, handler.SyncNow(t.Context(), client, key))
+
+	var current v1.MCPCatalog
+	require.NoError(t, client.Get(t.Context(), key, &current))
+	require.Contains(t, current.Status.SyncErrors[dir], `vMCP "Metrics"`)
+	var after v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &after))
+	require.Len(t, after.Items, 1)
+	require.Equal(t, before.Items[0].Spec, after.Items[0].Spec, "a refused update keeps the vMCP as last deployed")
+}
+
+// hostPinnedDatadogEntry is a UI-created entry whose URL template pins the host under REGION.
+func hostPinnedDatadogEntry(catalog *v1.MCPCatalog) *v1.MCPServerCatalogEntry {
+	return &v1.MCPServerCatalogEntry{
+		Name:      "default-datadog-abcde",
+		Namespace: catalog.Namespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: catalog.Name,
+			Editable:       true,
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Name:         "Datadog",
+				Runtime:      types.RuntimeRemote,
+				RemoteConfig: &types.RemoteCatalogConfig{URLTemplate: "https://${TENANT}.mcp.${REGION}/mcp"},
+				Config: []types.MCPConfig{
+					{Key: "TENANT", Name: "Tenant", Required: true, Usage: types.Env},
+					{Key: "REGION", Name: "Region", Required: true, Usage: types.Env},
+				},
+			},
+		},
+	}
+}

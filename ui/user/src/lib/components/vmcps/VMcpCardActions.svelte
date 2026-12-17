@@ -17,6 +17,7 @@
 		onConnect?: (options?: VMcpConnectOptions) => void;
 		id: string;
 		disabled?: boolean;
+		unavailable?: boolean;
 		isShared?: boolean;
 		hideTest?: boolean;
 	}
@@ -28,6 +29,7 @@
 		onConnect,
 		id,
 		disabled,
+		unavailable,
 		isShared,
 		hideTest = false
 	}: Props = $props();
@@ -57,11 +59,13 @@
 		use:tooltip={{
 			text: connectBlocked
 				? MCP_CONNECTION_INVALID_LICENSE_MESSAGE
-				: disabled
-					? !isShared
-						? m.vmcps_cannot_connect_personal()
-						: m.vmcps_requires_access_to_connect()
-					: undefined
+				: unavailable
+					? m.vmcps_unavailable_to_connect()
+					: disabled
+						? !isShared
+							? m.vmcps_cannot_connect_personal()
+							: m.vmcps_requires_access_to_connect()
+						: undefined
 		}}
 		class="flex grow"
 		id={connectButtonId}

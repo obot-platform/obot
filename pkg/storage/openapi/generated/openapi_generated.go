@@ -21617,6 +21617,13 @@ func schema_obot_platform_obot_apiclient_types_VMCPStatus(ref common.ReferenceCa
 							Format: "",
 						},
 					},
+					"sourceMissing": {
+						SchemaProps: spec.SchemaProps{
+							Description: "SourceMissing reports a catalog-synced vMCP that refuses every connection because a catalog entry it uses is missing, even to users the component is hidden from.",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
 					"components": {
 						SchemaProps: spec.SchemaProps{
 							Type: []string{"array"},

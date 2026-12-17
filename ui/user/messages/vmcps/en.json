@@ -379,6 +379,8 @@
 	"vmcps_tunnel_assignment_blocked": "Tunnel blocked",
 	"vmcps_update_available": "Update Available",
 	"vmcps_catalog_entry_missing": "Catalog Entry Missing",
+	"vmcps_unavailable": "Unavailable",
+	"vmcps_unavailable_to_connect": "This vMCP is unavailable until an administrator repairs it",
 	"vmcps_catalog_synced_update_title": "Managed by Catalog Sync",
 	"vmcps_catalog_synced_update_description": "This vMCP is managed by its catalog source and can't be updated here. It updates automatically at the next successful catalog sync. If it stays out of date, check the catalog source's sync errors.",
 	"vmcps_update_configuration": "Update Configuration",

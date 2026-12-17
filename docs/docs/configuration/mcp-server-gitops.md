@@ -202,7 +202,8 @@ can therefore expose those entries, with their OAuth configuration, to the
 users in the vMCP's profiles. When an `obot::` entry's URL template pins a
 domain, as in `https://${REGION}.api.example.com/mcp`, values a vMCP fixes in
 Git cannot change that domain unless they match one of the entry's options. A
-template whose whole host is a variable, such as `https://${HOST}/mcp` or
+sync reports such a value as a sync error and keeps the vMCP as last deployed,
+or does not create it. A template whose whole host is a variable, such as `https://${HOST}/mcp` or
 `${BASE_URL}/mcp`, lets committers send the entry's static configuration and
 OAuth credentials to any host. Committers can also set the entry's other
 configuration. Only add sources whose committers you trust with the entries'

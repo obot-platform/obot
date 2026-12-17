@@ -379,6 +379,8 @@
 	"vmcps_tunnel_assignment_blocked": "터널 차단됨",
 	"vmcps_update_available": "업데이트 가능",
 	"vmcps_catalog_entry_missing": "카탈로그 항목 없음",
+	"vmcps_unavailable": "사용 불가",
+	"vmcps_unavailable_to_connect": "관리자가 복구할 때까지 이 vMCP를 사용할 수 없습니다",
 	"vmcps_catalog_synced_update_title": "카탈로그 동기화에서 관리",
 	"vmcps_catalog_synced_update_description": "이 vMCP는 카탈로그 소스에서 관리되므로 여기에서 업데이트할 수 없습니다. 다음 카탈로그 동기화가 성공하면 자동으로 업데이트됩니다. 계속 최신 상태가 아니면 카탈로그 소스의 동기화 오류를 확인하세요.",
 	"vmcps_update_configuration": "구성 업데이트",

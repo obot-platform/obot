@@ -2995,6 +2995,62 @@ func TestVMCPForUserReportsHiddenMissingSource(t *testing.T) {
 	}
 }
 
+func TestConvertVMCPReportsMissingSourceToUsersItIsHiddenFrom(t *testing.T) {
+	tests := []struct {
+		name              string
+		sourceURL         string
+		hiddenStatus      v1.VMCPComponentStatus
+		wantSourceMissing bool
+	}{
+		{
+			name:              "GitOps vMCP with a missing entry",
+			sourceURL:         "https://github.com/example/catalog",
+			hiddenStatus:      v1.VMCPComponentStatus{Name: "Hidden", SourceMissing: true},
+			wantSourceMissing: true,
+		},
+		{
+			name:         "GitOps vMCP that is still deploying",
+			sourceURL:    "https://github.com/example/catalog",
+			hiddenStatus: v1.VMCPComponentStatus{Name: "Hidden", Error: "component deployment: Progressing"},
+		},
+		{
+			name:         "UI vMCP keeps serving its snapshot",
+			hiddenStatus: v1.VMCPComponentStatus{Name: "Hidden", SourceMissing: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vmcp := v1.VMCP{
+				Spec: v1.VMCPSpec{
+					SourceURL: tt.sourceURL,
+					Manifest: types.VMCPManifest{
+						Components: []types.VMCPComponent{
+							{ID: "hidden", Name: "Hidden"},
+							{ID: "visible", Name: "Visible"},
+						},
+						Profiles: []types.VMCPProfile{{
+							Name:        "user",
+							Subjects:    []types.Subject{{Type: types.SubjectTypeUser, ID: "1"}},
+							Permissions: types.VMCPProfilePermissions{AllowedComponents: map[string]types.VMCPComponentSet{"visible": {}}},
+						}},
+					},
+				},
+				Status: v1.VMCPStatus{Components: []v1.VMCPComponentStatus{
+					tt.hiddenStatus,
+					{Name: "Visible", Ready: true},
+				}},
+			}
+			caller := principaltest.AsUser(&user.DefaultInfo{UID: "1", Groups: []string{types.GroupAPI}})
+
+			got := convertVMCPForInstance(api.Context{User: caller}, vmcp, nil)
+
+			if got.Status.SourceMissing != tt.wantSourceMissing {
+				t.Fatalf("sourceMissing = %v, want %v", got.Status.SourceMissing, tt.wantSourceMissing)
+			}
+		})
+	}
+}
+
 func TestVMCPTriggerUpdateLeavesCatalogSyncedSnapshotsToSync(t *testing.T) {
 	for _, tc := range []struct {
 		name string

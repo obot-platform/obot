@@ -379,6 +379,8 @@
 	"vmcps_tunnel_assignment_blocked": "隧道已阻止",
 	"vmcps_update_available": "有可用更新",
 	"vmcps_catalog_entry_missing": "目录条目缺失",
+	"vmcps_unavailable": "不可用",
+	"vmcps_unavailable_to_connect": "在管理员修复之前，此 vMCP 不可用",
 	"vmcps_catalog_synced_update_title": "由目录同步管理",
 	"vmcps_catalog_synced_update_description": "此 vMCP 由其目录源管理，无法在此处更新。下次目录同步成功时会自动更新。如果仍未更新，请检查目录源的同步错误。",
 	"vmcps_update_configuration": "更新配置",

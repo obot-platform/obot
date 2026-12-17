@@ -90,6 +90,11 @@
 		<span class="status status-primary"></span>
 		{m.vmcps_update_available()}
 	</button>
+{:else if ctx.unavailable}
+	<div class={twMerge(badgeClass, 'badge-error')} role="status">
+		<span class="status status-error" aria-hidden="true"></span>
+		<span>{m.vmcps_unavailable()}</span>
+	</div>
 {:else if ctx.instancesNeedingConfiguration.length > 0 && canEditInstanceConfiguration}
 	<button
 		class={twMerge(badgeClass, 'badge-warning')}

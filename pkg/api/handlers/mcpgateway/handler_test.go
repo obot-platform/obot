@@ -691,3 +691,17 @@ func TestMCPTextResponsePreservesHTTPErrorBehavior(t *testing.T) {
 		t.Fatalf("response differs from http.Error: got=%d %v %q want=%d %v %q", got.Code, got.Header(), got.Body.String(), want.Code, want.Header(), want.Body.String())
 	}
 }
+
+func TestDeploymentErrorSaysWhyTheVMCPIsUnavailable(t *testing.T) {
+	const reason = "vMCP is unavailable because a catalog entry it uses is missing"
+	unavailable := fmt.Errorf("resolve vMCP: %w", types.NewErrHTTP(http.StatusServiceUnavailable, reason))
+
+	err := deploymentError(unavailable)
+	if err.Error() != reason {
+		t.Fatalf("deploymentError() = %q, want the reason alone", err)
+	}
+	// Requests that are not JSON-RPC calls are still answered with the error's HTTP status.
+	if httpErr, ok := errors.AsType[*types.ErrHTTP](err); !ok || httpErr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("deploymentError() = %#v, want it to keep the 503", err)
+	}
+}

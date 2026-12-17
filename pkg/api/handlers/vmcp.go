@@ -151,9 +151,7 @@ func vmcpForUser(req api.Context, vmcp v1.VMCP) v1.VMCP {
 
 	// A GitOps vMCP with a missing catalog entry refuses every connection, including ones that
 	// only use visible components, so check before hiding statuses.
-	sourceMissing := vmcp.Spec.SourceURL != "" && slices.ContainsFunc(vmcp.Status.Components, func(status v1.VMCPComponentStatus) bool {
-		return status.SourceMissing
-	})
+	sourceMissing := vmcpSourceMissing(vmcp)
 
 	// Component statuses are keyed by name. Readiness only reflects the visible components.
 	visible := make(map[string]struct{}, len(manifest.Components))
@@ -168,6 +166,13 @@ func vmcpForUser(req api.Context, vmcp v1.VMCP) v1.VMCP {
 		return !status.Ready
 	})
 	return vmcp
+}
+
+// vmcpSourceMissing reports whether a GitOps vMCP refuses connections because a catalog entry it uses is missing.
+func vmcpSourceMissing(vmcp v1.VMCP) bool {
+	return vmcp.Spec.SourceURL != "" && slices.ContainsFunc(vmcp.Status.Components, func(status v1.VMCPComponentStatus) bool {
+		return status.SourceMissing
+	})
 }
 
 func (h *VMCPHandler) Create(req api.Context) error {
@@ -833,6 +838,7 @@ func convertVMCPForInstance(req api.Context, vmcp v1.VMCP, instance *v1.VMCPInst
 	}
 	components = vmcpconfig.EnabledComponents(req.User, vmcp, components)
 	result := convertVMCP(vmcpForUser(req, vmcp))
+	result.Status.SourceMissing = vmcpSourceMissing(vmcp)
 	result.LocalhostCallbackPaths = []string{}
 	result.ConnectionURLComponents = []string{}
 	for _, component := range components {
