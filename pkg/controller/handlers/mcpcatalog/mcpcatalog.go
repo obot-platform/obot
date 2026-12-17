@@ -489,6 +489,10 @@ func clearSupersededTunnelAssignments(ctx context.Context, c kclient.Client, cat
 	if err := c.List(ctx, &existingEntries, kclient.InNamespace(catalog.Namespace)); err != nil {
 		return nil, err
 	}
+	holdsAssignment := make(map[kclient.ObjectKey]bool, len(existingEntries.Items))
+	for i := range existingEntries.Items {
+		holdsAssignment[kclient.ObjectKeyFromObject(&existingEntries.Items[i])] = existingEntries.Items[i].Spec.TunnelAssignment != nil
+	}
 	for i := range existingEntries.Items {
 		stored := &existingEntries.Items[i]
 		assignment := stored.Spec.TunnelAssignment
@@ -497,17 +501,23 @@ func clearSupersededTunnelAssignments(ctx context.Context, c kclient.Client, cat
 		}
 		ref := sourceEntryKey{assignment.SourceURL, assignment.EntryKey}
 		key := kclient.ObjectKeyFromObject(stored)
-		if last, applied := appliedLast[key]; applied {
-			if last == ref {
-				continue
-			}
-		} else if _, duplicated := duplicateKeys[ref]; duplicated || len(desiredNames[ref]) == 0 {
+		last, applied := appliedLast[key]
+		_, duplicated := duplicateKeys[ref]
+		switch {
+		case applied && last == ref:
+			continue
+		case !applied && (duplicated || len(desiredNames[ref]) == 0):
 			// A key the source defines twice is not defined by Git at all: the reader kept one entry for it by file
 			// order, which says nothing about which one was meant.
 			continue
-		} else if to, ok := renamedTo(key, ref, desiredNames, appliedLast); ok && catalog.CurrentTunnelAssignment(stored) != nil {
-			// Git renamed the entry. An assignment that is no longer current, for a source that was removed and added
-			// again, is not moved, so the rename cannot bring it back.
+		}
+		// Git renamed the entry. When the same commit gives the old name to another entry, apply reuses the old object
+		// for it, so the assignment cannot stay there; it still moves, unless the replacement holds an assignment of its
+		// own. That is a swap of two assigned entries, whose moves would overwrite each other, so both are cleared. An
+		// assignment that is no longer current, for a source that was removed and added again, is not moved, so the
+		// rename cannot bring it back.
+		if to, ok := renamedTo(key, ref, desiredNames, appliedLast); ok && !duplicated && catalog.CurrentTunnelAssignment(stored) != nil &&
+			(!applied || !holdsAssignment[to]) {
 			moves = append(moves, tunnelAssignmentMove{
 				from:       key,
 				to:         to,

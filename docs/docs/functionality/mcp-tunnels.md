@@ -169,7 +169,7 @@ Tunnel selection in the UI is available only for catalog entries managed directl
 
 ### Assign a tunnel to a synchronized entry {#assign-a-tunnel-to-a-synchronized-entry}
 
-A synchronized entry is identified by its catalog, the catalog source it comes from, and its `entryKey`, so the assignment survives a change to the entry's display name. The entry must be a remote entry with a literal `fixedURL`.
+A synchronized entry is identified by its catalog, the catalog source it comes from, and its `entryKey`, so the assignment survives a change to the entry's display name, including when the same commit gives the old name to another entry. The exception is a single commit that swaps the display names of two entries that both have assignments: both assignments are cleared and must be saved again. The entry must be a remote entry with a literal `fixedURL`.
 
 The endpoint is `/api/mcp-catalogs/{catalog_id}/entries/by-key/{entry_key}/tunnel`:
 

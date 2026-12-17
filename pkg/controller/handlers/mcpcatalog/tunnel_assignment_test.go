@@ -975,3 +975,29 @@ func TestCatalogSyncAdoptsAssignmentForObotReference(t *testing.T) {
 	require.Empty(t, f.catalog.Status.SyncErrors)
 	require.Equal(t, "mt1office", f.vmcpTunnel(t))
 }
+
+// TestCatalogSyncMovesAssignmentWhenAnotherEntryTakesTheOldName checks a rename in which the same commit gives the old
+// display name, and so the old object, to an entry with no assignment. The assignment still moves to the renamed entry,
+// so the vMCP keeps its tunnel after the follow-up sync instead of silently going direct.
+func TestCatalogSyncMovesAssignmentWhenAnotherEntryTakesTheOldName(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+
+	writeRemoteEntry(t, f.dir, "inventory", "Stock")
+	writeRemoteEntryFile(t, f.dir, "other.yaml", "other", "Inventory")
+	for range 2 {
+		syncCatalog(t, f.handler, f.client, f.catalog)
+		require.Empty(t, f.catalog.Status.SyncErrors)
+		require.Equal(t, "mt1office", f.vmcpTunnel(t))
+	}
+
+	for _, entry := range listEntries(t, f.client) {
+		switch entry.Spec.Manifest.EntryKey {
+		case "inventory":
+			require.NotNil(t, f.catalog.CurrentTunnelAssignment(&entry), "the renamed entry holds the assignment")
+		case "other":
+			require.Nil(t, entry.Spec.TunnelAssignment, "the entry that took the old name holds none")
+		}
+	}
+}
