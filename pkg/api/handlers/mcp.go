@@ -59,6 +59,9 @@ type vmcpComponentOAuthTarget struct {
 	serverName  string
 	connectID   string
 	url         string
+	// tunnelName is the route the component is reached through, empty for a direct connection. The user's token for it
+	// counts only if obtained through this route.
+	tunnelName string
 	// preconfigured reports that the vMCP preconfigures OAuth for the component, which the user's connection uses in
 	// place of the user's own token for it (mcp.ServerConfig.OAuthGrant).
 	preconfigured bool
@@ -1207,7 +1210,7 @@ func (m *MCPHandler) GetVMCPOAuthStatus(req api.Context) error {
 		if target.url == "" || target.preconfigured {
 			continue
 		}
-		if _, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), target.connectID, target.url); err != nil {
+		if _, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), target.connectID, target.url, target.tunnelName); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				continue
 			}
@@ -1255,6 +1258,7 @@ func (m *MCPHandler) vmcpComponentOAuthTargets(req api.Context, vmcpID, catalogI
 			if componentConfig.Runtime == types.RuntimeRemote {
 				target.serverName = componentServer.Name
 				target.url = cmp.Or(componentConfig.URL, component.Spec.Manifest.RemoteConfig.URL)
+				target.tunnelName = componentConfig.TunnelName
 				target.preconfigured = componentConfig.OAuthGrant != nil
 			}
 		}

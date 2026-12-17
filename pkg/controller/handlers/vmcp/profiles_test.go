@@ -105,13 +105,13 @@ func TestPreconfiguredOAuthIsDeletedWithItsComponentAndVMCP(t *testing.T) {
 		t.Helper()
 		_, err := store.Authorize(t.Context(), client, kclient.ObjectKeyFromObject(vmcp), componentID, func(*v1.VMCP, types.VMCPComponent) error { return nil },
 			func(ctx context.Context, owner, mcpID, grantID string) error {
-				return gatewayClient.ReplaceMCPOAuthGrant(ctx, owner, mcpID, "https://"+componentID+".example.com/mcp", grantID, "1", conf, token)
+				return gatewayClient.ReplaceMCPOAuthGrant(ctx, owner, mcpID, "https://"+componentID+".example.com/mcp", "", grantID, "1", conf, token)
 			})
 		require.NoError(t, err)
 	}
 	hasGrant := func(vmcp *v1.VMCP, componentID string) bool {
 		t.Helper()
-		_, err := gatewayClient.GetMCPOAuthToken(t.Context(), principal.PreconfiguredOAuthOwner(vmcp.Name), vmcpconfig.PreconfiguredOAuthMCPID(vmcp.Name, componentID), "https://"+componentID+".example.com/mcp")
+		_, err := gatewayClient.GetMCPOAuthToken(t.Context(), principal.PreconfiguredOAuthOwner(vmcp.Name), vmcpconfig.PreconfiguredOAuthMCPID(vmcp.Name, componentID), "https://"+componentID+".example.com/mcp", "")
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return false
 		}
@@ -125,12 +125,12 @@ func TestPreconfiguredOAuthIsDeletedWithItsComponentAndVMCP(t *testing.T) {
 	require.ElementsMatch(t, []string{"static", "dynamic"}, grantRecords(current(vmcp)))
 	// Tokens of a user and of an agent, for connections of their own; neither is ever a vMCP's grant.
 	for _, owner := range []string{"7", "agent:7"} {
-		require.NoError(t, gatewayClient.ReplaceMCPOAuthToken(t.Context(), owner, "msi1connection", "https://static.example.com/mcp", "", conf, token))
+		require.NoError(t, gatewayClient.ReplaceMCPOAuthToken(t.Context(), owner, "msi1connection", "https://static.example.com/mcp", "", "", conf, token))
 	}
 	requireOthersKept := func() {
 		t.Helper()
 		for _, owner := range []string{"7", "agent:7"} {
-			_, err := gatewayClient.GetMCPOAuthToken(t.Context(), owner, "msi1connection", "https://static.example.com/mcp")
+			_, err := gatewayClient.GetMCPOAuthToken(t.Context(), owner, "msi1connection", "https://static.example.com/mcp", "")
 			require.NoError(t, err, "the token of %s was deleted with a vMCP's grants", owner)
 		}
 		require.True(t, hasGrant(other, "static"), "another vMCP's grant was deleted")

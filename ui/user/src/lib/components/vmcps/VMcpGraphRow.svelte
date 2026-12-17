@@ -418,9 +418,17 @@
 			<McpServerIcon icon={component.icon} />
 			<div class="min-w-0 grow">
 				<p class="truncate text-sm font-semibold">{component.name}</p>
-				<p class="text-muted-content line-clamp-2 text-xs">
-					{component.description || m.vmcps_no_description()}
-				</p>
+				{#if component.tunnelAssignmentError}
+					<!-- Shown in place of the description so the block keeps its fixed height. The component keeps serving
+					its current snapshot, so nothing else on it shows why it is not updated. -->
+					<p class="text-warning line-clamp-2 text-xs" title={component.tunnelAssignmentError}>
+						{m.vmcps_component_tunnel_blocked({ error: component.tunnelAssignmentError })}
+					</p>
+				{:else}
+					<p class="text-muted-content line-clamp-2 text-xs">
+						{component.description || m.vmcps_no_description()}
+					</p>
+				{/if}
 			</div>
 		</div>
 	</div>

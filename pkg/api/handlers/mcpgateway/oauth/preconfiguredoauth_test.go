@@ -402,7 +402,7 @@ func (f *agentGrantFixture) redirectedCallback(caller kuser.Info, state, provide
 // and whether it holds one.
 func (f *agentGrantFixture) storedGrant(t *testing.T) (string, string, string, bool) {
 	t.Helper()
-	token, err := f.gateway.GetMCPOAuthToken(t.Context(), principal.PreconfiguredOAuthOwner(f.key.Name), vmcpconfig.PreconfiguredOAuthMCPID(f.key.Name, agentGrantRemote), f.provider.mcpURL())
+	token, err := f.gateway.GetMCPOAuthToken(t.Context(), principal.PreconfiguredOAuthOwner(f.key.Name), vmcpconfig.PreconfiguredOAuthMCPID(f.key.Name, agentGrantRemote), f.provider.mcpURL(), "")
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", "", "", false
 	}
@@ -496,7 +496,7 @@ func TestPreconfiguredOAuthAuthorization(t *testing.T) {
 	require.Equal(t, "1", authorizedBy)
 	require.Equal(t, f.provider.mcpURL(), target)
 	// The administrator holds no token of their own for it.
-	_, err = f.gateway.GetMCPOAuthToken(t.Context(), "1", mcpID, f.provider.mcpURL())
+	_, err = f.gateway.GetMCPOAuthToken(t.Context(), "1", mcpID, f.provider.mcpURL(), "")
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 
 	// It is the vMCP's one grant, recorded for the component, and every agent the vMCP's profiles grant the component
@@ -506,7 +506,7 @@ func TestPreconfiguredOAuthAuthorization(t *testing.T) {
 		var rows int64
 		require.NoError(t, f.db.Model(&gatewaytypes.MCPOAuthToken{}).Where("user_id = ?", owner).Count(&rows).Error)
 		require.EqualValues(t, 1, rows)
-		token, err := f.gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, f.provider.mcpURL())
+		token, err := f.gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, f.provider.mcpURL(), "")
 		require.NoError(t, err)
 		var stored v1.VMCP
 		require.NoError(t, f.storage.Get(t.Context(), f.key, &stored))
@@ -1161,13 +1161,13 @@ func TestPreconfiguredOAuthThroughTheLocalhostRelay(t *testing.T) {
 
 	// Once the access token expires, an agent's use refreshes the grant with no redirect and no relay.
 	require.NoError(t, f.db.Model(&gatewaytypes.MCPOAuthToken{}).Where("user_id = ? AND mcp_id = ?", owner, mcpID).Update("expiry", time.Now().Add(-time.Hour)).Error)
-	source, err := mcp.NewGlobalTokenStore(f.gateway).ForUserAndMCP(owner, mcpID, f.provider.mcpURL()).TokenSource(context.WithValue(t.Context(), oauth2.HTTPClient, http.DefaultClient))
+	source, err := mcp.NewGlobalTokenStore(f.gateway).ForUserAndMCP(owner, mcpID, f.provider.mcpURL(), "").TokenSource(context.WithValue(t.Context(), oauth2.HTTPClient, http.DefaultClient))
 	require.NoError(t, err)
 	token, err := source.Token()
 	require.NoError(t, err)
 	require.Equal(t, agentGrantRefreshed, token.AccessToken)
 	require.EqualValues(t, 1, f.provider.refreshes.Load())
-	refreshed, err := f.gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, f.provider.mcpURL())
+	refreshed, err := f.gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, f.provider.mcpURL(), "")
 	require.NoError(t, err)
 	require.Equal(t, agentGrantRefreshed, refreshed.AccessToken)
 	require.Equal(t, "1", refreshed.AuthorizedBy)

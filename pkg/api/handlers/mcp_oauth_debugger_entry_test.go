@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func newOAuthDebuggerTestEntry(name string, scope oauthDebuggerRouteScope, remoteConfig types.RemoteCatalogConfig) *v1.MCPServerCatalogEntry {
@@ -122,7 +124,7 @@ func TestOAuthDebuggerEntryFlow(t *testing.T) {
 			assert.Equal(t, pendingState.Verifier, authServer.lastTokenForm(t).Get("code_verifier"))
 
 			// The token is not stored for a temporary instance.
-			_, err = h.gatewayClient.GetMCPOAuthToken(t.Context(), oauthDebuggerTestUserID, pendingState.MCPID, authServer.URL+"/mcp")
+			_, err = h.gatewayClient.GetMCPOAuthToken(t.Context(), oauthDebuggerTestUserID, pendingState.MCPID, authServer.URL+"/mcp", "")
 			assert.Error(t, err)
 
 			_, err = h.gatewayClient.GetMCPOAuthPendingState(t.Context(), state)
@@ -403,4 +405,59 @@ func assertOAuthDebuggerBadRequest(t *testing.T, err error, message string) {
 	require.ErrorAs(t, err, &httpErr)
 	assert.Equal(t, http.StatusBadRequest, httpErr.Code)
 	assert.Contains(t, httpErr.Message, message)
+}
+
+// TestOAuthDebuggerEntryUsesTunnelAssignment checks that the debugger runs on the route tool previews and vMCPs deploy,
+// which includes a Git entry's approved tunnel assignment, and refuses an assignment the tunnel no longer allows.
+func TestOAuthDebuggerEntryUsesTunnelAssignment(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		fixedURL   string
+		wantTunnel string
+		wantStatus int
+	}{
+		{
+			name:       "allowed assignment",
+			fixedURL:   "https://1.1.1.1/mcp",
+			wantTunnel: "mt1office",
+		},
+		{
+			name:       "invalid assignment",
+			fixedURL:   "https://2.2.2.2/mcp",
+			wantStatus: http.StatusBadRequest,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			storage := newTunnelAssignmentStorage(t, tt.fixedURL)
+			var objects []kclient.Object
+			var entries v1.MCPServerCatalogEntryList
+			require.NoError(t, storage.List(t.Context(), &entries))
+			for i := range entries.Items {
+				objects = append(objects, &entries.Items[i])
+			}
+			var catalog v1.MCPCatalog
+			require.NoError(t, storage.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: "catalog"}, &catalog))
+			var tunnel v1.MCPTunnel
+			require.NoError(t, storage.Get(t.Context(), kclient.ObjectKey{Namespace: system.DefaultNamespace, Name: "mt1office"}, &tunnel))
+			objects = append(objects, &catalog, &tunnel)
+			h := newOAuthDebuggerRequestHarness(t, objects...)
+
+			var gotTunnel string
+			_, err := h.doEntry(t, func(m *MCPHandler, req api.Context) error {
+				_, serverConfig, _, err := m.oauthDebuggerEntry(req)
+				gotTunnel = serverConfig.TunnelName
+				return err
+			}, oauthDebuggerTestUserID, "entry0", oauthDebuggerRouteScope{catalogID: "catalog"}, types.OAuthDebuggerEntryRequest{})
+
+			if tt.wantStatus != 0 {
+				httpErr, ok := errors.AsType[*types.ErrHTTP](err)
+				require.True(t, ok, "error = %v", err)
+				require.Equal(t, tt.wantStatus, httpErr.Code)
+				require.Contains(t, httpErr.Message, "tunnel assignment")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.wantTunnel, gotTunnel)
+		})
+	}
 }

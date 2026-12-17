@@ -119,7 +119,7 @@ func newGrantTestGatewayDB(t *testing.T) (*gatewayclient.Client, *gorm.DB) {
 // storeExpiredGrant stores a vMCP preconfigured OAuth grant whose access token has expired, issued by endpoint.
 func storeExpiredGrant(t *testing.T, gateway *gatewayclient.Client, owner, mcpID string, endpoint *rotatingTokenEndpoint) {
 	t.Helper()
-	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "grant-1", "1", &oauth2.Config{
+	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "", "grant-1", "1", &oauth2.Config{
 		ClientID: "client",
 		Endpoint: oauth2.Endpoint{TokenURL: endpoint.server.URL, AuthStyle: oauth2.AuthStyleInParams},
 		Scopes:   []string{"read"},
@@ -147,7 +147,7 @@ func refreshConcurrently(t *testing.T, gateways []*gatewayclient.Client, owner, 
 		for range callers {
 			wait.Go(func() {
 				<-start
-				source, err := store.ForUserAndMCP(owner, mcpID, grantTestURL).TokenSource(endpointContext(t))
+				source, err := store.ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(endpointContext(t))
 				var token *oauth2.Token
 				if err == nil {
 					token, err = source.Token()
@@ -228,7 +228,7 @@ func TestSharedGrantRefreshesOnce(t *testing.T) {
 	require.EqualValues(t, 1, endpoint.refreshes.Load())
 
 	// The refresh was saved with the rotated refresh token, and kept who authorized the grant.
-	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL)
+	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 	require.NoError(t, err)
 	require.Equal(t, "access-b", stored.AccessToken)
 	require.Equal(t, "refresh-b", stored.RefreshToken)
@@ -255,7 +255,7 @@ func TestSharedGrantRefreshesOnceAcrossPostgresReplicas(t *testing.T) {
 	}
 	require.EqualValues(t, 1, endpoint.refreshes.Load())
 
-	stored, err := second.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL)
+	stored, err := second.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 	require.NoError(t, err)
 	require.Equal(t, "refresh-b", stored.RefreshToken)
 	require.Nil(t, stored.InvalidatedAt)
@@ -301,7 +301,7 @@ func TestSharedGrantRefreshFailures(t *testing.T) {
 				endpoint.fail(tt.status)
 			}
 
-			store := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL)
+			store := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "")
 			source, err := store.TokenSource(endpointContext(t))
 			require.NoError(t, err)
 			_, err = source.Token()
@@ -310,7 +310,7 @@ func TestSharedGrantRefreshFailures(t *testing.T) {
 			require.NotContains(t, err.Error(), "refresh-")
 			require.NotContains(t, err.Error(), "access-")
 
-			stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL)
+			stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 			require.NoError(t, err)
 			require.Equal(t, tt.wantInvalid, stored.InvalidatedAt != nil)
 
@@ -344,7 +344,7 @@ func TestSharedGrantChangedDuringRefresh(t *testing.T) {
 			name: "authorized again",
 			change: func(t *testing.T, gateway *gatewayclient.Client, owner, mcpID string) {
 				t.Helper()
-				require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "grant-2", "1", &oauth2.Config{
+				require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "", "grant-2", "1", &oauth2.Config{
 					ClientID: "client",
 					Endpoint: oauth2.Endpoint{TokenURL: "https://provider.example.com/token"},
 				}, &oauth2.Token{AccessToken: "access-other", Expiry: time.Now().Add(time.Hour)}))
@@ -361,7 +361,7 @@ func TestSharedGrantChangedDuringRefresh(t *testing.T) {
 			storeExpiredGrant(t, gateway, owner, mcpID, endpoint)
 			endpoint.during = func() { tt.change(t, gateway, owner, mcpID) }
 
-			source, err := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL).TokenSource(endpointContext(t))
+			source, err := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(endpointContext(t))
 			require.NoError(t, err)
 			_, err = source.Token()
 			require.ErrorIs(t, err, ErrOAuthGrantInvalid)
@@ -379,11 +379,11 @@ func TestSharedGrantTargetBinding(t *testing.T) {
 	storeExpiredGrant(t, gateway, owner, mcpID, endpoint)
 	store := NewGlobalTokenStore(gateway)
 
-	_, err := store.ForUserAndMCP(owner, mcpID, "https://elsewhere.example.com/mcp").TokenSource(t.Context())
+	_, err := store.ForUserAndMCP(owner, mcpID, "https://elsewhere.example.com/mcp", "").TokenSource(t.Context())
 	require.ErrorIs(t, err, ErrOAuthGrantInvalid)
 
 	require.NoError(t, gateway.DeleteMCPOAuthGrants(t.Context(), owner, mcpID, []string{"grant-1"}))
-	_, err = store.ForUserAndMCP(owner, mcpID, grantTestURL).TokenSource(t.Context())
+	_, err = store.ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(t.Context())
 	require.ErrorIs(t, err, ErrOAuthGrantInvalid)
 	require.False(t, errors.Is(err, ErrOAuthGrantUnavailable))
 }
@@ -411,7 +411,7 @@ func TestSharedGrantRefreshesOfManyGrantsKeepThePool(t *testing.T) {
 	for i := range endpoints {
 		for range 3 {
 			wait.Go(func() {
-				source, err := store.ForUserAndMCP(owner, mcpIDs[i], grantTestURL).TokenSource(ctx)
+				source, err := store.ForUserAndMCP(owner, mcpIDs[i], grantTestURL, "").TokenSource(ctx)
 				if err == nil {
 					_, err = source.Token()
 				}
@@ -438,7 +438,7 @@ func TestPairTokenRefreshesOnce(t *testing.T) {
 	gateway := newGrantTestGateway(t)
 	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
 	owner, mcpID := principal.DelegatedOwner{AgentID: 7, UserID: 9}.String(), "ms1vmcpi1pair-component"
-	require.NoError(t, NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL).SetTokenConfig(t.Context(), &oauth2.Config{
+	require.NoError(t, NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").SetTokenConfig(t.Context(), &oauth2.Config{
 		ClientID: "client",
 		Endpoint: oauth2.Endpoint{TokenURL: endpoint.server.URL, AuthStyle: oauth2.AuthStyleInParams},
 	}, &oauth2.Token{
@@ -454,7 +454,7 @@ func TestPairTokenRefreshesOnce(t *testing.T) {
 		require.Equal(t, "access-b", token)
 	}
 	require.EqualValues(t, 1, endpoint.refreshes.Load())
-	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL)
+	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 	require.NoError(t, err)
 	require.Equal(t, "refresh-b", stored.RefreshToken)
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/obot-platform/nah/pkg/name"
 	"github.com/obot-platform/obot/apiclient/types"
+	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/principal"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
@@ -230,10 +231,10 @@ func (s *PreconfiguredOAuthStore) PairConnections(ctx context.Context, instance 
 	if _, ok := PairOwner(*instance); !ok {
 		return nil, fmt.Errorf("VMCP instance %q is not owned by a user's setup through an agent", instance.Name)
 	}
-	byConnection := map[string]string{}
+	byConnection := map[string]types.VMCPComponent{}
 	for _, component := range components {
 		if ComponentUsesOAuth(component) {
-			byConnection[PairConnectID(instance.Name, component)] = component.ID
+			byConnection[PairConnectID(instance.Name, component)] = component
 		}
 	}
 	if len(byConnection) == 0 {
@@ -244,8 +245,10 @@ func (s *PreconfiguredOAuthStore) PairConnections(ctx context.Context, instance 
 		return nil, fmt.Errorf("read the upstream OAuth tokens of VMCP instance %q: %w", instance.Name, err)
 	}
 	for _, token := range stored {
-		if componentID, ok := byConnection[token.MCPID]; ok && token.UserID == instance.Spec.UserID {
-			connected[componentID] = true
+		// A token obtained through another route than the component's is never used for it, so the account is not
+		// connected for this route.
+		if component, ok := byConnection[token.MCPID]; ok && token.UserID == instance.Spec.UserID && gatewaytypes.GrantRouteMatches(token.TunnelName, componentTunnel(component)) {
+			connected[component.ID] = true
 		}
 	}
 	return connected, nil

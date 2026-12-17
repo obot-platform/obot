@@ -375,6 +375,8 @@
 	"vmcps_unable_to_fetch_tools": "この vMCP コンポーネントのツールを取得できません。",
 	"vmcps_unknown_server": "不明なサーバー",
 	"vmcps_untitled_vmcp": "無題の vMCP",
+	"vmcps_component_tunnel_blocked": "トンネルがブロック中: {error}",
+	"vmcps_tunnel_assignment_blocked": "トンネルがブロック中",
 	"vmcps_update_available": "更新あり",
 	"vmcps_catalog_entry_missing": "カタログエントリがありません",
 	"vmcps_catalog_synced_update_title": "カタログ同期で管理",

@@ -283,7 +283,7 @@ func TestComponentHopRefusesAGrantForAnotherURL(t *testing.T) {
 	require.NoError(t, f.storage.Status().Update(t.Context(), &vmcp))
 	authorize := func(url string) {
 		t.Helper()
-		require.NoError(t, f.gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, url, "grant-"+url, "1",
+		require.NoError(t, f.gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, url, "", "grant-"+url, "1",
 			&oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: "token", Expiry: time.Now().Add(time.Hour)}))
 	}
 

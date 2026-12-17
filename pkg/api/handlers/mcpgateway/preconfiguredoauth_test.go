@@ -161,9 +161,9 @@ func TestComponentHopUsesTheVMCPGrant(t *testing.T) {
 
 	owner, mcpID := principal.PreconfiguredOAuthOwner(vmcp.Name), vmcpaccess.PreconfiguredOAuthMCPID(vmcp.Name, "one")
 	conf := &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{TokenURL: tokenEndpoint.URL, AuthStyle: oauth2.AuthStyleInParams}}
-	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, upstream.URL, "grant-1", "1", conf, &oauth2.Token{AccessToken: "vmcp-grant-token", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}))
+	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, upstream.URL, "", "grant-1", "1", conf, &oauth2.Token{AccessToken: "vmcp-grant-token", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}))
 	// The agent's own token for its connection, which it must never use.
-	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), connection.Spec.UserID, connection.Name, upstream.URL, "", conf, &oauth2.Token{AccessToken: "agent-own-token"}))
+	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), connection.Spec.UserID, connection.Name, upstream.URL, "", "", conf, &oauth2.Token{AccessToken: "agent-own-token"}))
 
 	proxy := func() *httptest.ResponseRecorder {
 		t.Helper()
@@ -190,10 +190,10 @@ func TestComponentHopUsesTheVMCPGrant(t *testing.T) {
 	lock.Unlock()
 
 	// An expired grant whose refresh fails for a reason that may pass: 503, and the grant stays valid.
-	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, upstream.URL, "grant-2", "1", conf, &oauth2.Token{AccessToken: "expired", RefreshToken: "refresh", TokenType: "Bearer", Expiry: time.Now().Add(-time.Hour)}))
+	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, upstream.URL, "", "grant-2", "1", conf, &oauth2.Token{AccessToken: "expired", RefreshToken: "refresh", TokenType: "Bearer", Expiry: time.Now().Add(-time.Hour)}))
 	recorder = proxy()
 	require.Equal(t, http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
-	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, upstream.URL)
+	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, upstream.URL, "")
 	require.NoError(t, err)
 	require.Nil(t, stored.InvalidatedAt)
 

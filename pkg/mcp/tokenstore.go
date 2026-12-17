@@ -46,7 +46,9 @@ var (
 )
 
 type GlobalTokenStore interface {
-	ForUserAndMCP(userID, mcpID, mcpURL string) TokenStorage
+	// ForUserAndMCP returns the storage of userID's grant for the MCP server reached at mcpURL through tunnelName,
+	// empty for a direct connection. A grant obtained through another route is not read.
+	ForUserAndMCP(userID, mcpID, mcpURL, tunnelName string) TokenStorage
 }
 
 type TokenStorage interface {
@@ -64,6 +66,8 @@ type globalTokenStore struct {
 type tokenStore struct {
 	gatewayClient         *gateway.Client
 	userID, mcpID, mcpURL string
+	// tunnelName is the route the grant is read and written for; empty is a direct connection.
+	tunnelName string
 }
 
 // storageBackedTokenSource implements the oauth2.TokenSource interface to store new tokens in the TokenStorage.
@@ -102,17 +106,18 @@ func NewGlobalTokenStore(gatewayClient *gateway.Client) GlobalTokenStore {
 	}
 }
 
-func (g *globalTokenStore) ForUserAndMCP(userID, mcpID, mcpURL string) TokenStorage {
+func (g *globalTokenStore) ForUserAndMCP(userID, mcpID, mcpURL, tunnelName string) TokenStorage {
 	return &tokenStore{
 		gatewayClient: g.gatewayClient,
 		mcpID:         mcpID,
 		userID:        userID,
 		mcpURL:        mcpURL,
+		tunnelName:    tunnelName,
 	}
 }
 
 func (t *tokenStore) GetTokenConfig(ctx context.Context) (*oauth2.Config, *oauth2.Token, error) {
-	mcpToken, err := t.gatewayClient.GetMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL)
+	mcpToken, err := t.gatewayClient.GetMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL, t.tunnelName)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, nil
@@ -132,7 +137,7 @@ func (t *tokenStore) GetTokenConfig(ctx context.Context) (*oauth2.Config, *oauth
 func (t *tokenStore) RefreshTokenConfig(ctx context.Context, config *oauth2.Config, previous, token *oauth2.Token) error {
 	grantID, _ := previous.Extra("obot_grant_id").(string)
 
-	return t.gatewayClient.RefreshMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL, grantID, config, token)
+	return t.gatewayClient.RefreshMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL, t.tunnelName, grantID, config, token)
 }
 
 func (t *tokenStore) SetTokenConfig(ctx context.Context, config *oauth2.Config, token *oauth2.Token) error {
@@ -140,7 +145,7 @@ func (t *tokenStore) SetTokenConfig(ctx context.Context, config *oauth2.Config, 
 		// A vMCP's grant is stored only by its administrator's callback, bound to who authorized it.
 		return errPreconfiguredOAuthWrite
 	}
-	return t.gatewayClient.ReplaceMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL, "", config, token)
+	return t.gatewayClient.ReplaceMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL, t.tunnelName, "", config, token)
 }
 
 func (t *tokenStore) DeleteTokenConfig(ctx context.Context) error {
@@ -203,7 +208,7 @@ func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
 	t := r.store
 	var result *oauth2.Token
 	err := t.gatewayClient.WithMCPOAuthRefreshLock(ctx, t.userID, t.mcpID, func(ctx context.Context, locked *gateway.MCPOAuthRefresh) error {
-		current, err := locked.Token(ctx, t.mcpURL)
+		current, err := locked.Token(ctx, t.mcpURL, t.tunnelName)
 		if err != nil {
 			return fmt.Errorf("failed to read the token: %w", err)
 		}
@@ -223,7 +228,7 @@ func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
 			// The refusal is returned as it is, so that the caller can tell a refused account (RefusedRefresh).
 			return err
 		}
-		if err := locked.Save(ctx, t.mcpURL, current.GrantID, conf, refreshed); err != nil {
+		if err := locked.Save(ctx, t.mcpURL, t.tunnelName, current.GrantID, conf, refreshed); err != nil {
 			return fmt.Errorf("failed to store token: %w", err)
 		}
 		result = refreshed
@@ -248,7 +253,7 @@ func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
 // another target than the connection's URL no longer matches its component: both are ErrOAuthGrantInvalid, as is a
 // grant marked invalid. A grant is never used for another URL than the one it was authorized for.
 func (t *tokenStore) sharedGrantTokenSource(ctx context.Context) (oauth2.TokenSource, error) {
-	grant, err := t.gatewayClient.GetMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL)
+	grant, err := t.gatewayClient.GetMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL, t.tunnelName)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrOAuthGrantInvalid
 	} else if err != nil {
@@ -280,7 +285,7 @@ func (r *sharedGrantRefresher) Token() (*oauth2.Token, error) {
 		refused error
 	)
 	err := t.gatewayClient.WithMCPOAuthRefreshLock(ctx, t.userID, t.mcpID, func(ctx context.Context, locked *gateway.MCPOAuthRefresh) error {
-		current, err := locked.Token(ctx, t.mcpURL)
+		current, err := locked.Token(ctx, t.mcpURL, t.tunnelName)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// Revoked while the connection used it.
 			refused = ErrOAuthGrantInvalid
@@ -322,7 +327,7 @@ func (r *sharedGrantRefresher) Token() (*oauth2.Token, error) {
 		}
 
 		for attempt := 1; ; attempt++ {
-			err = locked.Save(ctx, t.mcpURL, current.GrantID, conf, refreshed)
+			err = locked.Save(ctx, t.mcpURL, t.tunnelName, current.GrantID, conf, refreshed)
 			if err == nil || errors.Is(err, gateway.ErrMCPOAuthGrantChanged) || attempt == sharedGrantSaveAttempts || ctx.Err() != nil {
 				break
 			}

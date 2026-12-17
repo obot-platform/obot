@@ -51,7 +51,7 @@ func (sm *stateManager) createToken(ctx context.Context, state, code, errorStr, 
 	}
 
 	// Save the completed token
-	if err := sm.gatewayClient.ReplaceMCPOAuthToken(ctx, ps.UserID, ps.MCPID, ps.URL, ps.OAuthAuthRequestID, conf, token, ps.UpstreamChallenge); err != nil {
+	if err := sm.gatewayClient.ReplaceMCPOAuthToken(ctx, ps.UserID, ps.MCPID, ps.URL, ps.TunnelName, ps.OAuthAuthRequestID, conf, token, ps.UpstreamChallenge); err != nil {
 		return ps.OAuthAuthRequestID, ps.MCPID, err
 	}
 

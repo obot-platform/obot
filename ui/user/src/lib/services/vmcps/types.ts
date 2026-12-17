@@ -8,6 +8,8 @@ export interface VMcpComponentView {
 	id?: string;
 	toolOverrides?: ToolOverride[];
 	toolPreview?: MCPServerTool[];
+	/** Why the tunnel assigned to the component's Git-synced entry cannot be adopted. */
+	tunnelAssignmentError?: string;
 }
 
 export type VMcp = VMCP;

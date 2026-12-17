@@ -14,7 +14,9 @@ import (
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/mcp"
+	catalogconfig "github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	"github.com/obot-platform/obot/pkg/utils"
 	vmcpconfig "github.com/obot-platform/obot/pkg/vmcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -37,8 +39,10 @@ type catalogAgentIDs struct {
 // prepareCatalogVMCPs resolves catalog vMCP components. vMCPs that reference an entry in
 // versionSkippedRefs are unavailable on this Obot version, like the entry, and are left out
 // without reporting a sync error. An existing vMCP left out this way is returned in retained, so
-// that it is kept as it is rather than removed, with its servers and configuration.
-func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}, removedEntries map[string]struct{}) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
+// that it is kept as it is rather than removed, with its servers and configuration. A vMCP whose
+// tunnel assignment is invalid is kept the same way, or, when it has no stored object, every vMCP of its
+// source is, and it is reported in routeErrors, not syncErrors, so that the source is still treated as complete.
+func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, objs []kclient.Object, versionSkippedRefs map[string]struct{}, removedEntries map[string]struct{}, routeErrors map[string]string) (desired []kclient.Object, retained map[string]struct{}, syncErrors map[string]string, err error) {
 	entries := make([]kclient.Object, 0, len(objs))
 	vmcps := make([]*v1.VMCP, 0)
 	entriesByRef := make(map[string]*v1.MCPServerCatalogEntry)
@@ -55,6 +59,24 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 	}
 	if len(vmcps) == 0 {
 		return objs, nil, nil, nil
+	}
+
+	// Assignments stay out of the desired Git entries. Only the vMCP snapshots receive the validated tunnel.
+	var savedEntries v1.MCPServerCatalogEntryList
+	if err := c.List(ctx, &savedEntries, kclient.InNamespace(catalog.Namespace), kclient.MatchingFields{"spec.mcpCatalogName": catalog.Name}); err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to list saved catalog entries: %w", err)
+	}
+	// A component's assignment is looked up by the source URL and entry key it was saved for, not by object name. In
+	// the pass that replaces a renamed entry, the assignment is still on the old object, since sync moves it only after
+	// apply creates the replacement. And when Git gives a name to another key, the object with that name still holds
+	// the other key's assignment in this pass.
+	savedByRef := make(map[string][]*v1.MCPServerCatalogEntry)
+	for i := range savedEntries.Items {
+		entry := &savedEntries.Items[i]
+		if assignment := catalog.CurrentTunnelAssignment(entry); assignment != nil {
+			ref := sourceRef(mcp.SourceIDForURL(assignment.SourceURL), assignment.EntryKey)
+			savedByRef[ref] = append(savedByRef[ref], entry)
+		}
 	}
 
 	var existingList v1.VMCPList
@@ -133,6 +155,7 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 	retained = make(map[string]struct{})
 	syncErrors = make(map[string]string)
 	seenNames := make(map[string]struct{}, len(vmcps))
+	heldSources := make(map[string]struct{})
 	agentIDs := &catalogAgentIDs{}
 	for _, vmcp := range vmcps {
 		sourceURL := vmcp.Spec.SourceURL
@@ -170,6 +193,29 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		// A profile whose YAML sets no ID gets one derived from the vMCP and profile names, so syncing unchanged YAML
 		// keeps every profile's ID, which audit records name it by. Renaming such a profile makes it a new profile.
 		vmcpconfig.AssignDerivedProfileIDs(vmcp.Name, &vmcp.Spec.Manifest)
+		held, err := applyComponentTunnelAssignments(ctx, c, catalog.Name, vmcp, existing, entriesByRef, savedByRef)
+		if err != nil {
+			// An unreadable tunnel says nothing about the assignment, so the sync is retried rather than reported.
+			if !tunnel.IsInvalidReference(err) {
+				return nil, nil, nil, err
+			}
+			// A component without a serving snapshot to keep cannot be published, so the whole vMCP waits.
+			if existing != nil {
+				retained[existing.Name] = struct{}{}
+			} else {
+				// A Git rename gives the vMCP a new name, so it has no stored object to keep, and its old object, under
+				// the old name, is not one Git still lists. That old object cannot be told apart from a vMCP removed
+				// from the source, so every vMCP of the source is kept this pass.
+				heldSources[sourceURL] = struct{}{}
+			}
+			if routeErrors != nil {
+				addSyncError(routeErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
+			}
+			continue
+		}
+		if held != nil && routeErrors != nil {
+			addSyncError(routeErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, held))
+		}
 		if err := vmcp.Spec.Manifest.Validate(); err != nil {
 			addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
 			continue
@@ -216,7 +262,87 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		seenNames[vmcp.Name] = struct{}{}
 		entries = append(entries, vmcp)
 	}
+	for _, existing := range existingByName {
+		if _, held := heldSources[existing.Spec.SourceURL]; held && catalogOwnsVMCP(existing, catalog.Name) {
+			retained[existing.Name] = struct{}{}
+		}
+	}
 	return entries, retained, syncErrors, nil
+}
+
+// applyComponentTunnelAssignments projects each component's current tunnel assignment onto its snapshot. A component
+// whose assignment is invalid keeps the snapshot it serves in existing, so the rest of the vMCP's Git definition, such
+// as a profile or access change, is still applied; those errors are returned as held. A component with no snapshot to
+// keep, such as a new one, fails the whole vMCP with the returned error.
+func applyComponentTunnelAssignments(ctx context.Context, client kclient.Client, catalogName string, vmcp, existing *v1.VMCP, desired map[string]*v1.MCPServerCatalogEntry, savedByRef map[string][]*v1.MCPServerCatalogEntry) (held, err error) {
+	var heldErrs []error
+	for i := range vmcp.Spec.Manifest.Components {
+		component := &vmcp.Spec.Manifest.Components[i]
+		ref := vmcp.Spec.ComponentCatalogReferences[component.ID]
+		entry := desired[ref]
+		var manifest types.MCPServerCatalogEntryManifest
+		if entry != nil && entry.Spec.MCPCatalogName != catalogName {
+			// A component can name an entry of another catalog by its stored ID (obot::<name>). Its assignments are not
+			// in savedByRef, so the assignment is found the way it is for a vMCP managed in Obot.
+			var deployed *types.MCPServerCatalogEntryManifest
+			if previous := servingComponent(existing, component); previous != nil {
+				deployed = &previous.CatalogEntry.Manifest
+			}
+			manifest, err = catalogconfig.ComponentManifest(ctx, client, entry, deployed)
+		} else {
+			// A component can also name a Git entry of this catalog by its stored ID. Its assignment is still saved for
+			// the entry's source URL and key.
+			lookup := ref
+			if entry != nil && strings.HasPrefix(ref, sourceRef(mcp.ObotCatalogSourceID, "")) && entry.Spec.SourceURL != "" && entry.Spec.Manifest.EntryKey != "" {
+				lookup = sourceRef(mcp.SourceIDForURL(entry.Spec.SourceURL), entry.Spec.Manifest.EntryKey)
+			}
+			// Two objects hold an assignment for the same key only while a rename is pending and an administrator saved
+			// one on the replacement, which the API resolves to, so the replacement's is used. EffectiveManifest still
+			// checks the assignment against this entry's source URL and key, and approves only its expected URL.
+			var current *v1.MCPServerCatalogEntry
+			for _, holder := range savedByRef[lookup] {
+				if len(savedByRef[lookup]) == 1 || holder.Name == component.MCPServerCatalogEntryID {
+					current = holder
+				}
+			}
+			if current == nil {
+				continue
+			}
+			manifest, err = catalogconfig.EffectiveManifest(ctx, client, entry, current)
+		}
+		if err != nil {
+			err = fmt.Errorf("component %q tunnel assignment: %w", component.Name, err)
+			previous := servingComponent(existing, component)
+			if previous == nil || !tunnel.IsInvalidReference(err) {
+				return nil, err
+			}
+			// Keep the serving snapshot, and the fields derived from it, until the destination is approved.
+			component.MCPCatalogID = previous.MCPCatalogID
+			component.CatalogEntry = previous.CatalogEntry
+			component.SourceDigest = previous.SourceDigest
+			component.OAuthCredentialID = previous.OAuthCredentialID
+			heldErrs = append(heldErrs, err)
+			continue
+		}
+		component.CatalogEntry.Manifest = manifest
+		component.SourceDigest = vmcpconfig.SourceDigest(component.CatalogEntry)
+	}
+	return errors.Join(heldErrs...), nil
+}
+
+// servingComponent returns the component of existing that serves component: the same component ID from the same
+// catalog entry. It returns nil when there is none.
+func servingComponent(existing *v1.VMCP, component *types.VMCPComponent) *types.VMCPComponent {
+	if existing == nil {
+		return nil
+	}
+	for i := range existing.Spec.Manifest.Components {
+		previous := &existing.Spec.Manifest.Components[i]
+		if previous.ID == component.ID && previous.MCPServerCatalogEntryID == component.MCPServerCatalogEntryID {
+			return previous
+		}
+	}
+	return nil
 }
 
 // validateCatalogVMCPStaticConfiguration rejects required fixed configuration

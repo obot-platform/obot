@@ -543,7 +543,7 @@ func createGmailChallenge(t *testing.T, gateway *gatewayclient.Client, fingerpri
 
 func storeGmailToken(t *testing.T, gateway *gatewayclient.Client, accessToken string) {
 	t.Helper()
-	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "42", gmailConnectID, gmailURL, "", &oauth2.Config{}, &oauth2.Token{AccessToken: accessToken}))
+	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "42", gmailConnectID, gmailURL, "", "", &oauth2.Config{}, &oauth2.Token{AccessToken: accessToken}))
 }
 
 // A new authorization checks the connection's upstream authorization itself, so challenges

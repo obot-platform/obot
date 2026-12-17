@@ -131,4 +131,34 @@ describe('VMcpGraphRow.svelte', () => {
 			.not.toBeInTheDocument();
 		expect(statusRequests).not.toHaveBeenCalled();
 	});
+
+	it('shows why a component cannot adopt its tunnel assignment', async () => {
+		const blocked = {
+			...vmcp,
+			status: {
+				components: [
+					{
+						name: vmcp.components![0].name,
+						tunnelAssignmentError: 'MCP tunnel "mt1office" does not allow the URL'
+					}
+				]
+			}
+		};
+		await preparePageData();
+		vmcpInstances.current = { items: [], loading: false };
+		render(VMcpGraphRow, {
+			props: {
+				vmcp: blocked,
+				components: resolveVMcpComponents(blocked),
+				context: { rowY: 0, viewTop: 0, viewBottom: 10000 },
+				drag: createDragStub(),
+				onConnect: vi.fn(),
+				usersMap: new Map()
+			}
+		});
+
+		await expect
+			.element(page.getByText('Tunnel blocked: MCP tunnel "mt1office" does not allow the URL'))
+			.toBeVisible();
+	});
 });

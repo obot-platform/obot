@@ -22,11 +22,14 @@ type OAuthAuthRequest struct {
 // UpstreamOAuthRequirement is owned by an OAuth transaction after temporary ticket handoff.
 // It contains no credentials or operation payload; completion is recorded only by the callback.
 type UpstreamOAuthRequirement struct {
-	Component        string `json:"component"`
-	Realm            string `json:"realm,omitempty"`
-	ErrorURI         string `json:"errorURI,omitempty"`
-	ConnectID        string `json:"connectID"`
-	URL              string `json:"url"`
+	Component string `json:"component"`
+	Realm     string `json:"realm,omitempty"`
+	ErrorURI  string `json:"errorURI,omitempty"`
+	ConnectID string `json:"connectID"`
+	URL       string `json:"url"`
+	// TunnelName is the MCPTunnel the component was reached through when challenged, empty for a direct connection.
+	// The user's token for the component is read for this route only.
+	TunnelName       string `json:"tunnelName,omitempty"`
 	TargetHash       string `json:"targetHash"`
 	StatusCode       int    `json:"statusCode"`
 	ResourceMetadata string `json:"resourceMetadata,omitempty"`

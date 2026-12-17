@@ -252,11 +252,11 @@ func TestLocalLoginPreservesAttempt(t *testing.T) {
 			} else {
 				require.Equal(t, "complete", completed.Query().Get("status"))
 				require.Equal(t, 1, exchanges)
-				token, err := gw.GetMCPOAuthToken(t.Context(), tc.userID, "temporary-preview-id", "https://provider.example/mcp")
+				token, err := gw.GetMCPOAuthToken(t.Context(), tc.userID, "temporary-preview-id", "https://provider.example/mcp", "")
 				require.NoError(t, err)
 				require.NotNil(t, token)
 				require.Equal(t, tc.authRequestID, token.OAuthAuthRequestID)
-				_, err = gw.GetMCPOAuthToken(t.Context(), "different-user", "temporary-preview-id", "https://provider.example/mcp")
+				_, err = gw.GetMCPOAuthToken(t.Context(), "different-user", "temporary-preview-id", "https://provider.example/mcp", "")
 				require.Error(t, err)
 			}
 			_, err = gw.GetMCPOAuthPendingState(t.Context(), state)

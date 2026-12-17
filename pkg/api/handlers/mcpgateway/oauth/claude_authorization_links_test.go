@@ -104,7 +104,7 @@ func TestClaudeAuthorizationLinksReuseOAuthAcrossReplicas(t *testing.T) {
 	require.Contains(t, pending[0].AuthURL, "code_challenge=")
 
 	// The existing OAuth callback writes shared tokens, even when another replica handles it.
-	require.NoError(t, callbackTokens.ForUserAndMCP("42", connection.Name, providerURL+"/mcp").SetTokenConfig(context.Background(),
+	require.NoError(t, callbackTokens.ForUserAndMCP("42", connection.Name, providerURL+"/mcp", "").SetTokenConfig(context.Background(),
 		&oauth2.Config{ClientID: "provider-client"}, &oauth2.Token{AccessToken: "provider-token", TokenType: "Bearer"}))
 	for _, replica := range []*MCPOAuthHandlerFactory{first, second} {
 		remaining, err := replica.pendingVMCPAuth(req, instance.Name, "")

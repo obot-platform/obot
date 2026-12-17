@@ -60,9 +60,14 @@ type MCPOAuthToken struct {
 	RedirectURL  string
 	Scopes       string
 
-	MCPID              string `gorm:"primaryKey"`
-	UserID             string `gorm:"primaryKey"`
-	URL                string
+	MCPID  string `gorm:"primaryKey"`
+	UserID string `gorm:"primaryKey"`
+	URL    string
+	// TunnelName is the MCPTunnel the grant was obtained through, or empty for a direct connection. It is nil for a
+	// grant stored before the route was recorded, whose route is unknown (GrantRouteMatches). A grant is used only
+	// through the route it was obtained on, so a server whose tunnel changes, or a callback that completes after the
+	// change, never reuses it on the new route.
+	TunnelName         *string
 	OAuthAuthRequestID string `gorm:"index"`
 	GrantID            string
 	UpstreamChallenge  string
@@ -90,9 +95,12 @@ type MCPOAuthToken struct {
 // client credentials. It is read for vMCPs' preconfigured OAuth grants, to select one for a connection and to report
 // its state.
 type MCPOAuthGrantMetadata struct {
-	MCPID         string
-	UserID        string
-	URL           string
+	MCPID  string
+	UserID string
+	URL    string
+	// TunnelName is the route the grant was obtained through (MCPOAuthToken.TunnelName). A grant counts only on that
+	// route (GrantRouteMatches).
+	TunnelName    *string
 	GrantID       string
 	Scopes        string
 	AuthorizedBy  string
@@ -168,4 +176,12 @@ type MCPOAuthAttemptBudget struct {
 	ID        string    `gorm:"primaryKey"`
 	ExpiresAt time.Time `gorm:"index"`
 	Starts    int
+}
+
+// GrantRouteMatches reports whether a grant stored with the route stored (MCPOAuthToken.TunnelName) may be used through
+// tunnelName, empty for a direct connection. A grant stored before routes were recorded has no route (nil) and is used
+// through the server's current route, as it was before the upgrade; saving it again, such as on refresh, records that
+// route. Treating it as direct instead would refuse every such grant on a server already reached through a tunnel.
+func GrantRouteMatches(stored *string, tunnelName string) bool {
+	return stored == nil || *stored == tunnelName
 }

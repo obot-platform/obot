@@ -126,7 +126,7 @@ func grantKey(vmcpID string) (owner, mcpID string) {
 func storeGrant(t *testing.T, gateway *gatewayclient.Client, vmcpID, url, grantID string) {
 	t.Helper()
 	owner, mcpID := grantKey(vmcpID)
-	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, url, grantID, "1",
+	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, url, "", grantID, "1",
 		&oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: "token-" + grantID, Expiry: time.Now().Add(time.Hour)}))
 }
 
@@ -247,7 +247,7 @@ func TestComponentConnectionsUseThePreconfiguredOAuth(t *testing.T) {
 			connection: connections["agent seven"],
 		},
 	} {
-		require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), owner.userID, owner.connection, grantComponentURL, "", &oauth2.Config{ClientID: "own"}, &oauth2.Token{AccessToken: "own-" + owner.userID}))
+		require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), owner.userID, owner.connection, grantComponentURL, "", "", &oauth2.Config{ClientID: "own"}, &oauth2.Token{AccessToken: "own-" + owner.userID}))
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -334,7 +334,7 @@ func TestComponentConnectionsUseThePreconfiguredOAuth(t *testing.T) {
 	requireGrant("agent eight", false)
 	requireUsers(false)
 	for name, uid := range map[string]string{"user seven": "7", "user other": "102"} {
-		_, err := gateway.GetMCPOAuthToken(t.Context(), uid, connections[name], grantComponentURL)
+		_, err := gateway.GetMCPOAuthToken(t.Context(), uid, connections[name], grantComponentURL, "")
 		require.NoError(t, err, "%s lost their own token", name)
 	}
 

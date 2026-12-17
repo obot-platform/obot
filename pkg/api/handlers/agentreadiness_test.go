@@ -221,7 +221,7 @@ func (f *readinessFixture) fixRegion() {
 // storeGrant stores the vMCP's grant for component "remote", as the callback of an administrator's authorization does.
 func (f *readinessFixture) storeGrant(url, grantID string) {
 	f.t.Helper()
-	require.NoError(f.t, f.gateway.ReplaceMCPOAuthGrant(f.t.Context(), principal.PreconfiguredOAuthOwner(readinessVMCP), vmcpconfig.PreconfiguredOAuthMCPID(readinessVMCP, "remote"), url, grantID, "42",
+	require.NoError(f.t, f.gateway.ReplaceMCPOAuthGrant(f.t.Context(), principal.PreconfiguredOAuthOwner(readinessVMCP), vmcpconfig.PreconfiguredOAuthMCPID(readinessVMCP, "remote"), url, "", grantID, "42",
 		&oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: readinessAccessToken, Expiry: time.Now().Add(time.Hour)}))
 }
 
@@ -619,7 +619,7 @@ func TestPreconfiguredOAuthNeverReturnsConfiguredURLs(t *testing.T) {
 		}
 	})
 	for component, url := range map[string]string{"fixed": readinessRemoteURL, "hostname": hostnameURL, "template": templateURL} {
-		require.NoError(t, f.gateway.ReplaceMCPOAuthGrant(t.Context(), principal.PreconfiguredOAuthOwner(readinessVMCP), vmcpconfig.PreconfiguredOAuthMCPID(readinessVMCP, component), url, "grant-"+component, "42",
+		require.NoError(t, f.gateway.ReplaceMCPOAuthGrant(t.Context(), principal.PreconfiguredOAuthOwner(readinessVMCP), vmcpconfig.PreconfiguredOAuthMCPID(readinessVMCP, component), url, "", "grant-"+component, "42",
 			&oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: readinessAccessToken, Expiry: time.Now().Add(time.Hour)}))
 	}
 

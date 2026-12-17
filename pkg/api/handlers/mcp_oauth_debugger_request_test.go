@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"gorm.io/gorm"
 	"k8s.io/apimachinery/pkg/runtime"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -315,7 +316,7 @@ func TestOAuthDebuggerRequestsAcrossRouteScopes(t *testing.T) {
 			assert.Equal(t, "debugger-secret", tokenForm.Get("client_secret"))
 			assert.Equal(t, pendingState.Verifier, tokenForm.Get("code_verifier"))
 
-			storedToken, err := h.gatewayClient.GetMCPOAuthToken(t.Context(), oauthDebuggerTestUserID, server.Name, authServer.URL+"/mcp")
+			storedToken, err := h.gatewayClient.GetMCPOAuthToken(t.Context(), oauthDebuggerTestUserID, server.Name, authServer.URL+"/mcp", "")
 			require.NoError(t, err)
 			assert.Equal(t, "access-token-12345678", storedToken.AccessToken)
 
@@ -473,7 +474,7 @@ func TestOAuthDebuggerPreservesExistingScopes(t *testing.T) {
 				mcpURL = test.mcpURL
 			}
 
-			require.NoError(t, h.gatewayClient.ReplaceMCPOAuthToken(t.Context(), oauthDebuggerTestUserID, server.Name, mcpURL, "existing", conf, &oauth2.Token{AccessToken: "existing-token"}))
+			require.NoError(t, h.gatewayClient.ReplaceMCPOAuthToken(t.Context(), oauthDebuggerTestUserID, server.Name, mcpURL, "", "existing", conf, &oauth2.Token{AccessToken: "existing-token"}))
 			recorder, err := h.do(t, (*MCPHandler).RegisterOAuthDebuggerClient, oauthDebuggerTestUserID, server.Name, scope, nil)
 			require.NoError(t, err)
 			require.Equal(t, test.wantScopes, (<-registrations).Scope)
@@ -498,7 +499,7 @@ func TestOAuthDebuggerPreservesExistingScopes(t *testing.T) {
 				State: registered.State,
 			})
 			require.NoError(t, err)
-			stored, err := h.gatewayClient.GetMCPOAuthToken(t.Context(), oauthDebuggerTestUserID, server.Name, provider.URL+"/mcp")
+			stored, err := h.gatewayClient.GetMCPOAuthToken(t.Context(), oauthDebuggerTestUserID, server.Name, provider.URL+"/mcp", "")
 			require.NoError(t, err)
 			require.Equal(t, test.wantScopes, stored.Scopes)
 			require.Equal(t, "new-token", stored.AccessToken)
@@ -594,6 +595,38 @@ func TestOAuthDebuggerRequestsRejectStateFromAnotherUserOrServer(t *testing.T) {
 	// The rejected attempts must not consume the state for the rightful owner.
 	_, err = h.gatewayClient.GetMCPOAuthPendingState(t.Context(), registered.State)
 	require.NoError(t, err)
+}
+
+// TestOAuthDebuggerTokenRejectsStateFromAnotherRoute checks that a debugger session started before the server's tunnel
+// changed cannot finish. Its code would be exchanged through the new route and stored under the old one, replacing the
+// user's grant with one the MCP gateway never reads.
+func TestOAuthDebuggerTokenRejectsStateFromAnotherRoute(t *testing.T) {
+	authServer := newOAuthDebuggerAuthServer(t)
+	scope := oauthDebuggerRouteScope{
+		catalogID: system.DefaultCatalog,
+	}
+	server := newOAuthDebuggerTestServer(t, "ms1debugger", scope, authServer)
+	h := newOAuthDebuggerRequestHarness(t, server)
+
+	recorder, err := h.do(t, (*MCPHandler).RegisterOAuthDebuggerClient, oauthDebuggerTestUserID, server.Name, scope, nil)
+	require.NoError(t, err)
+	var registered struct {
+		State string `json:"state"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &registered))
+
+	var stored v1.MCPServer
+	require.NoError(t, h.storage.Get(t.Context(), kclient.ObjectKeyFromObject(server), &stored))
+	stored.Spec.Manifest.RemoteConfig.TunnelName = "mt1office"
+	require.NoError(t, h.storage.Update(t.Context(), &stored))
+
+	_, err = h.do(t, (*MCPHandler).ExchangeOAuthDebuggerToken, oauthDebuggerTestUserID, server.Name, scope, types.OAuthDebuggerTokenRequest{
+		Code:  "authorization-code",
+		State: registered.State,
+	})
+	assertOAuthDebuggerNotFound(t, err)
+	_, err = h.gatewayClient.GetMCPOAuthToken(t.Context(), oauthDebuggerTestUserID, server.Name, stored.Spec.Manifest.RemoteConfig.URL, "")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound, "the rejected exchange stored a grant")
 }
 
 func TestOAuthDebuggerRequestsRejectServerWithoutOAuth(t *testing.T) {

@@ -163,9 +163,37 @@ The configured endpoint must match one of the selected tunnel's allowed URL rule
 
 :::note
 
-Tunnel selection is available only for catalog entries managed directly in Obot. Entries synchronized from a catalog source cannot set `remoteConfig.tunnelName`.
+Tunnel selection in the UI is available only for catalog entries managed directly in Obot. Entries synchronized from a catalog source cannot set `remoteConfig.tunnelName`. An administrator assigns a tunnel to them through the API instead, as described in [Assign a tunnel to a synchronized entry](#assign-a-tunnel-to-a-synchronized-entry).
 
 :::
+
+### Assign a tunnel to a synchronized entry {#assign-a-tunnel-to-a-synchronized-entry}
+
+A synchronized entry is identified by its catalog, the catalog source it comes from, and its `entryKey`, so the assignment survives a change to the entry's display name. The entry must be a remote entry with a literal `fixedURL`.
+
+The endpoint is `/api/mcp-catalogs/{catalog_id}/entries/by-key/{entry_key}/tunnel`:
+
+- `PUT` saves the assignment, `GET` reads it, and `DELETE` clears it. `PUT` and `DELETE` require an owner or administrator; `GET` also allows a read-only administrator.
+- All three require the `sourceURL` query parameter, set to the catalog source URL exactly as it is configured in Obot and URL-encoded. Without it, `GET` and `PUT` return `404 Not Found`, and `DELETE` returns `204 No Content` without clearing anything.
+- The `PUT` body takes `tunnelName`, the tunnel's generated ID, and `expectedURL`, the entry's exact `fixedURL`. Obot rejects the assignment if `expectedURL` does not match the entry's URL, or if the tunnel does not allow it.
+
+```bash
+curl -X PUT \
+  -H "Authorization: Bearer <key>" \
+  -H "Content-Type: application/json" \
+  -d '{"tunnelName": "mt1example", "expectedURL": "https://inventory.internal.example.com/mcp"}' \
+  "<obot host>/api/mcp-catalogs/default/entries/by-key/inventory/tunnel?sourceURL=https%3A%2F%2Fgithub.com%2Fexample%2Fcatalog"
+```
+
+`GET` returns the saved `tunnelName` and `expectedURL`, the entry's `currentURL`, and whether the assignment is still `valid`, with a `reason` when it is not.
+
+If Git later changes the entry's `fixedURL`, Obot reports the assignment as invalid, and vMCP components keep their current snapshot until the assignment is saved again with the new `expectedURL`.
+
+When the assignment takes effect:
+
+- Saving or clearing an assignment requests a catalog sync. vMCPs that the catalog source manages adopt the change on that sync.
+- vMCPs managed in Obot adopt it only when someone updates them. Until then, they show an available update.
+- When Git renames an entry, vMCPs managed in Obot keep the tunnel through the assignment, which moves to the renamed entry. When Git removes an entry, its components in vMCPs managed in Obot keep the tunnel they deploy while the tunnel still allows the URL. To stop using the tunnel, remove the component from the vMCP.
 
 ## Operate MCP tunnels {#operate-mcp-tunnels}
 
@@ -199,11 +227,13 @@ A tunnel client that still uses the old secret continues retrying but cannot rec
 ### Update or delete a tunnel {#update-or-delete-a-tunnel}
 
 
-Changing the display name or description does not change the tunnel ID or secret. Narrowing **Allowed URLs** can immediately block requests from catalog entries that no longer match.
+Changing the display name or description does not change the tunnel ID or secret. Obot rejects an update that narrows **Allowed URLs** so that it no longer allows a URL the tunnel currently routes. The API returns `400 Bad Request` and lists the routes that would be excluded.
 
-Obot does not allow a tunnel to be deleted while any MCP catalog entry still uses it, including
-tunnel references nested in composite catalog entries. The API returns `400 Bad Request` and lists
-the dependent catalog entries. Update those entries to remove or replace the tunnel first. Deleting
+Obot does not allow a tunnel to be deleted while anything still routes through it: MCP catalog
+entries (including tunnel references nested in composite catalog entries), tunnel assignments on
+synchronized entries, vMCP components, connections that keep an earlier server configuration, and
+remote MCP servers. The API returns `400 Bad Request` and lists the dependents. Remove or replace
+the tunnel on those first. Deleting
 the tunnel then disconnects its clients.
 
 ## Security behavior {#security-behavior}

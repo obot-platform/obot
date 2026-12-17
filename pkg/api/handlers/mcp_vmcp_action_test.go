@@ -159,7 +159,7 @@ func TestClearOAuthCredentialsVMCPComponentOnlyClearsThatComponent(t *testing.T)
 	manager, storage, gatewayClient := newVMCPActionSessionManager(t, vmcp, instance, component, other, unrelated)
 
 	for _, server := range []*v1.MCPServer{component, other} {
-		require.NoError(t, gatewayClient.ReplaceMCPOAuthToken(t.Context(), userID, server.Name, server.Spec.Manifest.RemoteConfig.URL, "", &oauth2.Config{}, &oauth2.Token{AccessToken: "token-" + server.Name}))
+		require.NoError(t, gatewayClient.ReplaceMCPOAuthToken(t.Context(), userID, server.Name, server.Spec.Manifest.RemoteConfig.URL, "", "", &oauth2.Config{}, &oauth2.Token{AccessToken: "token-" + server.Name}))
 	}
 
 	clearComponent := func(componentID string) (*recordingMCPServerTrigger, error) {
@@ -206,9 +206,9 @@ func TestClearOAuthCredentialsVMCPComponentOnlyClearsThatComponent(t *testing.T)
 	assert.Equal(t, []string{componentID}, authenticatedComponents())
 	assert.Equal(t, []string{other.Name}, trigger.keys)
 
-	_, err = gatewayClient.GetMCPOAuthToken(t.Context(), userID, other.Name, other.Spec.Manifest.RemoteConfig.URL)
+	_, err = gatewayClient.GetMCPOAuthToken(t.Context(), userID, other.Name, other.Spec.Manifest.RemoteConfig.URL, "")
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
-	token, err := gatewayClient.GetMCPOAuthToken(t.Context(), userID, component.Name, component.Spec.Manifest.RemoteConfig.URL)
+	token, err := gatewayClient.GetMCPOAuthToken(t.Context(), userID, component.Name, component.Spec.Manifest.RemoteConfig.URL, "")
 	require.NoError(t, err)
 	assert.Equal(t, "token-"+component.Name, token.AccessToken)
 
@@ -244,7 +244,7 @@ func TestVMCPOAuthEndpointsWithAComponentMissingARequiredTunnel(t *testing.T) {
 
 	// The tunneled component's token was saved over the direct route, before the entry required a tunnel.
 	for _, server := range []*v1.MCPServer{component, tunneled} {
-		require.NoError(t, gatewayClient.ReplaceMCPOAuthToken(t.Context(), userID, server.Name, server.Spec.Manifest.RemoteConfig.URL, "", &oauth2.Config{}, &oauth2.Token{AccessToken: "token-" + server.Name}))
+		require.NoError(t, gatewayClient.ReplaceMCPOAuthToken(t.Context(), userID, server.Name, server.Spec.Manifest.RemoteConfig.URL, "", "", &oauth2.Config{}, &oauth2.Token{AccessToken: "token-" + server.Name}))
 	}
 
 	statusReq := httptest.NewRequest(http.MethodGet, "/api/vmcps/"+vmcpID+"/oauth-status", nil)
@@ -283,7 +283,7 @@ func TestVMCPOAuthEndpointsWithAComponentMissingARequiredTunnel(t *testing.T) {
 		return trigger.keys
 	}
 	tokenExists := func(server *v1.MCPServer) bool {
-		_, err := gatewayClient.GetMCPOAuthToken(t.Context(), userID, server.Name, server.Spec.Manifest.RemoteConfig.URL)
+		_, err := gatewayClient.GetMCPOAuthToken(t.Context(), userID, server.Name, server.Spec.Manifest.RemoteConfig.URL, "")
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return false
 		}
@@ -310,8 +310,8 @@ func TestClearOAuthCredentialsVMCPComponentClearsTokenFromPreviousURL(t *testing
 
 	// The user authenticated before the component's URL changed. Token lookups
 	// still fall back to this token, so the reset must remove it too.
-	require.NoError(t, gatewayClient.ReplaceMCPOAuthToken(t.Context(), userID, component.Name, "https://old.example.com/mcp", "", &oauth2.Config{}, &oauth2.Token{AccessToken: "old-token"}))
-	_, err := gatewayClient.GetMCPOAuthToken(t.Context(), userID, component.Name, component.Spec.Manifest.RemoteConfig.URL)
+	require.NoError(t, gatewayClient.ReplaceMCPOAuthToken(t.Context(), userID, component.Name, "https://old.example.com/mcp", "", "", &oauth2.Config{}, &oauth2.Token{AccessToken: "old-token"}))
+	_, err := gatewayClient.GetMCPOAuthToken(t.Context(), userID, component.Name, component.Spec.Manifest.RemoteConfig.URL, "")
 	require.NoError(t, err)
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/vmcps/"+vmcpID+"/components/"+componentID+"/oauth", nil)
@@ -330,7 +330,7 @@ func TestClearOAuthCredentialsVMCPComponentClearsTokenFromPreviousURL(t *testing
 	}))
 	assert.Equal(t, http.StatusNoContent, recorder.Code)
 
-	_, err = gatewayClient.GetMCPOAuthToken(t.Context(), userID, component.Name, component.Spec.Manifest.RemoteConfig.URL)
+	_, err = gatewayClient.GetMCPOAuthToken(t.Context(), userID, component.Name, component.Spec.Manifest.RemoteConfig.URL, "")
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
 

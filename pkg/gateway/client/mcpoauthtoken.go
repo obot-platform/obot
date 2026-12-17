@@ -40,12 +40,14 @@ var (
 	}
 )
 
-func (c *Client) GetMCPOAuthToken(ctx context.Context, userID, mcpID, url string) (*types.MCPOAuthToken, error) {
-	return c.getMCPOAuthToken(ctx, c.db.WithContext(ctx), userID, mcpID, url)
+// GetMCPOAuthToken returns the user's grant for the MCP server reached at url through tunnelName, empty for a direct
+// connection. A grant obtained through another route is not returned.
+func (c *Client) GetMCPOAuthToken(ctx context.Context, userID, mcpID, url, tunnelName string) (*types.MCPOAuthToken, error) {
+	return c.getMCPOAuthToken(ctx, c.db.WithContext(ctx), userID, mcpID, url, tunnelName)
 }
 
 // getMCPOAuthToken is GetMCPOAuthToken through db, which may be a transaction.
-func (c *Client) getMCPOAuthToken(ctx context.Context, db *gorm.DB, userID, mcpID, url string) (*types.MCPOAuthToken, error) {
+func (c *Client) getMCPOAuthToken(ctx context.Context, db *gorm.DB, userID, mcpID, url, tunnelName string) (*types.MCPOAuthToken, error) {
 	var tokens []types.MCPOAuthToken
 	err := db.Where("mcp_id = ? AND user_id = ?", mcpID, userID).Find(&tokens).Error
 	if err != nil {
@@ -67,6 +69,9 @@ func (c *Client) getMCPOAuthToken(ctx context.Context, db *gorm.DB, userID, mcpI
 		}
 
 		token = tokens[0]
+	}
+	if !types.GrantRouteMatches(token.TunnelName, tunnelName) {
+		return nil, gorm.ErrRecordNotFound
 	}
 
 	if err = c.decryptMCPOAuthToken(ctx, &token); err != nil {
@@ -99,32 +104,33 @@ func (c *Client) MCPOAuthDiscoveryRevision(ctx context.Context, userID string, m
 	return utils.Digest([]any{userID, grants}), nil
 }
 
-func (c *Client) ReplaceMCPOAuthToken(ctx context.Context, userID, mcpID, url, oauthAuthRequestID string, oauthConf *oauth2.Config, token *oauth2.Token, challenge ...string) error {
+func (c *Client) ReplaceMCPOAuthToken(ctx context.Context, userID, mcpID, url, tunnelName, oauthAuthRequestID string, oauthConf *oauth2.Config, token *oauth2.Token, challenge ...string) error {
 	var captured string
 	if len(challenge) > 0 {
 		captured = challenge[0]
 	}
 
-	return c.saveMCPOAuthToken(ctx, userID, mcpID, url, oauthAuthRequestID, oauthConf, token, nil, captured)
+	return c.saveMCPOAuthToken(ctx, userID, mcpID, url, tunnelName, oauthAuthRequestID, oauthConf, token, nil, captured)
 }
 
-func (c *Client) RefreshMCPOAuthToken(ctx context.Context, userID, mcpID, url, grantID string, oauthConf *oauth2.Config, token *oauth2.Token) error {
-	return c.saveMCPOAuthToken(ctx, userID, mcpID, url, "", oauthConf, token, &grantID, "")
+func (c *Client) RefreshMCPOAuthToken(ctx context.Context, userID, mcpID, url, tunnelName, grantID string, oauthConf *oauth2.Config, token *oauth2.Token) error {
+	return c.saveMCPOAuthToken(ctx, userID, mcpID, url, tunnelName, "", oauthConf, token, &grantID, "")
 }
 
-func (c *Client) saveMCPOAuthToken(ctx context.Context, userID, mcpID, url, oauthAuthRequestID string, oauthConf *oauth2.Config, token *oauth2.Token, refreshGrantID *string, challenge string) error {
-	return c.saveMCPOAuthTokenIn(ctx, c.db.WithContext(ctx), userID, mcpID, url, oauthAuthRequestID, oauthConf, token, refreshGrantID, challenge)
+func (c *Client) saveMCPOAuthToken(ctx context.Context, userID, mcpID, url, tunnelName, oauthAuthRequestID string, oauthConf *oauth2.Config, token *oauth2.Token, refreshGrantID *string, challenge string) error {
+	return c.saveMCPOAuthTokenIn(ctx, c.db.WithContext(ctx), userID, mcpID, url, tunnelName, oauthAuthRequestID, oauthConf, token, refreshGrantID, challenge)
 }
 
 // saveMCPOAuthTokenIn is saveMCPOAuthToken through db, which may be a transaction, in which it saves the token in a
 // nested one.
-func (c *Client) saveMCPOAuthTokenIn(ctx context.Context, db *gorm.DB, userID, mcpID, url, oauthAuthRequestID string, oauthConf *oauth2.Config, token *oauth2.Token, refreshGrantID *string, challenge string) error {
+func (c *Client) saveMCPOAuthTokenIn(ctx context.Context, db *gorm.DB, userID, mcpID, url, tunnelName, oauthAuthRequestID string, oauthConf *oauth2.Config, token *oauth2.Token, refreshGrantID *string, challenge string) error {
 	t := &types.MCPOAuthToken{
 		GrantID:            rand.Text(),
 		UpstreamChallenge:  challenge,
 		UserID:             userID,
 		MCPID:              mcpID,
 		URL:                url,
+		TunnelName:         &tunnelName,
 		OAuthAuthRequestID: oauthAuthRequestID,
 		AccessToken:        token.AccessToken,
 		TokenType:          token.TokenType,
@@ -153,7 +159,7 @@ func (c *Client) saveMCPOAuthTokenIn(ctx context.Context, db *gorm.DB, userID, m
 
 		var current types.MCPOAuthToken
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("URL", "AuthURL", "TokenURL", "Scopes", "GrantID", "OAuthAuthRequestID", "UpstreamChallenge", "AuthorizedBy", "AuthorizedAt", "InvalidatedAt", "InvalidReason").
+			Select("URL", "TunnelName", "AuthURL", "TokenURL", "Scopes", "GrantID", "OAuthAuthRequestID", "UpstreamChallenge", "AuthorizedBy", "AuthorizedAt", "InvalidatedAt", "InvalidReason").
 			Where("user_id = ? AND mcp_id = ?", userID, mcpID).Take(&current).Error; err != nil {
 			if refreshGrantID != nil && errors.Is(err, gorm.ErrRecordNotFound) {
 				return fmt.Errorf("%w: it was revoked", ErrMCPOAuthGrantChanged)
@@ -162,7 +168,7 @@ func (c *Client) saveMCPOAuthTokenIn(ctx context.Context, db *gorm.DB, userID, m
 		}
 
 		// A callback or refresh started before another grant must not erase its permissions.
-		if current.URL == url && current.AuthURL == oauthConf.Endpoint.AuthURL && current.TokenURL == oauthConf.Endpoint.TokenURL {
+		if current.URL == url && types.GrantRouteMatches(current.TunnelName, tunnelName) && current.AuthURL == oauthConf.Endpoint.AuthURL && current.TokenURL == oauthConf.Endpoint.TokenURL {
 			for scope := range strings.FieldsSeq(current.Scopes) {
 				if !slices.Contains(oauthConf.Scopes, scope) {
 					return fmt.Errorf("upstream OAuth permissions changed; start a new authorization")
@@ -171,7 +177,7 @@ func (c *Client) saveMCPOAuthTokenIn(ctx context.Context, db *gorm.DB, userID, m
 		}
 
 		if refreshGrantID != nil {
-			if current.GrantID != *refreshGrantID || current.URL != url {
+			if current.GrantID != *refreshGrantID || current.URL != url || !types.GrantRouteMatches(current.TunnelName, tunnelName) {
 				return fmt.Errorf("%w: it was authorized again", ErrMCPOAuthGrantChanged)
 			}
 			// A grant marked invalid stays invalid until it is authorized again; a refresh never revives it.

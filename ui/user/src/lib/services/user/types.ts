@@ -787,6 +787,13 @@ export interface VMCPComponentStatus {
 	ready?: boolean;
 	needsUpdate?: boolean;
 	sourceMissing?: boolean;
+	/** Why the tunnel assigned to the component's Git-synced entry cannot be adopted; the component keeps its snapshot. */
+	tunnelAssignmentError?: string;
+	/**
+	 * The MCP tunnel updating the component would deploy, empty for a direct connection. The catalog entry
+	 * does not include a tunnel assigned to a Git-synced entry, so the diff uses this instead.
+	 */
+	updateTunnelName?: string;
 }
 
 export interface VMCP extends VMCPManifest {
