@@ -261,6 +261,12 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		// Reported here, so the vMCP stays as last deployed, rather than only when a connection's URL is refused.
 		if err := h.checkCatalogVMCPComponentURLs(ctx, vmcp); err != nil {
 			addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
+			// Nothing publishes the refused values, so don't keep them, unless the deployed vMCP already uses them.
+			if name := vmcpconfig.StaticConfigurationCredentialName(vmcp); existing == nil || name != vmcpconfig.StaticConfigurationCredentialName(existing) {
+				if _, err := h.gatewayClient.DeleteCredential(ctx, vmcpconfig.StaticConfigurationCredentialContext(vmcp.Name), name); err != nil {
+					addSyncError(syncErrors, sourceURL, fmt.Sprintf("failed to delete refused vMCP %q configuration: %v", vmcp.Name, err))
+				}
+			}
 			continue
 		}
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
+	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/mcp"
 	catalogvalidation "github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -1181,6 +1182,9 @@ components:
 	var vmcps v1.VMCPList
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Empty(t, vmcps.Items)
+	credentials, err := handler.gatewayClient.ListCredentials(t.Context(), gclient.ListCredentialsOptions{AllContexts: true})
+	require.NoError(t, err)
+	require.Empty(t, credentials, "a refused vMCP leaves none of its fixed values stored")
 }
 
 func TestCatalogSyncKeepsVMCPWhenUpdateMovesObotEntryHost(t *testing.T) {
@@ -1222,6 +1226,56 @@ components:
 	require.NoError(t, client.List(t.Context(), &after))
 	require.Len(t, after.Items, 1)
 	require.Equal(t, before.Items[0].Spec, after.Items[0].Spec, "a refused update keeps the vMCP as last deployed")
+	credentials, err := handler.gatewayClient.ListCredentials(t.Context(), gclient.ListCredentialsOptions{
+		CredentialContexts: []string{vmcpconfig.StaticConfigurationCredentialContext(after.Items[0].Name)},
+	})
+	require.NoError(t, err)
+	require.Len(t, credentials, 1, "a refused update leaves none of its fixed values stored")
+	require.Equal(t, vmcpconfig.StaticConfigurationCredentialName(&after.Items[0]), credentials[0].Name)
+}
+
+func TestCatalogSyncKeepsDeployedConfigurationWhenEntryTemplateNowRefusesIt(t *testing.T) {
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	entry := hostPinnedDatadogEntry(catalog)
+	entry.Spec.Manifest.RemoteConfig.URLTemplate = "https://${TENANT}.mcp.example.com/mcp"
+	entry.Spec.Manifest.Config = entry.Spec.Manifest.Config[:1]
+	client := newCatalogFakeClient(catalog, entry)
+	handler := newParseTestHandler(t)
+	const vmcp = `type: vmcp
+entryKey: metrics
+displayName: Metrics
+components:
+  - id: datadog
+    name: Datadog
+    mcpServerCatalogEntryKey: obot::default-datadog-abcde
+    configuration:
+      - key: TENANT
+        policy: fixed
+        value: acme
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(vmcp), 0o600))
+	key := kclient.ObjectKeyFromObject(catalog)
+	require.NoError(t, handler.SyncNow(t.Context(), client, key))
+	var before v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &before))
+	require.Len(t, before.Items, 1)
+
+	// The same fixed value now decides the domain, so the sync refuses it, but the deployed vMCP still uses it.
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(entry), entry))
+	entry.Spec.Manifest.RemoteConfig.URLTemplate = "https://mcp.${TENANT}/mcp"
+	require.NoError(t, client.Update(t.Context(), entry))
+	require.NoError(t, handler.SyncNow(t.Context(), client, key))
+
+	var current v1.MCPCatalog
+	require.NoError(t, client.Get(t.Context(), key, &current))
+	require.Contains(t, current.Status.SyncErrors[dir], `vMCP "Metrics"`)
+	_, err := handler.gatewayClient.RevealCredential(t.Context(),
+		[]string{vmcpconfig.StaticConfigurationCredentialContext(before.Items[0].Name)},
+		vmcpconfig.StaticConfigurationCredentialName(&before.Items[0]),
+	)
+	require.NoError(t, err, "the deployed vMCP keeps its fixed values")
 }
 
 // hostPinnedDatadogEntry is a UI-created entry whose URL template pins the host under REGION.
