@@ -21,6 +21,11 @@ import (
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// staleVMCPListClient lists vMCPs at an older static configuration revision than storage holds.
+type staleVMCPListClient struct {
+	kclient.WithWatch
+}
+
 // Fail only the vMCP apply, after credential preparation has completed.
 type vmcpApplyFailureClient struct {
 	kclient.WithWatch
@@ -1235,6 +1240,27 @@ components:
 }
 
 func TestCatalogSyncKeepsDeployedConfigurationWhenEntryTemplateNowRefusesIt(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// staleCache lists the vMCP at an older revision, as the cache does until it sees the last sync's publish.
+		staleCache bool
+	}{
+		{
+			name: "current cache",
+		},
+		{
+			name:       "stale cache",
+			staleCache: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testCatalogSyncKeepsDeployedConfiguration(t, tt.staleCache)
+		})
+	}
+}
+
+func testCatalogSyncKeepsDeployedConfiguration(t *testing.T, staleCache bool) {
+	t.Helper()
 	dir := t.TempDir()
 	catalog := testCatalog()
 	catalog.Spec.SourceURLs = []string{dir}
@@ -1266,7 +1292,11 @@ components:
 	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(entry), entry))
 	entry.Spec.Manifest.RemoteConfig.URLTemplate = "https://mcp.${TENANT}/mcp"
 	require.NoError(t, client.Update(t.Context(), entry))
-	require.NoError(t, handler.SyncNow(t.Context(), client, key))
+	syncClient := client
+	if staleCache {
+		syncClient = staleVMCPListClient{WithWatch: client}
+	}
+	require.NoError(t, handler.SyncNow(t.Context(), syncClient, key))
 
 	var current v1.MCPCatalog
 	require.NoError(t, client.Get(t.Context(), key, &current))
@@ -1276,6 +1306,18 @@ components:
 		vmcpconfig.StaticConfigurationCredentialName(&before.Items[0]),
 	)
 	require.NoError(t, err, "the deployed vMCP keeps its fixed values")
+}
+
+func (c staleVMCPListClient) List(ctx context.Context, list kclient.ObjectList, opts ...kclient.ListOption) error {
+	if err := c.WithWatch.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	if vmcps, ok := list.(*v1.VMCPList); ok {
+		for i := range vmcps.Items {
+			vmcps.Items[i].Spec.StaticConfigurationCredentialName = "configuration-older"
+		}
+	}
+	return nil
 }
 
 // hostPinnedDatadogEntry is a UI-created entry whose URL template pins the host under REGION.
