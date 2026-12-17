@@ -338,6 +338,20 @@ describe('synced entry tunnel assignment', () => {
 		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toHaveFocus();
 	});
 
+	it('a later visit to Configuration does not move focus to the picker again', async () => {
+		mockAssignment(HttpResponse.json({}, { status: 404 }));
+		await renderEntry(syncedEntry(), createMockProfile([Group.ADMIN]), true);
+
+		await page.getByRole('button', { name: 'Assign tunnel' }).click();
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toHaveFocus();
+
+		await page.getByRole('button', { name: 'Overview', exact: true }).click();
+		await page.getByRole('button', { name: 'Configuration', exact: true }).click();
+
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toBeVisible();
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).not.toHaveFocus();
+	});
+
 	it('hides the banner button when Configuration is not available', async () => {
 		mockAssignment(HttpResponse.json({}, { status: 404 }));
 		await preparePageData({ profile: createMockProfile([Group.ADMIN]) });

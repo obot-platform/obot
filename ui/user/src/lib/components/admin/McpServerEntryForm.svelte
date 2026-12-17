@@ -67,7 +67,7 @@
 		X
 	} from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { twMerge } from 'tailwind-merge';
 
 	interface Props {
@@ -197,20 +197,9 @@
 			: undefined
 	);
 
-	async function openTunnelPicker() {
+	function openTunnelPicker() {
 		syncedTunnel?.reveal();
 		handleSelectionChange('configuration');
-		await tick();
-		// Switching views goes through navigation, so the picker appears a few frames later.
-		for (let i = 0; i < 10; i++) {
-			const picker = document.getElementById('remote-tunnel');
-			if (picker) {
-				picker.scrollIntoView({ block: 'center' });
-				picker.focus();
-				return;
-			}
-			await new Promise((resolve) => setTimeout(resolve, 50));
-		}
 	}
 
 	let staticOauthConfigModal = $state<ReturnType<typeof StaticOAuthConfigureModal>>();

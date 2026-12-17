@@ -37,8 +37,9 @@ export class SyncedTunnelAssignment {
 	error = $state<string>();
 	// loadError says why the last read failed. The assignment is then unknown, not absent, so it is kept as it was.
 	loadError = $state<string>();
-	// revealCount changes each time something asks the tunnel picker to be shown.
-	revealCount = $state(0);
+	// revealPending asks the tunnel picker to open, scroll into view, and take focus the next time it renders. The
+	// picker clears it, so a later visit to the form doesn't move focus again.
+	revealPending = $state(false);
 	readonly fixedURL: string;
 	readonly required: boolean;
 	readonly settable: boolean;
@@ -57,7 +58,7 @@ export class SyncedTunnelAssignment {
 	}
 
 	reveal() {
-		this.revealCount++;
+		this.revealPending = true;
 	}
 
 	// urlChanged means Git moved the literal fixed URL, which can be approved. A URL that can no longer be tunneled

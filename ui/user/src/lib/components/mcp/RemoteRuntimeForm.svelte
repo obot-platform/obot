@@ -93,9 +93,8 @@
 
 	// The assignment loads after the form renders, so open Advanced Configuration once there is one to show.
 	$effect(() => {
-		// revealCount is read so a request to show the picker re-opens a collapsed section.
 		if (
-			syncedTunnel?.revealCount ||
+			syncedTunnel?.revealPending ||
 			syncedTunnel?.required ||
 			syncedTunnel?.assignment ||
 			syncedTunnel?.loadError
@@ -172,7 +171,16 @@
 	{@const assignment = synced.assignment}
 	{@const disabled =
 		!canEditSyncedTunnel || !synced.settable || synced.loading || tunnelsLoading || savingTunnel}
-	<div class="flex flex-col gap-2" aria-busy={synced.loading || tunnelsLoading}>
+	<div
+		class="flex flex-col gap-2"
+		aria-busy={synced.loading || tunnelsLoading}
+		{@attach (node) => {
+			if (!synced.revealPending) return;
+			synced.revealPending = false;
+			node.scrollIntoView({ block: 'center' });
+			node.querySelector<HTMLElement>('#remote-tunnel')?.focus();
+		}}
+	>
 		<label id="remote-tunnel-label" for="remote-tunnel" class="text-sm font-light"
 			>{m.mcps_catalog_remote_remote_tunnel()}</label
 		>
