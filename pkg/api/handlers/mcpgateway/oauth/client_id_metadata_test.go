@@ -1,13 +1,17 @@
 package oauth
 
 import (
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/handlers"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -150,6 +154,141 @@ func TestResolveClientIDMetadataDocument(t *testing.T) {
 	}
 	if requests != 1 {
 		t.Fatalf("expected cached metadata to avoid second fetch, got %d requests", requests)
+	}
+}
+
+func TestResolveClientIDMetadataDocumentFallsBackToStaleCacheAfterFetchFailure(t *testing.T) {
+	t.Parallel()
+
+	const clientID = "https://client.example/oauth/client.json"
+	var requests int
+	h := newTestCIMDHandler(func(*http.Request) (*http.Response, error) {
+		requests++
+		if requests > 1 {
+			return nil, errors.New("net/http: request canceled (Client.Timeout or context cancellation while reading body)")
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header: http.Header{
+				"Content-Type":  []string{"application/json"},
+				"Cache-Control": []string{"max-age=60"},
+			},
+			Body: io.NopCloser(strings.NewReader(`{
+				"client_id":"https://client.example/oauth/client.json",
+				"client_name":"Example Client",
+				"redirect_uris":["http://127.0.0.1:3000/callback"],
+				"scope":"profile"
+			}`)),
+		}, nil
+	})
+
+	first, err := h.resolveOAuthClient(t.Context(), nil, clientID)
+	if err != nil {
+		t.Fatalf("resolve metadata: %v", err)
+	}
+
+	// Simulate the cached document expiring without waiting for max-age.
+	h.clientMetadataCacheLock.Lock()
+	entry := h.clientMetadataCache[clientID]
+	entry.expiresAt = time.Now().Add(-time.Minute)
+	h.clientMetadataCache[clientID] = entry
+	h.clientMetadataCacheLock.Unlock()
+
+	second, err := h.resolveOAuthClient(t.Context(), nil, clientID)
+	if err != nil {
+		t.Fatalf("expected stale metadata to be used after a fetch failure, got error: %v", err)
+	}
+	if second.Spec.Manifest.ClientName != first.Spec.Manifest.ClientName {
+		t.Fatalf("expected stale client %q, got %q", first.Spec.Manifest.ClientName, second.Spec.Manifest.ClientName)
+	}
+	if requests != 2 {
+		t.Fatalf("expected a refresh attempt before falling back to stale metadata, got %d requests", requests)
+	}
+}
+
+func TestResolveClientIDMetadataDocumentCachesWithoutCacheHeaders(t *testing.T) {
+	t.Parallel()
+
+	const clientID = "https://client.example/oauth/client.json"
+	var requests int
+	h := newTestCIMDHandler(func(*http.Request) (*http.Response, error) {
+		requests++
+		if requests > 1 {
+			return nil, errors.New("client metadata document fetch failed")
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{
+				"client_id":"https://client.example/oauth/client.json",
+				"client_name":"Example Client",
+				"redirect_uris":["http://127.0.0.1:3000/callback"]
+			}`)),
+		}, nil
+	})
+
+	if _, err := h.resolveOAuthClient(t.Context(), nil, clientID); err != nil {
+		t.Fatalf("resolve metadata: %v", err)
+	}
+	if _, err := h.resolveOAuthClient(t.Context(), nil, clientID); err != nil {
+		t.Fatalf("expected metadata without cache headers to be reused, got error: %v", err)
+	}
+	if requests != 1 {
+		t.Fatalf("expected metadata without cache headers to be cached, got %d requests", requests)
+	}
+}
+
+func TestTokenUsesStaleClientMetadataAfterFetchFailure(t *testing.T) {
+	t.Parallel()
+
+	const clientID = "https://client.example/oauth/client.json"
+	var requests int
+	h := newTestCIMDHandler(func(*http.Request) (*http.Response, error) {
+		requests++
+		if requests > 1 {
+			return nil, errors.New("net/http: request canceled (Client.Timeout or context cancellation while reading body)")
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header: http.Header{
+				"Content-Type":  []string{"application/json"},
+				"Cache-Control": []string{"max-age=60"},
+			},
+			Body: io.NopCloser(strings.NewReader(`{
+				"client_id":"https://client.example/oauth/client.json",
+				"client_name":"Example Client",
+				"redirect_uris":["http://127.0.0.1:3000/callback"],
+				"grant_types":["authorization_code","refresh_token"]
+			}`)),
+		}, nil
+	})
+
+	if _, err := h.resolveOAuthClient(t.Context(), nil, clientID); err != nil {
+		t.Fatalf("prime metadata cache: %v", err)
+	}
+
+	h.clientMetadataCacheLock.Lock()
+	entry := h.clientMetadataCache[clientID]
+	entry.expiresAt = time.Now().Add(-time.Minute)
+	h.clientMetadataCache[clientID] = entry
+	h.clientMetadataCacheLock.Unlock()
+
+	form := url.Values{
+		"client_id":  {clientID},
+		"grant_type": {"refresh_token"},
+	}
+	r := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	err := h.token(api.Context{Request: r})
+	if err == nil {
+		t.Fatal("expected the token endpoint to reject the request with a missing refresh token")
+	}
+	if strings.Contains(err.Error(), "invalid_client") {
+		t.Fatalf("expected a valid client after stale fallback, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "refresh_token is required") {
+		t.Fatalf("expected the request to reach refresh token handling, got: %v", err)
 	}
 }
 
