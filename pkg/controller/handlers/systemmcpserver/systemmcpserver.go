@@ -7,9 +7,12 @@ import (
 	"maps"
 
 	"github.com/obot-platform/nah/pkg/router"
+	"github.com/obot-platform/obot/apiclient/types"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
+	"github.com/obot-platform/obot/pkg/system"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 type Handler struct {
@@ -88,6 +91,14 @@ func (h *Handler) EnsureDeployment(req router.Request, _ router.Response) error 
 			"server", systemServer.Name, "missingRequired", missingRequired)
 		// Still missing required configuration
 		return nil
+	}
+
+	if mcp.IsKubernetesBackend(h.mcpSessionManager.MCPRuntimeBackend()) && serverConfig.Runtime != types.RuntimeRemote {
+		// Register a dependency so platform settings updates requeue hosted system servers.
+		var settings v1.K8sSettings
+		if err := req.Get(&settings, system.DefaultNamespace, system.K8sSettingsName); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to watch Kubernetes settings: %w", err)
+		}
 	}
 
 	slog.Info("Launching system MCP server",

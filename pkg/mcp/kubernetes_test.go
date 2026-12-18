@@ -16,6 +16,8 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
+	"github.com/obot-platform/obot/pkg/utils"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -110,6 +112,144 @@ func TestComputeK8sSettingsHashUsesSettingsResourceMaximums(t *testing.T) {
 	if cappedHash == baseHash {
 		t.Fatalf("capped hash = %s, want it to differ from uncapped implicit defaults", cappedHash)
 	}
+}
+
+func TestLaunchFilterReconcilesK8sResources(t *testing.T) {
+	ctx := t.Context()
+	filter := &v1.MCPWebhookValidation{Name: system.MCPWebhookValidationPrefix + "-filter", Namespace: system.DefaultNamespace}
+	filter.Spec.Manifest.SystemMCPServerManifest = &types.SystemMCPServerManifest{
+		Runtime: types.RuntimeContainerized,
+		ContainerizedConfig: &types.ContainerizedRuntimeConfig{
+			Image: "example.com/filter:v1",
+			Port:  8080,
+			Path:  "/mcp",
+		},
+	}
+	server := v1.SystemMCPServer{
+		Name:      system.SystemMCPServerPrefix + filter.Name,
+		Namespace: filter.Namespace,
+		Spec: v1.SystemMCPServerSpec{
+			WebhookValidationName: filter.Name,
+			Manifest:              FilterServerManifest(filter, ""),
+		},
+	}
+	filterConfig, missing, err := SystemServerToServerConfig(server, server.ValidConnectURLs("https://obot.example"), "", nil)
+	require.NoError(t, err)
+	require.Empty(t, missing)
+
+	settings := &v1.K8sSettings{
+		Name:      system.K8sSettingsName,
+		Namespace: system.DefaultNamespace,
+	}
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, appsv1.AddToScheme(scheme))
+	require.NoError(t, v1.AddToScheme(scheme))
+	client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(settings).Build()
+	backend := &kubernetesBackend{
+		client:           client,
+		cachedClient:     client,
+		obotClient:       client,
+		mcpNamespace:     "obot-mcp",
+		mcpClusterDomain: "cluster.local",
+		deploymentCache:  make(map[string]*kubernetesDeploymentCacheEntry),
+	}
+	manager := &SessionManager{backend: backend}
+
+	regularConfig := filterConfig
+	regularConfig.MCPServerName = "mcp-regular"
+	regularConfig.SystemMCPServer = false
+	for _, config := range []ServerConfig{filterConfig, regularConfig} {
+		objects, err := backend.k8sObjects(ctx, config)
+		require.NoError(t, err)
+		for _, obj := range objects {
+			deployment, ok := obj.(*appsv1.Deployment)
+			if !ok {
+				continue
+			}
+			require.NoError(t, client.Create(ctx, deployment))
+			deployment.Status = appsv1.DeploymentStatus{
+				Replicas:          1,
+				UpdatedReplicas:   1,
+				ReadyReplicas:     1,
+				AvailableReplicas: 1,
+			}
+			require.NoError(t, client.Status().Update(ctx, deployment))
+		}
+
+		podName := config.MCPServerName + "-pod"
+		require.NoError(t, client.Create(ctx, &corev1.Pod{
+			Name:              podName,
+			Namespace:         backend.mcpNamespace,
+			Labels:            map[string]string{"app": config.MCPServerName},
+			CreationTimestamp: metav1.Now(),
+			Status:            corev1.PodStatus{Phase: corev1.PodRunning},
+		}))
+		backend.setDeploymentCache(config.MCPServerName, kubernetesDeploymentCacheEntry{
+			hash:    serverID(config) + utils.Digest(config.Files),
+			podName: podName,
+		})
+	}
+
+	getDeployment := func(config ServerConfig) appsv1.Deployment {
+		t.Helper()
+		var deployment appsv1.Deployment
+		require.NoError(t, client.Get(ctx, kclient.ObjectKey{Name: config.MCPServerName, Namespace: backend.mcpNamespace}, &deployment))
+		return deployment
+	}
+
+	const settingsHash = "obot.ai/k8s-settings-hash"
+	initial := getDeployment(filterConfig)
+	initialRegular := getDeployment(regularConfig)
+	require.Equal(t, resource.MustParse("200Mi"), initial.Spec.Template.Spec.Containers[0].Resources.Requests[corev1.ResourceMemory])
+	require.Empty(t, initial.Spec.Template.Spec.Containers[0].Resources.Limits)
+
+	settings.Spec.Resources = &corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")},
+		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+	}
+	require.NoError(t, client.Update(ctx, settings))
+	_, err = manager.LaunchServer(ctx, filterConfig)
+	require.NoError(t, err)
+	updated := getDeployment(filterConfig)
+	require.Equal(t, resource.MustParse("512Mi"), updated.Spec.Template.Spec.Containers[0].Resources.Requests[corev1.ResourceMemory], "reconciling a running filter must apply the new memory request")
+	require.Equal(t, resource.MustParse("1Gi"), updated.Spec.Template.Spec.Containers[0].Resources.Limits[corev1.ResourceMemory])
+	require.NotEqual(t, initial.Annotations[settingsHash], updated.Annotations[settingsHash])
+	require.Equal(t, ComputeK8sSettingsHash(settings.Spec, nil, filterConfig.Runtime, nil), updated.Annotations[settingsHash])
+	require.Equal(t, updated.Annotations[settingsHash], updated.Spec.Template.Annotations[settingsHash])
+
+	_, err = manager.LaunchServer(ctx, filterConfig)
+	require.NoError(t, err)
+	require.Equal(t, updated.ResourceVersion, getDeployment(filterConfig).ResourceVersion, "unchanged settings must not trigger another deployment update")
+
+	_, err = manager.LaunchServer(ctx, regularConfig)
+	require.NoError(t, err)
+	require.Equal(t, initialRegular, getDeployment(regularConfig), "regular MCP servers should wait for an explicit redeploy")
+
+	settings.Spec.Resources.Limits = nil
+	require.NoError(t, client.Update(ctx, settings))
+	_, err = manager.LaunchServer(ctx, filterConfig)
+	require.NoError(t, err)
+	withoutLimit := getDeployment(filterConfig)
+	require.Empty(t, withoutLimit.Spec.Template.Spec.Containers[0].Resources.Limits, "removing a platform limit must clear it from the running filter")
+	require.Equal(t, resource.MustParse("512Mi"), withoutLimit.Spec.Template.Spec.Containers[0].Resources.Requests[corev1.ResourceMemory])
+	require.NotEqual(t, updated.Annotations[settingsHash], withoutLimit.Annotations[settingsHash])
+
+	settings.Spec.Resources = nil
+	require.NoError(t, client.Update(ctx, settings))
+	_, err = manager.LaunchServer(ctx, filterConfig)
+	require.NoError(t, err)
+	reset := getDeployment(filterConfig)
+	require.Equal(t, initial.Annotations[settingsHash], reset.Annotations[settingsHash])
+	require.Equal(t, initial.Spec.Template.Spec.Containers[0].Resources, reset.Spec.Template.Spec.Containers[0].Resources)
+
+	settings.Spec.MaxMemoryRequest = new(resource.MustParse("128Mi"))
+	require.NoError(t, client.Update(ctx, settings))
+	_, err = manager.LaunchServer(ctx, filterConfig)
+	require.NoError(t, err)
+	capped := getDeployment(filterConfig)
+	require.Equal(t, resource.MustParse("128Mi"), capped.Spec.Template.Spec.Containers[0].Resources.Requests[corev1.ResourceMemory])
+	require.NotEqual(t, reset.Annotations[settingsHash], capped.Annotations[settingsHash])
 }
 
 func TestMCPContainerResourcesAppliesServerOverridesWithRequestDefaults(t *testing.T) {
