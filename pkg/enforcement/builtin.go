@@ -9,17 +9,19 @@ import (
 // to one of these is what the "Allow all built-in agent MCP servers" coarse
 // toggle permits.
 //
-// Claude Code's built-ins are computer-use and claude-in-chrome, which Claude
-// Code registers as dynamic servers and the Claude desktop app registers as SDK
-// servers, plus the desktop app's other SDK servers (Claude Browser, formerly
-// Claude Preview, Claude Code iOS Simulator, Claude Code Android Emulator,
-// workspace, terminal, visualize, mcp-registry, scheduled-tasks, and the ccd_
-// servers). obot-sentry v0.1.14 and later report one of these by name alone only
-// when the hook payload's mcp_server field gives the exact name from a source
-// that built-in is registered under: dynamic or sdk for computer-use and
-// claude-in-chrome, sdk for the rest. Earlier releases knew only the five names
-// in legacyClaudeCodeBuiltinMCPServers and reported any other server they could
-// not find in configuration as unresolved. A
+// Claude Code's built-ins are computer-use, claude-in-chrome, and
+// claude-artifacts, which Claude Code registers as dynamic servers and the
+// Claude desktop app registers as SDK servers; the desktop app's other SDK
+// servers (Claude Browser, formerly Claude Preview, Claude Code iOS Simulator,
+// Claude Code Android Emulator, workspace, terminal, visualize, mcp-registry,
+// scheduled-tasks, and the ccd_ servers); and easel, which comes from the
+// cc-plugin-easel plugin built into Claude Code. obot-sentry v0.1.14 and later
+// report one of these by name alone only when the hook payload's mcp_server
+// field gives the exact name from a source that built-in is registered under:
+// dynamic or sdk for computer-use, claude-in-chrome, and claude-artifacts, sdk
+// for the desktop app's other servers, and plugin for easel. Earlier releases
+// knew only the five names in legacyClaudeCodeBuiltinMCPServers and reported any
+// other server they could not find in configuration as unresolved. A
 // configured server that shares one of these names, such as a terminal server in
 // .mcp.json, arrives under its own source and is resolved from its configuration
 // like any other server. Any Agent SDK app can register an SDK server under one
@@ -44,6 +46,7 @@ var (
 		AgentClaudeCode: {
 			"computer-use":                 {},
 			"claude-in-chrome":             {},
+			"claude-artifacts":             {},
 			"Claude Browser":               {},
 			"Claude Preview":               {},
 			"Claude Code iOS Simulator":    {},
@@ -53,6 +56,7 @@ var (
 			"visualize":                    {},
 			"mcp-registry":                 {},
 			"scheduled-tasks":              {},
+			"easel":                        {},
 			"ccd_connectors":               {},
 			"ccd_directory":                {},
 			"ccd_host":                     {},
