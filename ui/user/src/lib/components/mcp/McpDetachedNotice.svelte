@@ -10,6 +10,9 @@
 		sourceURL?: string;
 		variant?: 'badge' | 'notification';
 		onAcceptOwnership?: () => Promise<void>;
+		// The server refuses ownership of an entry that requires a tunnel, since dropping the requirement would let its URL
+		// be reached directly.
+		tunnelRequired?: boolean;
 		class?: string;
 	}
 
@@ -18,10 +21,15 @@
 		sourceURL,
 		variant = 'badge',
 		onAcceptOwnership,
+		tunnelRequired,
 		class: className
 	}: Props = $props();
 	let acceptingOwnership = $state(false);
-	const explanation = m.mcps_servers_detached_explanation();
+	let explanation = $derived(
+		tunnelRequired
+			? m.mcps_servers_detached_explanation_tunnel_required()
+			: m.mcps_servers_detached_explanation()
+	);
 
 	async function acceptOwnership() {
 		if (!onAcceptOwnership || acceptingOwnership) return;
@@ -62,8 +70,13 @@
 						</p>
 					{/if}
 				{/if}
+				{#if onAcceptOwnership && tunnelRequired}
+					<p class="text-muted-content mt-1 text-xs">
+						{m.mcps_servers_detached_ownership_tunnel_required()}
+					</p>
+				{/if}
 			</div>
-			{#if onAcceptOwnership}
+			{#if onAcceptOwnership && !tunnelRequired}
 				<button
 					class="btn btn-sm btn-warning ml-6 shrink-0 sm:ml-0"
 					onclick={acceptOwnership}

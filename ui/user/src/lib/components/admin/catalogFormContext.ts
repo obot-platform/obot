@@ -15,6 +15,7 @@ import type {
 	OpenAPIImportResult,
 	OpenAPIMetadata
 } from '$lib/services/openapi';
+import type { SyncedTunnelAssignment } from './syncedTunnelAssignment.svelte';
 import { getContext, setContext } from 'svelte';
 
 const KEY = Symbol('catalog-server-form');
@@ -32,6 +33,7 @@ export type CatalogFormContext = {
 	mcpResourceDefaults?: MCPResourceRequirements;
 	mcpTunnels?: MCPTunnel[];
 	canConfigureTunnels: boolean;
+	syncedTunnel?: SyncedTunnelAssignment;
 	editableSecretBindingTargets?: MCPAllowedSecretBindingTarget[];
 	secretBoundHeaders: MCPCatalogEntryFieldManifest[];
 	onConfigureOAuth?: () => void;

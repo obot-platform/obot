@@ -337,10 +337,18 @@
 								{#if d.status.toLowerCase() === 'deployed'}
 									<span class="badge badge-xs badge-secondary">{m.mcps_servers_deployed()}</span>
 								{/if}
+								<!-- The listed manifest never holds the assignment: Git can't set tunnelName, and detaching clears the assignment. -->
+								{#if 'isCatalogEntry' in d.data && d.data.manifest.remoteConfig?.tunnelRequired}
+									<span class="badge badge-xs badge-secondary"
+										>{m.mcps_entries_tunnel_required()}</span
+									>
+								{/if}
 								{#if entity === 'catalog'}
 									<McpDetachedNotice
 										detached={d.data.detached}
 										sourceURL={'sourceURL' in d.data ? d.data.sourceURL : undefined}
+										tunnelRequired={'isCatalogEntry' in d.data &&
+											d.data.manifest.remoteConfig?.tunnelRequired}
 									/>
 								{/if}
 								<McpDeprecatedNotice {deprecated} />

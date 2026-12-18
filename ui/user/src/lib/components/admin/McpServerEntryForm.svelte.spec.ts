@@ -233,3 +233,189 @@ it('still shows read-only admins live tools for their own deployment', async () 
 	await expect.element(page.getByText('live-tool', { exact: true }).first()).toBeVisible();
 	expect(liveTools).toHaveBeenCalledWith('ms1own');
 });
+
+describe('synced entry tunnel assignment', () => {
+	const sourceURL = 'https://github.com/acme/catalog';
+	const fixedURL = 'https://internal.acme/mcp';
+	const tunnelPath = '/api/mcp-catalogs/default/entries/by-key/acme/tunnel';
+
+	function syncedEntry(remoteConfig: object = { tunnelRequired: true }) {
+		return createMCPCatalogEntry({
+			id: 'acme-entry',
+			name: 'Acme',
+			runtime: 'remote',
+			sourceURL,
+			manifest: { entryKey: 'acme', remoteConfig: { fixedURL, ...remoteConfig } }
+		});
+	}
+
+	function mockAssignment(response: Response | object) {
+		worker.use(
+			http.get('/api/mcp-tunnels', () =>
+				HttpResponse.json({ items: [{ id: 't1', manifest: { displayName: 'Tunnel One' } }] })
+			),
+			http.get(tunnelPath, () =>
+				response instanceof Response ? response : HttpResponse.json(response)
+			)
+		);
+	}
+
+	const valid = { tunnelName: 't1', expectedURL: fixedURL, currentURL: fixedURL, valid: true };
+
+	async function renderEntry(
+		entry = syncedEntry(),
+		profile = createMockProfile([Group.ADMIN]),
+		isDialogView = false
+	) {
+		await preparePageData({ profile });
+		render(McpServerEntryForm, {
+			entry,
+			id: 'default',
+			entity: 'catalog',
+			type: 'remote',
+			// Pages open Git-synced entries read-only.
+			readonly: true,
+			isDialogView
+		});
+	}
+
+	it('warns when a required tunnel is not assigned', async () => {
+		mockAssignment(HttpResponse.json({}, { status: 404 }));
+		await renderEntry();
+
+		await expect.element(page.getByText('MCP tunnel assignment required')).toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Assign tunnel' })).toBeVisible();
+	});
+
+	it('shows the assigned tunnel when valid', async () => {
+		mockAssignment(valid);
+		await renderEntry();
+
+		await expect.element(page.getByText('Routed through tunnel t1')).toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Manage tunnel' })).toBeVisible();
+		await expect.element(page.getByText('MCP tunnel assignment required')).not.toBeInTheDocument();
+	});
+
+	it('warns with the reason when the assignment is invalid', async () => {
+		mockAssignment({ ...valid, valid: false, reason: 'tunnel t1 was deleted' });
+		await renderEntry();
+
+		await expect.element(page.getByText('MCP tunnel assignment needs attention')).toBeVisible();
+		await expect.element(page.getByText('tunnel t1 was deleted').first()).toBeVisible();
+	});
+
+	it('says the assignment could not be loaded when the read fails', async () => {
+		mockAssignment(HttpResponse.json({ error: 'database unavailable' }, { status: 500 }));
+		await renderEntry();
+
+		await expect.element(page.getByText('MCP tunnel assignment needs attention')).toBeVisible();
+		await expect
+			.element(page.getByText(/Couldn't load the tunnel assignment: .*database unavailable/))
+			.toBeVisible();
+	});
+
+	it('the banner button opens the tunnel picker', async () => {
+		mockAssignment(HttpResponse.json({}, { status: 404 }));
+		// The dialog view switches tabs without navigation, which component tests cannot perform.
+		await renderEntry(syncedEntry(), createMockProfile([Group.ADMIN]), true);
+
+		await page.getByRole('button', { name: 'Assign tunnel' }).click();
+
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toBeVisible();
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toHaveFocus();
+	});
+
+	it('the banner button expands a collapsed Advanced Configuration', async () => {
+		mockAssignment(HttpResponse.json({}, { status: 404 }));
+		await renderEntry(syncedEntry(), createMockProfile([Group.ADMIN]), true);
+
+		await page.getByRole('button', { name: 'Configuration', exact: true }).click();
+		await page.getByRole('button', { name: 'Hide Advanced Configuration' }).click();
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).not.toBeInTheDocument();
+
+		await page.getByRole('button', { name: 'Assign tunnel' }).click();
+
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toHaveFocus();
+	});
+
+	it('a later visit to Configuration does not move focus to the picker again', async () => {
+		mockAssignment(HttpResponse.json({}, { status: 404 }));
+		await renderEntry(syncedEntry(), createMockProfile([Group.ADMIN]), true);
+
+		await page.getByRole('button', { name: 'Assign tunnel' }).click();
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toHaveFocus();
+
+		await page.getByRole('button', { name: 'Overview', exact: true }).click();
+		await page.getByRole('button', { name: 'Configuration', exact: true }).click();
+
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).toBeVisible();
+		await expect.element(page.getByRole('combobox', { name: 'Tunnel' })).not.toHaveFocus();
+	});
+
+	it('hides the banner button when Configuration is not available', async () => {
+		mockAssignment(HttpResponse.json({}, { status: 404 }));
+		await preparePageData({ profile: createMockProfile([Group.ADMIN]) });
+		render(McpServerEntryForm, {
+			entry: syncedEntry(),
+			id: 'default',
+			entity: 'catalog',
+			type: 'remote',
+			limitViews: ['overview', 'tools']
+		});
+
+		await expect.element(page.getByText('MCP tunnel assignment required')).toBeVisible();
+		await expect
+			.element(page.getByRole('button', { name: 'Assign tunnel' }))
+			.not.toBeInTheDocument();
+	});
+
+	it('no banner without tunnelRequired', async () => {
+		mockAssignment(valid);
+		await renderEntry(syncedEntry({}));
+
+		await expect
+			.element(page.getByRole('button', { name: 'Manage tunnel' }))
+			.not.toBeInTheDocument();
+		await expect.element(page.getByText('MCP tunnel assignment required')).not.toBeInTheDocument();
+	});
+
+	it('a detached entry says it holds no assignment instead of asking for one', async () => {
+		const get = vi.fn();
+		worker.use(
+			http.get(tunnelPath, () => {
+				get();
+				return HttpResponse.json({}, { status: 404 });
+			})
+		);
+		await renderEntry({ ...syncedEntry(), detached: true });
+
+		await expect
+			.element(page.getByText('Detached entries hold no tunnel assignment'))
+			.toBeVisible();
+		await expect
+			.element(page.getByText(/vMCPs already using it keep their current tunnel/))
+			.toBeVisible();
+		await expect.element(page.getByText('MCP tunnel assignment required')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: /^(Assign|Manage) tunnel$/ }))
+			.not.toBeInTheDocument();
+		expect(get).not.toHaveBeenCalled();
+	});
+
+	it('auditors still see that a tunnel is required', async () => {
+		const get = vi.fn();
+		worker.use(
+			http.get(tunnelPath, () => {
+				get();
+				return HttpResponse.json({}, { status: 403 });
+			})
+		);
+		await renderEntry(syncedEntry(), createMockProfile([Group.AUDITOR, Group.USER]));
+
+		await expect.element(page.getByText('MCP tunnel assignment required')).toBeVisible();
+		await expect
+			.element(page.getByRole('button', { name: 'Assign tunnel' }))
+			.not.toBeInTheDocument();
+		expect(get).not.toHaveBeenCalled();
+	});
+});

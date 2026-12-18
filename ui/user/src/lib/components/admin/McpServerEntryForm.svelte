@@ -15,7 +15,8 @@
 		type MCPCatalogEntry,
 		type MCPServerInstance,
 		type OrgUser,
-		type MCPCatalogEntryServerManifest
+		type MCPCatalogEntryServerManifest,
+		type RemoteCatalogConfigAdmin
 	} from '$lib/services';
 	import type { OpenAPIImportDraft } from '$lib/services/openapi';
 	import {
@@ -49,6 +50,7 @@
 	import CatalogServerForm from './CatalogServerForm.svelte';
 	import McpServerEntryTroubleshooting from './McpServerEntryTroubleshooting.svelte';
 	import McpServerInstances from './McpServerInstances.svelte';
+	import { SyncedTunnelAssignment, isSyncedTunnelEligible } from './syncedTunnelAssignment.svelte';
 	import {
 		CircleAlert,
 		ChevronLeft,
@@ -170,6 +172,29 @@
 
 	let oauthDialog = $state<ReturnType<typeof ResponsiveDialog>>();
 	let oauthURL = $state<string>();
+
+	// Only administrators and read-only administrators may read a synced entry's tunnel assignment; auditors may not.
+	let syncedTunnel = $derived(
+		entity === 'catalog' &&
+			id &&
+			isSyncedTunnelEligible(entry) &&
+			(profile.current.isAdmin?.() || profile.current.groups.includes(Group.ADMIN_READONLY))
+			? new SyncedTunnelAssignment(id, entry)
+			: undefined
+	);
+	$effect(() => {
+		syncedTunnel?.load();
+	});
+	let tunnelRequired = $derived(
+		!!entry &&
+			'isCatalogEntry' in entry &&
+			!!(entry.manifest.remoteConfig as RemoteCatalogConfigAdmin | undefined)?.tunnelRequired
+	);
+
+	function openTunnelPicker() {
+		syncedTunnel?.reveal();
+		handleSelectionChange('configuration');
+	}
 
 	let staticOauthConfigModal = $state<ReturnType<typeof StaticOAuthConfigureModal>>();
 	let staticOauthStatus = $state<MCPServerOAuthCredentialStatus>();
@@ -708,6 +733,66 @@
 		</div>
 	{/if}
 
+	{#if tunnelRequired && entry && 'isCatalogEntry' in entry && entry.detached}
+		<!-- Detaching clears the assignment on purpose. Only Git entries can require a tunnel, and an entry that requires
+		one can't be adopted, so there is nothing to assign here. -->
+		<div class="border-base-300 flex items-center gap-3 rounded-lg border p-4">
+			<Info class="size-5 shrink-0" />
+			<div class="flex-1">
+				<p class="text-sm font-medium">{m.mcps_catalog_tunnel_detached_title()}</p>
+				<p class="text-muted-foreground mt-1 text-xs">
+					{m.mcps_catalog_tunnel_detached_description()}
+				</p>
+			</div>
+		</div>
+	{:else if tunnelRequired}
+		{@const assignment = syncedTunnel?.assignment}
+		{@const loaded = syncedTunnel && !syncedTunnel.loading}
+		{@const loadError = syncedTunnel?.loadError}
+		{@const healthy = loaded && !loadError && assignment?.valid}
+		<div
+			class="flex items-center gap-3 rounded-lg border p-4 {healthy
+				? 'border-base-300'
+				: 'border-warning bg-warning/10'}"
+		>
+			<Info class="size-5 shrink-0 {healthy ? '' : 'text-warning'}" />
+			<div class="flex-1">
+				<p class="text-sm font-medium">
+					{#if healthy && assignment}
+						{m.mcps_catalog_tunnel_assigned_title({ tunnel: assignment.tunnelName })}
+					{:else if loaded && (assignment || loadError)}
+						{m.mcps_catalog_tunnel_invalid_title()}
+					{:else}
+						{m.mcps_catalog_tunnel_required_title()}
+					{/if}
+				</p>
+				<p class="text-muted-foreground mt-1 text-xs">
+					{#if healthy}
+						{m.mcps_catalog_tunnel_assigned_description()}
+					{:else if loaded && loadError}
+						{m.mcps_catalog_synced_tunnel_unavailable({ error: loadError })}
+					{:else if loaded && assignment}
+						{syncedTunnel?.urlChanged
+							? m.mcps_catalog_synced_tunnel_url_changed({ url: assignment.currentURL })
+							: assignment.reason}
+					{:else}
+						{m.mcps_catalog_tunnel_required_description()}
+					{/if}
+				</p>
+			</div>
+			{#if syncedTunnel && tabs.some((tab) => tab.view === 'configuration')}
+				<button
+					type="button"
+					class="btn btn-secondary flex items-center gap-1.5 font-normal"
+					onclick={openTunnelPicker}
+				>
+					<Settings class="size-4" />
+					{assignment ? m.mcps_catalog_tunnel_manage() : m.mcps_catalog_tunnel_assign()}
+				</button>
+			{/if}
+		</div>
+	{/if}
+
 	{#if hasStaticOauth}
 		{@const oauthCredentialsLabel = requiresStaticOauth
 			? m.mcps_catalog_configure_oauth_credentials()
@@ -865,6 +950,7 @@
 			hideTitle={Boolean(entry)}
 			onConfigureOAuth={handleConfigureOAuth}
 			{canConfigureOAuthCredentials}
+			{syncedTunnel}
 		>
 			{#snippet readonlyMessage()}
 				{#if entry && 'sourceURL' in entry && !!entry.sourceURL && !entry.detached}

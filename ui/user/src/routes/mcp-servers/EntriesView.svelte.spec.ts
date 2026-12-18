@@ -19,10 +19,10 @@ const workspaceEntry = createMCPCatalogEntry({
 	powerUserWorkspaceID: 'ws-1'
 });
 
-async function renderEntriesView(readonly = false) {
+async function renderEntriesView(readonly = false, entries = [catalogEntry, workspaceEntry]) {
 	await preparePageData();
 	mcpServersAndEntries.current = {
-		entries: [catalogEntry, workspaceEntry],
+		entries,
 		servers: [],
 		userInstances: [],
 		userConfiguredServers: [],
@@ -68,5 +68,47 @@ describe('MCP Servers EntriesView', () => {
 		const row = page.getByRole('row').filter({ hasText: 'Catalog Entry' });
 		await expect.element(row.getByRole('button', { name: 'Row actions' })).not.toBeInTheDocument();
 		await expect.element(page.getByText('View Audit Logs')).not.toBeInTheDocument();
+	});
+});
+
+describe('tunnel-required entries', () => {
+	const requiredEntry = (remoteConfig: object) =>
+		createMCPCatalogEntry({
+			id: 'entry-acme',
+			name: 'Acme Private',
+			runtime: 'remote',
+			sourceURL: 'https://github.com/acme/catalog',
+			manifest: {
+				entryKey: 'acme',
+				remoteConfig: {
+					fixedURL: 'https://internal.acme/mcp',
+					tunnelRequired: true,
+					...remoteConfig
+				}
+			}
+		});
+
+	// The list never holds an entry's assignment: Git can't set tunnelName, and detaching clears the assignment. So it can
+	// only say a tunnel is required.
+	it('marks synced entries that require a tunnel without warning', async () => {
+		await renderEntriesView(false, [requiredEntry({})]);
+
+		const badge = page
+			.getByRole('row')
+			.filter({ hasText: 'Acme Private' })
+			.getByText('Tunnel required');
+		await expect.element(badge).toBeVisible();
+		await expect.element(badge).not.toHaveClass('badge-warning');
+	});
+
+	it('marks a detached entry that requires a tunnel without warning', async () => {
+		await renderEntriesView(false, [{ ...requiredEntry({}), detached: true }]);
+
+		const badge = page
+			.getByRole('row')
+			.filter({ hasText: 'Acme Private' })
+			.getByText('Tunnel required');
+		await expect.element(badge).toBeVisible();
+		await expect.element(badge).not.toHaveClass('badge-warning');
 	});
 });

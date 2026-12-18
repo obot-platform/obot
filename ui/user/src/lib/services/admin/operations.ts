@@ -34,6 +34,7 @@ import type {
 	VMCPInstance
 } from '../user/types';
 import type {
+	CatalogEntryTunnelAssignment,
 	MCPCatalog,
 	MCPCatalogEntry,
 	MCPCatalogEntryServerManifest,
@@ -1679,6 +1680,47 @@ export async function getMCPTunnel(id: string, opts?: RequestOptions): Promise<M
 export async function listMCPTunnels(opts?: RequestOptions): Promise<MCPTunnel[]> {
 	const response = (await doGet('/mcp-tunnels', opts)) as ItemsResponse<MCPTunnel>;
 	return response.items ?? [];
+}
+
+function catalogEntryTunnelPath(catalogID: string, sourceURL: string, entryKey: string) {
+	return `/mcp-catalogs/${catalogID}/entries/by-key/${encodeURIComponent(entryKey)}/tunnel?sourceURL=${encodeURIComponent(sourceURL)}`;
+}
+
+// getCatalogEntryTunnelAssignment returns undefined when the Git-synced entry has no tunnel assignment.
+export async function getCatalogEntryTunnelAssignment(
+	catalogID: string,
+	sourceURL: string,
+	entryKey: string,
+	opts?: RequestOptions
+): Promise<CatalogEntryTunnelAssignment | undefined> {
+	try {
+		return (await doGet(catalogEntryTunnelPath(catalogID, sourceURL, entryKey), {
+			...opts,
+			dontLogErrors: true
+		})) as CatalogEntryTunnelAssignment;
+	} catch (err) {
+		if (err instanceof HttpError && err.statusCode === 404) return undefined;
+		throw err;
+	}
+}
+
+export async function putCatalogEntryTunnelAssignment(
+	catalogID: string,
+	sourceURL: string,
+	entryKey: string,
+	body: { tunnelName: string; expectedURL: string }
+): Promise<CatalogEntryTunnelAssignment> {
+	return (await doPut(catalogEntryTunnelPath(catalogID, sourceURL, entryKey), body, {
+		dontLogErrors: true
+	})) as CatalogEntryTunnelAssignment;
+}
+
+export async function deleteCatalogEntryTunnelAssignment(
+	catalogID: string,
+	sourceURL: string,
+	entryKey: string
+): Promise<void> {
+	await doDelete(catalogEntryTunnelPath(catalogID, sourceURL, entryKey), { dontLogErrors: true });
 }
 
 export async function listTunnelConnections(opts?: RequestOptions): Promise<TunnelConnection[]> {

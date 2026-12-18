@@ -161,11 +161,21 @@ The dropdown displays the tunnel's display name and falls back to its generated 
 
 The configured endpoint must match one of the selected tunnel's allowed URL rules. URL templates and interpolated URLs cannot be combined with a tunnel. System MCP servers also do not support tunnels.
 
-:::note
+### Synchronized catalog entries {#synchronized-catalog-entries}
 
-Tunnel selection in the UI is available only for catalog entries managed directly in Obot. Entries synchronized from a catalog source cannot set `remoteConfig.tunnelName`. An administrator assigns a tunnel to them through the API instead, as described in [Assign a tunnel to a synchronized entry](#assign-a-tunnel-to-a-synchronized-entry).
+Entries synchronized from a catalog source cannot set `remoteConfig.tunnelName`. An administrator assigns the tunnel in Obot instead, and the assignment is kept across catalog syncs:
 
-:::
+1. Open the synchronized remote entry in **MCP Servers**.
+2. Open **Advanced Configuration**.
+3. Select the MCP tunnel from the **Tunnel** dropdown and confirm the change. The assignment is saved immediately, without saving the entry.
+
+A tunnel can be assigned only when the entry uses an **Exact URL** without environment variable references. If a later sync changes the URL, the entry shows the new URL with an **Approve new URL** button, which saves the assignment again for that URL. **Remove tunnel** clears the assignment.
+
+When the source marks the entry with `tunnelRequired`, users cannot connect until a valid tunnel is assigned, and the entry shows a banner with the assignment's status. Read-only administrators can view the assignment but not change it.
+
+When Git renames or removes an entry that a vMCP still uses, Obot keeps the old entry as a detached entry and clears its assignment. A detached entry has no tunnel controls, and its banner explains how the vMCPs that use it keep their tunnel. Ownership of a detached entry cannot be accepted while it sets `tunnelRequired`.
+
+See [Assign a tunnel to a synchronized entry](#assign-a-tunnel-to-a-synchronized-entry) for the API and for when vMCPs adopt a change.
 
 ### Assign a tunnel to a synchronized entry {#assign-a-tunnel-to-a-synchronized-entry}
 

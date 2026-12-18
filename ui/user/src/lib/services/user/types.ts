@@ -947,6 +947,7 @@ export interface RemoteCatalogConfig {
 	fixedURL?: string;
 	hostname?: string;
 	tunnelName?: string;
+	tunnelRequired?: boolean;
 	urlTemplate?: string;
 }
 export type ResourceRuntimeConfig = MCPResourceRequirements;
