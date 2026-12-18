@@ -50,7 +50,7 @@ The source URL must omit embedded credentials. Private sources use the existing 
 - `GET` returns the saved tunnel ID and approved URL, the current Git URL, and the assignment's validity and reason. It reports a changed URL as an invalid assignment. It returns `404` when the entry or assignment is absent.
 
 When setting a tunnel assignment, Obot resolves the matching synced entry, verifies that the expected URL matches its current Git-defined URL, and checks the selected tunnel's allowlist.
-Removing `tunnelRequired` leaves a valid tunnel assignment in effect.
+Removing `tunnelRequired` keeps a valid assignment in effect only when the URL passes direct-destination validation. An entry with a private URL must keep the flag, or Git import rejects it.
 
 ### Terraform
 
