@@ -702,6 +702,8 @@
 	"mcps_servers_detached_accepting": "引き受け中...",
 	"mcps_servers_detached_badge": "切り離し済み",
 	"mcps_servers_detached_explanation": "このエントリは Git カタログから削除されました。デプロイへの影響を避けるため、Obot はこのエントリを保持しています。読み取り専用のままで、アップストリームで復元されると Git 同期が再開されます。Obot で管理するには所有権を引き受けてください。",
+	"mcps_servers_detached_explanation_tunnel_required": "このエントリは Git カタログから削除されました。デプロイメントへの影響を避けるため、Obot はこのエントリを保持しています。読み取り専用のままで、アップストリームで復元されると Git 同期が再開されます。",
+	"mcps_servers_detached_ownership_tunnel_required": "このエントリにはトンネルが必要なため、所有権を引き受けることはできません。再度管理するには Git で復元してください。",
 	"mcps_servers_detached_from_git": "Git から切り離し済み",
 	"mcps_servers_detached_original_source": "元のソース：{url}",
 	"mcps_servers_detached_view_source": "元の Git ソースを表示",

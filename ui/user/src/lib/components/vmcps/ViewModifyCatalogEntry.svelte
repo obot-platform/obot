@@ -224,6 +224,7 @@
 					sourceURL={catalogEntry.sourceURL}
 					variant="notification"
 					onAcceptOwnership={isAdminReadonly ? undefined : acceptOwnership}
+					tunnelRequired={catalogEntry.manifest.remoteConfig?.tunnelRequired}
 				/>
 			{/if}
 			{#if creating}

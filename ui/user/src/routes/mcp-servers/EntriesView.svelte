@@ -347,6 +347,8 @@
 									<McpDetachedNotice
 										detached={d.data.detached}
 										sourceURL={'sourceURL' in d.data ? d.data.sourceURL : undefined}
+										tunnelRequired={'isCatalogEntry' in d.data &&
+											d.data.manifest.remoteConfig?.tunnelRequired}
 									/>
 								{/if}
 								<McpDeprecatedNotice {deprecated} />

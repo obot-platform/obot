@@ -702,6 +702,8 @@
 	"mcps_servers_detached_accepting": "Accepting...",
 	"mcps_servers_detached_badge": "Detached",
 	"mcps_servers_detached_explanation": "This entry was removed from its Git catalog. Obot retained it to avoid disrupting deployments. It remains read-only and will resume Git synchronization if restored upstream. Accept ownership to manage it in Obot.",
+	"mcps_servers_detached_explanation_tunnel_required": "This entry was removed from its Git catalog. Obot retained it to avoid disrupting deployments. It remains read-only and will resume Git synchronization if restored upstream.",
+	"mcps_servers_detached_ownership_tunnel_required": "Ownership can't be accepted while this entry requires a tunnel. Restore it in Git to manage it again.",
 	"mcps_servers_detached_from_git": "Detached from Git",
 	"mcps_servers_detached_original_source": "Original source: {url}",
 	"mcps_servers_detached_view_source": "View original Git source",

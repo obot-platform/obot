@@ -702,6 +702,8 @@
 	"mcps_servers_detached_accepting": "正在接受...",
 	"mcps_servers_detached_badge": "已分离",
 	"mcps_servers_detached_explanation": "此条目已从其 Git 目录中移除。为避免影响部署，Obot 保留了该条目。它仍为只读状态，如果在上游恢复，将继续进行 Git 同步。接受所有权即可在 Obot 中管理它。",
+	"mcps_servers_detached_explanation_tunnel_required": "此条目已从其 Git 目录中移除。Obot 保留了它，以免影响部署。它保持只读，如果在上游恢复，将继续进行 Git 同步。",
+	"mcps_servers_detached_ownership_tunnel_required": "此条目需要隧道，因此无法接管所有权。请在 Git 中恢复它以重新管理。",
 	"mcps_servers_detached_from_git": "已与 Git 分离",
 	"mcps_servers_detached_original_source": "原始来源：{url}",
 	"mcps_servers_detached_view_source": "查看原始 Git 源",
