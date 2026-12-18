@@ -118,6 +118,11 @@
 			return undefined;
 		} catch (err) {
 			const { status, message } = parseErrorContent(err);
+			if (status === 404) {
+				// Setup may have completed in another tab. Let /admin route the current session.
+				navigateTo('/admin');
+				return undefined;
+			}
 			// fallback is user created but conflict received, show sign in step
 			if (status === 409) {
 				try {
