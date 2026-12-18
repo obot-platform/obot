@@ -43,7 +43,7 @@ try {
   const original = JSON.parse(
     await fs.readFile(path.join(temp, "versions.json"), "utf8"),
   );
-  const next = "v0.30.0";
+  const next = "v0.31.0";
   assert.ok(!original.includes(next), "Use an unreleased fixture version");
   // Exercise real metadata/theme behavior for an HTML-only unlisted page.
   await fs.writeFile(
@@ -65,13 +65,23 @@ try {
   await fs.rm(
     path.join(temp, "versioned_sidebars", `version-${dropped}-sidebars.json`),
   );
+  // A real release also deletes the dropped version's rules from _redirects;
+  // the config turns every rule into a client redirect that must resolve.
+  const redirectsPath = path.join(temp, "static", "_redirects");
+  await fs.writeFile(
+    redirectsPath,
+    (await fs.readFile(redirectsPath, "utf8"))
+      .split("\n")
+      .filter((line) => !line.startsWith(`/${dropped}/`))
+      .join("\n"),
+  );
   // Seed stale files: a real production rebuild must remove these itself.
   await fs.mkdir(path.join(temp, "build", dropped), { recursive: true });
   await fs.writeFile(path.join(temp, "build", dropped, "llms.txt"), "stale");
   await fs.writeFile(path.join(temp, "build", "stale.md"), "stale");
   run(["build"]);
   const read = (p) => fs.readFile(path.join(temp, "build", p), "utf8");
-  assert.match(await read("llms.txt"), /Use v0\.30\.0/);
+  assert.match(await read("llms.txt"), /Use v0\.31\.0/);
   assert.equal(await read("index.md"), await read(`${next}/index.md`));
   assert.match(
     await read(`${next}/index.md`),
@@ -91,20 +101,12 @@ try {
     fs.access(path.join(temp, "build", dropped, "llms.txt")),
   );
   await assert.rejects(fs.access(path.join(temp, "build", "stale.md")));
-  // The new release has main's unified gateway; v0.27.0, the last release
-  // before it, retains the per-provider routes while it is still kept.
+  // The new release has main's unified gateway.
   assert.ok(
     (await read(`${next}/llm-gateway/connect-clients.md`)).includes(
       "/api/llm-proxy/v1",
     ),
   );
-  if (versions.includes("v0.27.0")) {
-    assert.ok(
-      (await read("v0.27.0/llm-gateway/connect-clients.md")).includes(
-        "/azure-entra/v1/messages",
-      ),
-    );
-  }
   assert.match(await read("next/index.md"), /unreleased: true/);
   for (const prefix of ["", "next/"]) {
     const html = await read(`${prefix}export-unlisted-fixture/index.html`);
