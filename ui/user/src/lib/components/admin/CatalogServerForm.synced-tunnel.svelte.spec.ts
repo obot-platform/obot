@@ -72,6 +72,8 @@ async function renderSynced(entry = syncedEntry(), { readonly = true, synced = t
 }
 
 const picker = () => page.getByRole('combobox', { name: 'Tunnel' });
+const routeNote = /only work through the route they were authorized on/;
+const urlNote = /bound to the URL they were authorized for/;
 
 async function pickTunnel(name: string) {
 	await picker().click();
@@ -108,6 +110,8 @@ describe('synced catalog entry tunnel picker', () => {
 		await renderSynced();
 
 		await pickTunnel('Tunnel Two');
+		// Changing tunnels changes the route that OAuth grants are bound to.
+		await expect.element(page.getByText(routeNote)).toBeVisible();
 		await page.getByRole('button', { name: 'Change tunnel' }).click();
 
 		await vi.waitFor(() =>
@@ -151,6 +155,7 @@ describe('synced catalog entry tunnel picker', () => {
 		await renderSynced();
 
 		await page.getByRole('button', { name: 'Remove tunnel' }).click();
+		await expect.element(page.getByText(routeNote)).toBeVisible();
 		await page.getByRole('button', { name: 'Remove tunnel' }).last().click();
 
 		await vi.waitFor(() => expect(del).toHaveBeenCalledOnce());
@@ -169,6 +174,9 @@ describe('synced catalog entry tunnel picker', () => {
 
 		await expect.element(page.getByText(/changed to https:\/\/internal\.acme\/mcp/)).toBeVisible();
 		await page.getByRole('button', { name: 'Approve new URL' }).click();
+		// The tunnel, and so the route, stays the same; grants are also bound to the URL, which changes.
+		await expect.element(page.getByText(urlNote)).toBeVisible();
+		await expect.element(page.getByText(routeNote)).not.toBeInTheDocument();
 		await page.getByRole('button', { name: 'Approve new URL' }).last().click();
 
 		await vi.waitFor(() =>

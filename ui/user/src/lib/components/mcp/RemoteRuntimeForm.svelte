@@ -260,7 +260,9 @@
 		msg={pendingTunnelChange?.kind === 'approve'
 			? m.mcps_catalog_synced_tunnel_url_changed({ url: assignment?.currentURL ?? '' })
 			: m.mcps_catalog_synced_tunnel_hint()}
-		note={m.mcps_catalog_synced_tunnel_confirm_note()}
+		note={pendingTunnelChange?.kind === 'approve'
+			? m.mcps_catalog_synced_tunnel_approve_note()
+			: m.mcps_catalog_synced_tunnel_confirm_note()}
 		submitText={pendingTunnelChange?.kind === 'clear'
 			? m.mcps_catalog_synced_tunnel_remove()
 			: pendingTunnelChange?.kind === 'approve'
