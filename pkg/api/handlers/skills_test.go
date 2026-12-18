@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -475,6 +476,61 @@ func TestSkillHandlerListAllTrueScopeBypass(t *testing.T) {
 	t.Run("auditor with all=true sees all skills", func(t *testing.T) {
 		ids := listSkills(t, testUserWithRole("1", types.GroupAuditor), "?all=true")
 		assert.ElementsMatch(t, []string{"sk-in-scope", "sk-out-scope"}, ids)
+	})
+}
+
+// TestSkillHandlerStatsCountsPastListLimit checks that Stats counts every skill the caller can see, even more than
+// List returns in one page, and counts invalid skills only where ?all=true lists them.
+func TestSkillHandlerStatsCountsPastListLimit(t *testing.T) {
+	objects := []kclient.Object{
+		&v1.Skill{
+			Name: "sk-invalid", Namespace: system.DefaultNamespace,
+			Spec: v1.SkillSpec{
+				SkillManifest: types.SkillManifest{Name: "invalid-skill"},
+				RepoID:        "repo-2",
+			},
+			Status: v1.SkillStatus{ValidationError: "missing SKILL.md"},
+		},
+	}
+	for i := range maxSkillListLimit + 1 {
+		objects = append(objects, &v1.Skill{
+			Name: fmt.Sprintf("sk-%d", i), Namespace: system.DefaultNamespace,
+			Spec: v1.SkillSpec{
+				SkillManifest: types.SkillManifest{Name: fmt.Sprintf("skill-%d", i)},
+				RepoID:        "repo-1",
+			},
+			Status: v1.SkillStatus{Valid: true},
+		})
+	}
+	storage := newFakeStorage(t, objects...)
+	handler := NewSkillHandler(100, newSkillAccessRuleHelper(t,
+		newSkillRule("rule-repo", []types.Subject{{Type: types.SubjectTypeUser, ID: "1"}}, []types.SkillResource{
+			{Type: types.SkillResourceTypeSkillRepository, ID: "repo-1"},
+			{Type: types.SkillResourceTypeSkillRepository, ID: "repo-2"},
+		}),
+	))
+
+	stats := func(t *testing.T, user kuser.Info, query string) types.SkillStats {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/skill-stats"+query, nil)
+		rec := httptest.NewRecorder()
+		require.NoError(t, handler.Stats(api.Context{
+			ResponseWriter: rec,
+			Request:        req,
+			Storage:        storage,
+			User:           user,
+		}))
+		var result types.SkillStats
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+		return result
+	}
+
+	t.Run("user counts every valid skill in scope", func(t *testing.T) {
+		assert.Equal(t, types.SkillStats{Skills: maxSkillListLimit + 1, Sources: 1}, stats(t, testUser("1"), ""))
+	})
+	t.Run("admin with all=true counts invalid skills too", func(t *testing.T) {
+		assert.Equal(t, types.SkillStats{Skills: maxSkillListLimit + 2, Sources: 2, Invalid: 1},
+			stats(t, testUserWithRole("1", types.RoleAdmin.RoleGroups()...), "?all=true"))
 	})
 }
 
