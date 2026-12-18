@@ -1206,6 +1206,8 @@
 	"mcps_catalog_synced_tunnel_remove": "Remove tunnel",
 	"mcps_catalog_synced_tunnel_change": "Change tunnel",
 	"mcps_catalog_synced_tunnel_confirm_note": "OAuth credentials only work through the route they were authorized on. After this change, users must authorize again, and administrators must re-authorize any preconfigured vMCP credentials for this server.",
+	"mcps_catalog_tunnel_detached_title": "Detached entries hold no tunnel assignment",
+	"mcps_catalog_tunnel_detached_description": "Git renamed or removed this entry, so its tunnel assignment was cleared. vMCPs already using it keep their current tunnel. When they're updated, they take the tunnel assigned to the entry that replaced it, or keep their current one if Git removed the entry.",
 	"mcps_catalog_tunnel_required_title": "MCP tunnel assignment required",
 	"mcps_catalog_tunnel_required_description": "This entry requires a tunnel. Users can't connect until an administrator assigns one.",
 	"mcps_catalog_tunnel_invalid_title": "MCP tunnel assignment needs attention",

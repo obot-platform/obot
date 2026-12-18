@@ -173,6 +173,8 @@ A tunnel can be assigned only when the entry uses an **Exact URL** without envir
 
 When the source marks the entry with `tunnelRequired`, users cannot connect until a valid tunnel is assigned, and the entry shows a banner with the assignment's status. Read-only administrators can view the assignment but not change it.
 
+When Git renames or removes an entry that a vMCP still uses, Obot keeps the old entry as a detached entry and clears its assignment. A detached entry has no tunnel controls, and its banner explains how the vMCPs that use it keep their tunnel. Ownership of a detached entry cannot be accepted while it sets `tunnelRequired`.
+
 See [Assign a tunnel to a synchronized entry](#assign-a-tunnel-to-a-synchronized-entry) for the API and for when vMCPs adopt a change.
 
 ### Assign a tunnel to a synchronized entry {#assign-a-tunnel-to-a-synchronized-entry}

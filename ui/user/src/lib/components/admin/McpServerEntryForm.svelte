@@ -190,12 +190,6 @@
 			'isCatalogEntry' in entry &&
 			!!(entry.manifest.remoteConfig as RemoteCatalogConfigAdmin | undefined)?.tunnelRequired
 	);
-	// A detached entry saves its tunnel in its own manifest, so the manifest is the assignment.
-	let detachedTunnelName = $derived(
-		entry && 'isCatalogEntry' in entry && entry.detached
-			? (entry.manifest.remoteConfig as RemoteCatalogConfigAdmin | undefined)?.tunnelName
-			: undefined
-	);
 
 	function openTunnelPicker() {
 		syncedTunnel?.reveal();
@@ -739,12 +733,22 @@
 		</div>
 	{/if}
 
-	{#if tunnelRequired}
-		{@const assignment = detachedTunnelName
-			? { tunnelName: detachedTunnelName, valid: true, currentURL: '', reason: undefined }
-			: syncedTunnel?.assignment}
-		{@const loaded = !!detachedTunnelName || (syncedTunnel && !syncedTunnel.loading)}
-		{@const loadError = detachedTunnelName ? undefined : syncedTunnel?.loadError}
+	{#if tunnelRequired && entry && 'isCatalogEntry' in entry && entry.detached}
+		<!-- Detaching clears the assignment on purpose. Only Git entries can require a tunnel, and an entry that requires
+		one can't be adopted, so there is nothing to assign here. -->
+		<div class="border-base-300 flex items-center gap-3 rounded-lg border p-4">
+			<Info class="size-5 shrink-0" />
+			<div class="flex-1">
+				<p class="text-sm font-medium">{m.mcps_catalog_tunnel_detached_title()}</p>
+				<p class="text-muted-foreground mt-1 text-xs">
+					{m.mcps_catalog_tunnel_detached_description()}
+				</p>
+			</div>
+		</div>
+	{:else if tunnelRequired}
+		{@const assignment = syncedTunnel?.assignment}
+		{@const loaded = syncedTunnel && !syncedTunnel.loading}
+		{@const loadError = syncedTunnel?.loadError}
 		{@const healthy = loaded && !loadError && assignment?.valid}
 		<div
 			class="flex items-center gap-3 rounded-lg border p-4 {healthy

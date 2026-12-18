@@ -379,7 +379,7 @@ describe('synced entry tunnel assignment', () => {
 		await expect.element(page.getByText('MCP tunnel assignment required')).not.toBeInTheDocument();
 	});
 
-	it('a detached entry with a tunnel in its manifest is not flagged', async () => {
+	it('a detached entry says it holds no assignment instead of asking for one', async () => {
 		const get = vi.fn();
 		worker.use(
 			http.get(tunnelPath, () => {
@@ -387,11 +387,18 @@ describe('synced entry tunnel assignment', () => {
 				return HttpResponse.json({}, { status: 404 });
 			})
 		);
-		const entry = syncedEntry({ tunnelRequired: true, tunnelName: 't1' });
-		await renderEntry({ ...entry, detached: true });
+		await renderEntry({ ...syncedEntry(), detached: true });
 
-		await expect.element(page.getByText('Routed through tunnel t1')).toBeVisible();
+		await expect
+			.element(page.getByText('Detached entries hold no tunnel assignment'))
+			.toBeVisible();
+		await expect
+			.element(page.getByText(/vMCPs already using it keep their current tunnel/))
+			.toBeVisible();
 		await expect.element(page.getByText('MCP tunnel assignment required')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: /^(Assign|Manage) tunnel$/ }))
+			.not.toBeInTheDocument();
 		expect(get).not.toHaveBeenCalled();
 	});
 

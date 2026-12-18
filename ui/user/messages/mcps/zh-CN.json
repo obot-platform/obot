@@ -1206,6 +1206,8 @@
 	"mcps_catalog_synced_tunnel_remove": "移除隧道",
 	"mcps_catalog_synced_tunnel_change": "更改隧道",
 	"mcps_catalog_synced_tunnel_confirm_note": "OAuth 凭据只能通过授权时所用的路由使用。此更改后，用户需要重新授权，管理员需要为此服务器重新授权所有预配置的 vMCP 凭据。",
+	"mcps_catalog_tunnel_detached_title": "已分离的条目不保留隧道分配",
+	"mcps_catalog_tunnel_detached_description": "Git 重命名或删除了此条目，因此其隧道分配已被清除。已在使用它的 vMCP 会保留当前隧道。更新后，它们会使用替代此条目的条目所分配的隧道；如果 Git 删除了该条目，则保留当前隧道。",
 	"mcps_catalog_tunnel_required_title": "需要分配 MCP 隧道",
 	"mcps_catalog_tunnel_required_description": "此条目需要隧道。在管理员分配隧道之前，用户无法连接。",
 	"mcps_catalog_tunnel_invalid_title": "MCP 隧道分配需要处理",

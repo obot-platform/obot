@@ -1206,6 +1206,8 @@
 	"mcps_catalog_synced_tunnel_remove": "トンネルを削除",
 	"mcps_catalog_synced_tunnel_change": "トンネルを変更",
 	"mcps_catalog_synced_tunnel_confirm_note": "OAuth 認証情報は、認可を行ったルート経由でのみ使用できます。この変更後、ユーザーは再度認可する必要があり、管理者はこのサーバーの事前設定済み vMCP 認証情報を再認可する必要があります。",
+	"mcps_catalog_tunnel_detached_title": "切り離されたエントリはトンネルの割り当てを保持しません",
+	"mcps_catalog_tunnel_detached_description": "Git でこのエントリの名前が変更されたか削除されたため、トンネルの割り当ては解除されました。このエントリを使用している vMCP は現在のトンネルを維持します。更新されると、置き換え先のエントリに割り当てられたトンネルを使用します。Git でエントリが削除された場合は、現在のトンネルを維持します。",
 	"mcps_catalog_tunnel_required_title": "MCP トンネルの割り当てが必要です",
 	"mcps_catalog_tunnel_required_description": "このエントリにはトンネルが必要です。管理者が割り当てるまでユーザーは接続できません。",
 	"mcps_catalog_tunnel_invalid_title": "MCP トンネルの割り当てを確認してください",
