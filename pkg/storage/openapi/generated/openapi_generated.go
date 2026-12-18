@@ -20970,6 +20970,19 @@ func schema_obot_platform_obot_apiclient_types_VMCPComponentStatus(ref common.Re
 							Format: "",
 						},
 					},
+					"tunnelAssignmentError": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"updateTunnelName": {
+						SchemaProps: spec.SchemaProps{
+							Description: "UpdateTunnelName is the MCP tunnel that updating the component would deploy, empty for a direct connection, when the component's source is a remote server whose update could be checked. A tunnel assigned to a Git-synced entry is not in the entry's manifest, so the entry alone does not show it.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 					"connectionSnapshot": {
 						SchemaProps: spec.SchemaProps{
 							Description: "ConnectionSnapshot is an outdated snapshot that migrated connections retain when the component itself is current. Updating the vMCP releases it.",
@@ -30610,6 +30623,13 @@ func schema_storage_apis_obotobotai_v1_UpstreamOAuthRequirement(ref common.Refer
 							Format:  "",
 						},
 					},
+					"tunnelName": {
+						SchemaProps: spec.SchemaProps{
+							Description: "TunnelName is the MCPTunnel the component was reached through when challenged, empty for a direct connection. The user's token for the component is read for this route only.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 					"targetHash": {
 						SchemaProps: spec.SchemaProps{
 							Default: "",
@@ -31281,6 +31301,19 @@ func schema_storage_apis_obotobotai_v1_VMCPComponentStatus(ref common.ReferenceC
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"boolean"},
 							Format: "",
+						},
+					},
+					"tunnelAssignmentError": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"string"},
+							Format: "",
+						},
+					},
+					"updateTunnelName": {
+						SchemaProps: spec.SchemaProps{
+							Description: "UpdateTunnelName is the MCP tunnel that updating the component would deploy, empty for a direct connection, when the component's source is a remote server whose update could be checked. A tunnel assigned to a Git-synced entry is not in the entry's manifest, so the entry alone does not show it.",
+							Type:        []string{"string"},
+							Format:      "",
 						},
 					},
 					"connectionSnapshot": {

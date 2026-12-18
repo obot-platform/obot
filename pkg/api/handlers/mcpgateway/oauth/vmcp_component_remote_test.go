@@ -109,7 +109,7 @@ func TestVMCPReconnectDoesNotReuseSharedServerTokens(t *testing.T) {
 	gateway := vmcpConsentGateway(t)
 	tokens := mcp.NewGlobalTokenStore(gateway)
 	// Leave a legacy token under the shared server ID: no connection may reuse it.
-	require.NoError(t, tokens.ForUserAndMCP("42", component.Name, remote.URL).SetTokenConfig(t.Context(),
+	require.NoError(t, tokens.ForUserAndMCP("42", component.Name, remote.URL, "").SetTokenConfig(t.Context(),
 		&oauth2.Config{ClientID: "legacy"}, &oauth2.Token{AccessToken: "legacy-token", TokenType: "Bearer"}))
 	manager, err := mcp.NewSessionManager(t.Context(), false, false, tokens, nil, "http://obot.example", 8080,
 		mcp.Options{MCPRuntimeBackend: mcp.RuntimeBackendKubernetes, MCPNamespace: "mcp"}, nil,
@@ -131,7 +131,7 @@ func TestVMCPReconnectDoesNotReuseSharedServerTokens(t *testing.T) {
 		require.NoError(t, storage.Create(t.Context(), instance))
 		require.NoError(t, storage.Create(t.Context(), connection))
 		if suffix == "old" {
-			require.NoError(t, tokens.ForUserAndMCP("42", connection.Name, remote.URL).SetTokenConfig(t.Context(),
+			require.NoError(t, tokens.ForUserAndMCP("42", connection.Name, remote.URL, "").SetTokenConfig(t.Context(),
 				&oauth2.Config{ClientID: "connection"}, &oauth2.Token{AccessToken: "connection-token", TokenType: "Bearer"}))
 		}
 		req := vmcpComponentRequest(storage, instance.Name, component.Name)

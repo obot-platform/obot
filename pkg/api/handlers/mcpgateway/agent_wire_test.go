@@ -400,9 +400,9 @@ func newWireFixture(t *testing.T) *wireFixture {
 	// The grant an administrator authorized once on the vMCP for the component, which every agent granted the component
 	// uses, and the user's own token for the user's connection.
 	conf := &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{TokenURL: "https://provider.test/token"}}
-	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), principal.PreconfiguredOAuthOwner(vmcp.Name), vmcpaccess.PreconfiguredOAuthMCPID(vmcp.Name, wireComponent), upstream.server.URL, "grant-vmcp", "1",
+	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), principal.PreconfiguredOAuthOwner(vmcp.Name), vmcpaccess.PreconfiguredOAuthMCPID(vmcp.Name, wireComponent), upstream.server.URL, "", "grant-vmcp", "1",
 		conf, &oauth2.Token{AccessToken: "vmcp-grant", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}))
-	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "7", callers[2].connection, upstream.server.URL, "", conf,
+	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "7", callers[2].connection, upstream.server.URL, "", "", conf,
 		&oauth2.Token{AccessToken: "user-seven-own", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}))
 
 	// The component gateway, which the session manager names as each component's local URL, and which proxies to the
@@ -730,7 +730,7 @@ func TestAgentMidSessionUpstreamRefusal(t *testing.T) {
 	seen, err := whoami(ctx, session)
 	require.NoError(t, err)
 	require.Equal(t, "Bearer vmcp-grant", seen["authorization"])
-	stored, err := f.gateway.GetMCPOAuthToken(t.Context(), principal.PreconfiguredOAuthOwner(wireVMCP), vmcpaccess.PreconfiguredOAuthMCPID(wireVMCP, wireComponent), f.upstream.server.URL)
+	stored, err := f.gateway.GetMCPOAuthToken(t.Context(), principal.PreconfiguredOAuthOwner(wireVMCP), vmcpaccess.PreconfiguredOAuthMCPID(wireVMCP, wireComponent), f.upstream.server.URL, "")
 	require.NoError(t, err)
 	require.Nil(t, stored.InvalidatedAt)
 

@@ -10,6 +10,7 @@
 		type OpenUpdateConfirm
 	} from '$lib/runes/vmcps/vmcpItem.svelte';
 	import type { VMCP } from '$lib/services';
+	import { vmcpTunnelAssignmentErrors } from '$lib/services/vmcps/utils';
 	import { onDestroy } from 'svelte';
 	import { twMerge } from 'tailwind-merge';
 
@@ -39,6 +40,9 @@
 	let canEditInstanceConfiguration = $derived(
 		Boolean(openEditInstanceConfiguration) && ctx.canEditInstanceConfiguration
 	);
+	// A component whose tunnel assignment cannot be adopted keeps serving its snapshot, so nothing else shows why it
+	// is not updated.
+	let tunnelAssignmentErrors = $derived(vmcpTunnelAssignmentErrors(vmcp));
 	let badgeClass = $derived(twMerge('badge badge-xs shrink-0 gap-1 badge-soft text-nowrap', clazz));
 
 	onDestroy(() => {
@@ -46,6 +50,16 @@
 	});
 </script>
 
+{#if tunnelAssignmentErrors.length > 0}
+	<div
+		class={twMerge(badgeClass, 'badge-warning')}
+		role="status"
+		title={tunnelAssignmentErrors.map(({ name, error }) => `${name}: ${error}`).join('\n')}
+	>
+		<span class="status status-warning" aria-hidden="true"></span>
+		<span>{m.vmcps_tunnel_assignment_blocked()}</span>
+	</div>
+{/if}
 {#if ctx.needsAdminConfiguration}
 	<div class={twMerge(badgeClass, 'badge-warning')} role="status">
 		<span class="status status-warning" aria-hidden="true"></span>

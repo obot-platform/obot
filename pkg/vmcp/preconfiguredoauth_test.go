@@ -55,15 +55,37 @@ func newMemoryGrants() *memoryGrants {
 	return &memoryGrants{grants: map[gatewaytypes.MCPOAuthTokenKey]gatewaytypes.MCPOAuthGrantMetadata{}}
 }
 
+// route records that the stored grant of owner for mcpID was obtained through tunnelName.
+func (m *memoryGrants) route(owner, mcpID, tunnelName string) {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+	key := gatewaytypes.MCPOAuthTokenKey{UserID: owner, MCPID: mcpID}
+	grant := m.grants[key]
+	grant.TunnelName = &tunnelName
+	m.grants[key] = grant
+}
+
+// unknownRoute makes the stored grant of owner for mcpID one stored before routes were recorded.
+func (m *memoryGrants) unknownRoute(owner, mcpID string) {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+	key := gatewaytypes.MCPOAuthTokenKey{UserID: owner, MCPID: mcpID}
+	grant := m.grants[key]
+	grant.TunnelName = nil
+	m.grants[key] = grant
+}
+
 func (m *memoryGrants) put(owner, mcpID, grantID, url string) {
 	m.lock.Lock()
 	defer m.lock.Unlock()
 	now := time.Now()
+	direct := ""
 	m.grants[gatewaytypes.MCPOAuthTokenKey{UserID: owner, MCPID: mcpID}] = gatewaytypes.MCPOAuthGrantMetadata{
 		UserID:       owner,
 		MCPID:        mcpID,
 		GrantID:      grantID,
 		URL:          url,
+		TunnelName:   &direct,
 		Scopes:       "read write",
 		AuthorizedBy: "1",
 		AuthorizedAt: &now,
@@ -719,6 +741,60 @@ func TestComponentOAuthGrantStatus(t *testing.T) {
 	require.NoError(t, err)
 	for _, secret := range []string{"secret/path", "token=secret", "user:pw", "access", "refresh"} {
 		require.NotContains(t, string(statusJSON), secret)
+	}
+}
+
+// TestComponentOAuthGrantStatusRequiresTheComponentsRoute checks that a preconfigured grant authorized through another
+// route than the component's snapshot is reported invalid: the MCP gateway would refuse it to every connection.
+func TestComponentOAuthGrantStatusRequiresTheComponentsRoute(t *testing.T) {
+	for _, tt := range []struct {
+		name            string
+		grantTunnel     string
+		unknownRoute    bool
+		componentTunnel string
+		want            string
+	}{
+		{
+			name: "both direct",
+			want: types.VMCPPreconfiguredOAuthAuthorized,
+		},
+		{
+			name:            "same tunnel",
+			grantTunnel:     "mt1office",
+			componentTunnel: "mt1office",
+			want:            types.VMCPPreconfiguredOAuthAuthorized,
+		},
+		{
+			name:            "authorized directly, component now tunneled",
+			componentTunnel: "mt1office",
+			want:            types.VMCPPreconfiguredOAuthInvalid,
+		},
+		{
+			name:        "authorized through a tunnel, component now direct",
+			grantTunnel: "mt1office",
+			want:        types.VMCPPreconfiguredOAuthInvalid,
+		},
+		{
+			name:            "stored before routes were recorded, component tunneled",
+			unknownRoute:    true,
+			componentTunnel: "mt1office",
+			want:            types.VMCPPreconfiguredOAuthAuthorized,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			vmcp := grantTestVMCP()
+			vmcp.Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelName = tt.componentTunnel
+			grants := newMemoryGrants()
+			grants.put(grantOwner(), grantMCPID("static"), "a", "https://static.example.com/mcp")
+			grants.route(grantOwner(), grantMCPID("static"), tt.grantTunnel)
+			if tt.unknownRoute {
+				grants.unknownRoute(grantOwner(), grantMCPID("static"))
+			}
+
+			selected, err := NewPreconfiguredOAuthStore(grants, nil, nil).SelectGrants(t.Context(), vmcp, vmcp.Spec.Manifest.Components)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, selected[0].Status(vmcp.Name, vmcp.Spec.Manifest.Components[0]).State)
+		})
 	}
 }
 

@@ -27,14 +27,14 @@ const (
 func storeAgentGrant(t *testing.T, gateway *gclient.Client, vmcpID, componentID, authorizedBy string) (string, string) {
 	t.Helper()
 	owner, mcpID := principal.PreconfiguredOAuthOwner(vmcpID), vmcpconfig.PreconfiguredOAuthMCPID(vmcpID, componentID)
-	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, agentGrantURL, "grant-"+vmcpID+"-"+componentID, authorizedBy,
+	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, agentGrantURL, "", "grant-"+vmcpID+"-"+componentID, authorizedBy,
 		&oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: "token", RefreshToken: "refresh"}))
 	return owner, mcpID
 }
 
 func requireAgentGrant(t *testing.T, gateway *gclient.Client, owner, mcpID string) {
 	t.Helper()
-	grant, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, agentGrantURL)
+	grant, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, agentGrantURL, "")
 	require.NoError(t, err, "the grant of %s for %s was deleted", owner, mcpID)
 	require.Nil(t, grant.InvalidatedAt)
 }
@@ -66,7 +66,7 @@ func TestUserCleanupKeepsPreconfiguredOAuthTheUserAuthorized(t *testing.T) {
 		Namespace: system.DefaultNamespace,
 	}, nil))
 	requireAgentGrant(t, gateway, owner, mcpID)
-	grant, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, agentGrantURL)
+	grant, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, agentGrantURL, "")
 	require.NoError(t, err)
 	require.Equal(t, "1", grant.AuthorizedBy)
 }

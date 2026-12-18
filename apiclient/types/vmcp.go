@@ -216,11 +216,16 @@ type VMCPStatus struct {
 }
 
 type VMCPComponentStatus struct {
-	Name          string `json:"name"`
-	Ready         bool   `json:"ready,omitempty"`
-	Error         string `json:"error,omitempty"`
-	SourceMissing bool   `json:"sourceMissing,omitempty"`
-	NeedsUpdate   bool   `json:"needsUpdate,omitempty"`
+	Name                  string `json:"name"`
+	Ready                 bool   `json:"ready,omitempty"`
+	Error                 string `json:"error,omitempty"`
+	SourceMissing         bool   `json:"sourceMissing,omitempty"`
+	NeedsUpdate           bool   `json:"needsUpdate,omitempty"`
+	TunnelAssignmentError string `json:"tunnelAssignmentError,omitempty"`
+	// UpdateTunnelName is the MCP tunnel that updating the component would deploy, empty for a direct connection, when
+	// the component's source is a remote server whose update could be checked. A tunnel assigned to a Git-synced entry
+	// is not in the entry's manifest, so the entry alone does not show it.
+	UpdateTunnelName *string `json:"updateTunnelName,omitempty"`
 	// ConnectionSnapshot is an outdated snapshot that migrated connections retain when the
 	// component itself is current. Updating the vMCP releases it.
 	ConnectionSnapshot *MCPServerCatalogEntrySnapshot `json:"connectionSnapshot,omitempty"`

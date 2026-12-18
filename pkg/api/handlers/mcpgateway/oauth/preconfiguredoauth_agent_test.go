@@ -541,7 +541,7 @@ func (f *agentFlowFixture) request(caller kuser.Info, method, target string) (ap
 // stored returns the vMCP's grant for the remote component, as stored.
 func (f *agentFlowFixture) stored(t *testing.T) *gatewaytypes.MCPOAuthToken {
 	t.Helper()
-	stored, err := f.gateway.GetMCPOAuthToken(t.Context(), principal.PreconfiguredOAuthOwner(f.key.Name), vmcpconfig.PreconfiguredOAuthMCPID(f.key.Name, agentFlowComponent), f.provider.mcpURL())
+	stored, err := f.gateway.GetMCPOAuthToken(t.Context(), principal.PreconfiguredOAuthOwner(f.key.Name), vmcpconfig.PreconfiguredOAuthMCPID(f.key.Name, agentFlowComponent), f.provider.mcpURL(), "")
 	require.NoError(t, err)
 	return stored
 }
@@ -939,7 +939,7 @@ func TestUsersUseTheVMCPGrantAnAdministratorAuthorized(t *testing.T) {
 	f.provider.lock.Lock()
 	f.provider.access["own-101"] = true
 	f.provider.lock.Unlock()
-	require.NoError(t, f.gateway.ReplaceMCPOAuthToken(t.Context(), agentFlowUser, f.userConnection, f.provider.mcpURL(), "", &oauth2.Config{ClientID: "user-client"},
+	require.NoError(t, f.gateway.ReplaceMCPOAuthToken(t.Context(), agentFlowUser, f.userConnection, f.provider.mcpURL(), "", "", &oauth2.Config{ClientID: "user-client"},
 		&oauth2.Token{AccessToken: "own-101", TokenType: "Bearer"}))
 	recorder = f.callUserComponent(t, "u-own-0")
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())

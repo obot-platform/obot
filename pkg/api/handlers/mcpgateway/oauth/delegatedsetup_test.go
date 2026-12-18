@@ -108,7 +108,7 @@ func (f *delegatedSetupFixture) startPair(t *testing.T, caller kuser.Info) (stri
 // pairToken returns the access token stored for an owner and the pair's connection, if any.
 func (f *delegatedSetupFixture) pairToken(t *testing.T, owner string) (string, bool) {
 	t.Helper()
-	token, err := f.gateway.GetMCPOAuthToken(t.Context(), owner, f.connection, f.provider.mcpURL())
+	token, err := f.gateway.GetMCPOAuthToken(t.Context(), owner, f.connection, f.provider.mcpURL(), "")
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", false
 	}

@@ -375,6 +375,8 @@
 	"vmcps_unable_to_fetch_tools": "Unable to fetch tools for this vMCP component.",
 	"vmcps_unknown_server": "Unknown server",
 	"vmcps_untitled_vmcp": "Untitled vMCP",
+	"vmcps_component_tunnel_blocked": "Tunnel blocked: {error}",
+	"vmcps_tunnel_assignment_blocked": "Tunnel blocked",
 	"vmcps_update_available": "Update Available",
 	"vmcps_catalog_entry_missing": "Catalog Entry Missing",
 	"vmcps_catalog_synced_update_title": "Managed by Catalog Sync",

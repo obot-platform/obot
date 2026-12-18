@@ -78,7 +78,7 @@ func requirePreconfiguredOAuthOwner(owner string) error {
 // component, replacing any grant stored for it before, along with its state: a replaced grant that was
 // invalid is valid again. grantID identifies the new grant; the caller chooses it, so that it can record the grant
 // before writing it, and delete exactly it if the write must be undone (DeleteMCPOAuthGrants).
-func (c *Client) ReplaceMCPOAuthGrant(ctx context.Context, owner, mcpID, url, grantID, authorizedBy string, oauthConf *oauth2.Config, token *oauth2.Token) error {
+func (c *Client) ReplaceMCPOAuthGrant(ctx context.Context, owner, mcpID, url, tunnelName, grantID, authorizedBy string, oauthConf *oauth2.Config, token *oauth2.Token) error {
 	if err := requirePreconfiguredOAuthOwner(owner); err != nil {
 		return err
 	}
@@ -91,6 +91,7 @@ func (c *Client) ReplaceMCPOAuthGrant(ctx context.Context, owner, mcpID, url, gr
 		UserID:       owner,
 		MCPID:        mcpID,
 		URL:          url,
+		TunnelName:   &tunnelName,
 		AccessToken:  token.AccessToken,
 		TokenType:    token.TokenType,
 		RefreshToken: token.RefreshToken,
@@ -120,7 +121,7 @@ func (c *Client) MCPOAuthGrantMetadata(ctx context.Context, owners, mcpIDs []str
 	}
 	var result []types.MCPOAuthGrantMetadata
 	if err := c.db.WithContext(ctx).Model(&types.MCPOAuthToken{}).
-		Select("MCPID", "UserID", "URL", "GrantID", "Scopes", "AuthorizedBy", "AuthorizedAt", "InvalidatedAt", "InvalidReason").
+		Select("MCPID", "UserID", "URL", "TunnelName", "GrantID", "Scopes", "AuthorizedBy", "AuthorizedAt", "InvalidatedAt", "InvalidReason").
 		Where("mcp_id IN ? AND user_id IN ?", mcpIDs, owners).
 		Order("mcp_id").Order("user_id").
 		Scan(&result).Error; err != nil {
@@ -229,13 +230,13 @@ func (c *Client) createBoundMCPOAuthPendingState(ctx context.Context, ps *types.
 }
 
 // Token reads the grant as it is stored now, with its tokens.
-func (r *MCPOAuthRefresh) Token(ctx context.Context, url string) (*types.MCPOAuthToken, error) {
-	return r.client.getMCPOAuthToken(ctx, r.db, r.owner, r.mcpID, url)
+func (r *MCPOAuthRefresh) Token(ctx context.Context, url, tunnelName string) (*types.MCPOAuthToken, error) {
+	return r.client.getMCPOAuthToken(ctx, r.db, r.owner, r.mcpID, url, tunnelName)
 }
 
 // Save stores a refreshed token of the grant grantID, which must still be the one stored (RefreshMCPOAuthToken).
-func (r *MCPOAuthRefresh) Save(ctx context.Context, url, grantID string, oauthConf *oauth2.Config, token *oauth2.Token) error {
-	return r.client.saveMCPOAuthTokenIn(ctx, r.db, r.owner, r.mcpID, url, "", oauthConf, token, &grantID, "")
+func (r *MCPOAuthRefresh) Save(ctx context.Context, url, tunnelName, grantID string, oauthConf *oauth2.Config, token *oauth2.Token) error {
+	return r.client.saveMCPOAuthTokenIn(ctx, r.db, r.owner, r.mcpID, url, tunnelName, "", oauthConf, token, &grantID, "")
 }
 
 // Invalidate marks the grant grantID invalid, for everyone who uses it, with reason, which must never carry a token. A

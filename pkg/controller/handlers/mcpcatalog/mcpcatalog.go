@@ -230,11 +230,19 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			removedEntries[entry.Name] = struct{}{}
 		}
 	}
-	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, removedEntries)
+	routeErrors := make(map[string]string)
+	toAdd, retainedVMCPs, vmcpErrors, err := h.prepareCatalogVMCPs(req.Ctx, req.Client, mcpCatalog, toAdd, versionSkippedRefs, removedEntries, routeErrors)
 	if err != nil {
 		return err
 	}
 	for sourceURL, errMsg := range vmcpErrors {
+		addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, errMsg)
+	}
+
+	// An invalid route keeps its affected vMCP in retainedVMCPs. The Git
+	// source is still complete, so unrelated removals can be reconciled.
+	incompleteSource := len(mcpCatalog.Status.SyncErrors) > 0
+	for sourceURL, errMsg := range routeErrors {
 		addSyncError(mcpCatalog.Status.SyncErrors, sourceURL, errMsg)
 	}
 
@@ -276,8 +284,10 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		}
 		// Missing entries cannot be reconciled safely from a partial desired set, and a vMCP
 		// retained after an error or refusal may still snapshot them. Deleting after the apply
-		// keeps a vMCP that moves to another entry from briefly referencing a deleted one.
-		if len(mcpCatalog.Status.SyncErrors) == 0 {
+		// keeps a vMCP that moves to another entry from briefly referencing a deleted one. A route
+		// error leaves the source complete: the vMCP it holds back is retained, and its entries are
+		// detached rather than deleted.
+		if !incompleteSource && len(refused) == 0 {
 			// The old object of a renamed entry holds its assignment until the move takes it, so it is kept this pass:
 			// deleting or detaching it first would leave a moment with no assignment, when a tunnel change could pass its
 			// checks, and would lose an administrator's change made before the move.
@@ -290,7 +300,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			}
 		}
 		// A full sync kept the old objects of moved assignments; sync again so it removes them now that they hold none.
-		resync := moved && len(mcpCatalog.Status.SyncErrors) == 0
+		resync := moved && !incompleteSource
 		if forceSync || resync {
 			delete(mcpCatalog.Annotations, v1.MCPCatalogSyncAnnotation)
 			if mcpCatalog.Annotations == nil {
@@ -310,7 +320,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	}
 
 	// Missing entries cannot be reconciled safely from a partial desired set.
-	if len(mcpCatalog.Status.SyncErrors) > 0 {
+	if incompleteSource {
 		slog.Info("Applying MCP catalog entries without reconciling missing entries due to source errors", "catalog", mcpCatalog.Name, "entries", len(toAdd), "sourceErrors", len(mcpCatalog.Status.SyncErrors))
 		return applyObjects()
 	}
@@ -479,6 +489,10 @@ func clearSupersededTunnelAssignments(ctx context.Context, c kclient.Client, cat
 	if err := c.List(ctx, &existingEntries, kclient.InNamespace(catalog.Namespace)); err != nil {
 		return nil, err
 	}
+	holdsAssignment := make(map[kclient.ObjectKey]bool, len(existingEntries.Items))
+	for i := range existingEntries.Items {
+		holdsAssignment[kclient.ObjectKeyFromObject(&existingEntries.Items[i])] = existingEntries.Items[i].Spec.TunnelAssignment != nil
+	}
 	for i := range existingEntries.Items {
 		stored := &existingEntries.Items[i]
 		assignment := stored.Spec.TunnelAssignment
@@ -487,17 +501,23 @@ func clearSupersededTunnelAssignments(ctx context.Context, c kclient.Client, cat
 		}
 		ref := sourceEntryKey{assignment.SourceURL, assignment.EntryKey}
 		key := kclient.ObjectKeyFromObject(stored)
-		if last, applied := appliedLast[key]; applied {
-			if last == ref {
-				continue
-			}
-		} else if _, duplicated := duplicateKeys[ref]; duplicated || len(desiredNames[ref]) == 0 {
+		last, applied := appliedLast[key]
+		_, duplicated := duplicateKeys[ref]
+		switch {
+		case applied && last == ref:
+			continue
+		case !applied && (duplicated || len(desiredNames[ref]) == 0):
 			// A key the source defines twice is not defined by Git at all: the reader kept one entry for it by file
 			// order, which says nothing about which one was meant.
 			continue
-		} else if to, ok := renamedTo(key, ref, desiredNames, appliedLast); ok && catalog.CurrentTunnelAssignment(stored) != nil {
-			// Git renamed the entry. An assignment that is no longer current, for a source that was removed and added
-			// again, is not moved, so the rename cannot bring it back.
+		}
+		// Git renamed the entry. When the same commit gives the old name to another entry, apply reuses the old object
+		// for it, so the assignment cannot stay there; it still moves, unless the replacement holds an assignment of its
+		// own. That is a swap of two assigned entries, whose moves would overwrite each other, so both are cleared. An
+		// assignment that is no longer current, for a source that was removed and added again, is not moved, so the
+		// rename cannot bring it back.
+		if to, ok := renamedTo(key, ref, desiredNames, appliedLast); ok && !duplicated && catalog.CurrentTunnelAssignment(stored) != nil &&
+			(!applied || !holdsAssignment[to]) {
 			moves = append(moves, tunnelAssignmentMove{
 				from:       key,
 				to:         to,
@@ -533,12 +553,15 @@ func (u uncachedReads) Get(ctx context.Context, key kclient.ObjectKey, obj kclie
 // moveTunnelAssignments saves each renamed entry's assignment on its replacement and then clears it from the old object,
 // which sync keeps until the move is done. It reports whether any old object was cleared.
 //
-// Each move runs under the tunnel policy lock, like the assignment API, so a tunnel change cannot pass its checks
-// between the two writes, and reads current storage, so it does not undo an administrator's change made after the move
-// was planned: it is dropped if the old object no longer holds the same assignment. A replacement that apply did not
-// create is left for a later sync, with the old object keeping the assignment. A replacement that already has a current
-// assignment of its own keeps it. An assignment whose tunnel no longer allows its URL is not moved: it could not route,
-// and moving it would make it block that tunnel again.
+// Each move runs under the tunnel policy lock, like the assignment API, so a tunnel change cannot pass its checks between
+// the two writes, and an assignment delete cannot list the entries between the copy and the clear. An assignment whose
+// tunnel no longer allows its URL is not moved: it could not route, and moving it would make it block that tunnel again.
+//
+// The move reads current storage, so it does not undo an administrator's change made after it was planned: it is
+// dropped if the old object no longer holds the same assignment. The old object is cleared only if it is unchanged since
+// that read; if it was cleared or removed some other way in between, such as by detaching it, the retry takes the moved
+// copy back off the replacement. A replacement that apply did not create is left for a later sync, with the old object
+// keeping the assignment. A replacement that already has a current assignment of its own keeps it.
 func (h *Handler) moveTunnelAssignments(ctx context.Context, c kclient.Client, catalog *v1.MCPCatalog, moves []tunnelAssignmentMove) (bool, error) {
 	withLock := func(_ context.Context, fn func() error) error { return fn() }
 	if h.gatewayClient != nil {
@@ -548,14 +571,17 @@ func (h *Handler) moveTunnelAssignments(ctx context.Context, c kclient.Client, c
 
 	var cleared bool
 	for _, move := range moves {
+		var copied bool
 		if err := withLock(ctx, func() error {
 			return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 				var from, to v1.MCPServerCatalogEntry
-				if err := storage.Get(ctx, move.from, &from); err != nil {
-					return kclient.IgnoreNotFound(err)
-				}
-				if from.Spec.TunnelAssignment == nil || *from.Spec.TunnelAssignment != move.assignment ||
+				if err := storage.Get(ctx, move.from, &from); err != nil && !apierrors.IsNotFound(err) {
+					return err
+				} else if err != nil || from.Spec.TunnelAssignment == nil || *from.Spec.TunnelAssignment != move.assignment ||
 					from.Annotations[v1.CatalogEntryTunnelSourceRevisionAnnotation] != move.revision {
+					if copied {
+						return uncopyTunnelAssignment(ctx, storage, move)
+					}
 					return nil
 				}
 				if err := storage.Get(ctx, move.to, &to); err != nil {
@@ -572,6 +598,7 @@ func (h *Handler) moveTunnelAssignments(ctx context.Context, c kclient.Client, c
 						if err := c.Update(ctx, &to); err != nil {
 							return err
 						}
+						copied = true
 					} else if !tunnel.IsInvalidReference(err) {
 						return err
 					}
@@ -590,6 +617,21 @@ func (h *Handler) moveTunnelAssignments(ctx context.Context, c kclient.Client, c
 		}
 	}
 	return cleared, nil
+}
+
+// uncopyTunnelAssignment takes a moved assignment back off the replacement after the old object was cleared by someone
+// else before the move finished. An assignment that has since been saved on the replacement is left in place.
+func uncopyTunnelAssignment(ctx context.Context, storage kclient.Client, move tunnelAssignmentMove) error {
+	var to v1.MCPServerCatalogEntry
+	if err := storage.Get(ctx, move.to, &to); err != nil {
+		return kclient.IgnoreNotFound(err)
+	}
+	if to.Spec.TunnelAssignment == nil || *to.Spec.TunnelAssignment != move.assignment {
+		return nil
+	}
+	to.Spec.TunnelAssignment = nil
+	delete(to.Annotations, v1.CatalogEntryTunnelSourceRevisionAnnotation)
+	return storage.Update(ctx, &to)
 }
 
 // clearTunnelAssignment removes the saved tunnel assignment from the entry, with the revision it was saved under.

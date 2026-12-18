@@ -29,6 +29,7 @@ import (
 	"github.com/obot-platform/obot/pkg/controller/handlers/subscription"
 	"github.com/obot-platform/obot/pkg/controller/handlers/systemmcpserver"
 	vmcphandler "github.com/obot-platform/obot/pkg/controller/handlers/vmcp"
+	"github.com/obot-platform/obot/pkg/controller/handlers/vmcpdrift"
 	"github.com/obot-platform/obot/pkg/controller/handlers/vmcpinstance"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/substrate"
@@ -191,7 +192,7 @@ func (c *Controller) setupRoutes() {
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcpHandler.CollectPreconfiguredOAuth)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcpHandler.SyncStatus)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcphandler.EnsureMCPServers)
-	root.Type(&v1.VMCP{}).HandlerFunc(vmcphandler.DetectDrift)
+	root.Type(&v1.VMCP{}).HandlerFunc(vmcpdrift.DetectDrift)
 	root.Type(&v1.VMCP{}).HandlerFunc(vmcphandler.RecordUpdate)
 	root.Type(&v1.VMCPUpdate{}).HandlerFunc(vmcphandler.CleanupUpdate)
 	// Last, so the probes, which reach remote servers, delay none of the vMCP's other handlers.

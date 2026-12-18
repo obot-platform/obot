@@ -115,7 +115,7 @@ func TestVMCPPreconfiguredOAuthAPI(t *testing.T) {
 	key := kclient.ObjectKeyFromObject(vmcp)
 	_, err = grants.Authorize(t.Context(), storage, key, "remote", func(*v1.VMCP, types.VMCPComponent) error { return nil },
 		func(ctx context.Context, owner, mcpID, grantID string) error {
-			return gatewayClient.ReplaceMCPOAuthGrant(ctx, owner, mcpID, "https://remote.example.com/mcp", grantID, "1", &oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: "secret-access-token", RefreshToken: "secret-refresh-token"})
+			return gatewayClient.ReplaceMCPOAuthGrant(ctx, owner, mcpID, "https://remote.example.com/mcp", "", grantID, "1", &oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: "secret-access-token", RefreshToken: "secret-refresh-token"})
 		})
 	require.NoError(t, err)
 	status := preconfiguredOAuthState(t, handler, storage, gatewayClient, vmcp.Name, "remote")
@@ -129,7 +129,7 @@ func TestVMCPPreconfiguredOAuthAPI(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, code)
 	require.Empty(t, body)
 	require.Equal(t, needsAuthorization, preconfiguredOAuthState(t, handler, storage, gatewayClient, vmcp.Name, "remote"))
-	_, err = gatewayClient.GetMCPOAuthToken(t.Context(), principal.PreconfiguredOAuthOwner(vmcp.Name), vmcpconfig.PreconfiguredOAuthMCPID(vmcp.Name, "remote"), "https://remote.example.com/mcp")
+	_, err = gatewayClient.GetMCPOAuthToken(t.Context(), principal.PreconfiguredOAuthOwner(vmcp.Name), vmcpconfig.PreconfiguredOAuthMCPID(vmcp.Name, "remote"), "https://remote.example.com/mcp", "")
 	require.Error(t, err)
 	var stored v1.VMCP
 	require.NoError(t, storage.Get(t.Context(), key, &stored))

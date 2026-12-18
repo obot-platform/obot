@@ -108,7 +108,7 @@ func TestVMCPAsksToSignInAgainWhenComponentTokenExpiredWithoutRefreshToken(t *te
 	req.User = user
 
 	// The user signed in to the component once, and the server issued no refresh token. The token has since expired.
-	connectionTokens := tokens.ForUserAndMCP("42", connection.Name, providerURL+"/mcp")
+	connectionTokens := tokens.ForUserAndMCP("42", connection.Name, providerURL+"/mcp", "")
 	require.NoError(t, connectionTokens.SetTokenConfig(t.Context(), &oauth2.Config{
 		ClientID:     "provider-client",
 		ClientSecret: "provider-secret",

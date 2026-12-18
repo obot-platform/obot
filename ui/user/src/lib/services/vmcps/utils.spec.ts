@@ -26,6 +26,7 @@ import {
 	sortMcpServers,
 	sortVMcps,
 	vmcpComponentDiffServers,
+	vmcpTunnelAssignmentErrors,
 	vmcpComponentForConnection,
 	vmcpComponentsForConnection,
 	vmcpComponentStatus,
@@ -825,6 +826,68 @@ describe('vmcpOutdatedComponents', () => {
 			vmcpComponentDiffServers(component, entry, { name: 'GitHub', needsUpdate: true }).fromServer
 				?.manifest.npxConfig?.package
 		).toBe('@example/github@2.0.0');
+	});
+});
+
+describe('tunnel assignments in the update diff', () => {
+	const remoteEntry = (tunnelName?: string) =>
+		createMCPCatalogEntry({
+			id: 'entry-1',
+			name: 'Inventory',
+			manifest: {
+				runtime: 'remote',
+				remoteConfig: { fixedURL: 'https://1.1.1.1/mcp', ...(tunnelName ? { tunnelName } : {}) }
+			}
+		});
+
+	it('shows the tunnel an administrator assigned, which the entry does not include', () => {
+		const vmcp = createVMCP({}, [remoteEntry()]);
+		const status = { name: 'Inventory', needsUpdate: true, updateTunnelName: 'mt1office' };
+
+		const { fromServer, toServer } = vmcpComponentDiffServers(
+			vmcp.components![0],
+			remoteEntry(),
+			status
+		);
+
+		expect(fromServer?.manifest.remoteConfig?.tunnelName).toBeUndefined();
+		expect(toServer?.manifest.remoteConfig?.tunnelName).toBe('mt1office');
+	});
+
+	it('keeps an adopted tunnel when the entry changes for another reason', () => {
+		const vmcp = createVMCP({}, [remoteEntry('mt1office')]);
+		const updated = remoteEntry();
+		updated.manifest.description = 'Updated';
+		const status = { name: 'Inventory', needsUpdate: true, updateTunnelName: 'mt1office' };
+
+		const { fromServer, toServer } = vmcpComponentDiffServers(vmcp.components![0], updated, status);
+
+		expect(fromServer?.manifest.remoteConfig?.tunnelName).toBe('mt1office');
+		expect(toServer?.manifest.remoteConfig?.tunnelName).toBe('mt1office');
+	});
+
+	it('shows a cleared assignment removing the tunnel', () => {
+		const vmcp = createVMCP({}, [remoteEntry('mt1office')]);
+		const status = { name: 'Inventory', needsUpdate: true, updateTunnelName: '' };
+
+		const { toServer } = vmcpComponentDiffServers(vmcp.components![0], remoteEntry(), status);
+
+		expect(toServer?.manifest.remoteConfig).not.toHaveProperty('tunnelName');
+	});
+
+	it('lists components whose tunnel assignment cannot be adopted', () => {
+		const vmcp = createVMCP({
+			status: {
+				components: [
+					{ name: 'Inventory', tunnelAssignmentError: 'tunnel "mt1office" does not allow the URL' },
+					{ name: 'Other' }
+				]
+			}
+		});
+
+		expect(vmcpTunnelAssignmentErrors(vmcp)).toEqual([
+			{ name: 'Inventory', error: 'tunnel "mt1office" does not allow the URL' }
+		]);
 	});
 });
 

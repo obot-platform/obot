@@ -236,7 +236,7 @@ func newPairWire(t *testing.T, options pairWireOptions) (*pairWire, map[string]*
 		require.NoError(t, gateway.UpsertCredential(ctx, gatewaytypes.Credential{Context: p.owner + "-" + connection.Name, Name: connection.Name, Secrets: secrets}))
 		if p.bearer != "" {
 			// The account each connected for its own connection: the user directly, and each pair through the agent.
-			require.NoError(t, gateway.ReplaceMCPOAuthToken(ctx, p.owner, connection.Name, upstream.server.URL, "", &oauth2.Config{ClientID: "client"},
+			require.NoError(t, gateway.ReplaceMCPOAuthToken(ctx, p.owner, connection.Name, upstream.server.URL, "", "", &oauth2.Config{ClientID: "client"},
 				&oauth2.Token{AccessToken: p.bearer, TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}))
 		}
 	}
@@ -641,7 +641,7 @@ func TestPairAccountBrokenMidSession(t *testing.T) {
 	for _, request := range f.upstream.requests() {
 		require.NotEqual(t, "tools/call", request.method, "the call reached the upstream with a broken account")
 	}
-	_, err = f.gateway.GetMCPOAuthToken(ctx, owner, connection, f.upstream.server.URL)
+	_, err = f.gateway.GetMCPOAuthToken(ctx, owner, connection, f.upstream.server.URL, "")
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound, "the refused account was kept")
 
 	// Without an account, the agent's next request needs the user's approval as well.
@@ -708,7 +708,7 @@ func TestPairAccountExpiredWithoutRefreshTokenMidSession(t *testing.T) {
 		require.NotEqual(t, "tools/call", request.method, "the call reached the upstream with an expired account")
 	}
 	require.Zero(t, refreshes.Load(), "a token with no refresh token was refreshed")
-	_, err = f.gateway.GetMCPOAuthToken(ctx, owner, connection, f.upstream.server.URL)
+	_, err = f.gateway.GetMCPOAuthToken(ctx, owner, connection, f.upstream.server.URL, "")
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound, "the expired account was kept")
 }
 
@@ -786,7 +786,7 @@ func TestAgentActsForAUserAfterApprovalWithSetup(t *testing.T) {
 	connection := &v1.MCPServerInstance{Name: vmcpaccess.ComponentConnectionName(instance.Name, wireComponent), Namespace: system.DefaultNamespace}
 
 	// The user connects their account through the agent, which the OAuth callback stores for the pair and its connection.
-	require.NoError(t, f.gateway.ReplaceMCPOAuthToken(ctx, owner, connection.Name, f.upstream.server.URL, "", &oauth2.Config{ClientID: "client"},
+	require.NoError(t, f.gateway.ReplaceMCPOAuthToken(ctx, owner, connection.Name, f.upstream.server.URL, "", "", &oauth2.Config{ClientID: "client"},
 		&oauth2.Token{AccessToken: "pair-nine", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}))
 
 	// The user approves, and the agent redeems the code with the session's secret and mints a token.

@@ -90,7 +90,7 @@ func (m *MCPHandler) registerOAuthDebuggerClientFor(req api.Context, server v1.M
 	}
 
 	if storeGrant {
-		existing, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), server.Name, serverConfig.URL)
+		existing, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), server.Name, serverConfig.URL, serverConfig.TunnelName)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("read existing OAuth grant: %w", err)
 		}
@@ -214,7 +214,11 @@ func (m *MCPHandler) exchangeOAuthDebuggerToken(req api.Context, server v1.MCPSe
 	if err != nil {
 		return err
 	}
-	if pendingState.UserID != req.User.GetUID() || pendingState.MCPID != server.Name || pendingState.URL != serverConfig.URL || pendingState.OAuthAuthRequestID != OAuthDebuggerPendingStateMarker {
+	// A session started before the server's URL or tunnel changed is stale. Its code would be exchanged through the
+	// current route but stored under the one it started on, replacing the user's grant with one the MCP gateway never
+	// reads.
+	if pendingState.UserID != req.User.GetUID() || pendingState.MCPID != server.Name || pendingState.URL != serverConfig.URL ||
+		pendingState.TunnelName != serverConfig.TunnelName || pendingState.OAuthAuthRequestID != OAuthDebuggerPendingStateMarker {
 		return types.NewErrNotFound("OAuth debugger authorization state not found")
 	}
 
@@ -240,7 +244,7 @@ func (m *MCPHandler) exchangeOAuthDebuggerToken(req api.Context, server v1.MCPSe
 	}
 
 	if storeGrant {
-		if err := req.GatewayClient.ReplaceMCPOAuthToken(req.Context(), req.User.GetUID(), server.Name, serverConfig.URL, "", conf, token); err != nil {
+		if err := req.GatewayClient.ReplaceMCPOAuthToken(req.Context(), req.User.GetUID(), server.Name, serverConfig.URL, pendingState.TunnelName, "", conf, token); err != nil {
 			return err
 		}
 	}

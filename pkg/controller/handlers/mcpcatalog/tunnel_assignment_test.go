@@ -1,9 +1,14 @@
 package mcpcatalog
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
@@ -13,6 +18,42 @@ import (
 	"github.com/stretchr/testify/require"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+const (
+	tunnelVMCPYAML = `type: vmcp
+entryKey: bundle
+displayName: Bundle
+components:
+  - name: Inventory
+    id: inventory
+    mcpServerCatalogEntryKey: %s
+`
+)
+
+// tunnelGetFailureClient fails reads of tunnels, as storage does when it is unavailable.
+type tunnelGetFailureClient struct {
+	kclient.WithWatch
+	fail bool
+}
+
+type tunnelVMCPFixture struct {
+	dir     string
+	catalog *v1.MCPCatalog
+	client  *tunnelGetFailureClient
+	handler *Handler
+}
+
+// deleteDuringMoveClient clears the old object's assignment the first time the replacement is written, the way a writer
+// that does not take the tunnel policy lock, such as detaching the entry, could. It also records whether the
+// assignment API's delete could have taken that lock at that moment, which it must not while the move is in progress.
+type deleteDuringMoveClient struct {
+	kclient.WithWatch
+	t        *testing.T
+	lock     func(context.Context, func() error) error
+	from, to kclient.ObjectKey
+	done     bool
+	lockErr  error
+}
 
 func writeRemoteEntry(t *testing.T, dir, key, displayName string) {
 	t.Helper()
@@ -511,7 +552,8 @@ func TestClearSupersededTunnelAssignmentsIgnoresEntriesThatAreNotApplied(t *test
 
 // TestMoveTunnelAssignmentsRespectsCurrentState checks that a move planned by sync is written against current storage:
 // it does not bring back an assignment an administrator cleared after the move was planned, does not replace one the
-// administrator already saved on the replacement, and waits while the replacement does not exist yet.
+// administrator already saved on the replacement, and waits while the replacement does not exist yet. A delete that
+// lands while the move is copying the assignment takes the copy back off the replacement.
 func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
 	const source = "https://example.com/catalog"
 	catalog := testCatalog()
@@ -552,6 +594,9 @@ func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
 		wantOld     *v1.CatalogEntryTunnelAssignment
 		wantNew     *v1.CatalogEntryTunnelAssignment
 		wantCleared bool
+		// deleteDuring clears the old object's assignment just before the move writes the replacement, and checks
+		// that the assignment API's delete is locked out meanwhile.
+		deleteDuring bool
 	}{
 		{
 			name:        "cleared after planning",
@@ -569,6 +614,12 @@ func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
 			old:     &assignment,
 			wantOld: &assignment,
 		},
+		{
+			name:         "deleted while moving",
+			old:          &assignment,
+			replacement:  entry("new", nil),
+			deleteDuring: true,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			objects := []kclient.Object{catalog.DeepCopy(), officeTunnel(), entry("old", tt.old)}
@@ -576,10 +627,19 @@ func TestMoveTunnelAssignmentsRespectsCurrentState(t *testing.T) {
 				objects = append(objects, tt.replacement)
 			}
 			client := newCatalogFakeClient(objects...)
+			handler := newParseTestHandler(t)
+			var during *deleteDuringMoveClient
+			if tt.deleteDuring {
+				during = &deleteDuringMoveClient{WithWatch: client, t: t, lock: handler.gatewayClient.WithTunnelPolicyLock, from: move.from, to: move.to}
+				client = during
+			}
 
-			cleared, err := newParseTestHandler(t).moveTunnelAssignments(t.Context(), client, catalog, []tunnelAssignmentMove{move})
+			cleared, err := handler.moveTunnelAssignments(t.Context(), client, catalog, []tunnelAssignmentMove{move})
 			require.NoError(t, err)
 			require.Equal(t, tt.wantCleared, cleared)
+			if during != nil {
+				require.ErrorIs(t, during.lockErr, context.DeadlineExceeded)
+			}
 
 			var old, replacement v1.MCPServerCatalogEntry
 			require.NoError(t, client.Get(t.Context(), move.from, &old))
@@ -606,4 +666,338 @@ func TestRenamedToSkipsAnObjectAnotherEntryTakesOver(t *testing.T) {
 
 	_, ok = renamedTo(from, renamed, desired, map[kclient.ObjectKey]sourceEntryKey{to: {"https://b.example.com", "warehouse"}})
 	require.False(t, ok)
+}
+
+func (c *tunnelGetFailureClient) Get(ctx context.Context, key kclient.ObjectKey, obj kclient.Object, opts ...kclient.GetOption) error {
+	if _, ok := obj.(*v1.MCPTunnel); ok && c.fail {
+		return errors.New("storage unavailable")
+	}
+	return c.WithWatch.Get(ctx, key, obj, opts...)
+}
+
+// newTunnelVMCPFixture syncs a remote entry and a Git-managed vMCP that uses it, then assigns the entry a tunnel that
+// allows allowedURLs. The assignment is not adopted by the vMCP until the next sync.
+func newTunnelVMCPFixture(t *testing.T, allowedURLs ...string) *tunnelVMCPFixture {
+	t.Helper()
+	dir := t.TempDir()
+	writeRemoteEntry(t, dir, "inventory", "Inventory")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(fmt.Sprintf(tunnelVMCPYAML, "inventory")), 0o600))
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	f := &tunnelVMCPFixture{dir: dir, catalog: catalog, client: &tunnelGetFailureClient{WithWatch: newCatalogFakeClient(catalog)}, handler: newParseTestHandler(t)}
+
+	syncCatalog(t, f.handler, f.client, catalog)
+	require.Empty(t, catalog.Status.SyncErrors)
+	f.setAllowedURLs(t, allowedURLs...)
+	assignTunnelWithRevision(t, f.client, listEntries(t, f.client)[0], catalog.TunnelSourceRevision(dir))
+	return f
+}
+
+func (f *tunnelVMCPFixture) setAllowedURLs(t *testing.T, urls ...string) {
+	t.Helper()
+	tunnel := &v1.MCPTunnel{Name: "mt1office", Namespace: system.DefaultNamespace}
+	err := f.client.Get(t.Context(), kclient.ObjectKeyFromObject(tunnel), tunnel)
+	tunnel.Spec.Manifest = types.MCPTunnelManifest{DisplayName: "Office", AllowedURLs: urls}
+	if err != nil {
+		require.NoError(t, f.client.Create(t.Context(), tunnel))
+	} else {
+		require.NoError(t, f.client.Update(t.Context(), tunnel))
+	}
+}
+
+func (f *tunnelVMCPFixture) vmcpTunnel(t *testing.T) string {
+	t.Helper()
+	var vmcps v1.VMCPList
+	require.NoError(t, f.client.List(t.Context(), &vmcps))
+	require.Len(t, vmcps.Items, 1)
+	return vmcps.Items[0].Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.TunnelName
+}
+
+// TestCatalogSyncAdoptsAssignmentIntoVMCPSnapshot checks that the assignment reaches the vMCP snapshot only. The stored
+// entry keeps the Git manifest, so the assignment never becomes part of what Git defines.
+func TestCatalogSyncAdoptsAssignmentIntoVMCPSnapshot(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Empty(t, f.catalog.Status.SyncErrors)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+	require.Empty(t, listEntries(t, f.client)[0].Spec.Manifest.RemoteConfig.TunnelName)
+}
+
+// TestCatalogSyncKeepsRenamedVMCPWhenAssignmentIsInvalid checks that a vMCP renamed in the same sync that invalidates
+// its tunnel assignment keeps its old object. The renamed vMCP cannot be published, so removing the old one would leave
+// none.
+func TestCatalogSyncKeepsRenamedVMCPWhenAssignmentIsInvalid(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+
+	f.setAllowedURLs(t, "https://2.2.2.2/*")
+	renamed := strings.Replace(fmt.Sprintf(tunnelVMCPYAML, "inventory"), "entryKey: bundle", "entryKey: renamed-bundle", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "vmcp.yaml"), []byte(renamed), 0o600))
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Contains(t, f.catalog.Status.SyncErrors[f.dir], `vMCP "Bundle"`)
+	// Finalizers keep a deleted vMCP listed, so check that the old one was not deleted.
+	var vmcps v1.VMCPList
+	require.NoError(t, f.client.List(t.Context(), &vmcps))
+	require.Len(t, vmcps.Items, 1)
+	require.Nil(t, vmcps.Items[0].DeletionTimestamp, "the old vMCP was deleted")
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
+
+// TestCatalogSyncRemovesEntriesWhenANewVMCPHasAnInvalidAssignment checks that a new vMCP that cannot be published
+// because of its tunnel assignment keeps only its own source's vMCPs, and does not stop removals elsewhere.
+func TestCatalogSyncRemovesEntriesWhenANewVMCPHasAnInvalidAssignment(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	writeRemoteEntryFile(t, f.dir, "removed.yaml", "removed", "Removed")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Len(t, listEntries(t, f.client), 2)
+
+	f.setAllowedURLs(t, "https://2.2.2.2/*")
+	require.NoError(t, os.Remove(filepath.Join(f.dir, "removed.yaml")))
+	added := strings.Replace(fmt.Sprintf(tunnelVMCPYAML, "inventory"), "entryKey: bundle\ndisplayName: Bundle", "entryKey: added\ndisplayName: Added", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "added.yaml"), []byte(added), 0o600))
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Contains(t, f.catalog.Status.SyncErrors[f.dir], `vMCP "Added"`)
+	entries := listEntries(t, f.client)
+	require.Len(t, entries, 1)
+	require.Equal(t, "inventory", entries[0].Spec.Manifest.EntryKey)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
+
+// TestCatalogSyncKeepsHeldComponentOAuthCredential checks that a component held on its serving snapshot keeps the
+// static OAuth credential reference of that snapshot, not one derived from the new Git manifest.
+func TestCatalogSyncKeepsHeldComponentOAuthCredential(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	var vmcps v1.VMCPList
+	require.NoError(t, f.client.List(t.Context(), &vmcps))
+	require.Len(t, vmcps.Items, 1)
+	vmcps.Items[0].Spec.Manifest.Components[0].OAuthCredentialID = "serving-credential"
+	require.NoError(t, f.client.Update(t.Context(), &vmcps.Items[0]))
+
+	f.setAllowedURLs(t, "https://2.2.2.2/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.NoError(t, f.client.List(t.Context(), &vmcps))
+	require.Len(t, vmcps.Items, 1)
+	require.Equal(t, "serving-credential", vmcps.Items[0].Spec.Manifest.Components[0].OAuthCredentialID)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
+
+// TestCatalogSyncKeepsSnapshotWhenAssignmentIsInvalid checks that a tunnel that no longer allows the URL leaves the vMCP
+// as it was and reports it, without making the rest of the source look incomplete.
+func TestCatalogSyncKeepsSnapshotWhenAssignmentIsInvalid(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+
+	f.setAllowedURLs(t, "https://2.2.2.2/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Contains(t, f.catalog.Status.SyncErrors[f.dir], `vMCP "Bundle"`)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
+
+// TestCatalogSyncAppliesOtherVMCPChangesWhenAssignmentIsInvalid checks that an invalid assignment holds back only its
+// component's snapshot. The rest of the vMCP's Git definition, such as a profile or access change, is still applied.
+func TestCatalogSyncAppliesOtherVMCPChangesWhenAssignmentIsInvalid(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+
+	f.setAllowedURLs(t, "https://2.2.2.2/*")
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "vmcp.yaml"), []byte(fmt.Sprintf(tunnelVMCPYAML, "inventory")+"description: changed in Git\n"), 0o600))
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Contains(t, f.catalog.Status.SyncErrors[f.dir], `vMCP "Bundle"`)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+	var vmcps v1.VMCPList
+	require.NoError(t, f.client.List(t.Context(), &vmcps))
+	require.Equal(t, "changed in Git", vmcps.Items[0].Spec.Manifest.Description)
+}
+
+// TestCatalogSyncFailsWhenAssignmentCannotBeChecked checks that an unreadable tunnel is not taken for an invalid one:
+// the sync fails to be retried, and the vMCP is not changed in the meantime.
+func TestCatalogSyncFailsWhenAssignmentCannotBeChecked(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+
+	f.client.fail = true
+	require.NoError(t, f.client.Get(t.Context(), kclient.ObjectKeyFromObject(f.catalog), f.catalog))
+	err := f.handler.SyncNow(t.Context(), f.client, router.Key(f.catalog.Namespace, f.catalog.Name))
+
+	require.ErrorContains(t, err, "storage unavailable")
+	require.Empty(t, f.vmcpTunnel(t))
+}
+
+// TestCatalogSyncDoesNotProjectAssignmentOntoAnotherEntryKey checks that an assignment approved for one key does not
+// reach a vMCP when Git gives the stored object another key: the incoming definition and the stored one differ.
+func TestCatalogSyncDoesNotProjectAssignmentOntoAnotherEntryKey(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+
+	writeRemoteEntry(t, f.dir, "warehouse", "Inventory")
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "vmcp.yaml"), []byte(fmt.Sprintf(tunnelVMCPYAML, "warehouse")), 0o600))
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Empty(t, f.catalog.Status.SyncErrors)
+	require.Empty(t, f.vmcpTunnel(t))
+}
+
+// TestCatalogSyncKeepsAssignmentInVMCPSnapshotAcrossRename checks the pass in which a Git rename replaces the entry.
+// The assignment is still on the old object while vMCPs are prepared, so it is found by its source URL and entry key,
+// not by the replacement's name. Otherwise the snapshot would fall back to a direct route, and with a URL changed in the
+// same commit it would adopt that URL without the approval the assignment requires.
+func TestCatalogSyncKeepsAssignmentInVMCPSnapshotAcrossRename(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		url       string
+		wantError bool
+	}{
+		{
+			name: "same URL",
+			url:  "https://1.1.1.1/mcp",
+		},
+		{
+			name:      "changed URL",
+			url:       "https://1.1.1.2/mcp",
+			wantError: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newTunnelVMCPFixture(t, "https://1.1.1.1/*", "https://1.1.1.2/*")
+			syncCatalog(t, f.handler, f.client, f.catalog)
+			require.Equal(t, "mt1office", f.vmcpTunnel(t))
+
+			require.NoError(t, os.WriteFile(filepath.Join(f.dir, "entry.yaml"), []byte(
+				"entryKey: inventory\nname: Warehouse\nshortDescription: x\nruntime: remote\nremoteConfig:\n  fixedURL: "+tt.url+"\n",
+			), 0o600))
+
+			// The second sync is the follow-up the move requests, which removes the old object.
+			for range 2 {
+				syncCatalog(t, f.handler, f.client, f.catalog)
+
+				if tt.wantError {
+					require.Contains(t, f.catalog.Status.SyncErrors[f.dir], `vMCP "Bundle"`)
+				} else {
+					require.Empty(t, f.catalog.Status.SyncErrors)
+				}
+				require.Equal(t, "mt1office", f.vmcpTunnel(t))
+				var vmcps v1.VMCPList
+				require.NoError(t, f.client.List(t.Context(), &vmcps))
+				require.Equal(t, "https://1.1.1.1/mcp", vmcps.Items[0].Spec.Manifest.Components[0].CatalogEntry.Manifest.RemoteConfig.FixedURL)
+			}
+			var gitManaged int
+			for _, entry := range listEntries(t, f.client) {
+				if entry.IsGitManaged() {
+					gitManaged++
+				} else {
+					// The held vMCP still serves a snapshot of the old object, so it is detached rather than deleted.
+					require.True(t, tt.wantError, "only a held vMCP keeps the old object")
+					require.True(t, entry.Spec.Detached)
+				}
+			}
+			require.Equal(t, 1, gitManaged)
+		})
+	}
+}
+
+// TestCatalogSyncUsesAssignmentOfComponentKeyWhenNamesSwap checks that when Git swaps two entries' display names, the
+// vMCP component keeps its own entry's assignment in that pass rather than taking the other key's, which the object
+// now named for it still holds. EffectiveManifest would ignore the other key's assignment and route directly.
+func TestCatalogSyncUsesAssignmentOfComponentKeyWhenNamesSwap(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	writeRemoteEntryFile(t, f.dir, "warehouse.yaml", "warehouse", "Warehouse")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+	for _, entry := range listEntries(t, f.client) {
+		if entry.Spec.Manifest.EntryKey == "warehouse" {
+			assignTunnelWithRevision(t, f.client, entry, f.catalog.TunnelSourceRevision(f.dir))
+		}
+	}
+
+	writeRemoteEntry(t, f.dir, "inventory", "Warehouse")
+	writeRemoteEntryFile(t, f.dir, "warehouse.yaml", "warehouse", "Inventory")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
+
+// TestCatalogSyncRemovesEntriesWhenOnlyRoutesFail checks that an invalid route does not make the source look incomplete:
+// an entry removed from Git in the same sync is deleted, while the vMCP keeps its previous snapshot.
+func TestCatalogSyncRemovesEntriesWhenOnlyRoutesFail(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	writeRemoteEntryFile(t, f.dir, "removed.yaml", "removed", "Removed")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+	require.Len(t, listEntries(t, f.client), 2)
+
+	f.setAllowedURLs(t, "https://2.2.2.2/*")
+	require.NoError(t, os.Remove(filepath.Join(f.dir, "removed.yaml")))
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Contains(t, f.catalog.Status.SyncErrors[f.dir], `vMCP "Bundle"`)
+	entries := listEntries(t, f.client)
+	require.Len(t, entries, 1)
+	require.Equal(t, "inventory", entries[0].Spec.Manifest.EntryKey)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
+
+func (c *deleteDuringMoveClient) Update(ctx context.Context, obj kclient.Object, opts ...kclient.UpdateOption) error {
+	if !c.done && kclient.ObjectKeyFromObject(obj) == c.to {
+		c.done = true
+		probe, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		c.lockErr = c.lock(probe, func() error { return nil })
+		cancel()
+
+		var from v1.MCPServerCatalogEntry
+		require.NoError(c.t, c.Get(ctx, c.from, &from))
+		from.Spec.TunnelAssignment = nil
+		require.NoError(c.t, c.WithWatch.Update(ctx, &from))
+	}
+	return c.WithWatch.Update(ctx, obj, opts...)
+}
+
+// TestCatalogSyncAdoptsAssignmentForObotReference checks a vMCP component that names a Git-synced entry by its stored ID
+// (obot::<name>) rather than its source and key. It adopts the entry's tunnel assignment the same way, instead of
+// routing directly.
+func TestCatalogSyncAdoptsAssignmentForObotReference(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	entryName := listEntries(t, f.client)[0].Name
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "vmcp.yaml"), []byte(fmt.Sprintf(tunnelVMCPYAML, "obot::"+entryName)), 0o600))
+
+	syncCatalog(t, f.handler, f.client, f.catalog)
+
+	require.Empty(t, f.catalog.Status.SyncErrors)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+}
+
+// TestCatalogSyncMovesAssignmentWhenAnotherEntryTakesTheOldName checks a rename in which the same commit gives the old
+// display name, and so the old object, to an entry with no assignment. The assignment still moves to the renamed entry,
+// so the vMCP keeps its tunnel after the follow-up sync instead of silently going direct.
+func TestCatalogSyncMovesAssignmentWhenAnotherEntryTakesTheOldName(t *testing.T) {
+	f := newTunnelVMCPFixture(t, "https://1.1.1.1/*")
+	syncCatalog(t, f.handler, f.client, f.catalog)
+	require.Equal(t, "mt1office", f.vmcpTunnel(t))
+
+	writeRemoteEntry(t, f.dir, "inventory", "Stock")
+	writeRemoteEntryFile(t, f.dir, "other.yaml", "other", "Inventory")
+	for range 2 {
+		syncCatalog(t, f.handler, f.client, f.catalog)
+		require.Empty(t, f.catalog.Status.SyncErrors)
+		require.Equal(t, "mt1office", f.vmcpTunnel(t))
+	}
+
+	for _, entry := range listEntries(t, f.client) {
+		switch entry.Spec.Manifest.EntryKey {
+		case "inventory":
+			require.NotNil(t, f.catalog.CurrentTunnelAssignment(&entry), "the renamed entry holds the assignment")
+		case "other":
+			require.Nil(t, entry.Spec.TunnelAssignment, "the entry that took the old name holds none")
+		}
+	}
 }

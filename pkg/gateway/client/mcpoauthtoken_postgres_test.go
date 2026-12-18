@@ -52,7 +52,7 @@ func TestReplaceMCPOAuthTokenConcurrentPostgres(t *testing.T) {
 			}
 			const mcpURL = "https://provider.test/mcp"
 			if len(test.scopes) > 0 {
-				require.NoError(t, first.ReplaceMCPOAuthToken(t.Context(), "user", test.name, mcpURL, "initial", &conf, &oauth2.Token{AccessToken: "initial"}))
+				require.NoError(t, first.ReplaceMCPOAuthToken(t.Context(), "user", test.name, mcpURL, "", "initial", &conf, &oauth2.Token{AccessToken: "initial"}))
 			}
 
 			type outcome struct {
@@ -68,7 +68,7 @@ func TestReplaceMCPOAuthTokenConcurrentPostgres(t *testing.T) {
 					candidate := conf
 					candidate.Scopes = append([]string{scope}, conf.Scopes...)
 					<-start
-					err := client.ReplaceMCPOAuthToken(t.Context(), "user", test.name, mcpURL, scope, &candidate, &oauth2.Token{AccessToken: scope})
+					err := client.ReplaceMCPOAuthToken(t.Context(), "user", test.name, mcpURL, "", scope, &candidate, &oauth2.Token{AccessToken: scope})
 					results <- outcome{
 						scope: scope,
 						err:   err,
@@ -84,7 +84,7 @@ func TestReplaceMCPOAuthTokenConcurrentPostgres(t *testing.T) {
 
 			require.NoError(t, a.err)
 			require.ErrorContains(t, b.err, "start a new authorization")
-			stored, err := first.GetMCPOAuthToken(t.Context(), "user", test.name, mcpURL)
+			stored, err := first.GetMCPOAuthToken(t.Context(), "user", test.name, mcpURL, "")
 			require.NoError(t, err)
 			require.Equal(t, a.scope, stored.AccessToken)
 			require.Equal(t, strings.Join(append([]string{a.scope}, test.scopes...), " "), stored.Scopes)

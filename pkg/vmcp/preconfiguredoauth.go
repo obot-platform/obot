@@ -219,10 +219,16 @@ func (s *PreconfiguredOAuthStore) SelectGrants(ctx context.Context, vmcp v1.VMCP
 }
 
 // grantState is whether a stored grant works for component, from what is stored about it: it is invalid once marked
-// so, or when the component's definition fixes a target other than the one the grant was authorized for.
+// so, when it was authorized through another route than the component's, or when the component's definition fixes a
+// target other than the one the grant was authorized for.
 func grantState(grant gatewaytypes.MCPOAuthGrantMetadata, component types.VMCPComponent) (string, string) {
 	if grant.InvalidatedAt != nil {
 		return types.VMCPPreconfiguredOAuthInvalid, grant.InvalidReason
+	}
+	// The MCP gateway reads a grant only through the route it was authorized on, so one from another route would be
+	// reported as working while every connection is refused it.
+	if !gatewaytypes.GrantRouteMatches(grant.TunnelName, componentTunnel(component)) {
+		return types.VMCPPreconfiguredOAuthInvalid, "the component's MCP tunnel changed since the grant was authorized"
 	}
 	if target, ok := StaticComponentTargetURL(component); ok && target != grant.URL {
 		return types.VMCPPreconfiguredOAuthInvalid, "the component's upstream URL changed since the grant was authorized"
@@ -688,4 +694,13 @@ func readVMCP(ctx context.Context, client kclient.Client, key kclient.ObjectKey)
 		return nil, err
 	}
 	return &vmcp, nil
+}
+
+// componentTunnel is the MCP tunnel the component's snapshot routes through, empty for a direct connection or a
+// component that is not remote.
+func componentTunnel(component types.VMCPComponent) string {
+	if remote := component.CatalogEntry.Manifest.RemoteConfig; remote != nil {
+		return remote.TunnelName
+	}
+	return ""
 }

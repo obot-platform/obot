@@ -375,6 +375,8 @@
 	"vmcps_unable_to_fetch_tools": "无法获取此 vMCP 组件的工具。",
 	"vmcps_unknown_server": "未知服务器",
 	"vmcps_untitled_vmcp": "未命名 vMCP",
+	"vmcps_component_tunnel_blocked": "隧道已阻止：{error}",
+	"vmcps_tunnel_assignment_blocked": "隧道已阻止",
 	"vmcps_update_available": "有可用更新",
 	"vmcps_catalog_entry_missing": "目录条目缺失",
 	"vmcps_catalog_synced_update_title": "由目录同步管理",

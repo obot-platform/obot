@@ -401,7 +401,7 @@ func (f *MCPOAuthHandlerFactory) completePreconfiguredOAuthCallback(req api.Cont
 		return failPreconfiguredOAuth(preconfiguredOAuthUpstream, types.NewErrBadRequest("upstream authentication failed"))
 	}
 	if _, err := f.preconfiguredOAuth.Authorize(req.Context(), req.Storage, key, componentID, check, func(ctx context.Context, owner, mcpID, grantID string) error {
-		return f.stateMgr.gatewayClient.ReplaceMCPOAuthGrant(ctx, owner, mcpID, consumed.URL, grantID, consumed.GrantInitiatorUserID, conf, token)
+		return f.stateMgr.gatewayClient.ReplaceMCPOAuthGrant(ctx, owner, mcpID, consumed.URL, consumed.TunnelName, grantID, consumed.GrantInitiatorUserID, conf, token)
 	}); err != nil {
 		if _, refused := errors.AsType[*types.ErrHTTP](err); refused {
 			// The fresh read as the grant is stored found the vMCP or the component changed or gone (check).

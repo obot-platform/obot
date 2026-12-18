@@ -301,7 +301,7 @@ func TestCompositeCapturePersistsOriginalConnectionAndRewritesAtGateway(t *testi
 
 	// A challenge records the token the user held for the component, so refresh can tell when
 	// the user authorizes the component again.
-	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "42", component.Name, upstream.URL, "", &oauth2.Config{}, &oauth2.Token{AccessToken: "rejected-token"}))
+	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "42", component.Name, upstream.URL, "", "", &oauth2.Config{}, &oauth2.Token{AccessToken: "rejected-token"}))
 	captured, err := upstreamOAuthResponse(req, cfg, manager, []*mmmcpcomponent.AuthorizationError{{URL: upstream.URL, StatusCode: http.StatusUnauthorized}})
 	require.NoError(t, err)
 	scope = mmmcpcomponent.AuthorizationChallenges(&http.Response{StatusCode: captured.status, Header: captured.headers})[0].Scope
@@ -447,7 +447,7 @@ func TestCompositeOAuthRemovalInvalidatesDiscovery(t *testing.T) {
 	gateway := newLocalAgentAuditLogTestGatewayClient(t)
 	saveToken := func() {
 		t.Helper()
-		require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "42", "ms1remote", "https://provider.test/mcp", "grant1", &oauth2.Config{}, &oauth2.Token{AccessToken: "token"}))
+		require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "42", "ms1remote", "https://provider.test/mcp", "", "grant1", &oauth2.Config{}, &oauth2.Token{AccessToken: "token"}))
 	}
 	saveToken()
 
@@ -467,7 +467,7 @@ func TestCompositeOAuthRemovalInvalidatesDiscovery(t *testing.T) {
 		}
 		if err := json.Unmarshal(body, &message); err == nil && message.Method == "tools/list" {
 			listCalls.Add(1)
-			if _, err := gateway.GetMCPOAuthToken(r.Context(), "42", "ms1remote", "https://provider.test/mcp"); err != nil {
+			if _, err := gateway.GetMCPOAuthToken(r.Context(), "42", "ms1remote", "https://provider.test/mcp", ""); err != nil {
 				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="https://provider.test/metadata"`)
 				http.Error(w, "authorization required", http.StatusUnauthorized)
 				return

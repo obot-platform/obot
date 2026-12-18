@@ -69,8 +69,8 @@ func TestReplaceMCPOAuthTokenPreservesScopes(t *testing.T) {
 				Scopes: []string{"read", "write"},
 			}
 			mcpURL := "https://provider.test/mcp"
-			require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", mcpURL, "first", conf, &oauth2.Token{AccessToken: "first"}))
-			original, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", mcpURL)
+			require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", mcpURL, "", "first", conf, &oauth2.Token{AccessToken: "first"}))
+			original, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", mcpURL, "")
 			require.NoError(t, err)
 
 			conf.Scopes = test.scopes
@@ -86,14 +86,14 @@ func TestReplaceMCPOAuthTokenPreservesScopes(t *testing.T) {
 				mcpURL = test.url
 			}
 
-			err = client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", mcpURL, "second", conf, &oauth2.Token{AccessToken: "second"})
+			err = client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", mcpURL, "", "second", conf, &oauth2.Token{AccessToken: "second"})
 			if test.stale {
 				require.ErrorContains(t, err, "start a new authorization")
 			} else {
 				require.NoError(t, err)
 			}
 
-			stored, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", mcpURL)
+			stored, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", mcpURL, "")
 			require.NoError(t, err)
 			if test.stale {
 				require.Equal(t, original, stored)
@@ -122,12 +122,12 @@ func TestCopyMCPOAuthTokens(t *testing.T) {
 		Endpoint:     oauth2.Endpoint{TokenURL: "https://upstream.example/token"},
 	}
 	token := &oauth2.Token{AccessToken: "access", RefreshToken: "refresh", TokenType: "Bearer"}
-	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user1", "old", "https://upstream.example/mcp", "request1", config, token))
-	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user2", "old", "https://upstream.example/mcp", "request2", config, token))
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user1", "old", "https://upstream.example/mcp", "", "request1", config, token))
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user2", "old", "https://upstream.example/mcp", "", "request2", config, token))
 	require.NoError(t, client.CopyMCPOAuthTokens(t.Context(), "user1", "old", "new"))
-	oldToken, err := client.GetMCPOAuthToken(t.Context(), "user1", "old", "https://upstream.example/mcp")
+	oldToken, err := client.GetMCPOAuthToken(t.Context(), "user1", "old", "https://upstream.example/mcp", "")
 	require.NoError(t, err)
-	newToken, err := client.GetMCPOAuthToken(t.Context(), "user1", "new", "https://upstream.example/mcp")
+	newToken, err := client.GetMCPOAuthToken(t.Context(), "user1", "new", "https://upstream.example/mcp", "")
 	require.NoError(t, err)
 	oldToken.MCPID = "new"
 	require.Equal(t, oldToken, newToken)
@@ -141,13 +141,13 @@ func TestCopyMCPOAuthTokens(t *testing.T) {
 	// would either fail above or still decrypt under the old ID here.
 	stored.MCPID = "old"
 	require.Error(t, client.decryptMCPOAuthToken(t.Context(), &stored))
-	_, err = client.GetMCPOAuthToken(t.Context(), "user2", "new", "https://upstream.example/mcp")
+	_, err = client.GetMCPOAuthToken(t.Context(), "user2", "new", "https://upstream.example/mcp", "")
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 
 	token.AccessToken = "refreshed-destination"
-	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user1", "new", "https://upstream.example/mcp", "request1", config, token))
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user1", "new", "https://upstream.example/mcp", "", "request1", config, token))
 	require.NoError(t, client.CopyMCPOAuthTokens(t.Context(), "user1", "old", "new"))
-	newToken, err = client.GetMCPOAuthToken(t.Context(), "user1", "new", "https://upstream.example/mcp")
+	newToken, err = client.GetMCPOAuthToken(t.Context(), "user1", "new", "https://upstream.example/mcp", "")
 	require.NoError(t, err)
 	require.Equal(t, "refreshed-destination", newToken.AccessToken)
 	require.NoError(t, client.CopyMCPOAuthTokens(t.Context(), "user1", "missing", "unused"))
@@ -188,22 +188,22 @@ func TestMCPOAuthDiscoveryRevision(t *testing.T) {
 
 	conf := &oauth2.Config{Scopes: []string{"read"}}
 	token := &oauth2.Token{AccessToken: "first"}
-	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user1", "one", "https://one.test", "grant1", conf, token))
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user1", "one", "https://one.test", "", "grant1", conf, token))
 	granted := revision("user1", "one", "two")
 	require.NotEqual(t, absent, granted)
 	require.Equal(t, granted, revision("user1", "two", "one"))
 
 	token.AccessToken = "refreshed"
-	stored, err := client.GetMCPOAuthToken(t.Context(), "user1", "one", "https://one.test")
+	stored, err := client.GetMCPOAuthToken(t.Context(), "user1", "one", "https://one.test", "")
 	require.NoError(t, err)
-	require.NoError(t, client.RefreshMCPOAuthToken(t.Context(), "user1", "one", "https://one.test", stored.GrantID, conf, token))
+	require.NoError(t, client.RefreshMCPOAuthToken(t.Context(), "user1", "one", "https://one.test", "", stored.GrantID, conf, token))
 	require.Equal(t, granted, revision("user1", "one", "two"))
-	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user2", "one", "https://one.test", "other-user", conf, token))
-	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user1", "unrelated", "https://other.test", "other-server", conf, token))
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user2", "one", "https://one.test", "", "other-user", conf, token))
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user1", "unrelated", "https://other.test", "", "other-server", conf, token))
 	require.Equal(t, granted, revision("user1", "one", "two"))
 
 	conf.Scopes = []string{"read", "write"}
-	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user1", "one", "https://one.test", "grant2", conf, token))
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user1", "one", "https://one.test", "", "grant2", conf, token))
 	require.NotEqual(t, granted, revision("user1", "one", "two"))
 	require.NoError(t, client.DeleteMCPOAuthTokens(t.Context(), "user1", "one"))
 	require.Equal(t, absent, revision("user1", "one", "two"))
@@ -213,27 +213,27 @@ func TestMCPOAuthGrantIdentitySurvivesRefreshButChangesOnLogin(t *testing.T) {
 	client := newTestClient(t)
 	conf := &oauth2.Config{Scopes: []string{"read"}}
 	token := &oauth2.Token{AccessToken: "account-one"}
-	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "", conf, token, "challenge"))
-	first, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test")
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "", "", conf, token, "challenge"))
+	first, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "")
 	require.NoError(t, err)
 	before, err := client.MCPOAuthDiscoveryRevision(t.Context(), "user", []string{"mcp"})
 	require.NoError(t, err)
 
 	token.AccessToken = "refreshed"
-	require.NoError(t, client.RefreshMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", first.GrantID, conf, token))
+	require.NoError(t, client.RefreshMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "", first.GrantID, conf, token))
 	after, err := client.MCPOAuthDiscoveryRevision(t.Context(), "user", []string{"mcp"})
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	refreshed, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test")
+	refreshed, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "")
 	require.NoError(t, err)
 	require.Equal(t, "challenge", refreshed.UpstreamChallenge)
 
 	token.AccessToken = "account-two"
-	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "", conf, token))
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "", "", conf, token))
 	after, err = client.MCPOAuthDiscoveryRevision(t.Context(), "user", []string{"mcp"})
 	require.NoError(t, err)
 	require.NotEqual(t, before, after)
-	require.ErrorContains(t, client.RefreshMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", first.GrantID, conf, token), "grant changed")
+	require.ErrorContains(t, client.RefreshMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "", first.GrantID, conf, token), "grant changed")
 }
 
 // TestDeleteMCPOAuthTokensTriggersServer checks that every way of deleting tokens triggers the MCP server, so that
@@ -293,4 +293,99 @@ func TestDeleteMCPOAuthTokensTriggersServer(t *testing.T) {
 			require.Equal(t, []string{"mcp1", "mcp1"}, triggered)
 		})
 	}
+}
+
+// TestMCPOAuthTokenIsUsedOnlyThroughItsRoute checks that a grant is read only through the route it was obtained on: a
+// tunnel, or a direct connection when the tunnel name is empty. A server whose tunnel changes, or a callback that
+// completes after the change and stores its grant under the old route, never has that grant used on the new route.
+func TestMCPOAuthTokenIsUsedOnlyThroughItsRoute(t *testing.T) {
+	const url = "https://mcp.test"
+	for _, tt := range []struct {
+		name    string
+		saved   string
+		read    string
+		wantErr bool
+	}{
+		{
+			name:  "same tunnel",
+			saved: "mt1office",
+			read:  "mt1office",
+		},
+		{
+			name:    "another tunnel",
+			saved:   "mt1office",
+			read:    "mt1other",
+			wantErr: true,
+		},
+		{
+			name:    "tunnel grant read directly",
+			saved:   "mt1office",
+			wantErr: true,
+		},
+		{
+			name:    "direct grant read through a tunnel",
+			read:    "mt1office",
+			wantErr: true,
+		},
+		{
+			name: "direct",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newTestClient(t)
+			conf := &oauth2.Config{Scopes: []string{"read"}}
+			require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", url, tt.saved, "", conf, &oauth2.Token{AccessToken: "token"}))
+
+			token, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", url, tt.read)
+			if tt.wantErr {
+				// Even the fallback to the only stored grant must not cross routes.
+				require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "token", token.AccessToken)
+		})
+	}
+}
+
+// TestRefreshMCPOAuthTokenRefusesAnotherRoute checks that a refresh for one route cannot overwrite a grant obtained
+// through another.
+func TestRefreshMCPOAuthTokenRefusesAnotherRoute(t *testing.T) {
+	client := newTestClient(t)
+	conf := &oauth2.Config{Scopes: []string{"read"}}
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "mt1office", "", conf, &oauth2.Token{AccessToken: "token"}))
+	stored, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "mt1office")
+	require.NoError(t, err)
+
+	require.ErrorIs(t, client.RefreshMCPOAuthToken(t.Context(), "user", "mcp", "https://mcp.test", "mt1other", stored.GrantID, conf, &oauth2.Token{AccessToken: "refreshed"}), ErrMCPOAuthGrantChanged)
+}
+
+// TestMCPOAuthTokenStoredBeforeRoutesWereRecorded checks that a grant whose row predates the tunnel_name column (NULL)
+// is used through the server's current route, so upgrading does not refuse grants on servers already behind a tunnel,
+// and that refreshing it records that route, after which it is used only through it.
+func TestMCPOAuthTokenStoredBeforeRoutesWereRecorded(t *testing.T) {
+	const url = "https://mcp.test"
+	client := newTestClient(t)
+	conf := &oauth2.Config{Scopes: []string{"read"}}
+	require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), "user", "mcp", url, "", "", conf, &oauth2.Token{AccessToken: "token"}))
+	require.NoError(t, client.db.WithContext(t.Context()).Model(&types.MCPOAuthToken{}).Where("user_id = ? AND mcp_id = ?", "user", "mcp").Update("tunnel_name", nil).Error)
+
+	stored, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", url, "mt1office")
+	require.NoError(t, err)
+	require.Nil(t, stored.TunnelName)
+
+	metadata, err := client.MCPOAuthGrantMetadata(t.Context(), []string{"user"}, []string{"mcp"})
+	require.NoError(t, err)
+	require.Len(t, metadata, 1)
+	require.Nil(t, metadata[0].TunnelName)
+
+	require.NoError(t, client.RefreshMCPOAuthToken(t.Context(), "user", "mcp", url, "mt1office", stored.GrantID, conf, &oauth2.Token{AccessToken: "refreshed"}))
+	refreshed, err := client.GetMCPOAuthToken(t.Context(), "user", "mcp", url, "mt1office")
+	require.NoError(t, err)
+	require.Equal(t, "refreshed", refreshed.AccessToken)
+	require.NotNil(t, refreshed.TunnelName)
+	require.Equal(t, "mt1office", *refreshed.TunnelName)
+
+	_, err = client.GetMCPOAuthToken(t.Context(), "user", "mcp", url, "")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound, "a refreshed grant is bound to the route it was refreshed through")
 }

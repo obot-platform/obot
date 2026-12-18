@@ -125,7 +125,7 @@ func TestAgentOnBehalfOfRunsComponentsWhereTheyNeedTheUser(t *testing.T) {
 	manager.baseURL = "https://obot.example.com"
 	t.Cleanup(manager.Close)
 	grantOwner, grantMCPID := principal.PreconfiguredOAuthOwner(vmcp.Name), vmcpaccess.PreconfiguredOAuthMCPID(vmcp.Name, "granted")
-	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), grantOwner, grantMCPID, "https://granted.example.com/mcp", "grant-granted", "1",
+	require.NoError(t, gateway.ReplaceMCPOAuthGrant(t.Context(), grantOwner, grantMCPID, "https://granted.example.com/mcp", "", "grant-granted", "1",
 		&oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: "granted", Expiry: time.Now().Add(time.Hour)}))
 
 	forSeven := asAgentOnBehalfOf(t, 5, 11, 7)
@@ -250,12 +250,12 @@ func TestAgentOnBehalfOfNeedsTheUsersAccount(t *testing.T) {
 	token := &oauth2.Token{AccessToken: "account", Expiry: time.Now().Add(time.Hour)}
 
 	// The user's own account, and another user's through the agent, are not this pair's.
-	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "7", connection, grantComponentURL, "", conf, token))
-	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "agent:5/user:8", connection, grantComponentURL, "", conf, token))
+	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "7", connection, grantComponentURL, "", "", conf, token))
+	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "agent:5/user:8", connection, grantComponentURL, "", "", conf, token))
 	require.Equal(t, want, refused())
 
 	// Once the user connects their account through the agent, the agent connects, through the pair's connection.
-	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "agent:5/user:7", connection, grantComponentURL, "", conf, token))
+	require.NoError(t, gateway.ReplaceMCPOAuthToken(t.Context(), "agent:5/user:7", connection, grantComponentURL, "", "", conf, token))
 	cfg := connectVMCP(t, manager, vmcp.Name, forSeven)
 	for _, component := range cfg.Components {
 		if component.ComponentID == "one" {

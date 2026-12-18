@@ -248,6 +248,22 @@ func TestPairConnections(t *testing.T) {
 
 	_, err = grants.PairConnections(t.Context(), &v1.VMCPInstance{Name: "vmcpi1user", Spec: v1.VMCPInstanceSpec{UserID: "9"}}, components)
 	require.Error(t, err, "a user's own instance is not a pair's")
+
+	// An account connected through another route than the component's is never used for it, so it is not connected.
+	components[4].CatalogEntry.Manifest.RemoteConfig.TunnelName = "mt1office"
+	connected, err = grants.PairConnections(t.Context(), instance, components)
+	require.NoError(t, err)
+	require.Empty(t, connected)
+	stored.route(pairOwner, PairConnectID(instance.Name, oauth), "mt1office")
+	connected, err = grants.PairConnections(t.Context(), instance, components)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"oauth": true}, connected)
+
+	// An account connected before routes were recorded is used through the component's current route.
+	stored.unknownRoute(pairOwner, PairConnectID(instance.Name, oauth))
+	connected, err = grants.PairConnections(t.Context(), instance, components)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"oauth": true}, connected)
 }
 
 func (r *recordingDelegatedGateway) DeleteDelegatedOwnerMCPOAuthState(_ context.Context, scope agentdelegation.Scope) error {

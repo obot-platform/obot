@@ -3,12 +3,15 @@ package handlers
 import (
 	"cmp"
 	"context"
+	"fmt"
 
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/mcp"
+	"github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
+	"github.com/obot-platform/obot/pkg/tunnel"
 	"github.com/obot-platform/obot/pkg/utils"
 )
 
@@ -82,6 +85,15 @@ func (m *MCPHandler) oauthDebuggerEntry(req api.Context) (v1.MCPServer, mcp.Serv
 		return v1.MCPServer{}, mcp.ServerConfig{}, input, types.NewErrBadRequest("OAuth debugger only supports remote MCP servers")
 	}
 
+	// Debug the route that tool previews and vMCPs deploy, which includes a Git entry's approved tunnel assignment.
+	// An invalid assignment is the caller's to fix, so it is a 400. A failed check is ours.
+	manifest, err := mcpcatalog.EffectiveManifest(req.Context(), req.Storage, &entry, &entry)
+	if tunnel.IsInvalidReference(err) {
+		return v1.MCPServer{}, mcp.ServerConfig{}, input, types.NewErrBadRequest("invalid tunnel assignment: %v", err)
+	} else if err != nil {
+		return v1.MCPServer{}, mcp.ServerConfig{}, input, fmt.Errorf("check the tunnel assignment: %w", err)
+	}
+
 	validationOptions, err := ValidationOptionsWithResourceMaximums(req, m.mcpSessionManager)
 	if err != nil {
 		return v1.MCPServer{}, mcp.ServerConfig{}, input, err
@@ -96,7 +108,7 @@ func (m *MCPHandler) oauthDebuggerEntry(req api.Context) (v1.MCPServer, mcp.Serv
 		req.User.GetUID(),
 		entry.Name,
 		cmp.Or(entry.Spec.MCPCatalogName, entry.Spec.PowerUserWorkspaceID),
-		entry.Spec.Manifest,
+		manifest,
 		input.Config,
 		input.URL,
 		m.serverURL,

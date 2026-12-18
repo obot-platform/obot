@@ -11,7 +11,7 @@ import (
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/controller/handlers/mcpwebhookvalidation"
-	vmcphandler "github.com/obot-platform/obot/pkg/controller/handlers/vmcp"
+	"github.com/obot-platform/obot/pkg/controller/handlers/vmcpdrift"
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -877,7 +877,7 @@ func TestStaticConfigurationDoesNotCauseSourceDrift(t *testing.T) {
 			require.Equal(t, "original", credentials[vmcp.StaticConfigurationCredentialContext(target.Name)][vmcp.ConfigurationKey(entry.Name, "VALUE")])
 			reconcile := func(want bool) {
 				t.Helper()
-				require.NoError(t, vmcphandler.DetectDrift(router.Request{Ctx: t.Context(), Client: client, Object: target}, nil))
+				require.NoError(t, vmcpdrift.DetectDrift(router.Request{Ctx: t.Context(), Client: client, Object: target}, nil))
 				require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(target), target))
 				require.Equal(t, want, target.Status.Components[0].NeedsUpdate)
 			}
@@ -1167,7 +1167,7 @@ func TestMigratedConnectionsShowCatalogUpdates(t *testing.T) {
 
 			var target v1.VMCP
 			require.NoError(t, client.Get(t.Context(), kclient.ObjectKey{Namespace: entry.Namespace, Name: migrationName(system.VMCPPrefix, entry.Namespace, entry.Name)}, &target))
-			require.NoError(t, vmcphandler.DetectDrift(router.Request{Ctx: t.Context(), Client: client, Object: &target}, nil))
+			require.NoError(t, vmcpdrift.DetectDrift(router.Request{Ctx: t.Context(), Client: client, Object: &target}, nil))
 			require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(&target), &target))
 			status := target.Status.Components[0]
 			require.Equal(t, tc.wantUpdate, status.NeedsUpdate)

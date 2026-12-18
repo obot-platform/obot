@@ -163,7 +163,7 @@ func TestAdminAuditOfGrantInvalidation(t *testing.T) {
 			c := database.open(t)
 			owner, mcpID := principal.PreconfiguredOAuthOwner("vmcp1test"), "vmcp1test/component"
 			conf := &oauth2.Config{ClientID: "client"}
-			require.NoError(t, c.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "grant-1", "1", conf, &oauth2.Token{AccessToken: "a"}))
+			require.NoError(t, c.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "", "grant-1", "1", conf, &oauth2.Token{AccessToken: "a"}))
 
 			require.True(t, invalidateGrant(t, c, owner, mcpID, "grant-1", "token endpoint answered 400 invalid_grant"))
 			require.False(t, invalidateGrant(t, c, owner, mcpID, "grant-1", "again"))

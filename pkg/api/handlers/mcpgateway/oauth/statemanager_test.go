@@ -17,6 +17,7 @@ import (
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"gorm.io/gorm"
 	"k8s.io/apiserver/pkg/authentication/user"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -207,6 +208,15 @@ func TestOAuthCallbackExchangeUsesStoredTunnel(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"private-tunnel", ""}, tunnels)
+
+	// Each grant is stored under the route its flow started on. A callback that completes after the server's route
+	// changed stores its grant under the old route, which the new route never reads.
+	_, err = gatewayClient.GetMCPOAuthToken(t.Context(), "user", "tunneled", "https://private.example/mcp", "private-tunnel")
+	require.NoError(t, err)
+	_, err = gatewayClient.GetMCPOAuthToken(t.Context(), "user", "tunneled", "https://private.example/mcp", "")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	_, err = gatewayClient.GetMCPOAuthToken(t.Context(), "user", "direct", "https://public.example/mcp", "")
+	require.NoError(t, err)
 }
 
 func TestStateManagerRejectsOverlappingScopeReplacement(t *testing.T) {
@@ -246,7 +256,7 @@ func TestStateManagerRejectsOverlappingScopeReplacement(t *testing.T) {
 	require.Equal(t, "second-request", requestID)
 	require.Equal(t, "mcp", mcpID)
 
-	stored, err := gateway.GetMCPOAuthToken(t.Context(), "user", "mcp", "https://provider.test/mcp")
+	stored, err := gateway.GetMCPOAuthToken(t.Context(), "user", "mcp", "https://provider.test/mcp", "")
 	require.NoError(t, err)
 	require.Equal(t, "first-token", stored.AccessToken)
 	require.Equal(t, "read", stored.Scopes)
@@ -256,7 +266,7 @@ func TestStateManagerRejectsOverlappingScopeReplacement(t *testing.T) {
 	_, _, err = state.createToken(t.Context(), "retry-state", "retry-token", "", "")
 	require.NoError(t, err)
 
-	stored, err = gateway.GetMCPOAuthToken(t.Context(), "user", "mcp", "https://provider.test/mcp")
+	stored, err = gateway.GetMCPOAuthToken(t.Context(), "user", "mcp", "https://provider.test/mcp", "")
 	require.NoError(t, err)
 	require.Equal(t, "retry-token", stored.AccessToken)
 	require.Equal(t, "write read", stored.Scopes)

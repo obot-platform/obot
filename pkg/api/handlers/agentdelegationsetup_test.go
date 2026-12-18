@@ -125,7 +125,7 @@ func newSetupFixture(t *testing.T) *setupFixture {
 
 	f.grants = vmcpconfig.NewPreconfiguredOAuthStore(f.gateway, nil, nil)
 	require.NoError(t, f.gateway.ReplaceMCPOAuthGrant(t.Context(), principal.PreconfiguredOAuthOwner(vmcp.Name), vmcpconfig.PreconfiguredOAuthMCPID(vmcp.Name, "granted"),
-		"https://granted.example.com/mcp", "grant-granted", "1", &oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: "grant", Expiry: time.Now().Add(time.Hour)}))
+		"https://granted.example.com/mcp", "", "grant-granted", "1", &oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: "grant", Expiry: time.Now().Add(time.Hour)}))
 
 	mux := http.NewServeMux()
 	NewAgentDelegationSetupHandler(f.grants, f.oauth, agentdelegation.NoCleanup{}).RegisterRoutes(func(pattern string, handle api.HandlerFunc) {
@@ -270,16 +270,16 @@ func TestAgentDelegationSetupDuringApproval(t *testing.T) {
 	// The account the user connected through the agent is the pair's; disconnecting removes only it.
 	connection := vmcpconfig.PairConnectID(pair.Name, vmcpconfig.ComponentsForInstance(v1.VMCP{Spec: v1.VMCPSpec{Manifest: types.VMCPManifest{Components: []types.VMCPComponent{{ID: "account", CatalogEntry: types.MCPServerCatalogEntrySnapshot{Manifest: types.MCPServerCatalogEntryManifest{Runtime: types.RuntimeRemote, RemoteConfig: &types.RemoteCatalogConfig{FixedURL: "https://account.example.com/mcp"}}}}}}}}, *pair)[0])
 	for _, owner := range []string{pair.Spec.UserID, f.alice.GetUID()} {
-		require.NoError(t, f.gateway.ReplaceMCPOAuthToken(t.Context(), owner, connection, "https://account.example.com/mcp", "", &oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: owner, Expiry: time.Now().Add(time.Hour)}))
+		require.NoError(t, f.gateway.ReplaceMCPOAuthToken(t.Context(), owner, connection, "https://account.example.com/mcp", "", "", &oauth2.Config{ClientID: "client"}, &oauth2.Token{AccessToken: owner, Expiry: time.Now().Add(time.Hour)}))
 	}
 	setup = decode[types.AgentDelegationSetup](t, f.do(f.alice, http.MethodGet, base, nil), http.StatusOK)
 	require.Equal(t, types.AgentDelegationSetupOAuthConnected, setupComponents(setup.VMCPs[0])["account"].OAuth)
 	require.True(t, setupComponents(setup.VMCPs[0])["account"].Ready)
 	vmcpSetup = decode[types.AgentDelegationSetupVMCP](t, f.do(f.alice, http.MethodDelete, oauth("account"), nil), http.StatusOK)
 	require.Equal(t, types.AgentDelegationSetupOAuthNeedsAuthorization, setupComponents(vmcpSetup)["account"].OAuth)
-	_, err = f.gateway.GetMCPOAuthToken(t.Context(), pair.Spec.UserID, connection, "https://account.example.com/mcp")
+	_, err = f.gateway.GetMCPOAuthToken(t.Context(), pair.Spec.UserID, connection, "https://account.example.com/mcp", "")
 	require.Error(t, err)
-	_, err = f.gateway.GetMCPOAuthToken(t.Context(), f.alice.GetUID(), connection, "https://account.example.com/mcp")
+	_, err = f.gateway.GetMCPOAuthToken(t.Context(), f.alice.GetUID(), connection, "https://account.example.com/mcp", "")
 	require.NoError(t, err, "another owner's account for the same connection name was deleted")
 
 	// Approval is allowed with setup incomplete.

@@ -71,12 +71,12 @@ func TestMCPOAuthGrantWrites(t *testing.T) {
 
 			// No user's or agent's token can be written or deleted as a grant.
 			for _, notAGrant := range []string{"7", "agent:7", "vmcp-oauth:", "vmcp-profile:vmcp1test/vp1agents"} {
-				require.ErrorIs(t, client.ReplaceMCPOAuthGrant(t.Context(), notAGrant, mcpID, grantTestURL, "grant", "1", conf, &oauth2.Token{AccessToken: "a"}), ErrNotPreconfiguredOAuth)
+				require.ErrorIs(t, client.ReplaceMCPOAuthGrant(t.Context(), notAGrant, mcpID, grantTestURL, "", "grant", "1", conf, &oauth2.Token{AccessToken: "a"}), ErrNotPreconfiguredOAuth)
 				require.ErrorIs(t, client.DeleteMCPOAuthGrantsForOwner(t.Context(), notAGrant), ErrNotPreconfiguredOAuth)
 			}
 
-			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "grant-1", "1", conf, &oauth2.Token{AccessToken: "first", RefreshToken: "refresh"}))
-			stored, err := client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL)
+			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "", "grant-1", "1", conf, &oauth2.Token{AccessToken: "first", RefreshToken: "refresh"}))
+			stored, err := client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 			require.NoError(t, err)
 			require.Equal(t, "grant-1", stored.GrantID)
 			require.Equal(t, "1", stored.AuthorizedBy)
@@ -84,8 +84,8 @@ func TestMCPOAuthGrantWrites(t *testing.T) {
 			authorizedAt := *stored.AuthorizedAt
 
 			// A refresh keeps the grant's identity and who authorized it.
-			require.NoError(t, client.RefreshMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "grant-1", conf, &oauth2.Token{AccessToken: "second", RefreshToken: "refresh-2"}))
-			stored, err = client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL)
+			require.NoError(t, client.RefreshMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "", "grant-1", conf, &oauth2.Token{AccessToken: "second", RefreshToken: "refresh-2"}))
+			stored, err = client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 			require.NoError(t, err)
 			require.Equal(t, "second", stored.AccessToken)
 			require.Equal(t, "grant-1", stored.GrantID)
@@ -96,7 +96,7 @@ func TestMCPOAuthGrantWrites(t *testing.T) {
 			require.False(t, invalidateGrant(t, client, owner, mcpID, "grant-other", "refused"))
 			require.True(t, invalidateGrant(t, client, owner, mcpID, "grant-1", "refused"))
 			require.False(t, invalidateGrant(t, client, owner, mcpID, "grant-1", "refused again"))
-			require.ErrorContains(t, client.RefreshMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "grant-1", conf, &oauth2.Token{AccessToken: "third"}), "invalid")
+			require.ErrorContains(t, client.RefreshMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "", "grant-1", conf, &oauth2.Token{AccessToken: "third"}), "invalid")
 
 			metadata, err := client.MCPOAuthGrantMetadata(t.Context(), []string{owner}, []string{mcpID})
 			require.NoError(t, err)
@@ -106,8 +106,8 @@ func TestMCPOAuthGrantWrites(t *testing.T) {
 			require.Equal(t, "read write", metadata[0].Scopes)
 
 			// Authorizing again replaces the grant, and it works again.
-			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "grant-2", "2", conf, &oauth2.Token{AccessToken: "fourth"}))
-			stored, err = client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL)
+			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "", "grant-2", "2", conf, &oauth2.Token{AccessToken: "fourth"}))
+			stored, err = client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 			require.NoError(t, err)
 			require.Equal(t, "grant-2", stored.GrantID)
 			require.Equal(t, "2", stored.AuthorizedBy)
@@ -129,21 +129,21 @@ func TestMCPOAuthGrantDeletesAreExact(t *testing.T) {
 			mcpID := "vmcp1test/component"
 			conf := &oauth2.Config{ClientID: "client"}
 			token := &oauth2.Token{AccessToken: "token"}
-			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "grant-new", "1", conf, token))
-			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), other, mcpID, grantTestURL, "grant-other", "1", conf, token))
+			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "", "grant-new", "1", conf, token))
+			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), other, mcpID, grantTestURL, "", "grant-other", "1", conf, token))
 			for _, userID := range []string{"7", "agent:7"} {
-				require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), userID, mcpID, grantTestURL, "", conf, token))
+				require.NoError(t, client.ReplaceMCPOAuthToken(t.Context(), userID, mcpID, grantTestURL, "", "", conf, token))
 			}
 
 			require.NoError(t, client.DeleteMCPOAuthGrants(t.Context(), owner, mcpID, []string{"grant-listed-before"}))
-			_, err := client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL)
+			_, err := client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 			require.NoError(t, err, "a grant written after the listing was deleted")
 
 			require.NoError(t, client.DeleteMCPOAuthGrantsForOwner(t.Context(), owner))
-			_, err = client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL)
+			_, err = client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 			require.True(t, errors.Is(err, gorm.ErrRecordNotFound))
 			for _, kept := range []string{other, "7", "agent:7"} {
-				_, err := client.GetMCPOAuthToken(t.Context(), kept, mcpID, grantTestURL)
+				_, err := client.GetMCPOAuthToken(t.Context(), kept, mcpID, grantTestURL, "")
 				require.NoError(t, err, "the token of %s was deleted with another vMCP's grants", kept)
 			}
 		})
@@ -196,15 +196,15 @@ func TestMCPOAuthGrantDiscoveryRevision(t *testing.T) {
 				return value
 			}
 			none := revision()
-			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "grant-1", "1", conf, &oauth2.Token{AccessToken: "a"}))
+			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "", "grant-1", "1", conf, &oauth2.Token{AccessToken: "a"}))
 			first := revision()
 			require.NotEqual(t, none, first)
-			require.NoError(t, client.RefreshMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "grant-1", conf, &oauth2.Token{AccessToken: "b"}))
+			require.NoError(t, client.RefreshMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "", "grant-1", conf, &oauth2.Token{AccessToken: "b"}))
 			require.Equal(t, first, revision())
 			invalidateGrant(t, client, owner, mcpID, "grant-1", "refused")
 			invalid := revision()
 			require.NotEqual(t, first, invalid)
-			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "grant-2", "1", conf, &oauth2.Token{AccessToken: "c"}))
+			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "", "grant-2", "1", conf, &oauth2.Token{AccessToken: "c"}))
 			require.NotEqual(t, invalid, revision())
 			require.NoError(t, client.DeleteMCPOAuthGrantsForOwner(t.Context(), owner))
 			require.Equal(t, none, revision())
@@ -223,4 +223,22 @@ func invalidateGrant(t *testing.T, c *Client, owner, mcpID, grantID, reason stri
 		return err
 	}))
 	return marked
+}
+
+// TestMCPOAuthGrantIsUsedOnlyThroughItsRoute checks that a vMCP's preconfigured grant, like a user's, is read only
+// through the route the administrator authorized it on.
+func TestMCPOAuthGrantIsUsedOnlyThroughItsRoute(t *testing.T) {
+	for _, database := range grantTestDatabases() {
+		t.Run(database.name, func(t *testing.T) {
+			client := database.open(t)
+			owner, mcpID := principal.PreconfiguredOAuthOwner("vmcp1test"), "vmcp1test/component"
+			conf := &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{TokenURL: "https://provider.test/token"}}
+			require.NoError(t, client.ReplaceMCPOAuthGrant(t.Context(), owner, mcpID, grantTestURL, "mt1office", "grant-1", "1", conf, &oauth2.Token{AccessToken: "a"}))
+
+			_, err := client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "mt1office")
+			require.NoError(t, err)
+			_, err = client.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
+			require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+		})
+	}
 }

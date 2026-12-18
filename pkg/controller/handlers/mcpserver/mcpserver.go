@@ -440,7 +440,7 @@ func (h *Handler) SyncThirdPartyAuthStatus(req router.Request, _ router.Response
 		return nil
 	}
 
-	token, err := h.gatewayClient.GetMCPOAuthToken(req.Ctx, server.Spec.UserID, server.Name, server.Spec.Manifest.RemoteConfig.URL)
+	token, err := h.gatewayClient.GetMCPOAuthToken(req.Ctx, server.Spec.UserID, server.Name, server.Spec.Manifest.RemoteConfig.URL, server.Spec.Manifest.RemoteConfig.TunnelName)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}

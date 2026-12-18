@@ -392,7 +392,7 @@ func (f *MCPOAuthHandlerFactory) staticOAuthPending(ctx context.Context, mcpServ
 		return false, nil
 	}
 
-	conf, token, err := f.tokenStore.ForUserAndMCP(oauthHandler.userID, oauthHandler.mcpID, oauthHandler.mcpURL).GetTokenConfig(ctx)
+	conf, token, err := f.tokenStore.ForUserAndMCP(oauthHandler.userID, oauthHandler.mcpID, oauthHandler.mcpURL, oauthHandler.tunnelName).GetTokenConfig(ctx)
 	if err != nil {
 		return false, fmt.Errorf("failed to check stored OAuth token for MCP server %s: %w", mcpServer.Name, err)
 	}
@@ -589,7 +589,7 @@ func (f *MCPOAuthHandlerFactory) prepareUpstreamOAuth(req api.Context, mcpServer
 		OAuthRedirectURL:              oauthHandler.redirectURL,
 		OAuthClientIDMetadataDocument: f.clientMetadataForRedirect(oauthHandler.redirectURL),
 		ClientName:                    obotOAuthClientName,
-		TokenStorage:                  f.tokenStore.ForUserAndMCP(userID, mcpID, mcpServerConfig.URL),
+		TokenStorage:                  f.tokenStore.ForUserAndMCP(userID, mcpID, mcpServerConfig.URL, mcpServerConfig.TunnelName),
 		CallbackHandler:               oauthHandler,
 		ClientLookup:                  oauthHandler,
 	}, nil

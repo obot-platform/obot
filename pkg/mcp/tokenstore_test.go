@@ -50,7 +50,7 @@ func TestUserTokenSourceWithoutRefreshToken(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			gateway := newGrantTestGateway(t)
 			endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
-			store := NewGlobalTokenStore(gateway).ForUserAndMCP("42", "msi1component", grantTestURL)
+			store := NewGlobalTokenStore(gateway).ForUserAndMCP("42", "msi1component", grantTestURL, "")
 			require.NoError(t, store.SetTokenConfig(t.Context(), &oauth2.Config{
 				ClientID: "client",
 				Endpoint: oauth2.Endpoint{TokenURL: endpoint.server.URL, AuthStyle: oauth2.AuthStyleInParams},
@@ -83,7 +83,7 @@ func TestUserTokenSourceWithoutRefreshToken(t *testing.T) {
 // token the user stored by signing in again after it was read.
 func TestForgetUnrefreshableTokenKeepsANewSignIn(t *testing.T) {
 	gateway := newGrantTestGateway(t)
-	store := NewGlobalTokenStore(gateway).ForUserAndMCP("42", "msi1component", grantTestURL)
+	store := NewGlobalTokenStore(gateway).ForUserAndMCP("42", "msi1component", grantTestURL, "")
 	config := &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{TokenURL: "https://provider.test/token"}}
 	require.NoError(t, store.SetTokenConfig(t.Context(), config, &oauth2.Token{
 		AccessToken: "access-expired",
@@ -113,7 +113,7 @@ func TestPairTokenWithoutRefreshTokenIsRefused(t *testing.T) {
 	gateway := newGrantTestGateway(t)
 	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
 	owner := principal.DelegatedOwner{AgentID: 7, UserID: 9}.String()
-	store := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, "ms1vmcpi1pair-component", grantTestURL)
+	store := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, "ms1vmcpi1pair-component", grantTestURL, "")
 	require.NoError(t, store.SetTokenConfig(t.Context(), &oauth2.Config{
 		ClientID: "client",
 		Endpoint: oauth2.Endpoint{TokenURL: endpoint.server.URL, AuthStyle: oauth2.AuthStyleInParams},

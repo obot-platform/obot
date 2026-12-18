@@ -453,7 +453,7 @@ func reconcileCapturedRequirement(req api.Context, requestID string, requirement
 		return requirement.Completed, nil
 	}
 
-	grant, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), requirement.ConnectID, requirement.URL)
+	grant, err := req.GatewayClient.GetMCPOAuthToken(req.Context(), req.User.GetUID(), requirement.ConnectID, requirement.URL, requirement.TunnelName)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}

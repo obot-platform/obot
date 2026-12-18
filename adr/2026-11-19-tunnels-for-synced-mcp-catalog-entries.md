@@ -1,6 +1,6 @@
 # 2026-11-19: Tunnel assignments for synced MCP catalog entries
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-19
 - **Supersedes:** None
 - **Superseded by:** None
@@ -50,7 +50,7 @@ The source URL must omit embedded credentials. Private sources use the existing 
 - `GET` returns the saved tunnel ID and approved URL, the current Git URL, and the assignment's validity and reason. It reports a changed URL as an invalid assignment. It returns `404` when the entry or assignment is absent.
 
 When setting a tunnel assignment, Obot resolves the matching synced entry, verifies that the expected URL matches its current Git-defined URL, and checks the selected tunnel's allowlist.
-Removing `tunnelRequired` leaves a valid tunnel assignment in effect.
+Removing `tunnelRequired` keeps a valid assignment in effect only when the URL passes direct-destination validation. An entry with a private URL must keep the flag, or Git import rejects it.
 
 ### Terraform
 
@@ -98,15 +98,19 @@ Manually managed vMCPs adopt the change on explicit snapshot upgrade.
 
 A successful Terraform apply confirms that Obot saved the assignment change and requested reconciliation.
 The existing snapshot stays in use until reconciliation succeeds.
+If the assignment is invalid for the vMCP, for example the tunnel no longer allows the URL, the previous snapshot is kept and the problem is reported through the catalog sync error, the `tunnelAssignmentError` status, or a 400 on a manual upgrade.
+A failed check is retried and is not reported as an invalid assignment.
+Tool previews use the same projected route as the snapshot would.
 Once a cleared assignment is reflected in a snapshot, a tunnel-required component becomes unavailable.
 A component that permits direct routing can connect subject to Obot’s outbound network policy.
 
 Assignment and snapshot writes detect version conflicts and revalidate against current state before retrying.
 Status distinguishes the saved tunnel assignment, the route adopted by each affected component, and tunnel connectivity.
 
-Upstream OAuth pending flows and grants are bound to the deployed route revision, including direct routes.
-Moving between direct access and a tunnel or between tunnels requires fresh upstream authorization.
-Callbacks and in-flight exchanges for a superseded route cannot publish grants usable by the new route.
+Upstream OAuth pending flows and grants are bound to the deployed route, the tunnel or a direct connection.
+A grant is used only on the route it was obtained through, so moving between direct access and a tunnel, or between tunnels, requires a new upstream authorization on the new route. A grant is bound to the tunnel's name, not to a revision of the route: if the server returns to a route while a grant obtained through it is still stored, that grant is used again without a new authorization.
+Callbacks and in-flight exchanges for a superseded route cannot publish grants usable by the new route: a grant is stored under the route its flow started on and is used only through that route.
+Grants stored before routes were recorded have no route and are used through the server's current route, so upgrading does not require a new authorization. Refreshing or authorizing such a grant again records the route, and from then on it is used only through that route.
 
 ## Rationale
 
@@ -121,8 +125,10 @@ The tunnel allowlist controls where the tunnel can send requests, while the appr
 
 ## Consequences
 
-Obot blocks tunnel deletion or allowlist narrowing while a saved tunnel assignment or serving snapshot still depends on the affected route, including snapshots whose source entry has been removed.
-These checks also apply when assignments, snapshots, and tunnel policies change concurrently.
+Obot blocks tunnel deletion or allowlist narrowing while any of these still uses the affected route: a catalog entry's manifest, an entry's current saved tunnel assignment, a vMCP's component snapshot (including one whose source entry has been removed), a snapshot a connection retains, or a remote MCP server.
+Saving or clearing an assignment is serialized with tunnel changes, so these checks also apply when assignments and tunnel policies change concurrently.
+Other writers, such as catalog sync and vMCP updates, check the tunnel before they write but are not serialized with it.
+A route they publish while its tunnel is narrowed or deleted fails closed: the tunnel refuses a target it does not allow, so the route stays unusable until the tunnel or the snapshot is updated.
 Operators may need to clear the tunnel assignment, update or retire affected snapshots, and then remove the tunnel in a separate Terraform apply.
 
 ## References
