@@ -718,10 +718,12 @@
 			if (injectObotHeaders !== undefined) {
 				injectObotHeaders = [];
 			}
-			const catalogConfig = config as RemoteCatalogConfigAdmin;
+			const catalogConfig = config as LegacyRemoteCatalogConfigAdmin;
 			catalogConfig.hostname = undefined;
 			catalogConfig.tunnelName = undefined;
 			catalogConfig.urlTemplate = undefined;
+			catalogConfig.headers = [];
+			catalogConfig.staticOAuthRequired = undefined;
 			catalogConfig.localhostCallbackEnabled = undefined;
 			catalogConfig.localhostCallbackPath = undefined;
 			catalogConfig.fixedURL = catalogConfig.fixedURL ?? '';

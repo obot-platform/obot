@@ -119,6 +119,31 @@ it('clears localhost callback settings when resetting a catalog entry', async ()
 	await expect.element(page.getByLabelText('Callback path')).toHaveValue('');
 });
 
+it('clears headers and static OAuth settings when resetting a catalog entry', async () => {
+	const config = reactive({
+		fixedURL: 'https://example.com/mcp',
+		headers: [
+			{
+				key: 'X-Custom',
+				description: '',
+				name: '',
+				value: 'secret',
+				required: false,
+				sensitive: false
+			}
+		],
+		staticOAuthRequired: true
+	});
+	await render(RemoteRuntimeForm, { variant: 'catalog', config });
+	await expect.element(page.getByRole('switch', { name: /Static OAuth/ })).toBeChecked();
+	await page.getByRole('button', { name: 'Reset Default Configuration', exact: true }).click();
+	expect(config.headers).toEqual([]);
+	expect(config.staticOAuthRequired).toBeFalsy();
+	await page.getByRole('button', { name: 'Advanced Configuration', exact: true }).click();
+	await expect.element(page.getByRole('switch', { name: /Static OAuth/ })).not.toBeChecked();
+	await expect.element(page.getByRole('textbox', { name: 'Key' })).not.toBeInTheDocument();
+});
+
 it('preserves localhost callback settings when hiding server configuration', async () => {
 	await render(RemoteRuntimeForm, {
 		variant: 'server',
