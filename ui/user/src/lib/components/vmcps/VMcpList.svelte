@@ -181,6 +181,7 @@
 
 	function connectDisabledMessage(ctx: ReturnType<typeof vmcpItemContext>) {
 		if (connectBlocked) return MCP_CONNECTION_INVALID_LICENSE_MESSAGE;
+		if (ctx.unavailable) return m.vmcps_unavailable_to_connect();
 		if (!ctx.canConnect)
 			return ctx.isShared
 				? m.vmcps_requires_access_to_connect()

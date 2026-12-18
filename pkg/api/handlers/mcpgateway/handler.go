@@ -92,6 +92,9 @@ type mcpResponse struct {
 	body    []byte
 }
 
+// unavailableError reads as its message alone in a JSON-RPC error, and keeps its status for other requests.
+type unavailableError struct{ *types.ErrHTTP }
+
 func (r *mcpResponse) write(w http.ResponseWriter, audit *proxyAudit) {
 	audit.recordRequest()
 	for key, values := range r.headers {
@@ -977,8 +980,16 @@ func deploymentError(err error) error {
 		refusal, _ := errors.AsType[*apierrors.StatusError](err)
 		return refusal
 	}
+	// Every 503 here reaches clients as its message alone, so write it for them, as for a missing catalog entry.
+	if unavailable, ok := errors.AsType[*types.ErrHTTP](err); ok && unavailable.Code == http.StatusServiceUnavailable {
+		return unavailableError{unavailable}
+	}
 	return fmt.Errorf("failed to ensure server is deployed: %w", err)
 }
+
+func (e unavailableError) Error() string { return e.Message }
+
+func (e unavailableError) Unwrap() error { return e.ErrHTTP }
 
 func (h *Handler) ensureServerIsDeployed(req api.Context) (mcp.ServerConfig, error) {
 	ownerInstance := handoffInstance(req.Request)

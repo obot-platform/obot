@@ -736,6 +736,8 @@ export interface VMCPManifest {
 export interface VMCPStatus {
 	components?: VMCPComponentStatus[];
 	ready?: boolean;
+	// A catalog-synced vMCP refuses every connection while a catalog entry it uses is missing.
+	sourceMissing?: boolean;
 }
 
 // The OAuth an administrator preconfigured for one remote component of a shared vMCP

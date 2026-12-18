@@ -379,6 +379,8 @@
 	"vmcps_tunnel_assignment_blocked": "トンネルがブロック中",
 	"vmcps_update_available": "更新あり",
 	"vmcps_catalog_entry_missing": "カタログエントリがありません",
+	"vmcps_unavailable": "利用不可",
+	"vmcps_unavailable_to_connect": "管理者が修復するまで、この vMCP は利用できません",
 	"vmcps_catalog_synced_update_title": "カタログ同期で管理",
 	"vmcps_catalog_synced_update_description": "この vMCP はカタログソースで管理されているため、ここでは更新できません。次回のカタログ同期が成功すると自動的に更新されます。更新されないままの場合は、カタログソースの同期エラーを確認してください。",
 	"vmcps_update_configuration": "設定を更新",

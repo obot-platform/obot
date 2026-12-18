@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/obot-platform/nah/pkg/untriggered"
 	"github.com/obot-platform/obot/apiclient/types"
 	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
@@ -258,6 +259,14 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			addSyncError(syncErrors, sourceURL, fmt.Sprintf("failed to store vMCP %q configuration: %v", vmcp.Name, err))
 			continue
 		}
+		// Reported here, so the vMCP stays as last deployed, rather than only when a connection's URL is refused.
+		if err := h.checkCatalogVMCPComponentURLs(ctx, vmcp); err != nil {
+			addSyncError(syncErrors, sourceURL, fmt.Sprintf("vMCP %q: %v", vmcp.Spec.Manifest.DisplayName, err))
+			if err := h.deleteRefusedStaticConfiguration(ctx, c, vmcp); err != nil {
+				addSyncError(syncErrors, sourceURL, fmt.Sprintf("failed to delete refused vMCP %q configuration: %v", vmcp.Name, err))
+			}
+			continue
+		}
 
 		seenNames[vmcp.Name] = struct{}{}
 		entries = append(entries, vmcp)
@@ -343,6 +352,41 @@ func servingComponent(existing *v1.VMCP, component *types.VMCPComponent) *types.
 		}
 	}
 	return nil
+}
+
+// deleteRefusedStaticConfiguration deletes the static configuration revision a sync stored for a vMCP it refused, since
+// nothing publishes it, unless the deployed vMCP already uses it. The vMCP is read from storage, because the cache can
+// still hold it at an older revision after the last sync published this one. A failed delete is retried only by a later
+// sync that refuses the same values; otherwise the vMCP's next published revision supersedes it.
+func (h *Handler) deleteRefusedStaticConfiguration(ctx context.Context, c kclient.Client, vmcp *v1.VMCP) error {
+	name := vmcpconfig.StaticConfigurationCredentialName(vmcp)
+	var deployed v1.VMCP
+	if err := c.Get(ctx, kclient.ObjectKeyFromObject(vmcp), untriggered.UncachedGet(&deployed)); err == nil {
+		if vmcpconfig.StaticConfigurationCredentialName(&deployed) == name {
+			return nil
+		}
+	} else if !apierrors.IsNotFound(err) {
+		return err
+	}
+	_, err := h.gatewayClient.DeleteCredential(ctx, vmcpconfig.StaticConfigurationCredentialContext(vmcp.Name), name)
+	return err
+}
+
+// checkCatalogVMCPComponentURLs refuses fixed values that its components' URLs refuse, such as a value that moves the
+// host an obot:: referenced entry's URL template pins. It reads the static configuration the sync just stored.
+func (h *Handler) checkCatalogVMCPComponentURLs(ctx context.Context, vmcp *v1.VMCP) error {
+	targets := mcp.NewComponentTargets(h.gatewayClient)
+	var errs []error
+	for _, component := range vmcp.Spec.Manifest.Components {
+		_, refused, err := vmcpconfig.ResolveComponentTarget(ctx, targets, *vmcp, component)
+		if err != nil {
+			return fmt.Errorf("resolve the URL of component %q: %w", component.Name, err)
+		}
+		if httpErr, ok := errors.AsType[*types.ErrHTTP](refused); ok {
+			errs = append(errs, errors.New(httpErr.Message))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // validateCatalogVMCPStaticConfiguration rejects required fixed configuration

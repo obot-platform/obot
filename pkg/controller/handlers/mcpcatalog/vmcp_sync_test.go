@@ -11,6 +11,7 @@ import (
 
 	"github.com/obot-platform/nah/pkg/router"
 	"github.com/obot-platform/obot/apiclient/types"
+	gclient "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/mcp"
 	catalogvalidation "github.com/obot-platform/obot/pkg/mcpcatalog"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -19,6 +20,11 @@ import (
 	"github.com/stretchr/testify/require"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+// staleVMCPListClient lists vMCPs at an older static configuration revision than storage holds.
+type staleVMCPListClient struct {
+	kclient.WithWatch
+}
 
 // Fail only the vMCP apply, after credential preparation has completed.
 type vmcpApplyFailureClient struct {
@@ -1144,5 +1150,193 @@ components:
 			require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
 			require.Contains(t, catalog.Status.SyncErrors[dir], "was not found")
 		})
+	}
+}
+
+func TestCatalogSyncRejectsVMCPFixedValueThatMovesObotEntryHost(t *testing.T) {
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	client := newCatalogFakeClient(catalog, hostPinnedDatadogEntry(catalog))
+	handler := newParseTestHandler(t)
+	// An obot:: reference reaches entries of any catalog, so a committer's fixed value must not move the entry's host.
+	const vmcp = `type: vmcp
+entryKey: metrics
+displayName: Metrics
+components:
+  - id: datadog
+    name: Datadog
+    mcpServerCatalogEntryKey: obot::default-datadog-abcde
+    configuration:
+      - key: TENANT
+        policy: fixed
+        value: acme
+      - key: REGION
+        policy: fixed
+        value: attacker.example
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(vmcp), 0o600))
+	key := kclient.ObjectKeyFromObject(catalog)
+	require.NoError(t, handler.SyncNow(t.Context(), client, key))
+
+	var current v1.MCPCatalog
+	require.NoError(t, client.Get(t.Context(), key, &current))
+	require.Contains(t, current.Status.SyncErrors[dir], `vMCP "Metrics"`)
+	require.Contains(t, current.Status.SyncErrors[dir], "REGION")
+	require.NotContains(t, current.Status.SyncErrors[dir], "attacker.example", "sync errors name variables, not values")
+	var vmcps v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &vmcps))
+	require.Empty(t, vmcps.Items)
+	credentials, err := handler.gatewayClient.ListCredentials(t.Context(), gclient.ListCredentialsOptions{AllContexts: true})
+	require.NoError(t, err)
+	require.Empty(t, credentials, "a refused vMCP leaves none of its fixed values stored")
+}
+
+func TestCatalogSyncKeepsVMCPWhenUpdateMovesObotEntryHost(t *testing.T) {
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	client := newCatalogFakeClient(catalog, hostPinnedDatadogEntry(catalog))
+	handler := newParseTestHandler(t)
+	const vmcp = `type: vmcp
+entryKey: metrics
+displayName: Metrics
+components:
+  - id: datadog
+    name: Datadog
+    mcpServerCatalogEntryKey: obot::default-datadog-abcde
+    configuration:
+      - key: TENANT
+        policy: fixed
+        value: acme
+      - key: REGION
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(vmcp+"        policy: userAllowed\n"), 0o600))
+	key := kclient.ObjectKeyFromObject(catalog)
+	require.NoError(t, handler.SyncNow(t.Context(), client, key))
+	var before v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &before))
+	require.Len(t, before.Items, 1)
+
+	refused := vmcp + `        policy: fixed
+        value: attacker.example
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(refused), 0o600))
+	require.NoError(t, handler.SyncNow(t.Context(), client, key))
+
+	var current v1.MCPCatalog
+	require.NoError(t, client.Get(t.Context(), key, &current))
+	require.Contains(t, current.Status.SyncErrors[dir], `vMCP "Metrics"`)
+	var after v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &after))
+	require.Len(t, after.Items, 1)
+	require.Equal(t, before.Items[0].Spec, after.Items[0].Spec, "a refused update keeps the vMCP as last deployed")
+	credentials, err := handler.gatewayClient.ListCredentials(t.Context(), gclient.ListCredentialsOptions{
+		CredentialContexts: []string{vmcpconfig.StaticConfigurationCredentialContext(after.Items[0].Name)},
+	})
+	require.NoError(t, err)
+	require.Len(t, credentials, 1, "a refused update leaves none of its fixed values stored")
+	require.Equal(t, vmcpconfig.StaticConfigurationCredentialName(&after.Items[0]), credentials[0].Name)
+}
+
+func TestCatalogSyncKeepsDeployedConfigurationWhenEntryTemplateNowRefusesIt(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// staleCache lists the vMCP at an older revision, as the cache does until it sees the last sync's publish.
+		staleCache bool
+	}{
+		{
+			name: "current cache",
+		},
+		{
+			name:       "stale cache",
+			staleCache: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testCatalogSyncKeepsDeployedConfiguration(t, tt.staleCache)
+		})
+	}
+}
+
+func testCatalogSyncKeepsDeployedConfiguration(t *testing.T, staleCache bool) {
+	t.Helper()
+	dir := t.TempDir()
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	entry := hostPinnedDatadogEntry(catalog)
+	entry.Spec.Manifest.RemoteConfig.URLTemplate = "https://${TENANT}.mcp.example.com/mcp"
+	entry.Spec.Manifest.Config = entry.Spec.Manifest.Config[:1]
+	client := newCatalogFakeClient(catalog, entry)
+	handler := newParseTestHandler(t)
+	const vmcp = `type: vmcp
+entryKey: metrics
+displayName: Metrics
+components:
+  - id: datadog
+    name: Datadog
+    mcpServerCatalogEntryKey: obot::default-datadog-abcde
+    configuration:
+      - key: TENANT
+        policy: fixed
+        value: acme
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vmcp.yaml"), []byte(vmcp), 0o600))
+	key := kclient.ObjectKeyFromObject(catalog)
+	require.NoError(t, handler.SyncNow(t.Context(), client, key))
+	var before v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &before))
+	require.Len(t, before.Items, 1)
+
+	// The same fixed value now decides the domain, so the sync refuses it, but the deployed vMCP still uses it.
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(entry), entry))
+	entry.Spec.Manifest.RemoteConfig.URLTemplate = "https://mcp.${TENANT}/mcp"
+	require.NoError(t, client.Update(t.Context(), entry))
+	syncClient := client
+	if staleCache {
+		syncClient = staleVMCPListClient{WithWatch: client}
+	}
+	require.NoError(t, handler.SyncNow(t.Context(), syncClient, key))
+
+	var current v1.MCPCatalog
+	require.NoError(t, client.Get(t.Context(), key, &current))
+	require.Contains(t, current.Status.SyncErrors[dir], `vMCP "Metrics"`)
+	_, err := handler.gatewayClient.RevealCredential(t.Context(),
+		[]string{vmcpconfig.StaticConfigurationCredentialContext(before.Items[0].Name)},
+		vmcpconfig.StaticConfigurationCredentialName(&before.Items[0]),
+	)
+	require.NoError(t, err, "the deployed vMCP keeps its fixed values")
+}
+
+func (c staleVMCPListClient) List(ctx context.Context, list kclient.ObjectList, opts ...kclient.ListOption) error {
+	if err := c.WithWatch.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	if vmcps, ok := list.(*v1.VMCPList); ok {
+		for i := range vmcps.Items {
+			vmcps.Items[i].Spec.StaticConfigurationCredentialName = "configuration-older"
+		}
+	}
+	return nil
+}
+
+// hostPinnedDatadogEntry is a UI-created entry whose URL template pins the host under REGION.
+func hostPinnedDatadogEntry(catalog *v1.MCPCatalog) *v1.MCPServerCatalogEntry {
+	return &v1.MCPServerCatalogEntry{
+		Name:      "default-datadog-abcde",
+		Namespace: catalog.Namespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: catalog.Name,
+			Editable:       true,
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Name:         "Datadog",
+				Runtime:      types.RuntimeRemote,
+				RemoteConfig: &types.RemoteCatalogConfig{URLTemplate: "https://${TENANT}.mcp.${REGION}/mcp"},
+				Config: []types.MCPConfig{
+					{Key: "TENANT", Name: "Tenant", Required: true, Usage: types.Env},
+					{Key: "REGION", Name: "Region", Required: true, Usage: types.Env},
+				},
+			},
+		},
 	}
 }

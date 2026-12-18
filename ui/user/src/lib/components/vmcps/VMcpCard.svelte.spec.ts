@@ -682,6 +682,45 @@ describe('VMcpCard.svelte', () => {
 			.not.toBeInTheDocument();
 	});
 
+	it('shows a basic user that a catalog-synced vMCP is unavailable instead of connected', async () => {
+		// The server reports the missing source, and hides the status of the component the user cannot see.
+		const vmcp = {
+			...createNeedsUpdateVmcp(),
+			sourceURL: 'https://github.com/example/catalog',
+			status: { ready: false, sourceMissing: true, components: [] }
+		};
+		await renderCard({
+			groups: [Group.USER],
+			vmcp,
+			instances: [createInstance('vmcpi-1')]
+		});
+
+		await expect.element(page.getByText('Unavailable', { exact: true })).toBeVisible();
+		await expect.element(page.getByText('Connected')).not.toBeInTheDocument();
+		await expectConnectEnabled(false);
+		await page.getByRole('button', { name: 'Connect', exact: true }).hover({ force: true });
+		await expect
+			.element(page.getByText('This vMCP is unavailable until an administrator repairs it'))
+			.toBeInTheDocument();
+	});
+
+	it('keeps a catalog-synced vMCP connectable while it is not ready for another reason', async () => {
+		const vmcp = {
+			...createNeedsUpdateVmcp(),
+			sourceURL: 'https://github.com/example/catalog',
+			status: { ready: false, components: [] }
+		};
+		await renderCard({
+			groups: [Group.USER],
+			vmcp,
+			instances: [createInstance('vmcpi-1')]
+		});
+
+		await expect.element(page.getByText('Connected')).toBeVisible();
+		await expect.element(page.getByText('Unavailable', { exact: true })).not.toBeInTheDocument();
+		await expectConnectEnabled(true);
+	});
+
 	it('hides update action for non-owners without admin access', async () => {
 		await renderCard({
 			groups: [Group.USER],

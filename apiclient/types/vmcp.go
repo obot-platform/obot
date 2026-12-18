@@ -211,8 +211,11 @@ func (m VMCPManifest) ValidateComponents(components map[string]VMCPComponentSet)
 }
 
 type VMCPStatus struct {
-	Ready      bool                  `json:"ready,omitempty"`
-	Components []VMCPComponentStatus `json:"components,omitempty"`
+	Ready bool `json:"ready,omitempty"`
+	// SourceMissing reports a catalog-synced vMCP that refuses every connection because a catalog entry it uses is
+	// missing, even to users the component is hidden from.
+	SourceMissing bool                  `json:"sourceMissing,omitempty"`
+	Components    []VMCPComponentStatus `json:"components,omitempty"`
 }
 
 type VMCPComponentStatus struct {

@@ -41,7 +41,11 @@ export function vmcpItemContext(vmcp: VMCP) {
 	const isCreator = Boolean(vmcp.userID && profile.current.id === vmcp.userID);
 	const canUpdate = Boolean(profile.current.isAdmin?.() || isCreator);
 	const canDelete = canUpdate && !isCatalogSyncedVMcp(vmcp);
+	// The server refuses every connection to a catalog-synced vMCP whose catalog entry is missing, and reports it even to
+	// users it hides the component from.
+	const unavailable = Boolean(vmcp.status?.sourceMissing);
 	const canConnect =
+		!unavailable &&
 		(vmcp.components?.length ?? 0) > 0 &&
 		(!vmcp.userID
 			? hasAccessWithinSubjects(vmcp.profiles?.flatMap((p) => p.subjects) ?? [], profile.current)
@@ -60,6 +64,7 @@ export function vmcpItemContext(vmcp: VMCP) {
 		canDelete,
 		canUpdate,
 		canConnect,
+		unavailable,
 		needsUpdate: vmcpNeedsUpdate(vmcp),
 		// Only catalog sync can restore a catalog-synced vMCP's missing entry, so it is explained
 		// rather than offered as an update.

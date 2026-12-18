@@ -191,6 +191,7 @@
 			{onConnect}
 			{hideTest}
 			disabled={!ctx.canConnect}
+			unavailable={ctx.unavailable}
 			isShared={ctx.isShared}
 		/>
 	</div>
