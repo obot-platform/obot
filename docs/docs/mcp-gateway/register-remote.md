@@ -31,6 +31,18 @@ Remote MCP servers that conform to the MCP spec authentication schema will work 
 
 If Obot cannot directly reach a remote server, use an [MCP tunnel](../functionality/mcp-tunnels.md#create-an-mcp-tunnel) to route requests through a machine on the server's network. Keep the remote server's real HTTP or HTTPS URL and select the tunnel separately in **Advanced Configuration**.
 
+### Example: Zero-auth public server with custom headers
+
+To connect a read-only public Streamable HTTP endpoint that does not require OAuth or an API key (for example, the informational [Health Vietnam](https://github.com/healthvietnam/healthvietnam.com) medical reference MCP):
+
+- **URL**: `https://healthvietnam.com/mcp`
+- **Authentication**: Leave **Static OAuth** disabled (zero-auth public endpoint)
+- **Custom HTTP Header**: Set `User-Agent` to a descriptive client identifier (such as `Obot-MCP/1.0`)
+
+:::note
+Public third-party medical endpoints such as `healthvietnam.com/mcp` are strictly informational and non-diagnostic. Never send personally identifiable or patient health information (Zero-PHI) to external tools.
+:::
+
 ## Caller attribution headers
 
 Remote MCP servers support [caller attribution headers](./server-configuration.md#caller-attribution-headers). Use them to send selected information about the caller authenticated by Obot to the backend. See the shared configuration guide for setup, available headers, and limits.
