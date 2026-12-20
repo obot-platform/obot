@@ -41,7 +41,7 @@ func TestStorageAdmitsComputeWithinTheSubscription(t *testing.T) {
 		return gateway.WithComputeLock(ctx, fn)
 	}))
 
-	// Each instance runs the dedicated component with the default 200 MiB request, and the subscription has room for
+	// Each instance runs the dedicated component with the default 100 MiB request, and the subscription has room for
 	// one.
 	subscription := &v1.Subscription{
 		Namespace: system.DefaultNamespace,
@@ -51,7 +51,7 @@ func TestStorageAdmitsComputeWithinTheSubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 	subscription.Status.Entitlements = types.Entitlements{
-		MemoryMiB: new(int64(200)),
+		MemoryMiB: new(int64(100)),
 	}
 	if err := c.Status().Update(t.Context(), subscription); err != nil {
 		t.Fatal(err)

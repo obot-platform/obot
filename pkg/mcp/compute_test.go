@@ -141,7 +141,7 @@ func TestComputeUsage(t *testing.T) {
 				testInstance("instance2", "vmcp1"),
 			},
 			want: types.EntitlementsUsage{
-				MemoryMiB:     200,
+				MemoryMiB:     100,
 				CPUMillicores: 10,
 			},
 		},
@@ -153,7 +153,7 @@ func TestComputeUsage(t *testing.T) {
 				testInstance("instance2", "vmcp1"),
 			},
 			want: types.EntitlementsUsage{
-				MemoryMiB:     400,
+				MemoryMiB:     200,
 				CPUMillicores: 20,
 			},
 		},
@@ -239,7 +239,7 @@ func TestComputeUsage(t *testing.T) {
 				testFilter("filter1", webhook),
 			},
 			want: types.EntitlementsUsage{
-				MemoryMiB:     200,
+				MemoryMiB:     100,
 				CPUMillicores: 10,
 			},
 		},
@@ -297,7 +297,7 @@ func TestComputeUsage(t *testing.T) {
 				}),
 			},
 			want: types.EntitlementsUsage{
-				MemoryMiB:     200,
+				MemoryMiB:     100,
 				CPUMillicores: 10,
 			},
 		},
@@ -502,7 +502,7 @@ func (e testEntitlements) Entitlements(context.Context) (types.Entitlements, err
 }
 
 func TestComputeAdmitterAdmit(t *testing.T) {
-	// Each instance runs the dedicated component with the default 200 MiB request.
+	// Each instance runs the dedicated component with the default 100 MiB request.
 	dedicated := types.VMCPComponent{
 		ID:              "dedicated",
 		Name:            "dedicated",
@@ -798,7 +798,7 @@ func TestComputeAdmitterAdmit(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			// Usage starts at 400 MiB: instance1's dedicated component and filter2's server.
+			// Usage starts at 200 MiB: instance1's dedicated component and filter2's server.
 			storage := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(
 				testVMCP("vmcp1", dedicated),
 				testInstance("instance1", "vmcp1"),
