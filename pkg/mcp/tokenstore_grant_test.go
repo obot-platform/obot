@@ -458,3 +458,32 @@ func TestPairTokenRefreshesOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "refresh-b", stored.RefreshToken)
 }
+
+// TestUserTokenRefreshesOnce checks that a user's own upstream grant that expired is refreshed once when several
+// requests reach the server at once: every request but the first finds the token the first stored, rather than
+// refreshing a refresh token the provider has already rotated, which would fail and leave the grant unusable.
+func TestUserTokenRefreshesOnce(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "42", "msi1component"
+	require.NoError(t, NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").SetTokenConfig(t.Context(), &oauth2.Config{
+		ClientID: "client",
+		Endpoint: oauth2.Endpoint{TokenURL: endpoint.server.URL, AuthStyle: oauth2.AuthStyleInParams},
+	}, &oauth2.Token{
+		AccessToken:  "access-expired",
+		RefreshToken: endpoint.current,
+		TokenType:    "Bearer",
+		Expiry:       time.Now().Add(-time.Hour),
+	}))
+
+	results := refreshConcurrently(t, []*gatewayclient.Client{gateway}, owner, mcpID, 20)
+	require.Len(t, results, 20)
+	for _, token := range results {
+		require.Equal(t, "access-b", token)
+	}
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
+	require.NoError(t, err)
+	require.Equal(t, "access-b", stored.AccessToken)
+	require.Equal(t, "refresh-b", stored.RefreshToken)
+}

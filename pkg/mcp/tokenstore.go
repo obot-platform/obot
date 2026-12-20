@@ -80,6 +80,15 @@ type storageBackedTokenSource struct {
 	grantToken *oauth2.Token
 	// Retain rotated tokens across failed saves instead of refreshing with a consumed token.
 	source oauth2.TokenSource
+	// When the storage is a tokenStore, refreshes go through the gateway's per-token refresh lock instead of this
+	// source's own source, so that requests that each build a token source refresh an expired user grant only once.
+	lockedStore *tokenStore
+	httpClient  *http.Client
+	// A token the provider issued whose save failed, retried on the next call instead of refreshing with a consumed
+	// refresh token.
+	pendingToken   *oauth2.Token
+	pendingGrantID string
+	pendingConf    *oauth2.Config
 }
 
 // sharedGrantRefresher refreshes a vMCP's preconfigured OAuth grant for one connection, under the grant's refresh
@@ -436,18 +445,28 @@ func newStorageBackedTokenSource(tokenStorage TokenStorage, conf *oauth2.Config,
 		httpClient = strictEgressClient
 	}
 
-	ctx := withOAuthHTTPClient(context.Background(), httpClient)
-
-	return oauth2.ReuseTokenSource(tok, &storageBackedTokenSource{
+	ts := &storageBackedTokenSource{
 		tokenStorage: tokenStorage,
 		conf:         conf,
 		tok:          tok,
 		grantToken:   tok,
-		source:       conf.TokenSource(ctx, tok),
-	})
+		httpClient:   httpClient,
+	}
+	if store, ok := tokenStorage.(*tokenStore); ok {
+		ts.lockedStore = store
+	} else {
+		ctx := withOAuthHTTPClient(context.Background(), httpClient)
+		ts.source = conf.TokenSource(ctx, tok)
+	}
+
+	return oauth2.ReuseTokenSource(tok, ts)
 }
 
 func (ts *storageBackedTokenSource) Token() (*oauth2.Token, error) {
+	if ts.lockedStore != nil {
+		return ts.lockedToken()
+	}
+
 	tok, err := ts.source.Token()
 	if err != nil {
 		return nil, err
@@ -467,4 +486,65 @@ func (ts *storageBackedTokenSource) Token() (*oauth2.Token, error) {
 	}
 
 	return ts.tok, nil
+}
+
+// lockedToken refreshes the token under the gateway's per-token refresh lock, reading the stored token again once it
+// holds the lock so that a request that waited uses the token another request saved instead of refreshing the same
+// refresh token again.
+func (ts *storageBackedTokenSource) lockedToken() (*oauth2.Token, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), sharedGrantRefreshTimeout)
+	defer cancel()
+
+	t := ts.lockedStore
+	var result *oauth2.Token
+	err := t.gatewayClient.WithMCPOAuthRefreshLock(ctx, t.userID, t.mcpID, func(ctx context.Context, locked *gateway.MCPOAuthRefresh) error {
+		if ts.pendingToken != nil {
+			if err := locked.Save(ctx, t.mcpURL, t.tunnelName, ts.pendingGrantID, ts.pendingConf, ts.pendingToken); err != nil {
+				if errors.Is(err, gateway.ErrMCPOAuthGrantChanged) {
+					ts.pendingToken = nil
+				}
+				return fmt.Errorf("failed to store token: %w", err)
+			}
+			result = ts.pendingToken
+			ts.pendingToken = nil
+			ts.tok = result
+			return nil
+		}
+
+		current, err := locked.Token(ctx, t.mcpURL, t.tunnelName)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("failed to store token: %w: it was revoked", gateway.ErrMCPOAuthGrantChanged)
+		} else if err != nil {
+			return fmt.Errorf("failed to read the token: %w", err)
+		}
+		token := grantToken(current)
+		if token.Valid() {
+			// Another request refreshed it while this one waited.
+			result = token
+			ts.tok = result
+			return nil
+		}
+		if token.RefreshToken == "" {
+			return errNoRefreshToken
+		}
+		conf := grantOAuthConfig(current)
+		refreshed, err := conf.TokenSource(withOAuthHTTPClient(ctx, ts.httpClient), token).Token()
+		if err != nil {
+			// The refusal is returned as it is, so that the caller can tell a refused account (RefusedRefresh).
+			return err
+		}
+		if err := locked.Save(ctx, t.mcpURL, t.tunnelName, current.GrantID, conf, refreshed); err != nil {
+			ts.pendingToken = refreshed
+			ts.pendingGrantID = current.GrantID
+			ts.pendingConf = conf
+			return fmt.Errorf("failed to store token: %w", err)
+		}
+		result = refreshed
+		ts.tok = result
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
