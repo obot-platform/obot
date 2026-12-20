@@ -505,11 +505,11 @@ func TestK8sObjects_MCPContainerResources(t *testing.T) {
 		wantMemoryLimit   string
 	}{
 		{
-			name: "default requests 200Mi memory",
+			name: "default requests 100Mi memory",
 			server: ServerConfig{
 				Runtime: types.RuntimeContainerized,
 			},
-			wantMemoryRequest: "200Mi",
+			wantMemoryRequest: "100Mi",
 		},
 		{
 			name: "implicit defaults are capped by maximums",
@@ -520,18 +520,18 @@ func TestK8sObjects_MCPContainerResources(t *testing.T) {
 				Name: system.K8sSettingsName, Namespace: system.DefaultNamespace,
 				Spec: v1.K8sSettingsSpec{
 					MaxCPURequest:    new(resource.MustParse("5m")),
-					MaxMemoryRequest: new(resource.MustParse("128Mi")),
+					MaxMemoryRequest: new(resource.MustParse("64Mi")),
 				},
 			},
 			wantCPURequest:    "5m",
-			wantMemoryRequest: "128Mi",
+			wantMemoryRequest: "64Mi",
 		},
 		{
 			name: "uvx runtime uses standard MCP resources",
 			server: ServerConfig{
 				Runtime: types.RuntimeUVX,
 			},
-			wantMemoryRequest: "200Mi",
+			wantMemoryRequest: "100Mi",
 		},
 	}
 
@@ -581,6 +581,51 @@ func TestK8sObjects_MCPContainerResources(t *testing.T) {
 			}
 			if tt.wantMemoryLimit != "" && (!hasMemoryLimit || memoryLimit.String() != tt.wantMemoryLimit) {
 				t.Fatalf("memory limit = %q, want %q", memoryLimit.String(), tt.wantMemoryLimit)
+			}
+		})
+	}
+}
+
+func TestDefaultHostedMCPMemoryRequest(t *testing.T) {
+	t.Run("effective default does not exceed 100Mi", func(t *testing.T) {
+		defaults := EffectiveDefaultMCPResourceRequirements(v1.K8sSettingsSpec{})
+		wantMemory := resource.MustParse("100Mi")
+		if got := defaults.Requests[corev1.ResourceMemory]; got.Cmp(wantMemory) != 0 {
+			t.Fatalf("default memory request = %s, want %s", got.String(), wantMemory.String())
+		}
+		if got, want := defaults.Requests[corev1.ResourceCPU], defaultCPURequest; got.Cmp(want) != 0 {
+			t.Fatalf("default CPU request = %s, want %s", got.String(), want.String())
+		}
+		if len(defaults.Limits) != 0 {
+			t.Fatalf("default limits = %#v, want none", defaults.Limits)
+		}
+	})
+
+	for _, runtime := range []types.Runtime{
+		types.RuntimeContainerized,
+		types.RuntimeNPX,
+		types.RuntimeUVX,
+	} {
+		t.Run(string(runtime), func(t *testing.T) {
+			k := newTestKubernetesBackend(t)
+			server := testK8sServerConfig()
+			server.Runtime = runtime
+
+			objs, err := k.k8sObjects(t.Context(), server)
+			if err != nil {
+				t.Fatalf("k8sObjects() error = %v", err)
+			}
+
+			container := findContainer(t, findDeployment(t, objs, server.MCPServerName), "mcp")
+			wantMemory := resource.MustParse("100Mi")
+			if got := container.Resources.Requests[corev1.ResourceMemory]; got.Cmp(wantMemory) != 0 {
+				t.Fatalf("memory request = %s, want %s", got.String(), wantMemory.String())
+			}
+			if got, want := container.Resources.Requests[corev1.ResourceCPU], defaultCPURequest; got.Cmp(want) != 0 {
+				t.Fatalf("CPU request = %s, want %s", got.String(), want.String())
+			}
+			if limit, ok := container.Resources.Limits[corev1.ResourceMemory]; ok {
+				t.Fatalf("unexpected memory limit: %s", limit.String())
 			}
 		})
 	}

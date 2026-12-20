@@ -56,7 +56,7 @@ const (
 
 var (
 	remoteMemoryRequest     = resource.MustParse("100Mi")
-	defaultMCPMemoryRequest = resource.MustParse("200Mi")
+	defaultMCPMemoryRequest = resource.MustParse("100Mi")
 	defaultCPURequest       = resource.MustParse("10m")
 
 	// ValidPSALevels contains all valid Pod Security Admission levels
