@@ -124,6 +124,16 @@ func TestValidateDescription(t *testing.T) {
 			input:     strings.Repeat("x", 1025),
 			expectErr: true,
 		},
+		{
+			name:      "valid max length multibyte",
+			input:     strings.Repeat("説", 1024),
+			expectErr: false,
+		},
+		{
+			name:      "too long multibyte",
+			input:     strings.Repeat("説", 1025),
+			expectErr: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -206,6 +216,24 @@ func TestValidateFrontmatter(t *testing.T) {
 				Compatibility: strings.Repeat("x", 500),
 			},
 			expectErr: false,
+		},
+		{
+			name: "compatibility at max multibyte",
+			fm: Frontmatter{
+				Name:          "my-skill",
+				Description:   "A test skill.",
+				Compatibility: strings.Repeat("é", 500),
+			},
+			expectErr: false,
+		},
+		{
+			name: "compatibility too long multibyte",
+			fm: Frontmatter{
+				Name:          "my-skill",
+				Description:   "A test skill.",
+				Compatibility: strings.Repeat("é", 501),
+			},
+			expectErr: true,
 		},
 	}
 
