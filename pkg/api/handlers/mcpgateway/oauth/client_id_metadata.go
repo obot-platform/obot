@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"mime"
 	"net/http"
@@ -25,6 +26,13 @@ const (
 	maxClientIDMetadataDocumentBytes = 5 * 1024
 	clientMetadataFetchTimeout       = 5 * time.Second
 	clientMetadataCacheMaxEntries    = 1000
+	// Client metadata documents are public and inexpensive to retain. A minimum
+	// lifetime keeps token requests from depending on a live fetch when the
+	// document does not send usable cache headers.
+	clientMetadataCacheMinTTL = 5 * time.Minute
+	// A transient fetch failure must not invalidate an otherwise valid grant, so
+	// keep the last good document around for a bounded time after it expires.
+	clientMetadataCacheStaleTTL = 24 * time.Hour
 )
 
 var (
@@ -98,6 +106,10 @@ func (h *handler) resolveClientIDMetadataDocument(ctx context.Context, clientID 
 
 	doc, expiresAt, err := h.fetchClientIDMetadataDocument(ctx, clientID)
 	if err != nil {
+		if client, ok := h.getStaleCachedClientMetadata(clientID); ok {
+			slog.Warn("Using stale client metadata document after fetch failure", "clientID", clientID, "error", err)
+			return client, nil
+		}
 		return v1.OAuthClient{}, newOAuthError(ErrInvalidClient, err.Error(), "")
 	}
 
@@ -259,7 +271,20 @@ func (h *handler) getCachedClientMetadata(clientID string) (v1.OAuthClient, bool
 
 	entry, ok := h.clientMetadataCache[clientID]
 	if !ok || time.Now().After(entry.expiresAt) {
-		delete(h.clientMetadataCache, clientID)
+		return v1.OAuthClient{}, false
+	}
+	return entry.client, true
+}
+
+// getStaleCachedClientMetadata returns an expired document that may still be used
+// when a refresh fetch fails. It is only consulted after the live fetch errors, so
+// a successful fetch always replaces the stale copy.
+func (h *handler) getStaleCachedClientMetadata(clientID string) (v1.OAuthClient, bool) {
+	h.clientMetadataCacheLock.Lock()
+	defer h.clientMetadataCacheLock.Unlock()
+
+	entry, ok := h.clientMetadataCache[clientID]
+	if !ok || time.Now().After(entry.expiresAt.Add(clientMetadataCacheStaleTTL)) {
 		return v1.OAuthClient{}, false
 	}
 	return entry.client, true
@@ -267,7 +292,7 @@ func (h *handler) getCachedClientMetadata(clientID string) (v1.OAuthClient, bool
 
 func (h *handler) cacheClientMetadata(clientID string, client v1.OAuthClient, expiresAt time.Time) {
 	if expiresAt.IsZero() {
-		return
+		expiresAt = time.Now().Add(clientMetadataCacheMinTTL)
 	}
 
 	h.clientMetadataCacheLock.Lock()
@@ -275,7 +300,7 @@ func (h *handler) cacheClientMetadata(clientID string, client v1.OAuthClient, ex
 
 	now := time.Now()
 	for cachedClientID, entry := range h.clientMetadataCache {
-		if now.After(entry.expiresAt) {
+		if now.After(entry.expiresAt.Add(clientMetadataCacheStaleTTL)) {
 			delete(h.clientMetadataCache, cachedClientID)
 		}
 	}
