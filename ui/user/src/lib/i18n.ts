@@ -6,6 +6,7 @@ export { getLocale, locales, type Locale };
 // Names are shown in their own language so users can find theirs regardless of the current locale.
 export const LOCALE_NAMES: Record<Locale, string> = {
 	en: 'English',
+	fr: 'Français',
 	ja: '日本語',
 	ko: '한국어',
 	'zh-CN': '简体中文'
@@ -13,6 +14,7 @@ export const LOCALE_NAMES: Record<Locale, string> = {
 
 export const LOCALE_SHORTHAND: Record<Locale, string> = {
 	en: 'EN',
+	fr: 'FR',
 	ja: 'JA',
 	ko: 'KO',
 	'zh-CN': 'ZH-CN'
