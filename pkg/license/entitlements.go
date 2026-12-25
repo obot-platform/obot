@@ -38,6 +38,7 @@ var (
 		"/api/llm-proxy/",
 		"/api/skills",
 		"/api/skills/",
+		"/api/skill-stats",
 		"POST /api/devices/scans",
 	}
 

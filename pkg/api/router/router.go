@@ -475,6 +475,7 @@ func NewRouter(ctx context.Context, services *services.Services) (*Router, error
 
 	// Skills
 	mux.HandleFunc("GET /api/skills", skills.List)
+	mux.HandleFunc("GET /api/skill-stats", skills.Stats)
 	mux.HandleFunc("GET /api/skills/{id}", skills.Get)
 	mux.HandleFunc("GET /api/skills/{id}/download", skills.Download)
 	mux.HandleFunc("GET /api/skills/{id}/preview", skills.Preview)
