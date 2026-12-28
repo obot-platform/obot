@@ -33,6 +33,15 @@ func TestSubscriptionCredentialModes(t *testing.T) {
 			chatgpt: true,
 		},
 		{
+			name:    "ChatGPT subscription from codex exec",
+			headers: http.Header{"Authorization": {"Bearer eyJfixture.payload.signature"}, "User-Agent": {"codex_exec/0.177.4 (Mac OS 26.0.0; arm64)"}},
+			chatgpt: true,
+		},
+		{
+			name:    "codex exec API key",
+			headers: http.Header{"Authorization": {"Bearer sk-fixture"}, "User-Agent": {"codex_exec/0.177.4"}},
+		},
+		{
 			name:    "Codex API key",
 			headers: http.Header{"Authorization": {"Bearer sk-fixture"}, "User-Agent": {"codex_cli_rs/0.167.0"}},
 		},

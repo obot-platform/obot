@@ -130,6 +130,16 @@ func TestChatGPTSubscriptionCredentialAdmission(t *testing.T) {
 			subscription: true,
 		},
 		{
+			name:         "noninteractive codex exec UA",
+			headers:      http.Header{"User-Agent": {"codex_exec/0.177.4 (Mac OS 26.0.0; arm64)"}, "Authorization": {chatgptFixture}},
+			valid:        true,
+			subscription: true,
+		},
+		{
+			name:    "codex exec static OpenAI key",
+			headers: http.Header{"User-Agent": {"codex_exec/0.177.4"}, "Authorization": {"Bearer sk-fixture"}},
+		},
+		{
 			name:         "existing codex UA",
 			headers:      http.Header{"User-Agent": {"codex-cli/1"}, "Authorization": {chatgptFixture}, "Chatgpt-Account-Id": {"workspace"}},
 			valid:        true,

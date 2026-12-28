@@ -64,7 +64,7 @@ func subscriptionCredential(headers http.Header) (subscriptionCredentialValue, b
 	if len(agents) != 1 || len(auth[0]) <= 7 || !strings.EqualFold(auth[0][:7], "bearer ") || strings.ContainsAny(auth[0][7:], " \t\r\n,") {
 		return subscriptionCredentialValue{}, false
 	}
-	codexAgent := schemas.CodexCLI.Matches(strings.ReplaceAll(agents[0], "_", "-"))
+	codexAgent := llm.IsCodexCLIUserAgent(agents[0])
 	if codexAgent && schemas.ClaudeCLI.Matches(agents[0]) {
 		return subscriptionCredentialValue{}, false
 	}

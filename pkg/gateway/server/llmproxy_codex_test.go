@@ -109,41 +109,44 @@ func TestPublicCodexRecording(t *testing.T) {
 			path:   "v1/models?client_version=0.162.1&provider=anthropic",
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest(tc.method, "/api/llm-proxy/"+tc.path, strings.NewReader(tc.body))
-			r.SetPathValue("path", strings.Split(tc.path, "?")[0])
-			r.Header.Set("User-Agent", "codex_cli_rs/0.162.1")
-			r.Header.Set("Authorization", bearer)
-			r.Header.Set("ChatGPT-Account-ID", "workspace-fixture")
-			r.Header.Set(HeaderObotAPIKey, "gateway-fixture")
-			r.Header.Set("OpenAI-Organization", "caller-organization")
-			r.Header.Set("Cookie", "caller-cookie")
-			w := httptest.NewRecorder()
-			call := req
-			call.Request, call.ResponseWriter = r, w
-			require.NoError(t, proxy.proxy(call))
-			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-			select {
-			case sent := <-received:
-				require.Equal(t, "chatgpt.com", sent.Host)
-				require.Equal(t, bearer, sent.Header.Get("Authorization"))
-				require.Equal(t, "workspace-fixture", sent.Header.Get("ChatGPT-Account-ID"))
-				require.Empty(t, sent.Header.Get(HeaderObotAPIKey))
-				require.Empty(t, sent.Header.Get("OpenAI-Organization"))
-				require.Empty(t, sent.Header.Get("Cookie"))
-				if tc.method == http.MethodGet {
-					require.Equal(t, "/backend-api/codex/models?client_version=0.162.1", sent.URL.RequestURI())
-					require.Equal(t, "test", gjson.Get(w.Body.String(), "models.0.slug").String())
-					require.Equal(t, int64(1), gjson.Get(w.Body.String(), "models.#").Int())
-					require.Equal(t, "keep", gjson.Get(w.Body.String(), "models.0.model_instructions.instructions_template").String())
-					require.True(t, gjson.Get(w.Body.String(), "future_catalog").Bool())
-				} else {
-					require.Equal(t, "/backend-api/codex/responses", sent.URL.Path)
+		// Interactive Codex and noninteractive codex exec share the subscription path.
+		for _, userAgent := range []string{"codex_cli_rs/0.162.1", "codex_exec/0.177.4 (Mac OS 26.0.0; arm64)"} {
+			t.Run(tc.name+"/"+userAgent, func(t *testing.T) {
+				r := httptest.NewRequest(tc.method, "/api/llm-proxy/"+tc.path, strings.NewReader(tc.body))
+				r.SetPathValue("path", strings.Split(tc.path, "?")[0])
+				r.Header.Set("User-Agent", userAgent)
+				r.Header.Set("Authorization", bearer)
+				r.Header.Set("ChatGPT-Account-ID", "workspace-fixture")
+				r.Header.Set(HeaderObotAPIKey, "gateway-fixture")
+				r.Header.Set("OpenAI-Organization", "caller-organization")
+				r.Header.Set("Cookie", "caller-cookie")
+				w := httptest.NewRecorder()
+				call := req
+				call.Request, call.ResponseWriter = r, w
+				require.NoError(t, proxy.proxy(call))
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				select {
+				case sent := <-received:
+					require.Equal(t, "chatgpt.com", sent.Host)
+					require.Equal(t, bearer, sent.Header.Get("Authorization"))
+					require.Equal(t, "workspace-fixture", sent.Header.Get("ChatGPT-Account-ID"))
+					require.Empty(t, sent.Header.Get(HeaderObotAPIKey))
+					require.Empty(t, sent.Header.Get("OpenAI-Organization"))
+					require.Empty(t, sent.Header.Get("Cookie"))
+					if tc.method == http.MethodGet {
+						require.Equal(t, "/backend-api/codex/models?client_version=0.162.1", sent.URL.RequestURI())
+						require.Equal(t, "test", gjson.Get(w.Body.String(), "models.0.slug").String())
+						require.Equal(t, int64(1), gjson.Get(w.Body.String(), "models.#").Int())
+						require.Equal(t, "keep", gjson.Get(w.Body.String(), "models.0.model_instructions.instructions_template").String())
+						require.True(t, gjson.Get(w.Body.String(), "future_catalog").Bool())
+					} else {
+						require.Equal(t, "/backend-api/codex/responses", sent.URL.Path)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("no upstream request")
 				}
-			case <-time.After(time.Second):
-				t.Fatal("no upstream request")
-			}
-		})
+			})
+		}
 	}
 	t.Run("unexpected catalog is not forwarded", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/api/llm-proxy/v1/models?client_version=unexpected", nil)

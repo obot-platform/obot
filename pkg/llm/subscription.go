@@ -7,6 +7,12 @@ import (
 	"github.com/maximhq/bifrost/core/schemas"
 )
 
+var (
+	// codexCLI adds Codex's noninteractive client (codex_exec/...) to core's
+	// interactive identifiers (codex_cli_rs/..., codex-tui).
+	codexCLI = append(schemas.UserAgentIdentifiers{"codex-exec"}, schemas.CodexCLI...)
+)
+
 type subscriptionAttemptKey struct{}
 
 // SetSubscriptionAttempt classifies an engine-admitted attempt before access and
@@ -29,10 +35,15 @@ func IsClaudeSubscription(headers http.Header) bool {
 	return strings.HasPrefix(strings.ToLower(headers.Get("Authorization")), "bearer sk-ant-oat")
 }
 
+// IsCodexCLIUserAgent reports whether a User-Agent names a Codex CLI client.
+func IsCodexCLIUserAgent(userAgent string) bool {
+	return codexCLI.Matches(strings.ReplaceAll(userAgent, "_", "-"))
+}
+
 // IsChatGPTSubscription recognizes ChatGPT credentials from Codex CLI at the proxy boundary.
 // Core validates the full credential before inference; no JWT claims are trusted.
 func IsChatGPTSubscription(headers http.Header) bool {
-	return schemas.CodexCLI.Matches(strings.ReplaceAll(headers.Get("User-Agent"), "_", "-")) &&
+	return IsCodexCLIUserAgent(headers.Get("User-Agent")) &&
 		strings.HasPrefix(strings.ToLower(headers.Get("Authorization")), "bearer eyj")
 }
 
