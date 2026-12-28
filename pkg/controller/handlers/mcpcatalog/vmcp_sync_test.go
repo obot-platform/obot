@@ -1469,3 +1469,39 @@ func TestCatalogSyncReportsUnknownRuntimeInRemoteOnlyMode(t *testing.T) {
 	require.Contains(t, catalog.Status.SyncErrors[dir], "Typo")
 	require.Empty(t, catalog.Status.SkippedHostedEntries)
 }
+
+func TestCatalogSyncRemovesRemoteEntryChangedToHostedInRemoteOnlyMode(t *testing.T) {
+	dir := t.TempDir()
+	write := func(entry string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog.yaml"), []byte(entry), 0o600))
+	}
+	write(`- entryKey: search
+  name: Search
+  runtime: remote
+  remoteConfig: {fixedURL: "https://1.1.1.1/mcp"}
+`)
+
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	handler.mcpBackend = mcp.RuntimeBackendNone
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+
+	// Git changes the remote entry to a hosted runtime: the stored remote entry is no longer what Git defines.
+	write(`- entryKey: search
+  name: Search
+  runtime: npx
+  npxConfig: {package: search}
+`)
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+	require.Empty(t, catalog.Status.SyncErrors)
+
+	var entries v1.MCPServerCatalogEntryList
+	require.NoError(t, client.List(t.Context(), &entries))
+	require.Empty(t, entries.Items)
+}

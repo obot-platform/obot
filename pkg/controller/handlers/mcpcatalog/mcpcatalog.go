@@ -196,7 +196,18 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		objs, skippedRefs, duplicates, hostedSkipped, err := h.readMCPCatalogEntries(req.Ctx, mcpCatalog.Name, sourceURL, token, validationOptions)
 		maps.Copy(versionSkippedRefs, skippedRefs)
 		for _, name := range hostedSkipped {
-			hostedHeld = append(hostedHeld, &v1.MCPServerCatalogEntry{Name: name, Namespace: mcpCatalog.Namespace})
+			// Only a stored hosted entry of this source is held. One that was remote, or came from elsewhere, goes
+			// through the usual removal, since Git no longer defines it as it is stored.
+			var stored v1.MCPServerCatalogEntry
+			if err := req.Client.Get(req.Ctx, router.Key(mcpCatalog.Namespace, name), &stored); err != nil {
+				if apierrors.IsNotFound(err) {
+					continue
+				}
+				return fmt.Errorf("failed to get catalog entry %q: %w", name, err)
+			}
+			if stored.Spec.SourceURL == sourceURL && mcp.ErrHostedRuntimeUnavailable(h.mcpBackend, stored.Spec.Manifest.Runtime) != nil {
+				hostedHeld = append(hostedHeld, &stored)
+			}
 		}
 		if len(hostedSkipped) > 0 {
 			if mcpCatalog.Status.SkippedHostedEntries == nil {
