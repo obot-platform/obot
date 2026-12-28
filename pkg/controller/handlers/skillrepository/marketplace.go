@@ -4,10 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/obot-platform/obot/pkg/skillformat"
 )
 
 // marketplaceManifest holds the parts of a Claude Code .claude-plugin/marketplace.json that
@@ -64,6 +69,14 @@ func readManifestFile(baseDir, relPath string, v any) (bool, error) {
 	}
 	if !info.Mode().IsRegular() {
 		return false, fmt.Errorf("%s must be a regular file", relPath)
+	}
+	// Reject symlinked parent directories (e.g. a linked .claude-plugin/) that could point outside the clone.
+	realBase, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return false, fmt.Errorf("failed to resolve %s: %w", relPath, err)
+	}
+	if realFile, err := filepath.EvalSymlinks(filePath); err != nil || realFile != filepath.Join(realBase, filepath.FromSlash(relPath)) {
+		return false, fmt.Errorf("%s must not be reached through a symbolic link", relPath)
 	}
 
 	f, err := os.Open(filePath)
@@ -141,4 +154,80 @@ func pluginSourcePath(source json.RawMessage, pluginRoot string) (string, bool, 
 		return path.Join(pluginRoot, s), true, nil
 	}
 	return "", false, fmt.Errorf("unsupported source path %q: use a ./ path, or a bare name with metadata.pluginRoot", s)
+}
+
+// marketplaceSkillDirectories returns the sorted skill directories reached through the local plugins of
+// .claude-plugin/marketplace.json. found is false when the repository has no marketplace manifest.
+func marketplaceSkillDirectories(repoRoot string) ([]string, bool, error) {
+	var manifest marketplaceManifest
+	found, err := readManifestFile(repoRoot, ".claude-plugin/marketplace.json", &manifest)
+	if err != nil {
+		return nil, false, fmt.Errorf("invalid .claude-plugin/marketplace.json: %w", err)
+	}
+	if !found {
+		return nil, false, nil
+	}
+
+	seen := map[string]struct{}{}
+	for _, plugin := range manifest.Plugins {
+		dirs, err := pluginSkillDirectories(repoRoot, manifest.Metadata.PluginRoot, plugin)
+		if err != nil {
+			return nil, true, fmt.Errorf("marketplace plugin %q: %w", plugin.Name, err)
+		}
+		for _, dir := range dirs {
+			seen[dir] = struct{}{}
+		}
+	}
+
+	return slices.Sorted(maps.Keys(seen)), true, nil
+}
+
+// pluginSkillDirectories mirrors how Claude Code finds a plugin's skills: the default skills/ directory plus
+// any skills paths from the marketplace entry or plugin.json, or a SKILL.md at the plugin root when none exist.
+func pluginSkillDirectories(repoRoot, pluginRoot string, plugin marketplacePlugin) ([]string, error) {
+	sourcePath, local, err := pluginSourcePath(plugin.Source, pluginRoot)
+	if err != nil {
+		return nil, err
+	}
+	if !local {
+		slog.Info("skipping marketplace plugin with a remote source", "plugin", plugin.Name)
+		return nil, nil
+	}
+
+	pluginDir, err := resolveRepoDir(repoRoot, sourcePath)
+	if err != nil {
+		return nil, err
+	}
+
+	var pluginJSON pluginManifest
+	if _, err := readManifestFile(pluginDir, ".claude-plugin/plugin.json", &pluginJSON); err != nil {
+		return nil, err
+	}
+
+	var candidates []string
+	if info, err := os.Lstat(filepath.Join(pluginDir, "skills")); err == nil && info.IsDir() {
+		candidates = append(candidates, filepath.Join(pluginDir, "skills"))
+	}
+	for _, declared := range slices.Concat(plugin.Skills, pluginJSON.Skills) {
+		dir, err := resolveDirWithin(repoRoot, pluginDir, declared)
+		if err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, dir)
+	}
+	if len(candidates) == 0 {
+		if info, err := os.Lstat(filepath.Join(pluginDir, skillformat.SkillMainFile)); err == nil && info.Mode().IsRegular() {
+			return []string{pluginDir}, nil
+		}
+	}
+
+	var result []string
+	for _, candidate := range candidates {
+		dirs, err := discoverSkillDirectories(candidate)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, dirs...)
+	}
+	return result, nil
 }

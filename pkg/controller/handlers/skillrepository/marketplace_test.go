@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // writeFile creates rel under root, including any missing parent directories.
@@ -185,6 +186,19 @@ func TestReadManifestFile(t *testing.T) {
 		_, err := readManifestFile(root, ".claude-plugin/marketplace.json", &m)
 		require.Error(t, err)
 	})
+
+	t.Run("symlinked parent directory", func(t *testing.T) {
+		root := t.TempDir()
+		outside := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(outside, "marketplace.json"), []byte(`{"plugins":[]}`), 0o644))
+		if err := os.Symlink(outside, filepath.Join(root, ".claude-plugin")); err != nil {
+			t.Skip("symlinks not supported on this platform")
+		}
+
+		var m marketplaceManifest
+		_, err := readManifestFile(root, ".claude-plugin/marketplace.json", &m)
+		require.Error(t, err)
+	})
 }
 
 func TestResolveRepoDir(t *testing.T) {
@@ -226,4 +240,139 @@ func TestResolveRepoDir(t *testing.T) {
 		_, err := resolveRepoDir(root, "./link/inner")
 		require.Error(t, err)
 	})
+}
+
+func TestBuildSkillsFromMarketplace(t *testing.T) {
+	const manifestPath = ".claude-plugin/marketplace.json"
+
+	relPaths := func(t *testing.T, root string) []string {
+		t.Helper()
+		skills, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
+		require.NoError(t, err)
+		paths := make([]string, 0, len(skills))
+		for _, s := range skills {
+			paths = append(paths, s.Spec.RelativePath)
+		}
+		return paths
+	}
+	skill := func(t *testing.T, root, rel string) {
+		t.Helper()
+		createSkillDir(t, root, rel, filepath.Base(rel), "desc")
+	}
+
+	t.Run("local plugins only, eval copies excluded", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"plugins":[
+			{"name":"aiup-flyway","source":"./aiup-flyway"},
+			{"name":"aiup-jpa","source":"./aiup-jpa/"}]}`)
+		skill(t, root, "aiup-flyway/skills/flyway-schema")
+		skill(t, root, "aiup-jpa/skills/jpa-persistence")
+		skill(t, root, "evals/case1/layer-skills/flyway-schema")
+
+		assert.Equal(t, []string{"aiup-flyway/skills/flyway-schema", "aiup-jpa/skills/jpa-persistence"}, relPaths(t, root))
+	})
+
+	t.Run("root source listed by several plugins is deduplicated", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"plugins":[
+			{"name":"one","source":"./","skills":["./skills/a"]},
+			{"name":"two","source":"./","skills":["./skills/b"]}]}`)
+		skill(t, root, "skills/a")
+		skill(t, root, "skills/b")
+		skill(t, root, "template/x")
+
+		assert.Equal(t, []string{"skills/a", "skills/b"}, relPaths(t, root))
+	})
+
+	t.Run("bare name under pluginRoot", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"metadata":{"pluginRoot":"./plugins"},"plugins":[{"name":"fmt","source":"fmt"}]}`)
+		skill(t, root, "plugins/fmt/skills/s")
+
+		assert.Equal(t, []string{"plugins/fmt/skills/s"}, relPaths(t, root))
+	})
+
+	t.Run("plugin.json skills paths add to skills/", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"plugins":[{"name":"p","source":"./"}]}`)
+		writeFile(t, root, ".claude-plugin/plugin.json", `{"name":"p","skills":"./plugin/skills/"}`)
+		skill(t, root, "skills/a")
+		skill(t, root, "plugin/skills/b")
+		skill(t, root, "test/fixtures/skills/c")
+
+		assert.Equal(t, []string{"plugin/skills/b", "skills/a"}, relPaths(t, root))
+	})
+
+	t.Run("declared path is a skill directory", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"plugins":[{"name":"p","source":"./p","skills":"./extra/one"}]}`)
+		skill(t, root, "p/extra/one")
+		skill(t, root, "p/extra/two")
+
+		assert.Equal(t, []string{"p/extra/one"}, relPaths(t, root))
+	})
+
+	t.Run("plugin root SKILL.md", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"plugins":[{"name":"single","source":"./single"}]}`)
+		skill(t, root, "single")
+
+		assert.Equal(t, []string{"single"}, relPaths(t, root))
+	})
+
+	t.Run("remote sources skipped", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"plugins":[
+			{"name":"remote","source":{"source":"github","repo":"o/r"}},
+			{"name":"local","source":"./local"}]}`)
+		skill(t, root, "local/skills/a")
+		skill(t, root, "other/b")
+
+		assert.Equal(t, []string{"local/skills/a"}, relPaths(t, root))
+	})
+
+	t.Run("empty plugins", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"plugins":[]}`)
+		skill(t, root, "stray")
+
+		assert.Empty(t, relPaths(t, root))
+	})
+
+	errorCases := []struct {
+		name     string
+		manifest string
+	}{
+		{
+			name:     "invalid JSON",
+			manifest: `{"plugins":`,
+		},
+		{
+			name:     "source escapes repository",
+			manifest: `{"plugins":[{"name":"p","source":"./../outside"}]}`,
+		},
+		{
+			name:     "missing source directory",
+			manifest: `{"plugins":[{"name":"p","source":"./missing"}]}`,
+		},
+		{
+			name:     "missing declared skills path",
+			manifest: `{"plugins":[{"name":"p","source":"./p","skills":"./nope"}]}`,
+		},
+		{
+			name:     "bare name without pluginRoot",
+			manifest: `{"plugins":[{"name":"p","source":"p"}]}`,
+		},
+	}
+	for _, tt := range errorCases {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, manifestPath, tt.manifest)
+			skill(t, root, "p/skills/a")
+
+			skills, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
+			require.Error(t, err)
+			assert.Empty(t, skills)
+		})
+	}
 }

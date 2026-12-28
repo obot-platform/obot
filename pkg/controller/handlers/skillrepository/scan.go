@@ -25,9 +25,15 @@ const (
 )
 
 func buildSkillsFromRepository(repoRoot string, repo *v1.SkillRepository, commitSHA string, indexedAt metav1.Time) ([]*v1.Skill, error) {
-	directories, err := discoverSkillDirectories(repoRoot)
+	directories, found, err := marketplaceSkillDirectories(repoRoot)
 	if err != nil {
 		return nil, err
+	}
+	if !found {
+		directories, err = discoverSkillDirectories(repoRoot)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	result := make([]*v1.Skill, 0, len(directories))
