@@ -7,7 +7,10 @@ export interface JSONSchema {
 	description?: string;
 	default?: unknown;
 	enum?: unknown[];
+	// Display labels for enum, by index; MCP elicitation's legacy titled enum.
+	enumNames?: string[];
 	const?: unknown;
+	oneOf?: JSONSchema[];
 	properties?: Record<string, JSONSchema>;
 	required?: string[];
 	items?: JSONSchema;
@@ -457,4 +460,26 @@ export function supportsGeneratedForm(schema: JSONSchema): boolean {
 		return Object.values(schema.properties ?? {}).every(supportsGeneratedForm);
 	}
 	return type !== 'array' || !schema.items || supportsGeneratedForm(schema.items);
+}
+
+// withTitledEnums rewrites MCP elicitation's titled single-select fields, a oneOf of { const, title }, as an enum with
+// enumNames, which the generated form renders and validates.
+export function withTitledEnums(schema: JSONSchema): JSONSchema {
+	if (!schema.properties) return schema;
+	const properties: Record<string, JSONSchema> = {};
+	for (const [name, property] of Object.entries(schema.properties)) {
+		const options = property.oneOf;
+		if (!options?.length || options.some((option) => option.const === undefined)) {
+			properties[name] = property;
+			continue;
+		}
+		const titled: JSONSchema = {
+			...property,
+			enum: options.map((option) => option.const),
+			enumNames: options.map((option) => option.title ?? String(option.const))
+		};
+		delete titled.oneOf;
+		properties[name] = titled;
+	}
+	return { ...schema, properties };
 }

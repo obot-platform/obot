@@ -4,6 +4,7 @@
 	import CommunitySignUpForm from '$lib/components/admin/license/CommunitySignUpForm.svelte';
 	import CommunitySignupPanel from '$lib/components/admin/license/CommunitySignupPanel.svelte';
 	import Chat from '$lib/components/mcp/tester/Chat.svelte';
+	import ElicitationPrompt from '$lib/components/mcp/tester/ElicitationPrompt.svelte';
 	import LogsInspector from '$lib/components/mcp/tester/LogsInspector.svelte';
 	import PromptsInspector from '$lib/components/mcp/tester/PromptsInspector.svelte';
 	import ResourcesInspector from '$lib/components/mcp/tester/ResourcesInspector.svelte';
@@ -232,6 +233,11 @@
 				</button>
 			{/each}
 		</nav>
+
+		<!-- A server's request for input blocks the operation that raised it, whichever tab started it. -->
+		{#if session}
+			<ElicitationPrompt {session} {serverName} />
+		{/if}
 
 		{#if activeSection === 'logs'}
 			<section class={CARD_CLASS}>

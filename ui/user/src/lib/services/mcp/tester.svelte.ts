@@ -12,11 +12,15 @@ import {
 	StreamableHTTPError
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
+	ElicitRequestSchema,
 	ErrorCode,
 	ListPromptsResultSchema,
 	ListResourcesResultSchema,
 	McpError,
 	type CallToolResult,
+	type ElicitRequestFormParams,
+	type ElicitRequestParams,
+	type ElicitResult,
 	type GetPromptResult,
 	type Implementation,
 	type Prompt,
@@ -26,6 +30,13 @@ import {
 	type ResourceContents,
 	type Tool
 } from '@modelcontextprotocol/sdk/types.js';
+
+// A server's request for input from the user, answered through the tester's prompt.
+export interface TesterElicitation {
+	id: number;
+	message: string;
+	requestedSchema: ElicitRequestFormParams['requestedSchema'];
+}
 
 export type TesterSection = 'chat' | 'tools' | 'prompts' | 'resources' | 'logs';
 export type TesterCapabilitySection = Extract<TesterSection, 'tools' | 'prompts' | 'resources'>;
@@ -421,6 +432,11 @@ export class MCPTesterSession {
 	});
 	stagedContext = $state<StagedTesterContext[]>([]);
 	inspectors = $state<TesterInspectorStates>(emptyInspectorStates());
+	elicitations = $state<TesterElicitation[]>([]);
+	// Resolvers of pending input requests, not UI state; elicitations above is what renders.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	readonly #elicitationAnswers = new Map<number, (result: ElicitResult) => void>();
+	#nextElicitationID = 0;
 
 	constructor(server: MCPCatalogServer, clientInfo: Implementation, fetcher: typeof fetch = fetch) {
 		this.server = server;
@@ -444,7 +460,13 @@ export class MCPTesterSession {
 
 	#createConnection(): { client: TesterClient; transport: LoggingTransport } {
 		const origin = typeof window === 'undefined' ? 'http://localhost' : window.location.origin;
-		const client = new TesterClient(this.#clientInfo, { capabilities: {} });
+		// Only form mode: the tester cannot open and track a URL flow.
+		const client = new TesterClient(this.#clientInfo, {
+			capabilities: { elicitation: { form: {} } }
+		});
+		client.setRequestHandler(ElicitRequestSchema, (request, extra) =>
+			this.#askUser(request.params, extra.signal)
+		);
 		// The endpoint is immutable connection configuration, not reactive UI state.
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
 		const endpoint = new URL(`/mcp-connect/${encodeURIComponent(this.server.id)}`, origin);
@@ -455,7 +477,40 @@ export class MCPTesterSession {
 		return { client, transport: new LoggingTransport(transport, this.log) };
 	}
 
+	get activeElicitation(): TesterElicitation | undefined {
+		return this.elicitations[0];
+	}
+
+	respondToElicitation(id: number, result: ElicitResult): void {
+		const answer = this.#elicitationAnswers.get(id);
+		if (!answer) return;
+		this.#elicitationAnswers.delete(id);
+		this.elicitations = this.elicitations.filter((elicitation) => elicitation.id !== id);
+		answer(result);
+	}
+
+	#askUser(params: ElicitRequestParams, signal: AbortSignal): Promise<ElicitResult> {
+		if (params.mode === 'url') return Promise.resolve({ action: 'decline' });
+		const id = ++this.#nextElicitationID;
+		return new Promise((resolve) => {
+			this.#elicitationAnswers.set(id, resolve);
+			this.elicitations = [
+				...this.elicitations,
+				{ id, message: params.message, requestedSchema: params.requestedSchema }
+			];
+			signal.addEventListener('abort', () => this.respondToElicitation(id, { action: 'cancel' }), {
+				once: true
+			});
+		});
+	}
+
+	// Pending requests belong to the operation that raised them; the tester runs one at a time.
+	#cancelElicitations(): void {
+		for (const { id } of this.elicitations) this.respondToElicitation(id, { action: 'cancel' });
+	}
+
 	async #resetConnection(): Promise<void> {
+		this.#cancelElicitations();
 		this.transport.detach();
 		await this.client.close();
 		this.log.clear();
@@ -720,6 +775,8 @@ export class MCPTesterSession {
 		const started = performance.now();
 		const capture = this.transport.captureResponse('tools/call');
 		try {
+			// shortcut: the SDK's 60s request timeout keeps running while the user answers an input request; pause it
+			// or raise it for that call if confirmations time out in practice.
 			const value = (await this.client.callTool({ name, arguments: args }, undefined, {
 				signal
 			})) as CallToolResult;
@@ -737,6 +794,7 @@ export class MCPTesterSession {
 			};
 		} finally {
 			capture.dispose();
+			this.#cancelElicitations();
 		}
 	}
 
@@ -854,6 +912,7 @@ export class MCPTesterSession {
 	close(): void {
 		if (this.status === 'closed') return;
 		this.cancelActiveWorkflow();
+		this.#cancelElicitations();
 		this.activeWorkflow = undefined;
 		void this.client.close();
 		this.cache = {

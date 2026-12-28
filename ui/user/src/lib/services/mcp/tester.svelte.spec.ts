@@ -499,7 +499,7 @@ describe('MCPTesterSession', () => {
 		expect(normalizeTesterSection('resources')).toBe('resources');
 	});
 
-	it('uses the official SDK with tester identity, no capabilities, and memory-only state', async () => {
+	it('uses the official SDK with tester identity, form elicitation only, and memory-only state', async () => {
 		const fetcher = readyFetch();
 		const localGet = vi.spyOn(Storage.prototype, 'getItem');
 		const localSet = vi.spyOn(Storage.prototype, 'setItem');
@@ -524,7 +524,7 @@ describe('MCPTesterSession', () => {
 			name: 'obot-mcp-tester',
 			version: '1.2.3'
 		});
-		expect(initialize.params?.capabilities).toEqual({});
+		expect(initialize.params?.capabilities).toEqual({ elicitation: { form: {} } });
 		expect(new URL(String(initializeCall?.[0])).searchParams.get('method')).toBe('initialize');
 		expect(initializeCall?.[1]?.credentials).toBe('same-origin');
 		expect(localGet).not.toHaveBeenCalled();
@@ -1012,4 +1012,113 @@ describe('deferred tester authorization', () => {
 			}
 		}
 	);
+});
+
+// elicitingFetch answers tools/call with an SSE stream that asks the client to confirm, then sends the tool's result
+// once the client answers, the way a server that gates a write on user confirmation does.
+function elicitingFetch() {
+	const answers: Array<Record<string, unknown>> = [];
+	let finish: ((answer: Record<string, unknown>) => void) | undefined;
+	const encoder = new TextEncoder();
+	const fetcher = readyFetch({ tools: {} }, (request) => {
+		if (request.method === 'tools/call') {
+			const callID = request.id;
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					const send = (message: unknown) =>
+						controller.enqueue(
+							encoder.encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`)
+						);
+					send({
+						jsonrpc: '2.0',
+						id: 'confirm-1',
+						method: 'elicitation/create',
+						params: {
+							mode: 'form',
+							message: 'Trash this file?',
+							requestedSchema: {
+								type: 'object',
+								properties: { confirm: { type: 'boolean', title: 'Confirm' } },
+								required: ['confirm']
+							}
+						}
+					});
+					finish = (answer) => {
+						const accepted =
+							answer.action === 'accept' &&
+							(answer.content as Record<string, unknown> | undefined)?.confirm === true;
+						send({
+							jsonrpc: '2.0',
+							id: callID,
+							result: { content: [{ type: 'text', text: accepted ? 'trashed' : 'kept' }] }
+						});
+						controller.close();
+					};
+				}
+			});
+			return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+		}
+		if (request.id === 'confirm-1' && 'result' in request) {
+			const answer = (request as unknown as { result: Record<string, unknown> }).result;
+			answers.push(answer);
+			finish?.(answer);
+			return new Response(null, { status: 202 });
+		}
+	});
+	return { fetcher, answers };
+}
+
+describe('form elicitation', () => {
+	it('asks the user and returns their accepted answer to the server', async () => {
+		const { fetcher, answers } = elicitingFetch();
+		const session = new MCPTesterSession(server, { name: 'tester', version: 'test' }, fetcher);
+		await session.initialize();
+
+		const pending = session.callTool('trash_file', {});
+		await vi.waitFor(() => expect(session.activeElicitation).toBeDefined());
+		expect(session.activeElicitation?.message).toBe('Trash this file?');
+		expect(session.activeElicitation?.requestedSchema.properties).toHaveProperty('confirm');
+
+		session.respondToElicitation(session.activeElicitation!.id, {
+			action: 'accept',
+			content: { confirm: true }
+		});
+		const result = await pending;
+
+		expect(answers).toEqual([{ action: 'accept', content: { confirm: true } }]);
+		expect(result.value?.content).toEqual([{ type: 'text', text: 'trashed' }]);
+		expect(session.activeElicitation).toBeUndefined();
+		session.close();
+	});
+
+	it('returns a declined answer without content', async () => {
+		const { fetcher, answers } = elicitingFetch();
+		const session = new MCPTesterSession(server, { name: 'tester', version: 'test' }, fetcher);
+		await session.initialize();
+
+		const pending = session.callTool('trash_file', {});
+		await vi.waitFor(() => expect(session.activeElicitation).toBeDefined());
+		session.respondToElicitation(session.activeElicitation!.id, { action: 'decline' });
+		const result = await pending;
+
+		expect(answers).toEqual([{ action: 'decline' }]);
+		expect(result.value?.content).toEqual([{ type: 'text', text: 'kept' }]);
+		session.close();
+	});
+
+	it('cancels a pending request when the tool call is cancelled', async () => {
+		const { fetcher, answers } = elicitingFetch();
+		const session = new MCPTesterSession(server, { name: 'tester', version: 'test' }, fetcher);
+		await session.initialize();
+
+		const pending = session.callTool('trash_file', {});
+		await vi.waitFor(() => expect(session.activeElicitation).toBeDefined());
+		session.cancelActiveWorkflow();
+		const result = await pending;
+
+		expect(result.status).toBe('cancelled');
+		expect(session.activeElicitation).toBeUndefined();
+		await vi.waitFor(() => expect(answers).toEqual([{ action: 'cancel' }]));
+		session.close();
+	});
 });

@@ -297,7 +297,8 @@
 				{/if}
 				{#each schema.enum as option, index (index)}
 					<option value={index} selected={index === enumIndex}
-						>{typeof option === 'string' ? option : JSON.stringify(option)}</option
+						>{schema.enumNames?.[index] ??
+							(typeof option === 'string' ? option : JSON.stringify(option))}</option
 					>
 				{/each}
 			</select>
