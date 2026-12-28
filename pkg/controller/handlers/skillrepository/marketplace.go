@@ -159,29 +159,33 @@ func pluginSourcePath(source json.RawMessage, pluginRoot string) (string, bool, 
 }
 
 // marketplaceSkillDirectories returns the sorted skill directories reached through the local plugins of
-// .claude-plugin/marketplace.json. found is false when the repository has no marketplace manifest.
-func marketplaceSkillDirectories(repoRoot string) ([]string, bool, error) {
+// .claude-plugin/marketplace.json. found is false when the repository has no marketplace manifest. A plugin
+// that cannot be read is skipped and described in warnings, as Claude Code fails only that plugin; an
+// unreadable or invalid marketplace.json is an error.
+func marketplaceSkillDirectories(repoRoot string) (dirs, warnings []string, found bool, err error) {
 	var manifest marketplaceManifest
-	found, err := readManifestFile(repoRoot, ".claude-plugin/marketplace.json", &manifest)
+	found, err = readManifestFile(repoRoot, ".claude-plugin/marketplace.json", &manifest)
 	if err != nil {
-		return nil, false, fmt.Errorf("invalid .claude-plugin/marketplace.json: %w", err)
+		return nil, nil, false, fmt.Errorf("invalid .claude-plugin/marketplace.json: %w", err)
 	}
 	if !found {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 
 	seen := map[string]struct{}{}
 	for _, plugin := range manifest.Plugins {
-		dirs, err := pluginSkillDirectories(repoRoot, manifest.Metadata.PluginRoot, plugin)
+		pluginDirs, err := pluginSkillDirectories(repoRoot, manifest.Metadata.PluginRoot, plugin)
 		if err != nil {
-			return nil, true, fmt.Errorf("marketplace plugin %q: %w", plugin.Name, err)
+			slog.Warn("skipping marketplace plugin", "plugin", plugin.Name, "error", err)
+			warnings = append(warnings, fmt.Sprintf("skipped marketplace plugin %q: %v", plugin.Name, err))
+			continue
 		}
-		for _, dir := range dirs {
+		for _, dir := range pluginDirs {
 			seen[dir] = struct{}{}
 		}
 	}
 
-	return slices.Sorted(maps.Keys(seen)), true, nil
+	return slices.Sorted(maps.Keys(seen)), warnings, true, nil
 }
 
 // pluginSkillDirectories mirrors how Claude Code finds a plugin's skills: the default skills/ directory plus

@@ -71,7 +71,7 @@ As in Claude Code, each of these directories either is a skill itself or holds o
 
 Plugins that come from another repository or package, such as `github`, `url`, `git-subdir`, or `npm` sources, are skipped.
 
-If the manifest is invalid, or a plugin path is missing, outside the repository, or a symbolic link, the sync fails and the previously indexed skills remain available. The sync status shows the error.
+If `marketplace.json` itself is invalid, the sync fails and the previously indexed skills remain available. If a single plugin cannot be read, for example because its path is missing, outside the repository, or a symbolic link, or its `plugin.json` is invalid, Obot skips that plugin and indexes the rest. The source then shows a warning naming the skipped plugin, and that plugin's skills are removed until it is fixed.
 
 When an existing source gains a marketplace manifest, or Obot is upgraded to a version with this behavior, skills that are not reached through the manifest are removed on the next sync. Access policies that name one of those skills individually stop matching it; policies that cover the whole source or all skills are unaffected.
 

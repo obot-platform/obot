@@ -667,7 +667,7 @@ func TestRecordSuccess(t *testing.T) {
 	// Persist the initial status
 	require.NoError(t, c.Status().Update(ctx, repo))
 
-	err := h.recordSuccess(ctx, c, "default", "repo1", "sha256abc", 5)
+	err := h.recordSuccess(ctx, c, "default", "repo1", "sha256abc", 5, "")
 	require.NoError(t, err)
 
 	var updated v1.SkillRepository
@@ -851,4 +851,47 @@ func TestMaterializeSkillSource(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "symbolic link")
 	})
+}
+
+func TestSyncMarketplaceBrokenPluginWarns(t *testing.T) {
+	repo := newSkillRepository()
+	c := newFakeClient(t, repo)
+
+	fetched := createFetchedRepo(t, map[string]string{"good/skills/skill-a": "Skill A"})
+	// createFetchedRepo names skills after their directory path; give this one a valid name.
+	require.NoError(t, os.WriteFile(filepath.Join(fetched.RepoRoot, "good/skills/skill-a/SKILL.md"),
+		[]byte("---\nname: skill-a\ndescription: Skill A\n---\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(fetched.RepoRoot, ".claude-plugin"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(fetched.RepoRoot, ".claude-plugin/marketplace.json"),
+		[]byte(`{"plugins":[{"name":"broken","source":"./missing"},{"name":"good","source":"./good"}]}`), 0o644))
+
+	h := &Handler{
+		gatewayClient: newTestGatewayClient(t),
+		fetcher: &mockFetcher{
+			fetchFn: func(_ context.Context, _, _, _ string) (*fetchedRepository, error) {
+				return fetched, nil
+			},
+		},
+		now: time.Now,
+	}
+	req := router.Request{
+		Client:    c,
+		Object:    repo,
+		Ctx:       t.Context(),
+		Namespace: repo.Namespace,
+		Name:      repo.Name,
+		Key:       repo.Namespace + "/" + repo.Name,
+	}
+	require.NoError(t, h.Sync(req, &router.ResponseWrapper{}))
+
+	var updated v1.SkillRepository
+	require.NoError(t, c.Get(t.Context(), kclient.ObjectKey{Namespace: "default", Name: "repo1"}, &updated))
+	assert.Contains(t, updated.Status.SyncError, `"broken"`)
+	assert.Equal(t, "abc123def456", updated.Status.ResolvedCommitSHA)
+	assert.Equal(t, 1, updated.Status.DiscoveredSkillCount)
+
+	var skills v1.SkillList
+	require.NoError(t, c.List(t.Context(), &skills, kclient.InNamespace("default")))
+	require.Len(t, skills.Items, 1)
+	assert.Equal(t, "good/skills/skill-a", skills.Items[0].Spec.RelativePath)
 }

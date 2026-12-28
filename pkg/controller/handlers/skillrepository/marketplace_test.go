@@ -258,8 +258,9 @@ func TestBuildSkillsFromMarketplace(t *testing.T) {
 
 	relPaths := func(t *testing.T, root string) []string {
 		t.Helper()
-		skills, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
+		skills, warnings, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
 		require.NoError(t, err)
+		assert.Empty(t, warnings)
 		paths := make([]string, 0, len(skills))
 		for _, s := range skills {
 			paths = append(paths, s.Spec.RelativePath)
@@ -342,7 +343,7 @@ func TestBuildSkillsFromMarketplace(t *testing.T) {
 		assert.Equal(t, []string{"local/skills/a"}, relPaths(t, root))
 	})
 
-	t.Run("symlinked default skills directory fails the sync", func(t *testing.T) {
+	t.Run("symlinked default skills directory skips the plugin with a warning", func(t *testing.T) {
 		root := t.TempDir()
 		writeFile(t, root, manifestPath, `{"plugins":[{"name":"p","source":"./p"}]}`)
 		skill(t, root, "shared/a")
@@ -351,8 +352,11 @@ func TestBuildSkillsFromMarketplace(t *testing.T) {
 			t.Skip("symlinks not supported on this platform")
 		}
 
-		_, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
-		require.Error(t, err)
+		skills, warnings, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
+		require.NoError(t, err)
+		assert.Empty(t, skills)
+		require.Len(t, warnings, 1)
+		assert.Contains(t, warnings[0], `"p"`)
 	})
 
 	t.Run("only one level below skills directories", func(t *testing.T) {
@@ -375,40 +379,56 @@ func TestBuildSkillsFromMarketplace(t *testing.T) {
 		assert.Empty(t, relPaths(t, root))
 	})
 
-	errorCases := []struct {
-		name     string
-		manifest string
+	t.Run("invalid marketplace.json fails", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"plugins":`)
+		skill(t, root, "p/skills/a")
+
+		skills, _, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
+		require.Error(t, err)
+		assert.Empty(t, skills)
+	})
+
+	brokenPlugins := []struct {
+		name   string
+		plugin string
 	}{
 		{
-			name:     "invalid JSON",
-			manifest: `{"plugins":`,
+			name:   "source escapes repository",
+			plugin: `{"name":"bad","source":"./../outside"}`,
 		},
 		{
-			name:     "source escapes repository",
-			manifest: `{"plugins":[{"name":"p","source":"./../outside"}]}`,
+			name:   "missing source directory",
+			plugin: `{"name":"bad","source":"./missing"}`,
 		},
 		{
-			name:     "missing source directory",
-			manifest: `{"plugins":[{"name":"p","source":"./missing"}]}`,
+			name:   "missing declared skills path",
+			plugin: `{"name":"bad","source":"./bad","skills":"./nope"}`,
 		},
 		{
-			name:     "missing declared skills path",
-			manifest: `{"plugins":[{"name":"p","source":"./p","skills":"./nope"}]}`,
+			name:   "bare name without pluginRoot",
+			plugin: `{"name":"bad","source":"bad"}`,
 		},
 		{
-			name:     "bare name without pluginRoot",
-			manifest: `{"plugins":[{"name":"p","source":"p"}]}`,
+			name:   "invalid plugin.json",
+			plugin: `{"name":"bad","source":"./badjson"}`,
 		},
 	}
-	for _, tt := range errorCases {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, tt := range brokenPlugins {
+		t.Run(tt.name+" skips only that plugin", func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, manifestPath, tt.manifest)
-			skill(t, root, "p/skills/a")
+			writeFile(t, root, manifestPath, `{"plugins":[`+tt.plugin+`,{"name":"good","source":"./good"}]}`)
+			writeFile(t, root, "badjson/.claude-plugin/plugin.json", `{"skills":`)
+			skill(t, root, "bad/skills/a")
+			skill(t, root, "badjson/skills/b")
+			skill(t, root, "good/skills/c")
 
-			skills, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
-			require.Error(t, err)
-			assert.Empty(t, skills)
+			skills, warnings, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
+			require.NoError(t, err)
+			require.Len(t, skills, 1)
+			assert.Equal(t, "good/skills/c", skills[0].Spec.RelativePath)
+			require.Len(t, warnings, 1)
+			assert.Contains(t, warnings[0], `"bad"`)
 		})
 	}
 }

@@ -24,15 +24,17 @@ const (
 	maxSkillMDBytes = 1024 * 1024
 )
 
-func buildSkillsFromRepository(repoRoot string, repo *v1.SkillRepository, commitSHA string, indexedAt metav1.Time) ([]*v1.Skill, error) {
-	directories, found, err := marketplaceSkillDirectories(repoRoot)
+// buildSkillsFromRepository indexes the repository's skills. warnings describe marketplace plugins that were
+// skipped while the rest of the repository was indexed.
+func buildSkillsFromRepository(repoRoot string, repo *v1.SkillRepository, commitSHA string, indexedAt metav1.Time) ([]*v1.Skill, []string, error) {
+	directories, warnings, found, err := marketplaceSkillDirectories(repoRoot)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !found {
 		directories, err = discoverSkillDirectories(repoRoot)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -40,18 +42,18 @@ func buildSkillsFromRepository(repoRoot string, repo *v1.SkillRepository, commit
 	for _, dir := range directories {
 		relPath, err := filepath.Rel(repoRoot, dir)
 		if err != nil {
-			return nil, fmt.Errorf("failed to determine repository-relative skill path: %w", err)
+			return nil, nil, fmt.Errorf("failed to determine repository-relative skill path: %w", err)
 		}
 		relPath = filepath.ToSlash(relPath)
 
 		skill, err := buildSkill(dir, relPath, repo, commitSHA, indexedAt)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		result = append(result, skill)
 	}
 
-	return result, nil
+	return result, warnings, nil
 }
 
 func discoverSkillDirectories(repoRoot string) ([]string, error) {

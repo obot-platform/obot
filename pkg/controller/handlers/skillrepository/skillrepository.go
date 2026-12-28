@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/obot-platform/nah/pkg/router"
@@ -86,7 +87,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	defer fetched.Cleanup()
 
 	now := metav1.NewTime(h.now())
-	skills, err := buildSkillsFromRepository(fetched.RepoRoot, repo, fetched.CommitSHA, now)
+	skills, warnings, err := buildSkillsFromRepository(fetched.RepoRoot, repo, fetched.CommitSHA, now)
 	if err != nil {
 		if statusErr := h.recordFailure(req.Ctx, req.Client, namespace, repo.Name, err); statusErr != nil {
 			return statusErr
@@ -103,7 +104,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		return nil
 	}
 
-	if err := h.recordSuccess(req.Ctx, req.Client, namespace, repo.Name, fetched.CommitSHA, len(skills)); err != nil {
+	if err := h.recordSuccess(req.Ctx, req.Client, namespace, repo.Name, fetched.CommitSHA, len(skills), strings.Join(warnings, "; ")); err != nil {
 		return err
 	}
 
@@ -178,14 +179,16 @@ func (h *Handler) recordFailure(ctx context.Context, c kclient.Client, namespace
 	return c.Status().Update(ctx, &repo)
 }
 
-func (h *Handler) recordSuccess(ctx context.Context, c kclient.Client, namespace, name, commitSHA string, skillCount int) error {
+// recordSuccess stores the synced commit. warning, when set, is shown as the sync error for skills that were
+// skipped even though the sync completed.
+func (h *Handler) recordSuccess(ctx context.Context, c kclient.Client, namespace, name, commitSHA string, skillCount int, warning string) error {
 	var repo v1.SkillRepository
 	if err := c.Get(ctx, router.Key(namespace, name), &repo); err != nil {
 		return fmt.Errorf("failed to reload skill repository: %w", err)
 	}
 
 	repo.Status.LastSyncTime = metav1.NewTime(h.now())
-	repo.Status.SyncError = ""
+	repo.Status.SyncError = warning
 	repo.Status.ResolvedCommitSHA = commitSHA
 	repo.Status.DiscoveredSkillCount = skillCount
 	return c.Status().Update(ctx, &repo)
