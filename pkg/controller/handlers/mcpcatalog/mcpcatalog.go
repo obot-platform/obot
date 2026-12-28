@@ -170,6 +170,9 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	}()
 
 	toAdd := make([]kclient.Object, 0)
+	// hostedHeld are the stored hosted entries of the sources, which remote-only mode does not sync. They are kept
+	// rather than removed, so that they stay listed as unavailable and are unchanged if the backend is switched back.
+	var hostedHeld []kclient.Object
 	versionSkippedRefs := make(map[string]struct{})
 	duplicateKeys := make(map[sourceEntryKey]struct{})
 	mcpCatalog.Status.SyncErrors = make(map[string]string)
@@ -192,11 +195,14 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 		}
 		objs, skippedRefs, duplicates, hostedSkipped, err := h.readMCPCatalogEntries(req.Ctx, mcpCatalog.Name, sourceURL, token, validationOptions)
 		maps.Copy(versionSkippedRefs, skippedRefs)
-		if hostedSkipped > 0 {
+		for _, name := range hostedSkipped {
+			hostedHeld = append(hostedHeld, &v1.MCPServerCatalogEntry{Name: name, Namespace: mcpCatalog.Namespace})
+		}
+		if len(hostedSkipped) > 0 {
 			if mcpCatalog.Status.SyncWarnings == nil {
 				mcpCatalog.Status.SyncWarnings = make(map[string]string)
 			}
-			mcpCatalog.Status.SyncWarnings[sourceURL] = fmt.Sprintf("This source includes %d hosted MCP server(s), which are not displayed in this remote-only Obot instance.", hostedSkipped)
+			mcpCatalog.Status.SyncWarnings[sourceURL] = fmt.Sprintf("This source includes %d hosted MCP server(s), which are not displayed in this remote-only Obot instance.", len(hostedSkipped))
 		}
 		maps.Copy(duplicateKeys, duplicates)
 		if err != nil {
@@ -228,7 +234,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	// deleted once the whole sync succeeds.
 	var removedEntries map[string]struct{}
 	if len(mcpCatalog.Status.SyncErrors) == 0 {
-		removed, err := removedCatalogEntries(req.Ctx, req.Client, mcpCatalog, toAdd)
+		removed, err := removedCatalogEntries(req.Ctx, req.Client, mcpCatalog, append(slices.Clone(toAdd), hostedHeld...))
 		if err != nil {
 			return err
 		}
@@ -298,7 +304,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			// The old object of a renamed entry holds its assignment until the move takes it, so it is kept this pass:
 			// deleting or detaching it first would leave a moment with no assignment, when a tunnel change could pass its
 			// checks, and would lose an administrator's change made before the move.
-			kept := slices.Clone(toAdd)
+			kept := append(slices.Clone(toAdd), hostedHeld...)
 			for _, move := range moves {
 				kept = append(kept, &v1.MCPServerCatalogEntry{Name: move.from.Name, Namespace: move.from.Namespace})
 			}
@@ -966,8 +972,8 @@ func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, to
 // readMCPCatalogEntries is readMCPCatalog that also returns the keys the source defines more than once. It keeps the
 // first entry for such a key and rejects the others, so which entry the key means is not something Git decided.
 //
-// In remote-only mode, hosted entries are left out like version-skipped ones, and hostedSkipped counts them.
-func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, sourceURL, token string, options ...mcp.ValidationOptions) (objs []kclient.Object, versionSkippedRefs map[string]struct{}, duplicateKeys map[sourceEntryKey]struct{}, hostedSkipped int, err error) {
+// In remote-only mode, hosted entries are left out like version-skipped ones, and hostedSkipped names them.
+func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, sourceURL, token string, options ...mcp.ValidationOptions) (objs []kclient.Object, versionSkippedRefs map[string]struct{}, duplicateKeys map[sourceEntryKey]struct{}, hostedSkipped []string, err error) {
 	validationOptions := h.remoteURLValidationConfig
 	if len(options) > 0 {
 		validationOptions = options[0]
@@ -1097,7 +1103,7 @@ func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, source
 			if entry.EntryKey != "" {
 				versionSkippedRefs[sourceRef(mcp.SourceIDForURL(sourceURL), entry.EntryKey)] = struct{}{}
 			}
-			hostedSkipped++
+			hostedSkipped = append(hostedSkipped, catalogEntryName)
 			continue
 		}
 		if entry.Runtime == types.RuntimeOpenAPI {

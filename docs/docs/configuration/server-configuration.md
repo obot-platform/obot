@@ -360,7 +360,7 @@ The runtime backend to use for running MCP servers: `docker`, `kubernetes`, or `
 
 - NPX, UVX, containerized, and OpenAPI MCP servers
 - Webhook filters, and built-in filters that run a hosted server
-- Hosted entries from catalog sources, which are not synced. The source shows a warning instead
+- Hosted entries from catalog sources, which are not added to the catalog. The source shows a warning instead
 - Server logs, restarts, and Kubernetes settings
 
 See [Remote-only mode](../installation/docker-deployment.md#remote-only-mode).

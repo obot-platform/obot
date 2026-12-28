@@ -1378,3 +1378,39 @@ func TestCatalogSyncSkipsHostedEntriesInRemoteOnlyMode(t *testing.T) {
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Empty(t, vmcps.Items)
 }
+
+func TestCatalogSyncKeepsStoredHostedEntriesInRemoteOnlyMode(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog.yaml"), []byte(`- entryKey: remote
+  name: Remote
+  runtime: remote
+  remoteConfig: {fixedURL: "https://1.1.1.1/mcp"}
+- entryKey: hosted
+  name: Hosted
+  runtime: npx
+  npxConfig: {package: hosted}
+`), 0o600))
+
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+
+	// The installation switches to remote-only mode: the hosted entry synced before stays as it is.
+	handler.mcpBackend = mcp.RuntimeBackendNone
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+	require.Empty(t, catalog.Status.SyncErrors)
+
+	var entries v1.MCPServerCatalogEntryList
+	require.NoError(t, client.List(t.Context(), &entries))
+	names := make([]string, 0, len(entries.Items))
+	for _, entry := range entries.Items {
+		require.False(t, entry.Spec.Detached, entry.Spec.Manifest.Name)
+		names = append(names, entry.Spec.Manifest.Name)
+	}
+	require.ElementsMatch(t, []string{"Remote", "Hosted"}, names)
+}

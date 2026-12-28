@@ -94,7 +94,7 @@ docker run -d \
 
 In this mode Obot needs no access to Docker or Kubernetes. Remote MCP servers, virtual MCP servers, and guardrail filters work normally. Hosted MCP servers and webhook filters are unavailable. See [`OBOT_SERVER_MCPRUNTIME_BACKEND`](../configuration/server-configuration.md#obot_server_mcpruntime_backend) for the full list.
 
-Catalog sources still sync, but their hosted entries, and any vMCPs that use them, are left out. The source shows a warning saying how many entries were left out. Before switching an existing installation to remote-only mode, delete or disable its hosted MCP servers and webhook filters. Otherwise they keep failing to deploy.
+Catalog sources still sync, but their hosted entries are not added, and vMCPs that use them are left out. Hosted entries synced before the switch stay in the catalog, marked as unavailable. The source shows a warning with the number of hosted entries. Before switching an existing installation to remote-only mode, delete or disable its hosted MCP servers and webhook filters. Otherwise they keep failing to deploy.
 
 ## Accessing Obot
 
