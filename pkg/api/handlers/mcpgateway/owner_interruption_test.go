@@ -108,7 +108,26 @@ func TestOwnerRequestCaptureKeepsOnlyWhatDecodingNeeds(t *testing.T) {
 	if n, err := io.Copy(io.Discard, io.TeeReader(bytes.NewReader(body), &capture)); err != nil || n != int64(len(body)) {
 		t.Fatalf("copied %d, %v; want %d, nil", n, err, len(body))
 	}
-	if capture.Len() != maxJSONRPCErrorRequestBody+1 {
-		t.Errorf("captured %d bytes, want %d", capture.Len(), maxJSONRPCErrorRequestBody+1)
+	if got := len(capture.Bytes()); got != maxJSONRPCErrorRequestBody+1 {
+		t.Errorf("captured %d bytes, want %d", got, maxJSONRPCErrorRequestBody+1)
+	}
+}
+
+// The transport can still be writing the request body when an early error response makes the forward return.
+func TestOwnerRequestCaptureIsSafeWhileTheForwarderWrites(t *testing.T) {
+	var capture ownerRequestCapture
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 100 {
+			_, _ = capture.Write([]byte("x"))
+		}
+	}()
+	for range 100 {
+		_ = capture.Bytes()
+	}
+	<-done
+	if got := len(capture.Bytes()); got != 100 {
+		t.Errorf("captured %d bytes, want 100", got)
 	}
 }

@@ -272,6 +272,9 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		collector             *recordingProxyAuditCollector
 		rateLimit             int
 		publicAuth, hookCalls atomic.Int32
+		// interrupted counts handoffs the owner read and then dropped before answering, as an owner that goes away would.
+		interrupt   atomic.Bool
+		interrupted atomic.Int32
 	}
 	startReplica := func(id string) *replica {
 		t.Helper()
@@ -342,6 +345,11 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			authz.NewAuthorizer(gateway, storage, storage, false, nil, nil, nil), nil, nil, limiter, base, "", nil, ownerTestEntitlements{})
 		router.HandleFunc("/mcp-connect/{mcp_id}", h.Proxy)
 		router.HandleFunc("/mcp-connect-composite/{mcp_id}", func(req api.Context) error {
+			if slices.Contains(req.User.GetGroups(), types.GroupVMCPHandoff) && r.interrupt.Load() {
+				_, _ = io.Copy(io.Discard, req.Request.Body)
+				r.interrupted.Add(1)
+				panic(http.ErrAbortHandler)
+			}
 			if slices.Contains(req.User.GetGroups(), types.GroupVMCPHandoff) {
 				// The owner's policy sees the client's headers: no X-Forwarded-For the client didn't send.
 				assert.False(t, strings.HasPrefix(req.Request.Header.Get("X-Forwarded-For"), "127.0.0.1"), req.Request.Header.Get("X-Forwarded-For"))
@@ -722,6 +730,28 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	_, err = first.tunnel.ForwardPublicComposite(relayedResponse, relayed, key, instance.Name, loopback)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusForbidden, relayedResponse.Code, relayedResponse.Body.String())
+	// An owner that goes away after it read a call may have run it: the client learns that on the call's id, not as a
+	// 503 it would retry, and ingress leaves the audit to the owner.
+	func() {
+		first.interrupt.Store(true)
+		second.interrupt.Store(true)
+		defer first.interrupt.Store(false)
+		defer second.interrupt.Store(false)
+		first.collector.mu.Lock()
+		audited := len(first.collector.entries)
+		first.collector.mu.Unlock()
+		call := browserRequest(http.MethodPost, "/mcp-connect/"+resource.Name,
+			`{"jsonrpc":"2.0","id":"interrupted","method":"tools/call","params":{"name":"write_record","arguments":{}}}`,
+			map[string]string{"X-API-Key": apiKey, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+		body := readBody(t, call.Body)
+		require.Equal(t, http.StatusOK, call.StatusCode, body)
+		require.JSONEq(t, `{"jsonrpc":"2.0","id":"interrupted","error":{"code":-32603,"message":"the vMCP owner became unavailable; the call may have run"}}`, body)
+		require.Equal(t, int32(1), first.interrupted.Load()+second.interrupted.Load())
+		first.collector.mu.Lock()
+		defer first.collector.mu.Unlock()
+		require.Len(t, first.collector.entries, audited, "ingress must not audit a call the owner may have audited")
+	}()
+
 	// Leave the peer exchange registered while making its owner HTTP listener unreachable.
 	require.NoError(t, second.Listener.Close())
 	http.DefaultTransport.(*http.Transport).CloseIdleConnections()

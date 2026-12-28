@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -66,8 +67,11 @@ var (
 )
 
 // ownerRequestCapture keeps the first bytes of a forwarded request body, enough for mcpJSONRPCErrorResponse to decode
-// it or to see that it is too large.
-type ownerRequestCapture struct{ bytes.Buffer }
+// it or to see that it is too large. The transport may still be writing to it when the forward returns early.
+type ownerRequestCapture struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
 
 // handoffInstanceKey records, on a handoff restored by restoreHandoff, the connection it was forwarded to.
 type handoffInstanceKey struct{}
@@ -394,10 +398,19 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 }
 
 func (c *ownerRequestCapture) Write(p []byte) (int, error) {
-	if room := maxJSONRPCErrorRequestBody + 1 - c.Len(); room > 0 {
-		c.Buffer.Write(p[:min(len(p), room)])
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if room := maxJSONRPCErrorRequestBody + 1 - c.buf.Len(); room > 0 {
+		c.buf.Write(p[:min(len(p), room)])
 	}
 	return len(p), nil
+}
+
+// Bytes returns a copy of what has been captured so far.
+func (c *ownerRequestCapture) Bytes() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return bytes.Clone(c.buf.Bytes())
 }
 
 // ownerInterruptedResponse answers a JSON-RPC call in captured, the body of req that was forwarded to an owner which
