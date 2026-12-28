@@ -464,22 +464,37 @@ export function supportsGeneratedForm(schema: JSONSchema): boolean {
 
 // withTitledEnums rewrites MCP elicitation's titled single-select fields, a oneOf of { const, title }, as an enum with
 // enumNames, which the generated form renders and validates.
+// Multi-select fields carry the same options as an array's items.anyOf (or items.oneOf).
 export function withTitledEnums(schema: JSONSchema): JSONSchema {
 	if (!schema.properties) return schema;
 	const properties: Record<string, JSONSchema> = {};
 	for (const [name, property] of Object.entries(schema.properties)) {
-		const options = property.oneOf;
-		if (!options?.length || options.some((option) => option.const === undefined)) {
-			properties[name] = property;
-			continue;
-		}
-		const titled: JSONSchema = {
-			...property,
-			enum: options.map((option) => option.const),
-			enumNames: options.map((option) => option.title ?? String(option.const))
-		};
-		delete titled.oneOf;
-		properties[name] = titled;
+		const items = property.items && titledEnum(property.items);
+		properties[name] = items ? { ...property, items } : (titledEnum(property) ?? property);
 	}
 	return { ...schema, properties };
+}
+
+function titledEnum(schema: JSONSchema): JSONSchema | undefined {
+	const options = schema.oneOf ?? schema.anyOf;
+	if (!options?.length || options.some((option) => option.const === undefined)) return undefined;
+	const titled: JSONSchema = {
+		...schema,
+		type: schema.type ?? 'string',
+		enum: options.map((option) => option.const),
+		enumNames: options.map((option) => option.title ?? String(option.const))
+	};
+	delete titled.oneOf;
+	delete titled.anyOf;
+	return titled;
+}
+
+// initialElicitationValue starts an elicitation form with only the server's defaults. Unlike tool arguments, a
+// choice the user has not made must not be preselected, since the first option is often the approving one.
+export function initialElicitationValue(schema: JSONSchema): Record<string, unknown> {
+	return Object.fromEntries(
+		Object.entries(schema.properties ?? {})
+			.filter(([, property]) => property.default !== undefined)
+			.map(([name, property]) => [name, cloneJSON(property.default)])
+	);
 }

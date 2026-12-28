@@ -107,6 +107,82 @@ describe('ElicitationPrompt', () => {
 		});
 	});
 
+	it('leaves choices and checkboxes unset until the user picks one', async () => {
+		renderPrompt({
+			...confirmation,
+			requestedSchema: {
+				type: 'object',
+				properties: {
+					approval_choice: {
+						type: 'string',
+						title: 'Allow?',
+						enum: ['ALLOW_ONCE', 'DENY_ONCE'],
+						enumNames: ['Allow once', "Don't allow"]
+					},
+					confirm: { type: 'boolean', title: 'Confirm' }
+				},
+				required: ['approval_choice', 'confirm']
+			}
+		});
+
+		await expect.element(page.getByRole('combobox', { name: /Allow\?/ })).toHaveValue('-1');
+		await expect.element(page.getByRole('checkbox', { name: /Confirm/ })).not.toBeChecked();
+		await expect.element(page.getByRole('button', { name: 'Submit' })).toBeDisabled();
+	});
+
+	it('keeps a default the server set', async () => {
+		const respond = renderPrompt({
+			...confirmation,
+			requestedSchema: {
+				type: 'object',
+				properties: {
+					approval_choice: {
+						type: 'string',
+						title: 'Allow?',
+						enum: ['ALLOW_ONCE', 'DENY_ONCE'],
+						default: 'DENY_ONCE'
+					}
+				},
+				required: ['approval_choice']
+			}
+		});
+
+		await page.getByRole('button', { name: 'Submit' }).click();
+
+		expect(respond).toHaveBeenCalledWith(7, {
+			action: 'accept',
+			content: { approval_choice: 'DENY_ONCE' }
+		});
+	});
+
+	it('renders a titled multi-select as a generated form', async () => {
+		const respond = renderPrompt({
+			...confirmation,
+			requestedSchema: {
+				type: 'object',
+				properties: {
+					files: {
+						type: 'array',
+						title: 'Files',
+						items: {
+							anyOf: [
+								{ const: 'a', title: 'Budget' },
+								{ const: 'b', title: 'Roadmap' }
+							]
+						}
+					}
+				},
+				required: ['files']
+			}
+		});
+
+		await page.getByRole('button', { name: 'Add item' }).click();
+		await page.getByRole('combobox').selectOptions('Roadmap');
+		await page.getByRole('button', { name: 'Submit' }).click();
+
+		expect(respond).toHaveBeenCalledWith(7, { action: 'accept', content: { files: ['b'] } });
+	});
+
 	it('declines without content', async () => {
 		const respond = renderPrompt(confirmation);
 

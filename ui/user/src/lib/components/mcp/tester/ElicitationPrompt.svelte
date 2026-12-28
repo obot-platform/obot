@@ -3,7 +3,7 @@
 	import { toInlineHTMLFromMarkdown } from '$lib/markdown';
 	import type { MCPTesterSession } from '$lib/services/mcp/tester.svelte';
 	import JsonSchemaForm from './JsonSchemaForm.svelte';
-	import { withTitledEnums, type JSONSchema } from './json-schema';
+	import { initialElicitationValue, withTitledEnums, type JSONSchema } from './json-schema';
 	import { Check, X } from '@lucide/svelte';
 	import type { ElicitResult } from '@modelcontextprotocol/sdk/types.js';
 
@@ -35,6 +35,7 @@
 			<div class="mt-3">
 				<JsonSchemaForm
 					schema={withTitledEnums(request.requestedSchema as JSONSchema)}
+					initialValue={initialElicitationValue(request.requestedSchema as JSONSchema)}
 					onvalidchange={(value) => (content = value)}
 				/>
 			</div>

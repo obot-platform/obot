@@ -17,21 +17,23 @@
 	interface Props {
 		schema: JSONSchema;
 		disabled?: boolean;
+		// Overrides the schema-derived starting value.
+		initialValue?: unknown;
 		onvalidchange?: (value: Record<string, unknown> | undefined) => void;
 	}
 
-	let { schema, disabled = false, onvalidchange }: Props = $props();
+	let { schema, disabled = false, initialValue, onvalidchange }: Props = $props();
 	const uid = $props.id();
 	const rawOnlyId = `mcp-tester-raw-only-${uid}`;
 	let generatedSupported = $derived(supportsGeneratedForm(schema));
-	let formValue = $state<unknown>(untrack(() => defaultJSONSchemaValue(schema)));
+	let formValue = $state<unknown>(untrack(() => initialValue ?? defaultJSONSchemaValue(schema)));
 	// Raw JSON can hold a valid value the generated form cannot show; switching then
 	// would display a different value than the one submitted.
 	let generatedRepresents = $derived(generatedFormRepresents(schema, formValue));
 	let mode = $state<'form' | 'raw'>(
 		untrack(() => (generatedSupported && generatedRepresents ? 'form' : 'raw'))
 	);
-	let rawValue = $state(untrack(() => JSON.stringify(defaultJSONSchemaValue(schema), null, 2)));
+	let rawValue = $state(untrack(() => JSON.stringify(formValue, null, 2)));
 	let rawParseError = $state<string>();
 	const invalidEditors = new SvelteSet<string>();
 	let submittedValue = $derived(
