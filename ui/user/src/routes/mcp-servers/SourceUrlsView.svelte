@@ -117,12 +117,14 @@
 								<TriangleAlert class="size-4 text-warning" />
 							</button>
 						{/if}
-						{#if catalog?.syncWarnings?.[d.url]}
+						{#if catalog?.skippedHostedEntries?.[d.url]}
+							{@const hostedSkipped = m.mcps_sources_hosted_entries_skipped({
+								count: catalog.skippedHostedEntries[d.url]
+							})}
 							<span
-								use:tooltip={{
-									text: catalog.syncWarnings[d.url],
-									classes: ['wrap-break-word']
-								}}
+								role="img"
+								aria-label={hostedSkipped}
+								use:tooltip={{ text: hostedSkipped, classes: ['wrap-break-word'] }}
 							>
 								<Info class="size-4 text-muted-content" />
 							</span>

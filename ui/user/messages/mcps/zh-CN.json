@@ -201,8 +201,6 @@
 	"mcps_catalog_select_server_type_hosted": "托管服务器",
 	"mcps_catalog_select_server_type_hosted_description": "此选项适用于设置托管在 Obot 平台上的 MCP 服务器。可配置为单独访问，也可在多个用户之间共享。",
 	"mcps_catalog_select_server_type_openapi": "OpenAPI",
-	"mcps_remote_only_unavailable_badge": "不可用",
-	"mcps_remote_only_hosted_unavailable": "不可用：Obot 正在以仅远程模式运行，仅支持远程 MCP 服务器和护栏过滤器。",
 	"mcps_catalog_select_server_type_openapi_description": "导入 OpenAPI 架构以创建托管的 MCP 服务器",
 	"mcps_catalog_select_server_type_remote": "远程服务器",
 	"mcps_catalog_select_server_type_remote_description": "此选项适用于让用户连接到已部署在其他位置的 MCP 服务器。用户选择此服务器后，其与远程 MCP 服务器的连接将通过 Obot 网关。",
@@ -1221,5 +1219,8 @@
 	"mcps_catalog_tunnel_assign": "分配隧道",
 	"mcps_catalog_tunnel_manage": "管理隧道",
 	"mcps_entries_tunnel_required": "需要隧道",
-	"mcps_catalog_synced_tunnel_unavailable": "无法加载隧道分配：{error}"
+	"mcps_catalog_synced_tunnel_unavailable": "无法加载隧道分配：{error}",
+	"mcps_remote_only_unavailable_badge": "不可用",
+	"mcps_sources_hosted_entries_skipped": "此源包含 {count} 个托管 MCP 服务器，在此仅远程 Obot 实例中不可用。",
+	"mcps_remote_only_hosted_unavailable": "不可用：Obot 正在以仅远程模式运行，仅支持远程 MCP 服务器和护栏过滤器。"
 }

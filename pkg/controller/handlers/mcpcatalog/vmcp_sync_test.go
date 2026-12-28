@@ -1368,7 +1368,7 @@ func TestCatalogSyncSkipsHostedEntriesInRemoteOnlyMode(t *testing.T) {
 	handler.mcpBackend = mcp.RuntimeBackendNone
 	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
 	require.Empty(t, catalog.Status.SyncErrors)
-	require.Contains(t, catalog.Status.SyncWarnings[dir], "1 hosted MCP server(s)")
+	require.Equal(t, map[string]int{dir: 1}, catalog.Status.SkippedHostedEntries)
 
 	var entries v1.MCPServerCatalogEntryList
 	require.NoError(t, client.List(t.Context(), &entries))

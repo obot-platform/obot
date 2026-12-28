@@ -10147,15 +10147,15 @@ func schema_obot_platform_obot_apiclient_types_MCPCatalog(ref common.ReferenceCa
 							},
 						},
 					},
-					"syncWarnings": {
+					"skippedHostedEntries": {
 						SchemaProps: spec.SchemaProps{
 							Type: []string{"object"},
 							AdditionalProperties: &spec.SchemaOrBool{
 								Allows: true,
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Type:   []string{"string"},
-										Format: "",
+										Type:   []string{"integer"},
+										Format: "int32",
 									},
 								},
 							},
@@ -24899,16 +24899,16 @@ func schema_storage_apis_obotobotai_v1_MCPCatalogStatus(ref common.ReferenceCall
 							},
 						},
 					},
-					"syncWarnings": {
+					"skippedHostedEntries": {
 						SchemaProps: spec.SchemaProps{
-							Description: "SyncWarnings is a map of source URLs to a warning about entries of the source that were not synced, if any.",
+							Description: "SkippedHostedEntries is a map of source URLs to the number of hosted entries of the source that remote-only mode did not sync, if any.",
 							Type:        []string{"object"},
 							AdditionalProperties: &spec.SchemaOrBool{
 								Allows: true,
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Type:   []string{"string"},
-										Format: "",
+										Type:   []string{"integer"},
+										Format: "int32",
 									},
 								},
 							},

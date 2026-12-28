@@ -866,7 +866,7 @@ export interface MCPCatalogManifest {
 export interface MCPCatalog extends MCPCatalogManifest {
 	id: string;
 	syncErrors?: Record<string, string>;
-	syncWarnings?: Record<string, string>;
+	skippedHostedEntries?: Record<string, number>;
 	isSyncing?: boolean;
 }
 export interface MCPCatalogSource {

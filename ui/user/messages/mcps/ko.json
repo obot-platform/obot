@@ -201,8 +201,6 @@
 	"mcps_catalog_select_server_type_hosted": "호스팅 서버",
 	"mcps_catalog_select_server_type_hosted_description": "Obot 플랫폼에서 호스팅되는 MCP 서버를 설정할 때 적합한 옵션입니다. 개별 액세스용으로 구성하거나 여러 사용자가 공유하도록 구성할 수 있습니다.",
 	"mcps_catalog_select_server_type_openapi": "OpenAPI",
-	"mcps_remote_only_unavailable_badge": "사용 불가",
-	"mcps_remote_only_hosted_unavailable": "사용할 수 없음: Obot이 원격 전용 모드로 실행 중이며 원격 MCP 서버와 가드레일 필터만 지원합니다.",
 	"mcps_catalog_select_server_type_openapi_description": "OpenAPI 스키마를 가져와 호스팅 MCP 서버를 만듭니다",
 	"mcps_catalog_select_server_type_remote": "원격 서버",
 	"mcps_catalog_select_server_type_remote_description": "이미 다른 곳에 있는 MCP 서버에 사용자가 연결할 수 있도록 할 때 적합한 옵션입니다. 사용자가 이 서버를 선택하면 원격 MCP 서버에 대한 연결은 Obot 게이트웨이를 통해 이루어집니다.",
@@ -1221,5 +1219,8 @@
 	"mcps_catalog_tunnel_assign": "터널 할당",
 	"mcps_catalog_tunnel_manage": "터널 관리",
 	"mcps_entries_tunnel_required": "터널 필요",
-	"mcps_catalog_synced_tunnel_unavailable": "터널 할당을 불러오지 못했습니다: {error}"
+	"mcps_catalog_synced_tunnel_unavailable": "터널 할당을 불러오지 못했습니다: {error}",
+	"mcps_remote_only_unavailable_badge": "사용 불가",
+	"mcps_sources_hosted_entries_skipped": "이 소스에는 호스팅 MCP 서버 {count}개가 포함되어 있으며, 이 원격 전용 Obot 인스턴스에서는 사용할 수 없습니다.",
+	"mcps_remote_only_hosted_unavailable": "사용할 수 없음: Obot이 원격 전용 모드로 실행 중이며 원격 MCP 서버와 가드레일 필터만 지원합니다."
 }

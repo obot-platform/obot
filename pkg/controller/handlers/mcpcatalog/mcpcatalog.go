@@ -176,7 +176,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	versionSkippedRefs := make(map[string]struct{})
 	duplicateKeys := make(map[sourceEntryKey]struct{})
 	mcpCatalog.Status.SyncErrors = make(map[string]string)
-	mcpCatalog.Status.SyncWarnings = nil
+	mcpCatalog.Status.SkippedHostedEntries = nil
 
 	for _, sourceURL := range mcpCatalog.Spec.SourceURLs {
 		if mcp.SourceIDForURL(sourceURL) == mcp.ObotCatalogSourceID {
@@ -199,10 +199,10 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			hostedHeld = append(hostedHeld, &v1.MCPServerCatalogEntry{Name: name, Namespace: mcpCatalog.Namespace})
 		}
 		if len(hostedSkipped) > 0 {
-			if mcpCatalog.Status.SyncWarnings == nil {
-				mcpCatalog.Status.SyncWarnings = make(map[string]string)
+			if mcpCatalog.Status.SkippedHostedEntries == nil {
+				mcpCatalog.Status.SkippedHostedEntries = make(map[string]int)
 			}
-			mcpCatalog.Status.SyncWarnings[sourceURL] = fmt.Sprintf("This source includes %d hosted MCP server(s), which are not displayed in this remote-only Obot instance.", len(hostedSkipped))
+			mcpCatalog.Status.SkippedHostedEntries[sourceURL] = len(hostedSkipped)
 		}
 		maps.Copy(duplicateKeys, duplicates)
 		if err != nil {

@@ -3799,9 +3799,9 @@ func (in *MCPCatalog) DeepCopyInto(out *MCPCatalog) {
 			(*out)[key] = val
 		}
 	}
-	if in.SyncWarnings != nil {
-		in, out := &in.SyncWarnings, &out.SyncWarnings
-		*out = make(map[string]string, len(*in))
+	if in.SkippedHostedEntries != nil {
+		in, out := &in.SkippedHostedEntries, &out.SkippedHostedEntries
+		*out = make(map[string]int, len(*in))
 		for key, val := range *in {
 			(*out)[key] = val
 		}

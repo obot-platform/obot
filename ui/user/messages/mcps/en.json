@@ -201,8 +201,6 @@
 	"mcps_catalog_select_server_type_hosted": "Hosted Server",
 	"mcps_catalog_select_server_type_hosted_description": "This option is appropriate for setting up a MCP server hosted under the Obot platform. It can be configured for individualized access or shared under multiple users.",
 	"mcps_catalog_select_server_type_openapi": "OpenAPI",
-	"mcps_remote_only_unavailable_badge": "Unavailable",
-	"mcps_remote_only_hosted_unavailable": "Unavailable: Obot is running in remote-only mode, which supports only remote MCP servers and guardrail filters.",
 	"mcps_catalog_select_server_type_openapi_description": "This option is appropriate for utilizing an imported OpenAPI schema to create a hosted MCP server.",
 	"mcps_catalog_select_server_type_remote": "Remote Server",
 	"mcps_catalog_select_server_type_remote_description": "This option is appropriate for allowing users to connect to MCP servers that are already elsewhere. When a user selects this server, their connection to the remote MCP server will go through the Obot gateway.",
@@ -1221,5 +1219,8 @@
 	"mcps_catalog_tunnel_assign": "Assign tunnel",
 	"mcps_catalog_tunnel_manage": "Manage tunnel",
 	"mcps_entries_tunnel_required": "Tunnel required",
-	"mcps_catalog_synced_tunnel_unavailable": "Couldn't load the tunnel assignment: {error}"
+	"mcps_catalog_synced_tunnel_unavailable": "Couldn't load the tunnel assignment: {error}",
+	"mcps_remote_only_unavailable_badge": "Unavailable",
+	"mcps_sources_hosted_entries_skipped": "This source includes {count} hosted MCP servers, which are unavailable in this remote-only Obot instance.",
+	"mcps_remote_only_hosted_unavailable": "Unavailable: Obot is running in remote-only mode, which supports only remote MCP servers and guardrail filters."
 }

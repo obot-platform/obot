@@ -33,9 +33,10 @@ type MCPCatalogStatus struct {
 	LastSyncTime metav1.Time `json:"lastSyncTime,omitzero"`
 	// SyncErrors is a map of source URLs to the error encountered while syncing it, if any.
 	SyncErrors map[string]string `json:"syncErrors,omitempty"`
-	// SyncWarnings is a map of source URLs to a warning about entries of the source that were not synced, if any.
-	SyncWarnings map[string]string `json:"syncWarnings,omitempty"`
-	IsSyncing    bool              `json:"isSyncing,omitempty"`
+	// SkippedHostedEntries is a map of source URLs to the number of hosted entries of the source that remote-only mode
+	// did not sync, if any.
+	SkippedHostedEntries map[string]int `json:"skippedHostedEntries,omitempty"`
+	IsSyncing            bool           `json:"isSyncing,omitempty"`
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
