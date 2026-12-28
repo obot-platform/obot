@@ -549,4 +549,16 @@ describe('JsonSchemaForm', () => {
 			expect(onvalidchange).toHaveBeenLastCalledWith({ slug: `${'a'.repeat(40)}b` })
 		);
 	});
+
+	it('gives each mounted form its own raw editor label target', async () => {
+		const schema: JSONSchema = { type: 'object', properties: { value: { type: 'string' } } };
+		render(JsonSchemaForm, { schema, initialValue: { value: 'first' } });
+		render(JsonSchemaForm, { schema, initialValue: { value: 'second' } });
+		await page.getByRole('tab', { name: 'Raw JSON' }).nth(0).click();
+		await page.getByRole('tab', { name: 'Raw JSON' }).nth(1).click();
+
+		const editors = page.getByLabelText('Arguments JSON');
+		await expect.element(editors.nth(0)).toHaveValue(JSON.stringify({ value: 'first' }, null, 2));
+		await expect.element(editors.nth(1)).toHaveValue(JSON.stringify({ value: 'second' }, null, 2));
+	});
 });

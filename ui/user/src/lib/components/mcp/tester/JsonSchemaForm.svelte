@@ -25,6 +25,7 @@
 	let { schema, disabled = false, initialValue, onvalidchange }: Props = $props();
 	const uid = $props.id();
 	const rawOnlyId = `mcp-tester-raw-only-${uid}`;
+	const rawEditorId = `mcp-tester-raw-arguments-${uid}`;
 	let generatedSupported = $derived(supportsGeneratedForm(schema));
 	let formValue = $state<unknown>(untrack(() => initialValue ?? defaultJSONSchemaValue(schema)));
 	// Raw JSON can hold a valid value the generated form cannot show; switching then
@@ -125,11 +126,11 @@
 			onparseerrorchange={handleParseErrorChange}
 		/>
 	{:else}
-		<label for="mcp-tester-raw-arguments" class="block text-sm font-medium"
+		<label for={rawEditorId} class="block text-sm font-medium"
 			>{m.mcps_tester_arguments_json()}</label
 		>
 		<textarea
-			id="mcp-tester-raw-arguments"
+			id={rawEditorId}
 			class="text-input-filled min-h-40 w-full font-mono text-sm"
 			value={rawValue}
 			{disabled}
