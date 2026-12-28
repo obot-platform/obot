@@ -61,6 +61,9 @@ var (
 	// errMCPServerIdle refuses a watch of a hosted server that idle shutdown stopped: watching must not wake it. A
 	// real request starts it, and the watch's next retry then succeeds.
 	errMCPServerIdle = errors.New("mcp server is idle")
+	// errCompositeOwnerUnavailableAfterDelivery tells a client that its JSON-RPC call may have run, so it must not
+	// retry it as if nothing had happened.
+	errCompositeOwnerUnavailableAfterDelivery = errors.New("composite owner is unavailable after receiving the request; the call may have run")
 )
 
 // handoffInstanceKey records, on a handoff restored by restoreHandoff, the connection it was forwarded to.
@@ -158,8 +161,12 @@ func mcpJSONRPCErrorResponse(req *http.Request, rpcErr error) *mcpResponse {
 		return nil
 	}
 
+	return mcpJSONRPCErrorResponseForID(call.ID, rpcErr)
+}
+
+func mcpJSONRPCErrorResponseForID(id jsonrpc.ID, rpcErr error) *mcpResponse {
 	response, err := jsonrpc.EncodeMessage(&jsonrpc.Response{
-		ID: call.ID,
+		ID: id,
 		Error: &jsonrpc.Error{
 			Code:    jsonrpc.CodeInternalError,
 			Message: rpcErr.Error(),
@@ -338,9 +345,13 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 	if !h.tunnelManager.HasCompositeSession(key) {
 		err = h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key)
 	}
-	var mayHaveReachedOwner bool
+	var (
+		mayHaveReachedOwner bool
+		call                *mcpCall
+	)
 	if err == nil {
 		operation = "forward"
+		call = peekMCPCall(req.Request)
 		mayHaveReachedOwner, err = h.tunnelManager.ForwardPublicComposite(req.ResponseWriter, req.Request, key, instance.Name, token)
 	}
 	if err == nil {
@@ -350,6 +361,15 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 	slog.WarnContext(req.Context(), "vMCP owner forwarding failed",
 		"operation", operation, "vmcp_id", vmcp.Name, "instance_id", instance.Name,
 		"method", req.Method, "may_have_reached_owner", mayHaveReachedOwner)
+
+	// The owner may have run the call, so answer the JSON-RPC call with an error saying so instead of a 503 that a
+	// client may retry.
+	if mayHaveReachedOwner && call != nil {
+		if response := mcpJSONRPCErrorResponseForID(call.id, errCompositeOwnerUnavailableAfterDelivery); response != nil {
+			response.write(req.ResponseWriter, nil)
+			return nil
+		}
+	}
 
 	// Write an ingress audit entry only when delivery failed before the owner
 	// could audit the request. If delivery is uncertain, the warning above

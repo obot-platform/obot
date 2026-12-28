@@ -276,9 +276,13 @@ func (m *Manager) ServeCompositeRegistration(w http.ResponseWriter, r *http.Requ
 
 // ForwardPublicComposite sends a public request to the owner of key, carrying the
 // caller as token, a signed handoff token the owner authenticates. The client's own
-// credentials are not forwarded. Any disappearance or transport failure is returned
-// to the caller, which must surface it as 503 rather than executing against a
-// different local MMMCP.
+// credentials are not forwarded. Any disappearance or transport failure before the
+// response starts is returned with mayHaveReachedOwner reporting whether the owner
+// may have received the request: for a JSON-RPC call, the caller must tell the
+// client that the call may have run rather than answer 503, which invites a retry,
+// and must never execute against a different local MMMCP. A response cut after it
+// started aborts the connection with http.ErrAbortHandler, except for
+// subscriptions/listen streams, which end cleanly because no tool runs on them.
 func (m *Manager) ForwardPublicComposite(w http.ResponseWriter, r *http.Request, key, instance, token string) (mayHaveReachedOwner bool, err error) {
 	var connected atomic.Bool
 	ctx := httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
@@ -368,11 +372,18 @@ func (m *Manager) forwardComposite(w http.ResponseWriter, r *http.Request, key, 
 	if r.Method == http.MethodHead {
 		return nil
 	}
+	// A response cut after its headers were sent must not end as if it were complete: abort the connection so the
+	// client sees an incomplete response. A subscriptions/listen stream only watches, so it may end cleanly between
+	// events when its owner goes away.
+	var copyErr error
 	if isSSE {
-		_ = copyFlushed(w, response.Body)
-		return nil
+		copyErr = copyFlushed(w, response.Body)
+	} else {
+		_, copyErr = io.Copy(w, response.Body)
 	}
-	_, _ = io.Copy(w, response.Body)
+	if copyErr != nil && r.Header.Get("Mcp-Method") != "subscriptions/listen" {
+		panic(http.ErrAbortHandler)
+	}
 	return nil
 }
 

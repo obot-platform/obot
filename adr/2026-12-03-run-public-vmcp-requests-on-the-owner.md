@@ -37,8 +37,11 @@ catalog serves both policy and execution.
   guardrails, audit, and MMMCP.
 - **Scoped composite traffic** (loopback) stays on the replica that received
   it. Only public handoffs cross replicas.
-- **Failures** return `503` and are never replayed. Ingress audits a failure
-  only when the owner certainly never received the request.
+- **Failures** are never replayed. A failure before delivery returns `503`; a
+  failure after the owner may have received the request answers a JSON-RPC call
+  with an error saying the call may have run, and a response cut after it
+  started aborts the connection. Ingress audits a failure only when the owner
+  certainly never received the request.
 
 ## Rationale
 

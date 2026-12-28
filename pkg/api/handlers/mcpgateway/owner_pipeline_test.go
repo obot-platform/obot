@@ -733,6 +733,12 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	// Ingress charges quota for a request the owner never received.
 	require.Equal(t, []string{strconv.Itoa(first.rateLimit)}, failure.Header.Values("X-RateLimit-Limit"))
 	require.Equal(t, []string{"refreshed=session; Path=/"}, failure.Header.Values("Set-Cookie"))
+	// A JSON-RPC call the owner never received is safe to retry: it still answers 503.
+	undelivered := browserRequest(http.MethodPost, "/mcp-connect/"+resource.Name, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"write_record"}}`, map[string]string{
+		"X-API-Key": apiKey, "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+	})
+	require.Equal(t, http.StatusServiceUnavailable, undelivered.StatusCode)
+	require.Equal(t, "composite owner is unavailable\n", readBody(t, undelivered.Body))
 
 	// A configured provider the license doesn't cover refuses connects at ingress, before any handoff or write.
 	require.NoError(t, storage.Create(ctx, &v1.AuthProvider{
