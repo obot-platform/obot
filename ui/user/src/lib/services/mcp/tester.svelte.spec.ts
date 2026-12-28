@@ -1016,12 +1016,12 @@ describe('deferred tester authorization', () => {
 
 // elicitingFetch answers tools/call with an SSE stream that asks the client to confirm, then sends the tool's result
 // once the client answers, the way a server that gates a write on user confirmation does.
-function elicitingFetch() {
+function elicitingFetch(method: 'tools/call' | 'prompts/get' = 'tools/call') {
 	const answers: Array<Record<string, unknown>> = [];
 	let finish: ((answer: Record<string, unknown>) => void) | undefined;
 	const encoder = new TextEncoder();
-	const fetcher = readyFetch({ tools: {} }, (request) => {
-		if (request.method === 'tools/call') {
+	const fetcher = readyFetch({ tools: {}, prompts: {} }, (request) => {
+		if (request.method === method) {
 			const callID = request.id;
 			const body = new ReadableStream<Uint8Array>({
 				start(controller) {
@@ -1069,6 +1069,21 @@ function elicitingFetch() {
 }
 
 describe('form elicitation', () => {
+	it('cancels a pending request when a prompt request is cancelled', async () => {
+		const { fetcher, answers } = elicitingFetch('prompts/get');
+		const session = new MCPTesterSession(server, { name: 'tester', version: 'test' }, fetcher);
+		await session.initialize();
+
+		const pending = session.getPrompt('confirm', {});
+		await vi.waitFor(() => expect(session.activeElicitation).toBeDefined());
+		session.cancelActiveWorkflow();
+		await pending;
+
+		expect(session.activeElicitation).toBeUndefined();
+		await vi.waitFor(() => expect(answers).toEqual([{ action: 'cancel' }]));
+		session.close();
+	});
+
 	it('asks the user and returns their accepted answer to the server', async () => {
 		const { fetcher, answers } = elicitingFetch();
 		const session = new MCPTesterSession(server, { name: 'tester', version: 'test' }, fetcher);

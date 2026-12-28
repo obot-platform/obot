@@ -902,6 +902,8 @@ export class MCPTesterSession {
 	finishWorkflow(workflow: TesterWorkflow): void {
 		if (this.activeWorkflow?.id === workflow.id) {
 			this.activeWorkflow = undefined;
+			// An input request belongs to the operation that prompted it; none can arrive once it ends.
+			this.#cancelElicitations();
 		}
 	}
 
