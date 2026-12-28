@@ -1,0 +1,144 @@
+package skillrepository
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+// marketplaceManifest holds the parts of a Claude Code .claude-plugin/marketplace.json that
+// determine which directories hold skills. See https://code.claude.com/docs/en/plugins/marketplace-reference.
+type marketplaceManifest struct {
+	Metadata struct {
+		PluginRoot string `json:"pluginRoot"`
+	} `json:"metadata"`
+	Plugins []marketplacePlugin `json:"plugins"`
+}
+
+type marketplacePlugin struct {
+	Name string `json:"name"`
+	// Source is a path string for a plugin inside the marketplace repository, or an object for a remote one.
+	Source json.RawMessage `json:"source"`
+	Skills stringOrSlice   `json:"skills"`
+}
+
+// pluginManifest holds the parts of a plugin's .claude-plugin/plugin.json that name extra skill directories.
+type pluginManifest struct {
+	Skills stringOrSlice `json:"skills"`
+}
+
+// stringOrSlice accepts a JSON string or array of strings, as manifest path fields do.
+type stringOrSlice []string
+
+func (s *stringOrSlice) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*s = nil
+		return nil
+	}
+	var single string
+	if err := json.Unmarshal(data, &single); err == nil {
+		*s = stringOrSlice{single}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(data, &many); err != nil {
+		return fmt.Errorf("expected a string or an array of strings")
+	}
+	*s = many
+	return nil
+}
+
+// readManifestFile decodes the JSON file at relPath under baseDir into v. A missing file reports found=false
+// without an error. The file must be a regular file, not a symlink, and at most maxSkillMDBytes long.
+func readManifestFile(baseDir, relPath string, v any) (bool, error) {
+	filePath := filepath.Join(baseDir, filepath.FromSlash(relPath))
+	info, err := os.Lstat(filePath)
+	if os.IsNotExist(err) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("failed to inspect %s: %w", relPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("%s must be a regular file", relPath)
+	}
+
+	f, err := os.Open(filePath)
+	if err != nil {
+		return false, fmt.Errorf("failed to read %s: %w", relPath, err)
+	}
+	defer f.Close()
+
+	content, err := io.ReadAll(io.LimitReader(f, maxSkillMDBytes+1))
+	if err != nil {
+		return false, fmt.Errorf("failed to read %s: %w", relPath, err)
+	}
+	if len(content) > maxSkillMDBytes {
+		return false, fmt.Errorf("%s exceeds maximum size of %d bytes", relPath, maxSkillMDBytes)
+	}
+	if err := json.Unmarshal(content, v); err != nil {
+		return false, fmt.Errorf("failed to parse %s: %w", relPath, err)
+	}
+	return true, nil
+}
+
+// resolveRepoDir joins relPath onto baseDir and requires the result to be a directory inside repoRoot after
+// symlinks are resolved. The returned path is not symlink-resolved, so it stays relative-able to repoRoot.
+func resolveRepoDir(repoRoot, relPath string) (string, error) {
+	return resolveDirWithin(repoRoot, repoRoot, relPath)
+}
+
+func resolveDirWithin(repoRoot, baseDir, relPath string) (string, error) {
+	joined, err := safeJoinWithin(baseDir, relPath)
+	if err != nil {
+		return "", err
+	}
+
+	// safeJoinWithin is lexical; a symlinked component could still point outside the clone.
+	realRoot, err := filepath.EvalSymlinks(repoRoot)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve repository root: %w", err)
+	}
+	realPath, err := filepath.EvalSymlinks(joined)
+	if err != nil {
+		return "", fmt.Errorf("failed to access %q: %w", relPath, err)
+	}
+	if realPath != realRoot && !strings.HasPrefix(realPath, realRoot+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes the repository root", relPath)
+	}
+
+	info, err := os.Stat(realPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to access %q: %w", relPath, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("path %q is not a directory", relPath)
+	}
+	return joined, nil
+}
+
+// pluginSourcePath returns the repository-relative directory of a marketplace plugin. local is false for
+// object sources (github, url, git-subdir, npm, ...), which live outside the repository.
+func pluginSourcePath(source json.RawMessage, pluginRoot string) (string, bool, error) {
+	var s string
+	if err := json.Unmarshal(source, &s); err != nil {
+		var obj map[string]any
+		if json.Unmarshal(source, &obj) == nil {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("source must be a path string or a source object")
+	}
+
+	switch {
+	case s == "." || s == "./":
+		return ".", true, nil
+	case strings.HasPrefix(s, "./"):
+		return s, true, nil
+	case s != "" && !strings.Contains(s, "/") && pluginRoot != "":
+		return path.Join(pluginRoot, s), true, nil
+	}
+	return "", false, fmt.Errorf("unsupported source path %q: use a ./ path, or a bare name with metadata.pluginRoot", s)
+}
