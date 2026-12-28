@@ -117,6 +117,16 @@
 								<TriangleAlert class="size-4 text-warning" />
 							</button>
 						{/if}
+						{#if catalog?.syncWarnings?.[d.url]}
+							<span
+								use:tooltip={{
+									text: catalog.syncWarnings[d.url],
+									classes: ['wrap-break-word']
+								}}
+							>
+								<Info class="size-4 text-muted-content" />
+							</span>
+						{/if}
 					</div>
 				{/if}
 			{/snippet}

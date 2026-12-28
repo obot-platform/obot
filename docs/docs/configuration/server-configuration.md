@@ -354,7 +354,16 @@ Controls whether to compress audit log files.
 
 ### `OBOT_SERVER_MCPRUNTIME_BACKEND` {#obot_server_mcpruntime_backend}
 
-The runtime backend to use for running MCP servers: docker or kubernetes.
+The runtime backend to use for running MCP servers: `docker`, `kubernetes`, or `none`.
+
+`none` is remote-only mode. Obot does not need a Docker daemon, the Docker socket, or a Kubernetes cluster, and it does not try to reach either API. Remote MCP servers, virtual MCP servers, OAuth, credentials, access control, the catalog, audit logs, and guardrail filters work as they do with the other backends. Anything that needs a hosted workload is unavailable and is rejected with an error that names remote-only mode:
+
+- NPX, UVX, containerized, and OpenAPI MCP servers
+- Webhook filters, and built-in filters that run a hosted server
+- Hosted entries from catalog sources, which are not synced. The source shows a warning instead
+- Server logs, restarts, and Kubernetes settings
+
+See [Remote-only mode](../installation/docker-deployment.md#remote-only-mode).
 
 **Default:** `kubernetes` in the helm chart, `docker` otherwise
 

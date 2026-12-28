@@ -23,7 +23,7 @@
 		type OrgUser
 	} from '$lib/services';
 	import type { OpenAPIImportDraft } from '$lib/services/openapi';
-	import { mcpServersAndEntries, profile } from '$lib/stores';
+	import { mcpServersAndEntries, profile, version } from '$lib/stores';
 	import {
 		clearUrlParams,
 		getTableUrlParamsFilters,
@@ -76,6 +76,8 @@
 	let isAdminReadonly = $derived(profile.current.isAdminReadonly?.());
 	let isPowerUser = $derived(profile.current.groups.includes(Group.POWERUSER));
 	let isPowerUserPlus = $derived(profile.current.groups.includes(Group.POWERUSER_PLUS));
+	// The "none" runtime backend runs no workloads: a custom webhook filter needs a hosted server.
+	let remoteOnly = $derived(version.current.engine === 'none');
 	let canCreateEntry = $derived(
 		profile.current.groups.includes(Group.ADMIN) || profile.current.groups.includes(Group.POWERUSER)
 	);
@@ -352,6 +354,8 @@
 				<button
 					id={MCP_FILTERS_FIELD_IDS.createCustomBtn}
 					class="menu-button"
+					disabled={remoteOnly}
+					title={remoteOnly ? m.mcps_remote_only_hosted_unavailable() : undefined}
 					onclick={() => openCreate('filters')}
 				>
 					{m.mcps_create_custom()}

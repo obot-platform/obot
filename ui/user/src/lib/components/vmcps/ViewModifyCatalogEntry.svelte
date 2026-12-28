@@ -15,8 +15,11 @@
 		isDeprecatedMCPServer,
 		getMcpValueLabel
 	} from '$lib/services/user/mcp';
-	import { mcpServerNeedsStaticOAuthConfiguration } from '$lib/services/vmcps/utils';
-	import { notifications, mcpServersAndEntries, profile, responsive } from '$lib/stores';
+	import {
+		mcpServerHostedUnavailable,
+		mcpServerNeedsStaticOAuthConfiguration
+	} from '$lib/services/vmcps/utils';
+	import { notifications, mcpServersAndEntries, profile, responsive, version } from '$lib/stores';
 	import { Plus } from '@lucide/svelte';
 	import { twMerge } from 'tailwind-merge';
 
@@ -114,12 +117,15 @@
 	let needsConfiguration = $derived(
 		Boolean(catalogEntry && mcpServerNeedsStaticOAuthConfiguration(catalogEntry))
 	);
+	let hostedUnavailable = $derived(
+		Boolean(catalogEntry && mcpServerHostedUnavailable(catalogEntry, version.current.engine))
+	);
 	let showAddToVMcp = $derived(
 		Boolean(onAddToVMcp && catalogEntry && !creating && responsive.isMobile)
 	);
 
 	function handleAddToVMcp() {
-		if (!catalogEntry || needsConfiguration) return;
+		if (!catalogEntry || needsConfiguration || hostedUnavailable) return;
 		const entry = catalogEntry;
 		close();
 		void onAddToVMcp?.(entry);
@@ -255,8 +261,10 @@
 					limitViews={['overview', 'tools']}
 					isDialogView
 					onAddFromTools={onAddToVMcp ? handleAddToVMcp : undefined}
-					disableAddFromTools={needsConfiguration}
-					disableAddFromToolsLabel={m.vmcps_admin_configuration_required()}
+					disableAddFromTools={needsConfiguration || hostedUnavailable}
+					disableAddFromToolsLabel={hostedUnavailable
+						? m.mcps_remote_only_hosted_unavailable()
+						: m.vmcps_admin_configuration_required()}
 				/>
 			{/if}
 			{#if showAddToVMcp}
@@ -264,11 +272,15 @@
 					<button
 						type="button"
 						class="btn btn-primary w-full"
-						disabled={needsConfiguration}
+						disabled={needsConfiguration || hostedUnavailable}
 						onclick={handleAddToVMcp}
 					>
 						<Plus class="size-4" />
-						{needsConfiguration ? m.vmcps_admin_configuration_required() : addToVMcpLabel}
+						{needsConfiguration
+							? m.vmcps_admin_configuration_required()
+							: hostedUnavailable
+								? m.mcps_remote_only_hosted_unavailable()
+								: addToVMcpLabel}
 					</button>
 				</div>
 			{/if}

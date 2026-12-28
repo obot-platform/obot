@@ -1,8 +1,9 @@
 import type { EntryDrag } from '$lib/runes/vmcps/entryDrag.svelte';
 import { Group } from '$lib/services';
-import { mcpServersAndEntries } from '$lib/stores';
+import { mcpServersAndEntries, version } from '$lib/stores';
 import { createMCPCatalogEntry } from '../../../tests/helpers/mcp';
 import { createMockProfile, preparePageData } from '../../../tests/helpers/pageData';
+import { getVersionResponse } from '../../../tests/mocks/data';
 import McpServersSidebar from './McpServersSidebar.svelte';
 import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
@@ -275,5 +276,17 @@ describe('McpServersSidebar.svelte', () => {
 				.element(page.getByRole('button', { name: 'Remove communication' }))
 				.not.toBeInTheDocument();
 		});
+	});
+});
+
+describe('remote-only mode', () => {
+	it('disables hosted servers and keeps remote servers usable', async () => {
+		const remote = createMCPCatalogEntry({ id: 'entry-remote', name: 'Remote', runtime: 'remote' });
+		await renderSidebar({ entries: [github, remote] });
+		version.current = { ...getVersionResponse, engine: 'none' };
+
+		await expect.element(page.getByCSS('#mcp-server-card-entry-github')).toBeDisabled();
+		await expect.element(page.getByCSS('#mcp-server-card-entry-remote')).toBeEnabled();
+		version.current = getVersionResponse;
 	});
 });

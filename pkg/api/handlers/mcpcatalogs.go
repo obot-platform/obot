@@ -1404,6 +1404,7 @@ func convertMCPCatalog(catalog v1.MCPCatalog, tokenEnv map[string]string) types.
 		SourceURLGitCredentialIDs: catalog.Spec.SourceURLGitCredentialIDs,
 		LastSynced:                *types.NewTime(catalog.Status.LastSyncTime.Time),
 		SyncErrors:                catalog.Status.SyncErrors,
+		SyncWarnings:              catalog.Status.SyncWarnings,
 		IsSyncing:                 catalog.Status.IsSyncing || catalog.Annotations[v1.MCPCatalogSyncAnnotation] != "",
 	}
 }

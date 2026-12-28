@@ -2,7 +2,7 @@
 	import { m } from '$lib/i18n';
 	import type { LaunchType } from '$lib/services';
 	import type { OpenAPIImportDraft } from '$lib/services/openapi';
-	import { profile } from '$lib/stores';
+	import { profile, version } from '$lib/stores';
 	import ResponsiveDialog from '../ResponsiveDialog.svelte';
 	import OpenAPIImportDialog from './OpenAPIImportDialog.svelte';
 	import { Container, Users, FileCode } from '@lucide/svelte';
@@ -18,6 +18,11 @@
 	let importingOpenAPI = $state(false);
 
 	export function open() {
+		// The "none" runtime backend runs no workloads, so remote is the only server type to choose.
+		if (version.current.engine === 'none') {
+			onSelectServerType('remote');
+			return;
+		}
 		selectServerTypeDialog?.open();
 	}
 

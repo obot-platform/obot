@@ -50,7 +50,7 @@ type Options struct {
 	DisallowLocalhostMCP              bool     `usage:"Disallow MCP containers from connecting to localhost" default:"true"`
 	DisallowPrivateIPMCP              bool     `usage:"Disallow MCP containers from connecting to private IPs" default:"true"`
 	DisallowLinkLocalMCP              bool     `usage:"Disallow MCP containers from connecting to link-local addresses" default:"true"`
-	MCPRuntimeBackend                 string   `usage:"The runtime backend to use for running MCP servers: docker, kubernetes, or k8s. Defaults to docker" default:"docker"`
+	MCPRuntimeBackend                 string   `usage:"The runtime backend to use for running MCP servers: docker, kubernetes, k8s, or none (remote-only: no Docker or Kubernetes access, hosted MCP servers disabled). Defaults to docker" default:"docker"`
 	MCPSecretBindingAllowedLabel      string   `usage:"Kubernetes Secret label key required for admin UI secret-binding lookup and save-time validation" default:"obot.obot.ai/allow-secret-binding"`
 	MCPImagePullSecrets               []string `usage:"The name of the image pull secret to use for pulling MCP images"`
 	SingleUserIdleServerShutdownHours int      `usage:"The interval in hours to check for idle MCP servers designated to a single user and shut them down, set to -1 to disable shutdown" default:"24"`
@@ -158,6 +158,9 @@ func NewSessionManager(ctx context.Context, authEnabled, devMode bool, globalTok
 	}
 
 	switch opts.MCPRuntimeBackend {
+	case RuntimeBackendNone:
+		slog.Info("MCP runtime backend is none: remote-only mode, hosted MCP servers are disabled")
+		backend = newNoneBackend(httpListenPort)
 	case runtimeBackendDocker:
 		dockerBackend, err := newDockerBackend(ctx, authEnabled, httpListenPort, opts, validationOptions)
 		if err != nil {
@@ -576,11 +579,19 @@ func clientID(server ServerConfig, clientScope string) string {
 	return serverID(server) + utils.Digest(server.PassthroughHeaderValues) + utils.Digest(server.UserID) + clientScope
 }
 
+func errCapacityUnsupported(sm *SessionManager) error {
+	backend := runtimeBackendDocker
+	if sm != nil {
+		backend = sm.runtimeBackend
+	}
+	return &ErrNotSupportedByBackend{Feature: "capacity info", Backend: backend}
+}
+
 // GetCapacityInfo returns capacity information for the MCP namespace.
 // Only available when using the Kubernetes backend.
 func (sm *SessionManager) GetCapacityInfo(ctx context.Context) (types.MCPCapacityInfo, error) {
 	if sm == nil || !IsKubernetesBackend(sm.runtimeBackend) {
-		return types.MCPCapacityInfo{}, &ErrNotSupportedByBackend{Feature: "capacity info", Backend: "docker"}
+		return types.MCPCapacityInfo{}, errCapacityUnsupported(sm)
 	}
 	return sm.backend.(*kubernetesBackend).GetCapacityInfo(ctx), nil
 }
@@ -589,7 +600,7 @@ func (sm *SessionManager) GetCapacityInfo(ctx context.Context) (types.MCPCapacit
 // Only available when using the Kubernetes backend.
 func (sm *SessionManager) GetCapacityInfoForServers(ctx context.Context, serverNames []string) (types.MCPCapacityInfo, error) {
 	if sm == nil || !IsKubernetesBackend(sm.runtimeBackend) {
-		return types.MCPCapacityInfo{}, &ErrNotSupportedByBackend{Feature: "capacity info", Backend: "docker"}
+		return types.MCPCapacityInfo{}, errCapacityUnsupported(sm)
 	}
 	return sm.backend.(*kubernetesBackend).GetCapacityInfoForServers(ctx, serverNames), nil
 }

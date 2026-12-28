@@ -10147,6 +10147,20 @@ func schema_obot_platform_obot_apiclient_types_MCPCatalog(ref common.ReferenceCa
 							},
 						},
 					},
+					"syncWarnings": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"object"},
+							AdditionalProperties: &spec.SchemaOrBool{
+								Allows: true,
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
 					"isSyncing": {
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"boolean"},
@@ -24873,6 +24887,21 @@ func schema_storage_apis_obotobotai_v1_MCPCatalogStatus(ref common.ReferenceCall
 					"syncErrors": {
 						SchemaProps: spec.SchemaProps{
 							Description: "SyncErrors is a map of source URLs to the error encountered while syncing it, if any.",
+							Type:        []string{"object"},
+							AdditionalProperties: &spec.SchemaOrBool{
+								Allows: true,
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"syncWarnings": {
+						SchemaProps: spec.SchemaProps{
+							Description: "SyncWarnings is a map of source URLs to a warning about entries of the source that were not synced, if any.",
 							Type:        []string{"object"},
 							AdditionalProperties: &spec.SchemaOrBool{
 								Allows: true,

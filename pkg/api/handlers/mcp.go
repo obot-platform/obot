@@ -109,6 +109,11 @@ func ValidationOptionsWithResourceMaximums(req api.Context, sessionManager *mcp.
 }
 
 func validateCatalogEntryManifestWithResourceMaximums(req api.Context, manifest types.MCPServerCatalogEntryManifest, gitManaged bool, sessionManager *mcp.SessionManager) error {
+	if sessionManager != nil {
+		if err := mcp.ErrHostedRuntimeUnavailable(sessionManager.MCPRuntimeBackend(), manifest.Runtime); err != nil {
+			return err
+		}
+	}
 	options, err := ValidationOptionsWithResourceMaximums(req, sessionManager)
 	if err != nil {
 		return err

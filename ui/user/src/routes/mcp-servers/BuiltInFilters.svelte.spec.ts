@@ -1,4 +1,6 @@
 import type { SystemMCPServerCatalogEntry } from '$lib/services';
+import { version } from '$lib/stores';
+import { getVersionResponse } from '../../tests/mocks/data';
 import BuiltInFilters from './BuiltInFilters.svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
@@ -54,5 +56,33 @@ describe('built-in filter descriptions', () => {
 		await expect
 			.element(page.getByText('Credential Filter', { exact: true }))
 			.not.toBeInTheDocument();
+	});
+	it('greys out hosted filters in remote-only mode', async () => {
+		version.current = { ...getVersionResponse, engine: 'none' };
+		const onSelect = vi.fn();
+		render(BuiltInFilters, {
+			entries: [
+				...entries,
+				{
+					id: 'remote',
+					created: '2026-09-25T00:00:00Z',
+					manifest: {
+						name: 'Remote Filter',
+						shortDescription: 'Remote',
+						description: '',
+						icon: '',
+						runtime: 'remote'
+					}
+				}
+			],
+			query: '',
+			onSelect
+		});
+		await expect.element(page.getByText(/remote-only mode/).first()).toBeVisible();
+		await page.getByRole('cell', { name: /^PII Filter/ }).click();
+		expect(onSelect).not.toHaveBeenCalled();
+		await page.getByRole('cell', { name: /^Remote Filter/ }).click();
+		expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'remote' }));
+		version.current = getVersionResponse;
 	});
 });

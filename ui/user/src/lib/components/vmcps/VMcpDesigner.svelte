@@ -53,6 +53,7 @@
 		catalogEntryToVMCPComponent,
 		configurationRetainingOmittedRequired,
 		isCatalogSyncedVMcp,
+		mcpServerHostedUnavailable,
 		mcpServerNeedsStaticOAuthConfiguration,
 		resolveVMcpComponents,
 		vmcpComponentId,
@@ -63,6 +64,7 @@
 		mcpServersAndEntries,
 		profile,
 		responsive,
+		version,
 		vmcpInstances
 	} from '$lib/stores';
 	import { goto, setUrlParamAndUpdateUrl } from '$lib/url';
@@ -375,7 +377,11 @@
 
 	function handleDroppedOnCreate(entry: MCPCatalogEntry) {
 		if (!canEdit) return;
-		if (mcpServerNeedsStaticOAuthConfiguration(entry)) return;
+		if (
+			mcpServerNeedsStaticOAuthConfiguration(entry) ||
+			mcpServerHostedUnavailable(entry, version.current.engine)
+		)
+			return;
 		const component = catalogEntryToVMCPComponent(entry);
 		if (!hasEditableFields(catalogConfigurationFields(entry))) {
 			pendingConfigurableCreate = undefined;
@@ -569,7 +575,11 @@
 
 	async function handleDropped(entry: MCPCatalogEntry, target: VMCP) {
 		if (!canEdit) return;
-		if (mcpServerNeedsStaticOAuthConfiguration(entry)) return;
+		if (
+			mcpServerNeedsStaticOAuthConfiguration(entry) ||
+			mcpServerHostedUnavailable(entry, version.current.engine)
+		)
+			return;
 		const component = catalogEntryToVMCPComponent(entry);
 		componentDropPending = true;
 

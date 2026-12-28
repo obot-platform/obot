@@ -84,6 +84,9 @@ func (m *MCPWebhookValidationHandler) Create(req api.Context) error {
 	if err := validateGuardrailFilter(req.Context(), req.GatewayClient, &manifest); err != nil {
 		return types.NewErrBadRequest("invalid manifest: %v", err)
 	}
+	if err := m.rejectHostedFilter(manifest); err != nil {
+		return types.NewErrBadRequest("invalid manifest: %v", err)
+	}
 
 	var secretCred map[string]string
 	if manifest.Secret != "" {
@@ -143,6 +146,9 @@ func (m *MCPWebhookValidationHandler) Update(req api.Context) error {
 		return types.NewErrBadRequest("invalid manifest: %v", err)
 	}
 	if err := validateGuardrailFilter(req.Context(), req.GatewayClient, &manifest); err != nil {
+		return types.NewErrBadRequest("invalid manifest: %v", err)
+	}
+	if err := m.rejectHostedFilter(manifest); err != nil {
 		return types.NewErrBadRequest("invalid manifest: %v", err)
 	}
 
@@ -695,6 +701,20 @@ func validateGuardrailFilter(ctx context.Context, store guardrailGetter, m *type
 		} else if err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// rejectHostedFilter refuses a filter whose system MCP server is a hosted workload when the runtime backend runs none.
+// Guardrail filters run in-process.
+func (m *MCPWebhookValidationHandler) rejectHostedFilter(manifest types.MCPWebhookValidationManifest) error {
+	// A disabled filter runs no server, so an existing hosted filter can still be turned off after a switch to none.
+	if manifest.Guardrail != nil || manifest.Disabled {
+		return nil
+	}
+	backend := m.mcpSessionManager.MCPRuntimeBackend()
+	if mcp.ErrHostedRuntimeUnavailable(backend, mcp.FilterServerManifest(&v1.MCPWebhookValidation{Spec: v1.MCPWebhookValidationSpec{Manifest: manifest}}, "").Runtime) != nil {
+		return &mcp.ErrNotSupportedByBackend{Feature: "a filter that needs a hosted MCP server (use a guardrail filter instead)", Backend: backend}
 	}
 	return nil
 }

@@ -77,6 +77,25 @@ docker run -d \
   ghcr.io/obot-platform/obot:latest
 ```
 
+#### Remote-only mode {#remote-only-mode}
+
+If Obot only needs to connect to MCP servers that are hosted elsewhere, set `OBOT_SERVER_MCPRUNTIME_BACKEND=none` and do not mount the Docker socket:
+
+```bash
+docker run -d \
+  --name obot \
+  -v obot-data:/data \
+  -p 8080:8080 \
+  -e OBOT_SERVER_MCPRUNTIME_BACKEND=none \
+  -e OBOT_SERVER_ENABLE_AUTHENTICATION=true \
+  -e OBOT_BOOTSTRAP_TOKEN=your-bootstrap-token \
+  ghcr.io/obot-platform/obot:latest
+```
+
+In this mode Obot needs no access to Docker or Kubernetes. Remote MCP servers, virtual MCP servers, and guardrail filters work normally. Hosted MCP servers and webhook filters are unavailable. See [`OBOT_SERVER_MCPRUNTIME_BACKEND`](../configuration/server-configuration.md#obot_server_mcpruntime_backend) for the full list.
+
+Catalog sources still sync, but their hosted entries, and any vMCPs that use them, are left out. The source shows a warning saying how many entries were left out. Before switching an existing installation to remote-only mode, delete or disable its hosted MCP servers and webhook filters. Otherwise they keep failing to deploy.
+
 ## Accessing Obot
 
 Once started, access Obot at http://localhost:8080.

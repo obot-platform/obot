@@ -201,6 +201,8 @@
 	"mcps_catalog_select_server_type_hosted": "ホスト型サーバー",
 	"mcps_catalog_select_server_type_hosted_description": "Obot プラットフォーム上でホストされる MCP サーバーを設定する場合に適したオプションです。ユーザーごとのアクセス用に設定することも、複数のユーザーで共有することもできます。",
 	"mcps_catalog_select_server_type_openapi": "OpenAPI",
+	"mcps_remote_only_unavailable_badge": "利用不可",
+	"mcps_remote_only_hosted_unavailable": "利用できません: Obot はリモート専用モードで実行されており、リモート MCP サーバーとガードレールフィルターのみをサポートします。",
 	"mcps_catalog_select_server_type_openapi_description": "OpenAPI スキーマをインポートして、ホスト型 MCP サーバーを作成します",
 	"mcps_catalog_select_server_type_remote": "リモートサーバー",
 	"mcps_catalog_select_server_type_remote_description": "既に別の場所にある MCP サーバーにユーザーが接続できるようにする場合に適したオプションです。ユーザーがこのサーバーを選択すると、リモート MCP サーバーへの接続は Obot ゲートウェイを経由します。",

@@ -173,6 +173,7 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	versionSkippedRefs := make(map[string]struct{})
 	duplicateKeys := make(map[sourceEntryKey]struct{})
 	mcpCatalog.Status.SyncErrors = make(map[string]string)
+	mcpCatalog.Status.SyncWarnings = nil
 
 	for _, sourceURL := range mcpCatalog.Spec.SourceURLs {
 		if mcp.SourceIDForURL(sourceURL) == mcp.ObotCatalogSourceID {
@@ -189,8 +190,14 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 			mcpCatalog.Status.SyncErrors[sourceURL] = err.Error()
 			continue
 		}
-		objs, skippedRefs, duplicates, err := h.readMCPCatalogEntries(req.Ctx, mcpCatalog.Name, sourceURL, token, validationOptions)
+		objs, skippedRefs, duplicates, hostedSkipped, err := h.readMCPCatalogEntries(req.Ctx, mcpCatalog.Name, sourceURL, token, validationOptions)
 		maps.Copy(versionSkippedRefs, skippedRefs)
+		if hostedSkipped > 0 {
+			if mcpCatalog.Status.SyncWarnings == nil {
+				mcpCatalog.Status.SyncWarnings = make(map[string]string)
+			}
+			mcpCatalog.Status.SyncWarnings[sourceURL] = fmt.Sprintf("This source includes %d hosted MCP server(s), which are not displayed in this remote-only Obot instance.", hostedSkipped)
+		}
 		maps.Copy(duplicateKeys, duplicates)
 		if err != nil {
 			slog.Warn("Catalog source is incomplete; skipping invalid entries and retaining missing entries", "source", sourceURL, "error", err)
@@ -952,25 +959,27 @@ func (h *Handler) readSystemMCPCatalog(ctx context.Context, catalogName, sourceU
 // readMCPCatalog returns the catalog entries and vMCPs read from a source, and the source references
 // of entries skipped because the running Obot version is outside their supported range.
 func (h *Handler) readMCPCatalog(ctx context.Context, catalogName, sourceURL, token string, options ...mcp.ValidationOptions) ([]kclient.Object, map[string]struct{}, error) {
-	objs, versionSkippedRefs, _, err := h.readMCPCatalogEntries(ctx, catalogName, sourceURL, token, options...)
+	objs, versionSkippedRefs, _, _, err := h.readMCPCatalogEntries(ctx, catalogName, sourceURL, token, options...)
 	return objs, versionSkippedRefs, err
 }
 
 // readMCPCatalogEntries is readMCPCatalog that also returns the keys the source defines more than once. It keeps the
 // first entry for such a key and rejects the others, so which entry the key means is not something Git decided.
-func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, sourceURL, token string, options ...mcp.ValidationOptions) ([]kclient.Object, map[string]struct{}, map[sourceEntryKey]struct{}, error) {
+//
+// In remote-only mode, hosted entries are left out like version-skipped ones, and hostedSkipped counts them.
+func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, sourceURL, token string, options ...mcp.ValidationOptions) (objs []kclient.Object, versionSkippedRefs map[string]struct{}, duplicateKeys map[sourceEntryKey]struct{}, hostedSkipped int, err error) {
 	validationOptions := h.remoteURLValidationConfig
 	if len(options) > 0 {
 		validationOptions = options[0]
 	}
 	items, err := readCatalogManifests[json.RawMessage](ctx, h.httpClient, sourceURL, token, h.maxRepoSizeMB)
 
-	objs := make([]kclient.Object, 0, len(items))
+	objs = make([]kclient.Object, 0, len(items))
 	errs := []error{err}
 	uniqueEntryKeys := make(map[string]struct{})
-	duplicateKeys := make(map[sourceEntryKey]struct{})
+	duplicateKeys = make(map[sourceEntryKey]struct{})
 	uniqueVMCPKeys := make(map[string]struct{})
-	versionSkippedRefs := make(map[string]struct{})
+	versionSkippedRefs = make(map[string]struct{})
 	for _, item := range items {
 		var header struct {
 			Type     string `json:"type"`
@@ -1083,6 +1092,14 @@ func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, source
 		}
 
 		catalogvalidation.NormalizeManifest(&entry)
+		if mcp.ErrHostedRuntimeUnavailable(h.mcpBackend, entry.Runtime) != nil {
+			// A vMCP of the source that references it is left out too, as for a version-skipped entry.
+			if entry.EntryKey != "" {
+				versionSkippedRefs[sourceRef(mcp.SourceIDForURL(sourceURL), entry.EntryKey)] = struct{}{}
+			}
+			hostedSkipped++
+			continue
+		}
 		if entry.Runtime == types.RuntimeOpenAPI {
 			if entry.OpenAPIConfig == nil {
 				errs = append(errs, fmt.Errorf("catalog entry %s: openAPIConfig is required", entry.Name))
@@ -1119,7 +1136,7 @@ func (h *Handler) readMCPCatalogEntries(ctx context.Context, catalogName, source
 		objs = append(objs, &catalogEntry)
 	}
 
-	return objs, versionSkippedRefs, duplicateKeys, errors.Join(errs...)
+	return objs, versionSkippedRefs, duplicateKeys, hostedSkipped, errors.Join(errs...)
 }
 
 // inObotVersionRange reports whether a catalog item applies to the running Obot version. Only the
