@@ -138,6 +138,11 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 			if _, removed := removedEntries[entry.Name]; removed || entry.Spec.PowerUserWorkspaceID != "" || entry.Spec.Detached {
 				continue
 			}
+			// A hosted entry is unavailable in remote-only mode, so vMCPs that reference it are left out the same way.
+			if mcp.ErrHostedRuntimeUnavailable(h.mcpBackend, entry.Spec.Manifest.Runtime) != nil {
+				versionSkippedRefs[sourceRef(mcp.ObotCatalogSourceID, entry.Name)] = struct{}{}
+				continue
+			}
 			if entry.DeletionTimestamp.IsZero() {
 				entriesByRef[sourceRef(mcp.ObotCatalogSourceID, entry.Name)] = entry
 			} else {
@@ -182,7 +187,7 @@ func (h *Handler) prepareCatalogVMCPs(ctx context.Context, c kclient.Client, cat
 		}
 
 		if err := resolveCatalogVMCPComponents(vmcp, existing, sourceURL, entriesByRef, versionSkippedRefs); errors.Is(err, errComponentVersionSkipped) {
-			slog.Info("Skipping vMCP that references a catalog entry outside supported Obot version range", "vmcp", vmcp.Spec.Manifest.DisplayName, "error", err)
+			slog.Info("Skipping vMCP that references a catalog entry outside supported Obot version range or hosted in remote-only mode", "vmcp", vmcp.Spec.Manifest.DisplayName, "error", err)
 			if existing != nil {
 				retained[existing.Name] = struct{}{}
 			}
