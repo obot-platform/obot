@@ -171,6 +171,11 @@ func marketplaceSkillDirectories(repoRoot string) (dirs, warnings []string, foun
 	if !found {
 		return nil, nil, false, nil
 	}
+	// plugins is required. A missing or null value decodes to nil (an empty array does not), and indexing
+	// nothing would prune every skill of the source without a sync error.
+	if manifest.Plugins == nil {
+		return nil, nil, false, fmt.Errorf("invalid .claude-plugin/marketplace.json: plugins must be an array")
+	}
 
 	seen := map[string]struct{}{}
 	for _, plugin := range manifest.Plugins {

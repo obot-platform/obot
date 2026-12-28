@@ -379,15 +379,38 @@ func TestBuildSkillsFromMarketplace(t *testing.T) {
 		assert.Empty(t, relPaths(t, root))
 	})
 
-	t.Run("invalid marketplace.json fails", func(t *testing.T) {
-		root := t.TempDir()
-		writeFile(t, root, manifestPath, `{"plugins":`)
-		skill(t, root, "p/skills/a")
+	invalidManifests := []struct {
+		name     string
+		manifest string
+	}{
+		{
+			name:     "truncated JSON",
+			manifest: `{"plugins":`,
+		},
+		{
+			name:     "missing plugins",
+			manifest: `{"name":"x","plugin":[{"name":"p","source":"./p"}]}`,
+		},
+		{
+			name:     "null plugins",
+			manifest: `{"plugins":null}`,
+		},
+		{
+			name:     "null document",
+			manifest: `null`,
+		},
+	}
+	for _, tt := range invalidManifests {
+		t.Run("invalid marketplace.json fails: "+tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, manifestPath, tt.manifest)
+			skill(t, root, "p/skills/a")
 
-		skills, _, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
-		require.Error(t, err)
-		assert.Empty(t, skills)
-	})
+			skills, _, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
+			require.Error(t, err)
+			assert.Empty(t, skills)
+		})
+	}
 
 	brokenPlugins := []struct {
 		name   string
