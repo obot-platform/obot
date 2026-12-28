@@ -223,18 +223,44 @@ func pluginSkillDirectories(repoRoot, pluginRoot string, plugin marketplacePlugi
 		candidates = append(candidates, dir)
 	}
 	if len(candidates) == 0 {
-		if info, err := os.Lstat(filepath.Join(pluginDir, skillformat.SkillMainFile)); err == nil && info.Mode().IsRegular() {
+		if hasSkillFile(pluginDir) {
 			return []string{pluginDir}, nil
 		}
 	}
 
 	var result []string
 	for _, candidate := range candidates {
-		dirs, err := discoverSkillDirectories(candidate)
+		dirs, err := skillsDirEntries(candidate)
 		if err != nil {
 			return nil, err
 		}
 		result = append(result, dirs...)
 	}
 	return result, nil
+}
+
+// skillsDirEntries lists skills one level deep, as Claude Code does: dir itself if it holds a SKILL.md,
+// otherwise each immediate subdirectory that does. Deeper SKILL.md files (fixtures, copies) are ignored.
+func skillsDirEntries(dir string) ([]string, error) {
+	if hasSkillFile(dir) {
+		return []string{dir}, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list %s: %w", dir, err)
+	}
+	var result []string
+	for _, entry := range entries {
+		child := filepath.Join(dir, entry.Name())
+		// entry.IsDir is false for symlinks, so linked skill directories are skipped like in the full scan.
+		if entry.IsDir() && hasSkillFile(child) {
+			result = append(result, child)
+		}
+	}
+	return result, nil
+}
+
+func hasSkillFile(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, skillformat.SkillMainFile))
+	return err == nil && info.Mode().IsRegular()
 }

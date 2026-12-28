@@ -67,6 +67,8 @@ Obot indexes plugins whose `source` is a path inside the repository: a `./` path
 - Any directories listed in the `skills` field of the plugin's marketplace entry or of its `.claude-plugin/plugin.json`
 - The plugin directory itself, if it has a `SKILL.md` and none of the above exist
 
+As in Claude Code, each of these directories either is a skill itself or holds one skill per subdirectory (`skills/<name>/SKILL.md`). Obot does not look deeper, so copies of `SKILL.md` nested inside a skill are not indexed as separate skills.
+
 Plugins that come from another repository or package, such as `github`, `url`, `git-subdir`, or `npm` sources, are skipped.
 
 If the manifest is invalid, or a plugin path is missing, outside the repository, or a symbolic link, the sync fails and the previously indexed skills remain available. The sync status shows the error.

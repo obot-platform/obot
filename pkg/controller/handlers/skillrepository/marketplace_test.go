@@ -355,6 +355,18 @@ func TestBuildSkillsFromMarketplace(t *testing.T) {
 		require.Error(t, err)
 	})
 
+	t.Run("only one level below skills directories", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"plugins":[{"name":"p","source":"./p","skills":"./extra"}]}`)
+		skill(t, root, "p/skills/flyway-schema")
+		skill(t, root, "p/skills/flyway-schema/evals/case1/flyway-schema")
+		skill(t, root, "p/skills/group/nested")
+		skill(t, root, "p/extra/one")
+		skill(t, root, "p/extra/one/fixtures/copy")
+
+		assert.Equal(t, []string{"p/extra/one", "p/skills/flyway-schema"}, relPaths(t, root))
+	})
+
 	t.Run("empty plugins", func(t *testing.T) {
 		root := t.TempDir()
 		writeFile(t, root, manifestPath, `{"plugins":[]}`)
