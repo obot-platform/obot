@@ -46,7 +46,8 @@ func TestNoneBackend(t *testing.T) {
 			t.Fatalf("%s: docker backend must not reject", runtime)
 		}
 	}
-	for _, runtime := range []types.Runtime{types.RuntimeRemote, types.RuntimeVMCP, types.RuntimeBuiltin} {
+	// Unknown runtimes are left to validation, which reports them as unsupported.
+	for _, runtime := range []types.Runtime{types.RuntimeRemote, types.RuntimeVMCP, types.RuntimeBuiltin, "", "http"} {
 		if ErrHostedRuntimeUnavailable(RuntimeBackendNone, runtime) != nil {
 			t.Fatalf("%s runtime must be allowed in none backend", runtime)
 		}

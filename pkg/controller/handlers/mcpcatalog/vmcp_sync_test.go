@@ -1451,3 +1451,21 @@ func TestCatalogSyncLeavesOutVMCPsOfManualHostedEntriesInRemoteOnlyMode(t *testi
 	require.NoError(t, client.List(t.Context(), &vmcps))
 	require.Empty(t, vmcps.Items)
 }
+
+func TestCatalogSyncReportsUnknownRuntimeInRemoteOnlyMode(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog.yaml"), []byte(`- entryKey: typo
+  name: Typo
+  runtime: http
+`), 0o600))
+
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	handler.mcpBackend = mcp.RuntimeBackendNone
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+	require.Contains(t, catalog.Status.SyncErrors[dir], "Typo")
+	require.Empty(t, catalog.Status.SkippedHostedEntries)
+}

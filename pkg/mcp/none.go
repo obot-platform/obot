@@ -26,12 +26,17 @@ func isRemoteOnlyBackend(backend string) bool {
 	return backend == RuntimeBackendNone
 }
 
-// ErrHostedRuntimeUnavailable returns the error for a hosted runtime when the backend runs no workloads, or nil.
+// ErrHostedRuntimeUnavailable returns the error for a hosted runtime when the backend runs no workloads, or nil. Unknown
+// runtimes return nil, so that validation still reports them as unsupported.
 func ErrHostedRuntimeUnavailable(backend string, runtime types.Runtime) error {
-	if !isRemoteOnlyBackend(backend) || DeploysNothing(runtime) {
+	if !isRemoteOnlyBackend(backend) {
 		return nil
 	}
-	return errHostedRuntime(runtime)
+	switch runtime {
+	case types.RuntimeNPX, types.RuntimeUVX, types.RuntimeContainerized, types.RuntimeOpenAPI:
+		return errHostedRuntime(runtime)
+	}
+	return nil
 }
 
 func errHostedRuntime(runtime types.Runtime) error {
