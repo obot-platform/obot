@@ -19,7 +19,7 @@
 
 {#if request}
 	<section
-		class="border-warning/50 dark:border-warning/40 bg-base-100 dark:bg-base-200 shrink-0 rounded-lg border p-4 shadow-sm"
+		class="border-warning/50 dark:border-warning/40 bg-base-100 dark:bg-base-200 max-h-[60%] min-h-0 shrink-0 overflow-y-auto rounded-lg border p-4 shadow-sm"
 		aria-label={m.mcps_tester_input_requested({ name: serverName })}
 	>
 		<h3 class="font-semibold">{m.mcps_tester_input_requested({ name: serverName })}</h3>
