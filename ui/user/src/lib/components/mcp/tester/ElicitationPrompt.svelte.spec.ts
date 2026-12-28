@@ -107,7 +107,16 @@ describe('ElicitationPrompt', () => {
 		});
 	});
 
-	it('leaves choices and checkboxes unset until the user picks one', async () => {
+	it('starts a required yes/no field as no, which the user can submit', async () => {
+		const respond = renderPrompt(confirmation);
+
+		await expect.element(page.getByRole('checkbox', { name: /Confirm/ })).not.toBeChecked();
+		await page.getByRole('button', { name: 'Submit' }).click();
+
+		expect(respond).toHaveBeenCalledWith(7, { action: 'accept', content: { confirm: false } });
+	});
+
+	it('leaves a choice unset until the user picks one', async () => {
 		renderPrompt({
 			...confirmation,
 			requestedSchema: {

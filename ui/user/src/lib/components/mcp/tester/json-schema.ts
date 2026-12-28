@@ -490,11 +490,13 @@ function titledEnum(schema: JSONSchema): JSONSchema | undefined {
 }
 
 // initialElicitationValue starts an elicitation form with only the server's defaults. Unlike tool arguments, a
-// choice the user has not made must not be preselected, since the first option is often the approving one.
+// choice the user has not made must not be preselected, since the first option is often the approving one. A
+// required yes/no field starts as no, which approves nothing and matches how the unset toggle looks.
 export function initialElicitationValue(schema: JSONSchema): Record<string, unknown> {
-	return Object.fromEntries(
-		Object.entries(schema.properties ?? {})
-			.filter(([, property]) => property.default !== undefined)
-			.map(([name, property]) => [name, cloneJSON(property.default)])
-	);
+	const value: Record<string, unknown> = {};
+	for (const [name, property] of Object.entries(schema.properties ?? {})) {
+		if (property.default !== undefined) value[name] = cloneJSON(property.default);
+		else if (property.type === 'boolean' && schema.required?.includes(name)) value[name] = false;
+	}
+	return value;
 }
