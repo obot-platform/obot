@@ -359,7 +359,7 @@ The runtime backend to use for running MCP servers: `docker`, `kubernetes`, or `
 `none` is remote-only mode. Obot does not need a Docker daemon, the Docker socket, or a Kubernetes cluster, and it does not try to reach either API. Remote MCP servers, virtual MCP servers, OAuth, credentials, access control, the catalog, audit logs, and guardrail filters work as they do with the other backends. Anything that needs a hosted workload is unavailable and is rejected with an error that names remote-only mode:
 
 - NPX, UVX, containerized, and OpenAPI MCP servers
-- Webhook filters, and built-in filters that run a hosted server
+- Webhook URL filters, and filters that run a hosted server (npx, uvx, or containerized). Filters backed by a remote MCP server still work
 - Hosted entries from catalog sources, which are not added to the catalog. The source shows a warning instead
 - Server logs, restarts, and Kubernetes settings
 

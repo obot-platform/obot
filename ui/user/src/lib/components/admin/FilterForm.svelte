@@ -19,6 +19,7 @@
 		convertServerRuntimeFormDataToManifest,
 		validateRuntimeForm
 	} from '$lib/services/user/mcp';
+	import { version } from '$lib/stores';
 	import PageLoading from '../PageLoading.svelte';
 	import Select from '../Select.svelte';
 	import Form from '../form/Form.svelte';
@@ -111,13 +112,24 @@
 		isCredentialFilter ? validateCredentialPolicy(credentialPolicy) : undefined
 	);
 	let runtimeTypeSelect = $derived(runtimeFormData ? runtimeFormData.runtime : 'webhook-url');
-	const runtimeOptions = [
+	const allRuntimeOptions = [
 		{ id: 'webhook-url', label: m.mcps_filters_webhook_url() },
 		{ id: 'remote', label: m.mcps_catalog_runtime_remote() },
 		{ id: 'npx', label: 'NPX' },
 		{ id: 'uvx', label: 'UVX' },
 		{ id: 'containerized', label: m.mcps_catalog_runtime_containerized() }
 	];
+	// The "none" runtime backend runs no workloads, so only a remote MCP server can back a filter. A new filter starts
+	// as remote, and an existing filter keeps its own type listed so that the form still shows it.
+	const remoteOnly = version.current.engine === 'none';
+	if (remoteOnly && !untrack(() => runtimeFormData)) {
+		handleRuntimeChange({ id: 'remote', label: '' });
+	}
+	const runtimeOptions = remoteOnly
+		? allRuntimeOptions.filter(
+				(option) => option.id === 'remote' || option.id === untrack(() => runtimeTypeSelect)
+			)
+		: allRuntimeOptions;
 
 	let saving = $state<boolean | undefined>();
 	let removingSecret = $state(false);
