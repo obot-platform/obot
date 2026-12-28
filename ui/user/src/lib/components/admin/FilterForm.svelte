@@ -122,7 +122,7 @@
 	// The "none" runtime backend runs no workloads, so only a remote MCP server can back a filter. A new filter starts
 	// as remote, and an existing filter keeps its own type listed so that the form still shows it.
 	const remoteOnly = version.current.engine === 'none';
-	if (remoteOnly && !untrack(() => runtimeFormData)) {
+	if (remoteOnly && !untrack(() => initialFilter?.id || runtimeFormData)) {
 		handleRuntimeChange({ id: 'remote', label: '' });
 	}
 	const runtimeOptions = remoteOnly
