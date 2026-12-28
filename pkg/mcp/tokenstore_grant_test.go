@@ -598,3 +598,30 @@ func TestUserTokenRefreshRefusesLocalTokenEndpointWithoutClient(t *testing.T) {
 	require.Error(t, err)
 	require.Zero(t, endpoint.refreshes.Load())
 }
+
+// TestUserTokenRefreshOutlastsABriefSaveOutage checks that the attempts to save a refreshed token are spread out, so
+// that a database outage of a few milliseconds does not lose a refresh token the provider has already rotated.
+func TestUserTokenRefreshOutlastsABriefSaveOutage(t *testing.T) {
+	gateway, db := newGrantTestGatewayDB(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	var outageStart atomic.Int64
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:brief-token-save-outage", func(tx *gorm.DB) {
+		if tx.Statement.Schema == nil || tx.Statement.Schema.Name != "MCPOAuthToken" {
+			return
+		}
+		outageStart.CompareAndSwap(0, time.Now().UnixNano())
+		if time.Since(time.Unix(0, outageStart.Load())) < 30*time.Millisecond {
+			_ = tx.AddError(errors.New("database unavailable"))
+		}
+	}))
+
+	source, err := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(endpointContext(t))
+	require.NoError(t, err)
+	token, err := source.Token()
+	require.NoError(t, err)
+	require.Equal(t, "access-b", token.AccessToken)
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+}

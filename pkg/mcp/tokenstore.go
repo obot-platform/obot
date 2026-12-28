@@ -25,6 +25,9 @@ const (
 	// sharedGrantSaveAttempts is how many times a refreshed grant is saved before the refresh is given up. The
 	// provider may have rotated the refresh token, so a refresh that is not saved can leave the grant unusable.
 	sharedGrantSaveAttempts = 3
+	// lockedTokenSaveRetryFirst is the wait before the second attempt to save a user's refreshed token, doubled before
+	// each later one, so that the attempts outlast a brief database outage.
+	lockedTokenSaveRetryFirst = 50 * time.Millisecond
 )
 
 var (
@@ -213,11 +216,17 @@ func (r *lockedTokenRefresher) Token() (*oauth2.Token, error) {
 			return err
 		}
 		// The provider may have rotated the refresh token, so a failed save is retried rather than refreshed again.
-		for attempt := 1; ; attempt++ {
+		for attempt, wait := 1, lockedTokenSaveRetryFirst; ; attempt, wait = attempt+1, 2*wait {
 			err = locked.Save(ctx, t.mcpURL, t.tunnelName, current.GrantID, conf, refreshed)
-			if err == nil || errors.Is(err, gateway.ErrMCPOAuthGrantChanged) || attempt == sharedGrantSaveAttempts || ctx.Err() != nil {
+			if err == nil || errors.Is(err, gateway.ErrMCPOAuthGrantChanged) || attempt == sharedGrantSaveAttempts {
 				break
 			}
+			select {
+			case <-time.After(wait):
+				continue
+			case <-ctx.Done():
+			}
+			break
 		}
 		if err != nil {
 			return fmt.Errorf("failed to store token: %w", err)
