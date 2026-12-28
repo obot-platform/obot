@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/obot-platform/obot/apiclient/types"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
@@ -722,46 +720,8 @@ func (s *recordingTokenStorage) SetTokenConfig(_ context.Context, conf *oauth2.C
 	return s.setErr
 }
 
-func (s *recordingTokenStorage) RefreshTokenConfig(ctx context.Context, conf *oauth2.Config, _, token *oauth2.Token) error {
-	return s.SetTokenConfig(ctx, conf, token)
-}
-
 func (*recordingTokenStorage) DeleteTokenConfig(context.Context) error {
 	return nil
-}
-
-func TestStorageBackedTokenSourcePersistsRefreshedToken(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-		require.Equal(t, http.MethodPost, req.Method)
-		require.NoError(t, req.ParseForm())
-		require.Equal(t, "refresh-token", req.Form.Get("refresh_token"))
-		rw.Header().Set("Content-Type", "application/json")
-		_, _ = rw.Write([]byte(`{"access_token":"new-access-token","refresh_token":"new-refresh-token","token_type":"Bearer","expires_in":3600}`))
-	}))
-	defer server.Close()
-
-	storage := &recordingTokenStorage{}
-	conf := &oauth2.Config{
-		ClientID:     "client-id",
-		ClientSecret: "client-secret",
-		Endpoint: oauth2.Endpoint{
-			TokenURL:  server.URL,
-			AuthStyle: oauth2.AuthStyleInParams,
-		},
-	}
-	initial := &oauth2.Token{
-		AccessToken:  "old-access-token",
-		RefreshToken: "refresh-token",
-		Expiry:       time.Now().Add(-time.Hour),
-	}
-
-	tok, err := newStorageBackedTokenSource(storage, conf, initial, server.Client()).Token()
-	require.NoError(t, err)
-	require.Equal(t, "new-access-token", tok.AccessToken)
-	require.Equal(t, "new-refresh-token", tok.RefreshToken)
-	require.Equal(t, 1, storage.setCalls)
-	require.Same(t, conf, storage.lastConf)
-	require.Same(t, tok, storage.lastToken)
 }
 
 func TestOAuthResourceHandlingByAuthorizationServer(t *testing.T) {
@@ -935,41 +895,6 @@ func TestResolveOAuthResourceURL(t *testing.T) {
 	)
 }
 
-func TestStorageBackedTokenSourceDoesNotPersistUnchangedToken(t *testing.T) {
-	tok := &oauth2.Token{AccessToken: "access-token", RefreshToken: "refresh-token", Expiry: time.Now().Add(time.Hour)}
-	storage := &recordingTokenStorage{}
-	ts := newStorageBackedTokenSource(storage, &oauth2.Config{}, tok, nil)
-
-	got, err := ts.Token()
-	require.NoError(t, err)
-	require.Same(t, tok, got)
-	require.Zero(t, storage.setCalls)
-}
-
-func TestStorageBackedTokenSourcePropagatesPersistenceError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
-		rw.Header().Set("Content-Type", "application/json")
-		_, _ = rw.Write([]byte(`{"access_token":"new-access-token","token_type":"Bearer","expires_in":3600}`))
-	}))
-	defer server.Close()
-
-	persistenceErr := errors.New("persistence failed")
-	old := &oauth2.Token{AccessToken: "old-access-token", RefreshToken: "refresh-token", Expiry: time.Now().Add(-time.Hour)}
-	storage := &recordingTokenStorage{setErr: persistenceErr}
-	conf := &oauth2.Config{
-		Endpoint: oauth2.Endpoint{
-			TokenURL:  server.URL,
-			AuthStyle: oauth2.AuthStyleInParams,
-		},
-	}
-	ts := newStorageBackedTokenSource(storage, conf, old, server.Client())
-
-	got, err := ts.Token()
-	require.ErrorIs(t, err, persistenceErr)
-	require.Nil(t, got)
-	require.Equal(t, 1, storage.setCalls)
-}
-
 func TestExchangeOAuthTokenRefusesLocalTokenEndpointWithoutClient(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("token endpoint on loopback must not be reached")
@@ -986,26 +911,6 @@ func TestExchangeOAuthTokenRefusesLocalTokenEndpointWithoutClient(t *testing.T) 
 
 	_, err := ExchangeOAuthToken(t.Context(), conf, "authorization-code", "verifier", "")
 	require.ErrorContains(t, err, "blocked loopback IP")
-}
-
-func TestStorageBackedTokenSourceRefusesLocalTokenEndpointWithoutClient(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		t.Error("token endpoint on loopback must not be reached")
-	}))
-	defer server.Close()
-
-	storage := &recordingTokenStorage{}
-	conf := &oauth2.Config{
-		Endpoint: oauth2.Endpoint{
-			TokenURL:  server.URL,
-			AuthStyle: oauth2.AuthStyleInParams,
-		},
-	}
-	expired := &oauth2.Token{AccessToken: "old-access-token", RefreshToken: "refresh-token", Expiry: time.Now().Add(-time.Hour)}
-
-	_, err := newStorageBackedTokenSource(storage, conf, expired, nil).Token()
-	require.ErrorContains(t, err, "blocked loopback IP")
-	require.Zero(t, storage.setCalls)
 }
 
 func (h *oauthAuthorizeCallbackHandler) HandleAuthURL(_ context.Context, _ string, authURL string) (bool, error) {
@@ -1492,50 +1397,6 @@ func TestOAuthDiscoveryRefusesLocalMetadataWithStrictClient(t *testing.T) {
 	header := `Bearer resource_metadata="` + server.URL + `/.well-known/oauth-protected-resource"`
 	_, _, err := discoverOAuthMetadata(t.Context(), strictEgressClient, "https://mcp.example.com/mcp", "https://mcp.example.com/mcp", header, "test-client", "https://obot.example.com/callback")
 	require.ErrorContains(t, err, "blocked loopback IP")
-}
-
-func TestStorageBackedTokenSourceRetriesSaveAfterRotation(t *testing.T) {
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-		w.Header().Set("Content-Type", "application/json")
-		if calls > 1 {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
-
-			return
-		}
-
-		_, _ = w.Write([]byte(`{"access_token":"fresh","refresh_token":"rotated","expires_in":3600,"token_type":"Bearer"}`))
-	}))
-	defer server.Close()
-
-	storage := &recordingTokenStorage{setErr: errors.New("temporary database error")}
-	conf := &oauth2.Config{
-		Endpoint: oauth2.Endpoint{
-			TokenURL:  server.URL,
-			AuthStyle: oauth2.AuthStyleInParams,
-		},
-	}
-	initial := &oauth2.Token{
-		AccessToken:  "expired",
-		RefreshToken: "single-use",
-		Expiry:       time.Now().Add(-time.Hour),
-	}
-	ts := newStorageBackedTokenSource(storage, conf, initial, server.Client())
-
-	for range 2 {
-		_, err := ts.Token()
-		require.ErrorIs(t, err, storage.setErr)
-	}
-
-	storage.setErr = nil
-	token, err := ts.Token()
-	require.NoError(t, err)
-	require.Equal(t, "rotated", token.RefreshToken)
-	require.Equal(t, 1, calls, "retry the save without consuming the old refresh token again")
-	require.Equal(t, 3, storage.setCalls)
-	require.Same(t, token, storage.lastToken)
 }
 
 // TestOAuthMetadataStatusCarriesEveryField guards the conversion shared by MCP server metadata sync and the

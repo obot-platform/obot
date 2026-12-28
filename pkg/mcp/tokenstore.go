@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
@@ -54,7 +53,6 @@ type GlobalTokenStore interface {
 type TokenStorage interface {
 	GetTokenConfig(context.Context) (*oauth2.Config, *oauth2.Token, error)
 	SetTokenConfig(context.Context, *oauth2.Config, *oauth2.Token) error
-	RefreshTokenConfig(context.Context, *oauth2.Config, *oauth2.Token, *oauth2.Token) error
 	DeleteTokenConfig(context.Context) error
 	TokenSource(context.Context) (oauth2.TokenSource, error)
 }
@@ -68,18 +66,6 @@ type tokenStore struct {
 	userID, mcpID, mcpURL string
 	// tunnelName is the route the grant is read and written for; empty is a direct connection.
 	tunnelName string
-}
-
-// storageBackedTokenSource implements the oauth2.TokenSource interface to store new tokens in the TokenStorage.
-type storageBackedTokenSource struct {
-	lock         sync.Mutex
-	tokenStorage TokenStorage
-	conf         *oauth2.Config
-	tok          *oauth2.Token
-	// Keep the original grant identity even when a refresh replaces the token response.
-	grantToken *oauth2.Token
-	// Retain rotated tokens across failed saves instead of refreshing with a consumed token.
-	source oauth2.TokenSource
 }
 
 // sharedGrantRefresher refreshes a vMCP's preconfigured OAuth grant for one connection, under the grant's refresh
@@ -133,12 +119,6 @@ func (t *tokenStore) GetTokenConfig(ctx context.Context) (*oauth2.Config, *oauth
 
 	token := grantToken(mcpToken).WithExtra(map[string]any{"obot_grant_id": mcpToken.GrantID})
 	return grantOAuthConfig(mcpToken), token, nil
-}
-
-func (t *tokenStore) RefreshTokenConfig(ctx context.Context, config *oauth2.Config, previous, token *oauth2.Token) error {
-	grantID, _ := previous.Extra("obot_grant_id").(string)
-
-	return t.gatewayClient.RefreshMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL, t.tunnelName, grantID, config, token)
 }
 
 func (t *tokenStore) SetTokenConfig(ctx context.Context, config *oauth2.Config, token *oauth2.Token) error {
@@ -440,42 +420,4 @@ func grantOAuthConfig(token *gatewaytypes.MCPOAuthToken) *oauth2.Config {
 		conf.Scopes = strings.Split(token.Scopes, " ")
 	}
 	return conf
-}
-
-func newStorageBackedTokenSource(tokenStorage TokenStorage, conf *oauth2.Config, tok *oauth2.Token, httpClient *http.Client) oauth2.TokenSource {
-	if httpClient == nil {
-		httpClient = strictEgressClient
-	}
-
-	ctx := withOAuthHTTPClient(context.Background(), httpClient)
-
-	return oauth2.ReuseTokenSource(tok, &storageBackedTokenSource{
-		tokenStorage: tokenStorage,
-		conf:         conf,
-		tok:          tok,
-		grantToken:   tok,
-		source:       conf.TokenSource(ctx, tok),
-	})
-}
-
-func (ts *storageBackedTokenSource) Token() (*oauth2.Token, error) {
-	tok, err := ts.source.Token()
-	if err != nil {
-		return nil, err
-	}
-
-	ts.lock.Lock()
-	defer ts.lock.Unlock()
-
-	if tok.AccessToken != ts.tok.AccessToken || tok.RefreshToken != ts.tok.RefreshToken || tok.Expiry.Unix() != ts.tok.Expiry.Unix() {
-		if ts.tokenStorage != nil {
-			if err = ts.tokenStorage.RefreshTokenConfig(context.Background(), ts.conf, ts.grantToken, tok); err != nil {
-				return nil, fmt.Errorf("failed to store token: %w", err)
-			}
-		}
-
-		ts.tok = tok
-	}
-
-	return ts.tok, nil
 }
