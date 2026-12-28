@@ -97,10 +97,16 @@ func (h *handler) token(req api.Context) (err error) {
 	client, err := h.resolveOAuthClient(req.Context(), req.Storage, clientID)
 	if err != nil {
 		if oauthErr, ok := errors.AsType[oauthError](err); ok {
-			if oauthErr.Code == ErrInvalidClient {
+			switch oauthErr.Code {
+			case ErrInvalidClient:
 				return newOAuthErrHTTP(http.StatusUnauthorized, oauthErr)
+			case ErrTemporarilyUnavailable:
+				return newOAuthErrHTTP(http.StatusServiceUnavailable, oauthErr)
+			case ErrServerError:
+				return newOAuthErrHTTP(http.StatusInternalServerError, oauthErr)
+			default:
+				return newOAuthErrHTTP(http.StatusBadRequest, oauthErr)
 			}
-			return newOAuthErrHTTP(http.StatusBadRequest, oauthErr)
 		}
 		return err
 	}

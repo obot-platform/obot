@@ -3,8 +3,10 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"mime"
 	"net/http"
@@ -24,6 +26,7 @@ import (
 const (
 	maxClientIDMetadataDocumentBytes = 5 * 1024
 	clientMetadataFetchTimeout       = 5 * time.Second
+	clientMetadataStaleIfErrorWindow = 24 * time.Hour
 	clientMetadataCacheMaxEntries    = 1000
 )
 
@@ -35,9 +38,34 @@ var (
 )
 
 type clientMetadataCacheEntry struct {
-	client    v1.OAuthClient
+	client     v1.OAuthClient
+	expiresAt  time.Time
+	staleUntil time.Time
+	cachedAt   time.Time
+}
+
+func (e clientMetadataCacheEntry) staleDeadline() time.Time {
+	if !e.staleUntil.IsZero() {
+		return e.staleUntil
+	}
+	return e.expiresAt
+}
+
+type clientMetadataCachePolicy struct {
 	expiresAt time.Time
-	cachedAt  time.Time
+	noStore   bool
+}
+
+type transientClientMetadataError struct {
+	err error
+}
+
+func (e *transientClientMetadataError) Error() string {
+	return e.err.Error()
+}
+
+func (e *transientClientMetadataError) Unwrap() error {
+	return e.err
 }
 
 type clientIDMetadataDocument struct {
@@ -96,17 +124,26 @@ func (h *handler) resolveClientIDMetadataDocument(ctx context.Context, clientID 
 		return client, nil
 	}
 
-	doc, expiresAt, err := h.fetchClientIDMetadataDocument(ctx, clientID)
+	doc, policy, err := h.fetchClientIDMetadataDocument(ctx, clientID)
 	if err != nil {
+		if _, ok := errors.AsType[*transientClientMetadataError](err); ok {
+			if client, ok := h.getStaleClientMetadata(clientID); ok {
+				slog.Warn("Serving stale OAuth client metadata after transient fetch failure", "clientID", clientID, "error", err)
+				return client, nil
+			}
+			return v1.OAuthClient{}, newOAuthError(ErrTemporarilyUnavailable, err.Error(), "")
+		}
+		h.deleteCachedClientMetadata(clientID)
 		return v1.OAuthClient{}, newOAuthError(ErrInvalidClient, err.Error(), "")
 	}
 
 	client, err := h.oauthClientFromMetadataDocument(clientID, doc)
 	if err != nil {
+		h.deleteCachedClientMetadata(clientID)
 		return v1.OAuthClient{}, newOAuthError(ErrInvalidClient, err.Error(), "")
 	}
 
-	h.cacheClientMetadata(clientID, client, expiresAt)
+	h.cacheClientMetadataWithPolicy(clientID, client, policy)
 
 	return client, nil
 }
@@ -144,61 +181,72 @@ func validateClientIDMetadataDocumentURL(clientID string) error {
 	return nil
 }
 
-func (h *handler) fetchClientIDMetadataDocument(ctx context.Context, clientID string) (clientIDMetadataDocument, time.Time, error) {
+func (h *handler) fetchClientIDMetadataDocument(ctx context.Context, clientID string) (clientIDMetadataDocument, clientMetadataCachePolicy, error) {
 	ctx, cancel := context.WithTimeout(ctx, clientMetadataFetchTimeout)
 	defer cancel()
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, clientID, nil)
 	if err != nil {
-		return clientIDMetadataDocument{}, time.Time{}, err
+		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, err
 	}
 	httpReq.Header.Set("Accept", "application/json")
 
 	resp, err := h.clientMetadataHTTPClient.Do(httpReq)
 	if err != nil {
-		return clientIDMetadataDocument{}, time.Time{}, fmt.Errorf("failed to fetch client metadata document: %w", err)
+		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, &transientClientMetadataError{
+			err: fmt.Errorf("failed to fetch client metadata document: %w", err),
+		}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return clientIDMetadataDocument{}, time.Time{}, fmt.Errorf("client metadata document returned status %d", resp.StatusCode)
+		statusErr := fmt.Errorf("client metadata document returned status %d", resp.StatusCode)
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
+			return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, &transientClientMetadataError{err: statusErr}
+		}
+		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, statusErr
 	}
 
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		mediaType, _, err := mime.ParseMediaType(ct)
 		if err != nil || mediaType != "application/json" && !strings.HasSuffix(mediaType, "+json") {
-			return clientIDMetadataDocument{}, time.Time{}, fmt.Errorf("client metadata document must be JSON")
+			return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, fmt.Errorf("client metadata document must be JSON")
 		}
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxClientIDMetadataDocumentBytes+1))
 	if err != nil {
-		return clientIDMetadataDocument{}, time.Time{}, fmt.Errorf("failed to read client metadata document: %w", err)
+		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, &transientClientMetadataError{
+			err: fmt.Errorf("failed to read client metadata document: %w", err),
+		}
 	}
 	if len(body) > maxClientIDMetadataDocumentBytes {
-		return clientIDMetadataDocument{}, time.Time{}, fmt.Errorf("client metadata document exceeds %d bytes", maxClientIDMetadataDocumentBytes)
+		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, fmt.Errorf("client metadata document exceeds %d bytes", maxClientIDMetadataDocumentBytes)
 	}
 
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return clientIDMetadataDocument{}, time.Time{}, fmt.Errorf("client metadata document is invalid JSON: %w", err)
+		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, fmt.Errorf("client metadata document is invalid JSON: %w", err)
 	}
 	if _, ok := raw["client_secret"]; ok {
-		return clientIDMetadataDocument{}, time.Time{}, fmt.Errorf("client metadata document must not include client_secret")
+		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, fmt.Errorf("client metadata document must not include client_secret")
 	}
 	if _, ok := raw["client_secret_expires_at"]; ok {
-		return clientIDMetadataDocument{}, time.Time{}, fmt.Errorf("client metadata document must not include client_secret_expires_at")
+		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, fmt.Errorf("client metadata document must not include client_secret_expires_at")
 	}
 
 	var doc clientIDMetadataDocument
 	if err := json.Unmarshal(body, &doc); err != nil {
-		return clientIDMetadataDocument{}, time.Time{}, fmt.Errorf("client metadata document is invalid: %w", err)
+		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, fmt.Errorf("client metadata document is invalid: %w", err)
 	}
 	if len(doc.JWKS) > 0 {
 		doc.OAuthClientManifest.JWKS = string(doc.JWKS)
 	}
 
-	return doc, clientMetadataCacheExpiration(resp.Header), nil
+	return doc, clientMetadataCachePolicy{
+		expiresAt: clientMetadataCacheExpiration(resp.Header),
+		noStore:   clientMetadataHasNoStore(resp.Header),
+	}, nil
 }
 
 func (h *handler) oauthClientFromMetadataDocument(clientID string, doc clientIDMetadataDocument) (v1.OAuthClient, error) {
@@ -258,15 +306,51 @@ func (h *handler) getCachedClientMetadata(clientID string) (v1.OAuthClient, bool
 	defer h.clientMetadataCacheLock.Unlock()
 
 	entry, ok := h.clientMetadataCache[clientID]
-	if !ok || time.Now().After(entry.expiresAt) {
+	if !ok {
+		return v1.OAuthClient{}, false
+	}
+	now := time.Now()
+	if !entry.expiresAt.IsZero() && !now.After(entry.expiresAt) {
+		return entry.client, true
+	}
+	if now.After(entry.staleDeadline()) {
+		delete(h.clientMetadataCache, clientID)
+	}
+	return v1.OAuthClient{}, false
+}
+
+func (h *handler) getStaleClientMetadata(clientID string) (v1.OAuthClient, bool) {
+	h.clientMetadataCacheLock.Lock()
+	defer h.clientMetadataCacheLock.Unlock()
+
+	entry, ok := h.clientMetadataCache[clientID]
+	if !ok {
+		return v1.OAuthClient{}, false
+	}
+	if time.Now().After(entry.staleDeadline()) {
 		delete(h.clientMetadataCache, clientID)
 		return v1.OAuthClient{}, false
 	}
 	return entry.client, true
 }
 
+func (h *handler) deleteCachedClientMetadata(clientID string) {
+	h.clientMetadataCacheLock.Lock()
+	defer h.clientMetadataCacheLock.Unlock()
+
+	delete(h.clientMetadataCache, clientID)
+}
+
 func (h *handler) cacheClientMetadata(clientID string, client v1.OAuthClient, expiresAt time.Time) {
 	if expiresAt.IsZero() {
+		return
+	}
+	h.cacheClientMetadataWithPolicy(clientID, client, clientMetadataCachePolicy{expiresAt: expiresAt})
+}
+
+func (h *handler) cacheClientMetadataWithPolicy(clientID string, client v1.OAuthClient, policy clientMetadataCachePolicy) {
+	if policy.noStore {
+		h.deleteCachedClientMetadata(clientID)
 		return
 	}
 
@@ -275,7 +359,7 @@ func (h *handler) cacheClientMetadata(clientID string, client v1.OAuthClient, ex
 
 	now := time.Now()
 	for cachedClientID, entry := range h.clientMetadataCache {
-		if now.After(entry.expiresAt) {
+		if now.After(entry.staleDeadline()) {
 			delete(h.clientMetadataCache, cachedClientID)
 		}
 	}
@@ -284,11 +368,28 @@ func (h *handler) cacheClientMetadata(clientID string, client v1.OAuthClient, ex
 		h.evictOldestClientMetadata()
 	}
 
-	h.clientMetadataCache[clientID] = clientMetadataCacheEntry{
-		client:    client,
-		expiresAt: expiresAt,
-		cachedAt:  now,
+	staleBase := policy.expiresAt
+	if staleBase.IsZero() {
+		staleBase = now
 	}
+
+	h.clientMetadataCache[clientID] = clientMetadataCacheEntry{
+		client:     client,
+		expiresAt:  policy.expiresAt,
+		staleUntil: staleBase.Add(clientMetadataStaleIfErrorWindow),
+		cachedAt:   now,
+	}
+}
+
+func clientMetadataHasNoStore(header http.Header) bool {
+	for _, cacheControl := range header.Values("Cache-Control") {
+		for directive := range strings.SplitSeq(strings.ToLower(cacheControl), ",") {
+			if strings.TrimSpace(directive) == "no-store" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (h *handler) evictOldestClientMetadata() {

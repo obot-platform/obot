@@ -32,6 +32,7 @@ const (
 	ErrAccessDenied            ErrorCode = "access_denied"
 	ErrUnsupportedResponseType ErrorCode = "unsupported_response_type"
 	ErrServerError             ErrorCode = "server_error"
+	ErrTemporarilyUnavailable  ErrorCode = "temporarily_unavailable"
 	ErrInvalidClientMetadata   ErrorCode = "invalid_client_metadata"
 )
 
@@ -154,8 +155,14 @@ func (h *handler) authorize(req api.Context) error {
 	if err != nil {
 		if oauthErr, ok := errors.AsType[oauthError](err); ok {
 			oauthErr.State = state
-
-			return types.NewErrBadRequest("%v", oauthErr)
+			switch oauthErr.Code {
+			case ErrTemporarilyUnavailable:
+				return newOAuthErrHTTP(http.StatusServiceUnavailable, oauthErr)
+			case ErrServerError:
+				return newOAuthErrHTTP(http.StatusInternalServerError, oauthErr)
+			default:
+				return types.NewErrBadRequest("%v", oauthErr)
+			}
 		}
 
 		return err
