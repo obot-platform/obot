@@ -39,7 +39,7 @@ Obot follows the Agent Skills standard. See [agentskills.io](https://agentskills
 
 ## Skill Sources {#skills-skill-sources}
 
-Skill sources are git repositories that contain one or more skills. When you add a source, Obot scans the repository for directories containing `SKILL.md` files and indexes each valid skill it finds. Sources are synced automatically every hour and can also be refreshed manually.
+Skill sources are git repositories that contain one or more skills. When you add a source, Obot scans the repository for directories containing `SKILL.md` files and indexes each valid skill it finds. If the repository is a [Claude Code plugin marketplace](#skills-plugin-marketplaces), Obot indexes only the skills of the plugins it lists. Sources are synced automatically every hour and can also be refreshed manually.
 
 To manage skill sources, go to **Skills** and select the **Sources** tab.
 
@@ -56,6 +56,22 @@ GitHub, GitLab, and Bitbucket Cloud URLs work with or without a `.git` suffix. F
 After saving, Obot fetches the repository and discovers skills. The sync status appears next to the source entry, showing whether the sync is in progress, how many skills were found, or any errors that occurred.
 
 > Try out `https://github.com/obot-platform/skills` to access some examples.
+
+### Claude Code plugin marketplaces {#skills-plugin-marketplaces}
+
+If a repository has a `.claude-plugin/marketplace.json` file at its root, Obot treats it as a [Claude Code plugin marketplace](https://code.claude.com/docs/en/plugins/marketplace-reference) and indexes only the skills that the marketplace's plugins provide. This keeps test fixtures, templates, and other copies of `SKILL.md` elsewhere in the repository out of the skills list. No source configuration is needed.
+
+Obot indexes plugins whose `source` is a path inside the repository: a `./` path such as `./my-plugin`, the repository root (`./`), or a bare plugin name under `metadata.pluginRoot`. For each plugin, Obot reads skills from:
+
+- The plugin's `skills/` directory
+- Any directories listed in the `skills` field of the plugin's marketplace entry or of its `.claude-plugin/plugin.json`
+- The plugin directory itself, if it has a `SKILL.md` and none of the above exist
+
+Plugins that come from another repository or package, such as `github`, `url`, `git-subdir`, or `npm` sources, are skipped.
+
+If the manifest is invalid, or a plugin path is missing or outside the repository, the sync fails and the previously indexed skills remain available. The sync status shows the error.
+
+When an existing source gains a marketplace manifest, or Obot is upgraded to a version with this behavior, skills that are not reached through the manifest are removed on the next sync. Access policies that name one of those skills individually stop matching it; policies that cover the whole source or all skills are unaffected.
 
 ### Refreshing a Source {#skills-refreshing-a-source}
 
