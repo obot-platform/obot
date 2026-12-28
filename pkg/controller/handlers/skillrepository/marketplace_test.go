@@ -240,6 +240,17 @@ func TestResolveRepoDir(t *testing.T) {
 		_, err := resolveRepoDir(root, "./link/inner")
 		require.Error(t, err)
 	})
+
+	t.Run("symlink to a directory inside the repository", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "real"), 0o755))
+		if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "alias")); err != nil {
+			t.Skip("symlinks not supported on this platform")
+		}
+
+		_, err := resolveRepoDir(root, "./alias")
+		require.Error(t, err)
+	})
 }
 
 func TestBuildSkillsFromMarketplace(t *testing.T) {

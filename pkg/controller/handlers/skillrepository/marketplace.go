@@ -110,7 +110,8 @@ func resolveDirWithin(repoRoot, baseDir, relPath string) (string, error) {
 		return "", err
 	}
 
-	// safeJoinWithin is lexical; a symlinked component could still point outside the clone.
+	// safeJoinWithin is lexical. Reject any symlinked component: one could point outside the clone, and the
+	// scanner and installer skip or refuse symlinked skill directories anyway.
 	realRoot, err := filepath.EvalSymlinks(repoRoot)
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve repository root: %w", err)
@@ -119,8 +120,9 @@ func resolveDirWithin(repoRoot, baseDir, relPath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to access %q: %w", relPath, err)
 	}
-	if realPath != realRoot && !strings.HasPrefix(realPath, realRoot+string(filepath.Separator)) {
-		return "", fmt.Errorf("path %q escapes the repository root", relPath)
+	repoRel, err := filepath.Rel(repoRoot, joined)
+	if err != nil || realPath != filepath.Join(realRoot, repoRel) {
+		return "", fmt.Errorf("path %q must not contain symbolic links or escape the repository root", relPath)
 	}
 
 	info, err := os.Stat(realPath)

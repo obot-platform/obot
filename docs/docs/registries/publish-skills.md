@@ -69,7 +69,7 @@ Obot indexes plugins whose `source` is a path inside the repository: a `./` path
 
 Plugins that come from another repository or package, such as `github`, `url`, `git-subdir`, or `npm` sources, are skipped.
 
-If the manifest is invalid, or a plugin path is missing or outside the repository, the sync fails and the previously indexed skills remain available. The sync status shows the error.
+If the manifest is invalid, or a plugin path is missing, outside the repository, or a symbolic link, the sync fails and the previously indexed skills remain available. The sync status shows the error.
 
 When an existing source gains a marketplace manifest, or Obot is upgraded to a version with this behavior, skills that are not reached through the manifest are removed on the next sync. Access policies that name one of those skills individually stop matching it; policies that cover the whole source or all skills are unaffected.
 
