@@ -524,3 +524,77 @@ func TestUserTokenSourcePicksUpAnotherRefresh(t *testing.T) {
 	require.Equal(t, "access-b", token.AccessToken)
 	require.EqualValues(t, 1, endpoint.refreshes.Load())
 }
+
+// TestUserTokenRefreshRefusesAnotherURL checks that the refresher neither refreshes nor uses a stored token for another
+// URL than its connection's, which the store's read falls back to when the user has only one token.
+func TestUserTokenRefreshRefusesAnotherURL(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, "https://other.example.com/mcp", endpoint)
+
+	store := &tokenStore{gatewayClient: gateway, userID: owner, mcpID: mcpID, mcpURL: grantTestURL}
+	expired := &oauth2.Token{AccessToken: "access-expired", RefreshToken: "refresh-initial", Expiry: time.Now().Add(-time.Hour)}
+	_, err := oauth2.ReuseTokenSource(expired, &lockedTokenRefresher{store: store, httpClient: http.DefaultClient}).Token()
+	require.Error(t, err)
+	require.Zero(t, endpoint.refreshes.Load())
+}
+
+// TestUserTokenRefreshAfterDisconnect checks that a token source whose token was removed meanwhile, as when the user
+// disconnects the account, fails without refreshing it.
+func TestUserTokenRefreshAfterDisconnect(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+	store := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "")
+
+	source, err := store.TokenSource(endpointContext(t))
+	require.NoError(t, err)
+	require.NoError(t, store.DeleteTokenConfig(t.Context()))
+	_, err = source.Token()
+	require.Error(t, err)
+	require.Zero(t, endpoint.refreshes.Load())
+}
+
+// TestUserTokenRefreshRetriesSave checks that a refreshed token whose save fails once is saved again, without
+// refreshing the refresh token that the provider has already rotated.
+func TestUserTokenRefreshRetriesSave(t *testing.T) {
+	gateway, db := newGrantTestGatewayDB(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	var updates atomic.Int32
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:fail-first-token-save", func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "MCPOAuthToken" && updates.Add(1) == 1 {
+			_ = tx.AddError(errors.New("temporary database error"))
+		}
+	}))
+
+	source, err := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(endpointContext(t))
+	require.NoError(t, err)
+	token, err := source.Token()
+	require.NoError(t, err)
+	require.Equal(t, "access-b", token.AccessToken)
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+	require.GreaterOrEqual(t, updates.Load(), int32(2))
+	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
+	require.NoError(t, err)
+	require.Equal(t, "refresh-b", stored.RefreshToken)
+}
+
+// TestUserTokenRefreshRefusesLocalTokenEndpointWithoutClient checks that, with no HTTP client in its context, a
+// refresh uses the strict egress client, which refuses a loopback token endpoint.
+func TestUserTokenRefreshRefusesLocalTokenEndpointWithoutClient(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	source, err := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(t.Context())
+	require.NoError(t, err)
+	_, err = source.Token()
+	require.Error(t, err)
+	require.Zero(t, endpoint.refreshes.Load())
+}

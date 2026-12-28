@@ -210,6 +210,10 @@ func (r *lockedTokenRefresher) Token() (*oauth2.Token, error) {
 		if err != nil {
 			return fmt.Errorf("failed to read the token: %w", err)
 		}
+		if current.URL != t.mcpURL {
+			// The store's read falls back to a user's only token, which may be for another resource.
+			return fmt.Errorf("failed to read the token: %w", gorm.ErrRecordNotFound)
+		}
 		token := grantToken(current)
 		if token.Valid() {
 			// Another request refreshed it while this one waited.
@@ -221,12 +225,21 @@ func (r *lockedTokenRefresher) Token() (*oauth2.Token, error) {
 			return errNoRefreshToken
 		}
 		conf := grantOAuthConfig(current)
-		refreshed, err := conf.TokenSource(withOAuthHTTPClient(ctx, r.httpClient), token).Token()
+		providerCtx, cancelProvider := context.WithTimeout(ctx, sharedGrantProviderTimeout)
+		refreshed, err := conf.TokenSource(withOAuthHTTPClient(providerCtx, r.httpClient), token).Token()
+		cancelProvider()
 		if err != nil {
 			// The refusal is returned as it is, so that the caller can tell a refused account (RefusedRefresh).
 			return err
 		}
-		if err := locked.Save(ctx, t.mcpURL, t.tunnelName, current.GrantID, conf, refreshed); err != nil {
+		// The provider may have rotated the refresh token, so a failed save is retried rather than refreshed again.
+		for attempt := 1; ; attempt++ {
+			err = locked.Save(ctx, t.mcpURL, t.tunnelName, current.GrantID, conf, refreshed)
+			if err == nil || errors.Is(err, gateway.ErrMCPOAuthGrantChanged) || attempt == sharedGrantSaveAttempts || ctx.Err() != nil {
+				break
+			}
+		}
+		if err != nil {
 			return fmt.Errorf("failed to store token: %w", err)
 		}
 		result = refreshed
