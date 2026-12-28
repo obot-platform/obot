@@ -3,7 +3,7 @@ package types
 type MCPCatalog struct {
 	Metadata
 	MCPCatalogManifest
-	LastSynced Time              `json:"lastSynced,omitzero"`
+	LastSynced           Time              `json:"lastSynced,omitzero"`
 	SyncErrors           map[string]string `json:"syncErrors,omitempty"`
 	SkippedHostedEntries map[string]int    `json:"skippedHostedEntries,omitempty"`
 	IsSyncing            bool              `json:"isSyncing,omitempty"`
