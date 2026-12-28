@@ -8,6 +8,7 @@
 ## Related issues
 
 - [obot-platform/obot#8623](https://github.com/obot-platform/obot/issues/8623)
+- [obot-platform/obot#8759](https://github.com/obot-platform/obot/issues/8759)
 
 ## Context
 
@@ -37,8 +38,11 @@ catalog serves both policy and execution.
   guardrails, audit, and MMMCP.
 - **Scoped composite traffic** (loopback) stays on the replica that received
   it. Only public handoffs cross replicas.
-- **Failures** return `503` and are never replayed. Ingress audits a failure
-  only when the owner certainly never received the request.
+- **Failures** are never replayed. A request the owner certainly never
+  received returns `503`, which is safe to retry, and only then does ingress
+  audit it. A JSON-RPC call that may have reached the owner returns a
+  JSON-RPC error on its `id` saying it may have run. A response cut after it
+  started aborts the connection instead of ending cleanly.
 
 ## Rationale
 

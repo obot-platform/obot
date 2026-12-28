@@ -61,7 +61,13 @@ var (
 	// errMCPServerIdle refuses a watch of a hosted server that idle shutdown stopped: watching must not wake it. A
 	// real request starts it, and the watch's next retry then succeeds.
 	errMCPServerIdle = errors.New("mcp server is idle")
+	// errOwnerInterrupted answers a forwarded call whose owner went away after it may have received it.
+	errOwnerInterrupted = errors.New("the vMCP owner became unavailable; the call may have run")
 )
+
+// ownerRequestCapture keeps the first bytes of a forwarded request body, enough for mcpJSONRPCErrorResponse to decode
+// it or to see that it is too large.
+type ownerRequestCapture struct{ bytes.Buffer }
 
 // handoffInstanceKey records, on a handoff restored by restoreHandoff, the connection it was forwarded to.
 type handoffInstanceKey struct{}
@@ -339,8 +345,17 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 		err = h.tunnelManager.ClaimCompositeSession(req.Context(), h.ctx, key)
 	}
 	var mayHaveReachedOwner bool
+	// The body streams to the owner; a copy is kept to answer a call the owner may have run on its own id.
+	var captured ownerRequestCapture
 	if err == nil {
 		operation = "forward"
+		// Leave http.NoBody as it is: the forwarder sends it without a body.
+		if req.Request.Body != nil && req.Request.Body != http.NoBody {
+			req.Request.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.TeeReader(req.Request.Body, &captured), req.Request.Body}
+		}
 		mayHaveReachedOwner, err = h.tunnelManager.ForwardPublicComposite(req.ResponseWriter, req.Request, key, instance.Name, token)
 	}
 	if err == nil {
@@ -350,6 +365,14 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 	slog.WarnContext(req.Context(), "vMCP owner forwarding failed",
 		"operation", operation, "vmcp_id", vmcp.Name, "instance_id", instance.Name,
 		"method", req.Method, "may_have_reached_owner", mayHaveReachedOwner)
+
+	// A call the owner may have run must not look like a 503, which clients retry. Anything else is harmless to repeat.
+	if mayHaveReachedOwner {
+		if response := ownerInterruptedResponse(req.Request, captured.Bytes()); response != nil {
+			response.write(req.ResponseWriter, nil)
+			return nil
+		}
+	}
 
 	// Write an ingress audit entry only when delivery failed before the owner
 	// could audit the request. If delivery is uncertain, the warning above
@@ -368,6 +391,22 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 	}
 	http.Error(req.ResponseWriter, "composite owner is unavailable", http.StatusServiceUnavailable)
 	return nil
+}
+
+func (c *ownerRequestCapture) Write(p []byte) (int, error) {
+	if room := maxJSONRPCErrorRequestBody + 1 - c.Len(); room > 0 {
+		c.Buffer.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+// ownerInterruptedResponse answers a JSON-RPC call in captured, the body of req that was forwarded to an owner which
+// then went away, with an error on its id saying the call may have run. It returns nil for anything else.
+// shortcut: a call body over maxJSONRPCErrorRequestBody falls back to 503; upgrade if such calls appear in practice.
+func ownerInterruptedResponse(req *http.Request, captured []byte) *mcpResponse {
+	replay := req.Clone(req.Context())
+	replay.Body = io.NopCloser(bytes.NewReader(captured))
+	return mcpJSONRPCErrorResponse(replay, errOwnerInterrupted)
 }
 
 // Proxy serves the public MCP route. A vMCP request is forwarded to the
