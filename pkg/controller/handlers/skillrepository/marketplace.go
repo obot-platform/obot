@@ -207,8 +207,13 @@ func pluginSkillDirectories(repoRoot, pluginRoot string, plugin marketplacePlugi
 	}
 
 	var candidates []string
-	if info, err := os.Lstat(filepath.Join(pluginDir, "skills")); err == nil && info.IsDir() {
-		candidates = append(candidates, filepath.Join(pluginDir, "skills"))
+	// A symlinked default skills/ goes through resolveDirWithin so it fails like a symlinked declared path.
+	if info, err := os.Lstat(filepath.Join(pluginDir, "skills")); err == nil && (info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
+		dir, err := resolveDirWithin(repoRoot, pluginDir, "skills")
+		if err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, dir)
 	}
 	for _, declared := range slices.Concat(plugin.Skills, pluginJSON.Skills) {
 		dir, err := resolveDirWithin(repoRoot, pluginDir, declared)

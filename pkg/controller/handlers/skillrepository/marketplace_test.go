@@ -342,6 +342,19 @@ func TestBuildSkillsFromMarketplace(t *testing.T) {
 		assert.Equal(t, []string{"local/skills/a"}, relPaths(t, root))
 	})
 
+	t.Run("symlinked default skills directory fails the sync", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, manifestPath, `{"plugins":[{"name":"p","source":"./p"}]}`)
+		skill(t, root, "shared/a")
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "p"), 0o755))
+		if err := os.Symlink(filepath.Join(root, "shared"), filepath.Join(root, "p", "skills")); err != nil {
+			t.Skip("symlinks not supported on this platform")
+		}
+
+		_, err := buildSkillsFromRepository(root, testRepo("repo1", "default"), "abc123", metav1.Now())
+		require.Error(t, err)
+	})
+
 	t.Run("empty plugins", func(t *testing.T) {
 		root := t.TempDir()
 		writeFile(t, root, manifestPath, `{"plugins":[]}`)
