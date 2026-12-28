@@ -302,6 +302,10 @@ func (h *MCPCatalogHandler) CreateEntry(req api.Context) error {
 		return types.NewErrBadRequest("failed to read entry manifest: %v", err)
 	}
 	mcpcatalog.NormalizeManifest(&manifest)
+	// Checked before the OpenAPI import, so that a hosted entry is not fetched only to be rejected.
+	if err := mcp.ErrHostedRuntimeUnavailable(h.mcpBackend, manifest.Runtime); err != nil {
+		return types.NewErrBadRequest("failed to validate entry manifest: %v", err)
+	}
 	if err := h.prepareOpenAPIEntry(req.Context(), &manifest); err != nil {
 		return types.NewErrBadRequest("failed to prepare OpenAPI entry: %v", err)
 	}
@@ -414,6 +418,10 @@ func (h *MCPCatalogHandler) UpdateEntry(req api.Context) error {
 	}
 	mcpcatalog.NormalizeManifest(&manifest)
 
+	// Checked before the OpenAPI import, so that a hosted entry is not fetched only to be rejected.
+	if err := mcp.ErrHostedRuntimeUnavailable(h.mcpBackend, manifest.Runtime); err != nil {
+		return types.NewErrBadRequest("failed to validate entry manifest: %v", err)
+	}
 	if err := h.prepareOpenAPIEntry(req.Context(), &manifest); err != nil {
 		return types.NewErrBadRequest("failed to prepare OpenAPI entry: %v", err)
 	}
