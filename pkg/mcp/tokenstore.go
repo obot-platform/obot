@@ -228,8 +228,15 @@ func (r *lockedTokenRefresher) Token() (*oauth2.Token, error) {
 			}
 			break
 		}
-		if err != nil {
+		if errors.Is(err, gateway.ErrMCPOAuthGrantChanged) {
+			// Disconnected or connected again while this caller refreshed it: the refreshed token is never used.
 			return fmt.Errorf("failed to store token: %w", err)
+		}
+		if err != nil {
+			// The provider may have rotated the refresh token, so this caller keeps the token it got, as a vMCP's
+			// shared grant's does. fn returns nil so that a save that was written, and only failed after, such as on
+			// its change trigger, is committed rather than rolled back with the lock's transaction.
+			slog.Error("Failed to save a refreshed upstream OAuth token", "owner", t.userID, "mcpID", t.mcpID, "error", err)
 		}
 		result = refreshed
 		return nil

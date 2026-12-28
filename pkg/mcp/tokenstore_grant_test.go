@@ -625,3 +625,29 @@ func TestUserTokenRefreshOutlastsABriefSaveOutage(t *testing.T) {
 	require.Equal(t, "access-b", token.AccessToken)
 	require.EqualValues(t, 1, endpoint.refreshes.Load())
 }
+
+// TestUserTokenRefreshKeepsTheTokenWhenSavesFail checks that a refreshed token whose every save fails is still used,
+// as a vMCP's shared grant's is: the provider may have rotated the refresh token, so failing the request would only
+// leave the caller with nothing.
+func TestUserTokenRefreshKeepsTheTokenWhenSavesFail(t *testing.T) {
+	gateway, db := newGrantTestGatewayDB(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	var updates atomic.Int32
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:fail-every-token-save", func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "MCPOAuthToken" {
+			updates.Add(1)
+			_ = tx.AddError(errors.New("database unavailable"))
+		}
+	}))
+
+	source, err := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(endpointContext(t))
+	require.NoError(t, err)
+	token, err := source.Token()
+	require.NoError(t, err)
+	require.Equal(t, "access-b", token.AccessToken)
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+	require.EqualValues(t, sharedGrantSaveAttempts, updates.Load())
+}
