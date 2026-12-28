@@ -86,7 +86,7 @@
 		"date-fns": "^4.1.0",
 		"devicon": "^2.17.0",
 		"driver.js": "^1.4.0",
-		"es-toolkit": "^1.45.1"
+		"es-toolkit": "^1.53.1"
 	},
 	"msw": {
 		"workerDirectory": [
