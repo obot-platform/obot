@@ -90,12 +90,13 @@ type sharedGrantRefresher struct {
 	httpClient *http.Client
 }
 
-// pairTokenRefresher refreshes the upstream account a user connected through an agent (principal.DelegatedOwner),
-// which the agent may use for the user in many requests at once. As a vMCP's shared grant is (sharedGrantRefresher),
-// it is refreshed under the token's refresh lock: a caller that finds it expired takes the lock, reads the token
-// again, and uses the one another caller saved meanwhile, so that with a provider that rotates refresh tokens, a
-// caller with the old refresh token never has it refused, and never takes the refusal for the account being revoked.
-type pairTokenRefresher struct {
+// lockedTokenRefresher refreshes a user's own upstream account, or one a user connected through an agent
+// (principal.DelegatedOwner), either of which many requests and sessions may use at once. As a vMCP's shared grant is
+// (sharedGrantRefresher), it is refreshed under the token's refresh lock: a caller that finds it expired takes the
+// lock, reads the token again, and uses the one another caller saved meanwhile, so that with a provider that rotates
+// refresh tokens, a caller with the old refresh token never has it refused, and never takes the refusal for the
+// account being revoked.
+type lockedTokenRefresher struct {
 	store      *tokenStore
 	httpClient *http.Client
 }
@@ -171,13 +172,10 @@ func (t *tokenStore) TokenSource(ctx context.Context) (oauth2.TokenSource, error
 	// Refreshes reuse the HTTP client the caller put in ctx with withOAuthHTTPClient, so
 	// they follow the same egress policy and network path as the rest of the connection.
 	httpClient, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
-	if _, pair := principal.ParseDelegatedOwner(t.userID); pair {
-		if httpClient == nil {
-			httpClient = strictEgressClient
-		}
-		return oauth2.ReuseTokenSource(token, &pairTokenRefresher{store: t, httpClient: httpClient}), nil
+	if httpClient == nil {
+		httpClient = strictEgressClient
 	}
-	if ExpiredWithoutRefreshToken(token) {
+	if _, pair := principal.ParseDelegatedOwner(t.userID); !pair && ExpiredWithoutRefreshToken(token) {
 		// The token expired and cannot be refreshed, so only signing in again replaces it. It is removed, and requests go
 		// without a token, so that the user is in the state of one who never signed in: the server's 401 starts the
 		// sign-in, and nothing reports the account as connected. A token source would instead fail every request before
@@ -185,7 +183,7 @@ func (t *tokenStore) TokenSource(ctx context.Context) (oauth2.TokenSource, error
 		t.forgetUnrefreshableToken(ctx, token)
 		return nil, nil
 	}
-	return newStorageBackedTokenSource(t, config, token, httpClient), nil
+	return oauth2.ReuseTokenSource(token, &lockedTokenRefresher{store: t, httpClient: httpClient}), nil
 }
 
 // forgetUnrefreshableToken removes token, a user's own token that expired with no refresh token. It is removed by its
@@ -201,7 +199,7 @@ func (t *tokenStore) forgetUnrefreshableToken(ctx context.Context, token *oauth2
 	}
 }
 
-func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
+func (r *lockedTokenRefresher) Token() (*oauth2.Token, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), sharedGrantRefreshTimeout)
 	defer cancel()
 

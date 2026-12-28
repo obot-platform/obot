@@ -438,15 +438,7 @@ func TestPairTokenRefreshesOnce(t *testing.T) {
 	gateway := newGrantTestGateway(t)
 	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
 	owner, mcpID := principal.DelegatedOwner{AgentID: 7, UserID: 9}.String(), "ms1vmcpi1pair-component"
-	require.NoError(t, NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").SetTokenConfig(t.Context(), &oauth2.Config{
-		ClientID: "client",
-		Endpoint: oauth2.Endpoint{TokenURL: endpoint.server.URL, AuthStyle: oauth2.AuthStyleInParams},
-	}, &oauth2.Token{
-		AccessToken:  "access-expired",
-		RefreshToken: endpoint.current,
-		TokenType:    "Bearer",
-		Expiry:       time.Now().Add(-time.Hour),
-	}))
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
 
 	results := refreshConcurrently(t, []*gatewayclient.Client{gateway}, owner, mcpID, 20)
 	require.Len(t, results, 20)
@@ -457,4 +449,78 @@ func TestPairTokenRefreshesOnce(t *testing.T) {
 	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 	require.NoError(t, err)
 	require.Equal(t, "refresh-b", stored.RefreshToken)
+}
+
+// storeExpiredUserToken stores a token of owner, a user or a user connected through an agent, for url, whose access
+// token has expired, issued by endpoint.
+func storeExpiredUserToken(t *testing.T, gateway *gatewayclient.Client, owner, mcpID, url string, endpoint *rotatingTokenEndpoint) {
+	t.Helper()
+	require.NoError(t, NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, url, "").SetTokenConfig(t.Context(), &oauth2.Config{
+		ClientID: "client",
+		Endpoint: oauth2.Endpoint{TokenURL: endpoint.server.URL, AuthStyle: oauth2.AuthStyleInParams},
+	}, &oauth2.Token{
+		AccessToken:  "access-expired",
+		RefreshToken: endpoint.current,
+		TokenType:    "Bearer",
+		Expiry:       time.Now().Add(-time.Hour),
+	}))
+}
+
+// TestUserTokenRefreshesOnce checks that requests that find a user's own token expired at once, each with a token
+// source of its own as every proxied request has, refresh it once (#8746). With a provider that rotates refresh
+// tokens, every refresh but the first would be refused.
+func TestUserTokenRefreshesOnce(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	results := refreshConcurrently(t, []*gatewayclient.Client{gateway}, owner, mcpID, 20)
+	require.Len(t, results, 20)
+	for _, token := range results {
+		require.Equal(t, "access-b", token)
+	}
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
+	require.NoError(t, err)
+	require.Equal(t, "refresh-b", stored.RefreshToken)
+}
+
+// TestUserTokenRefreshesOnceAcrossPostgresReplicas runs TestUserTokenRefreshesOnce over two replicas, which only the
+// advisory lock serializes. Set OBOT_TEST_POSTGRES_DSN to run it.
+func TestUserTokenRefreshesOnceAcrossPostgresReplicas(t *testing.T) {
+	replicas := postgresGrantGateways(t, 2)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, replicas[0], owner, mcpID, grantTestURL, endpoint)
+
+	results := refreshConcurrently(t, replicas, owner, mcpID, 10)
+	require.Len(t, results, 20)
+	for _, token := range results {
+		require.Equal(t, "access-b", token)
+	}
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+}
+
+// TestUserTokenSourcePicksUpAnotherRefresh checks that a token source that outlives a refresh made through another,
+// as a long-lived session's does, uses the token that was saved instead of refreshing a rotated refresh token.
+func TestUserTokenSourcePicksUpAnotherRefresh(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+	store := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "")
+
+	first, err := store.TokenSource(endpointContext(t))
+	require.NoError(t, err)
+	second, err := store.TokenSource(endpointContext(t))
+	require.NoError(t, err)
+
+	token, err := second.Token()
+	require.NoError(t, err)
+	require.Equal(t, "access-b", token.AccessToken)
+	token, err = first.Token()
+	require.NoError(t, err)
+	require.Equal(t, "access-b", token.AccessToken)
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
 }
