@@ -775,8 +775,8 @@ export class MCPTesterSession {
 		const started = performance.now();
 		const capture = this.transport.captureResponse('tools/call');
 		try {
-			// shortcut: the SDK's 60s request timeout keeps running while the user answers an input request; pause it
-			// or raise it for that call if confirmations time out in practice.
+			// shortcut: the SDK's 60s request timeout counts from when the call is sent, covering the server's work and
+			// the user's answer to any input request; raise it for tool calls if confirmations time out in practice.
 			const value = (await this.client.callTool({ name, arguments: args }, undefined, {
 				signal
 			})) as CallToolResult;
