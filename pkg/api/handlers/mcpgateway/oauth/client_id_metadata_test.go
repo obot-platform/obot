@@ -148,7 +148,7 @@ func TestResolveClientIDMetadataDocument(t *testing.T) {
 		}, nil
 	})
 
-	client, err := h.resolveClientIDMetadataDocument(t.Context(), clientID)
+	client, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true)
 	if err != nil {
 		t.Fatalf("resolve metadata: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestResolveClientIDMetadataDocument(t *testing.T) {
 		t.Fatalf("expected default application type web, got %q", client.Spec.Manifest.ApplicationType)
 	}
 
-	if _, err = h.resolveClientIDMetadataDocument(t.Context(), clientID); err != nil {
+	if _, err = h.resolveClientIDMetadataDocument(t.Context(), clientID, true); err != nil {
 		t.Fatalf("resolve cached metadata: %v", err)
 	}
 	if requests != 1 {
@@ -224,7 +224,7 @@ func TestResolveClientIDMetadataDocumentValidation(t *testing.T) {
 				}, nil
 			})
 
-			if _, err := h.resolveClientIDMetadataDocument(t.Context(), "https://client.example/oauth/client.json"); err == nil {
+			if _, err := h.resolveClientIDMetadataDocument(t.Context(), "https://client.example/oauth/client.json", true); err == nil {
 				t.Fatal("expected validation error")
 			}
 		})
@@ -249,7 +249,7 @@ func TestResolveClientIDMetadataDocumentPrivateKeyJWT(t *testing.T) {
 		}, nil
 	})
 
-	client, err := h.resolveClientIDMetadataDocument(t.Context(), clientID)
+	client, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true)
 	if err != nil {
 		t.Fatalf("resolve metadata: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestResolveClientIDMetadataDocumentNativeApplicationType(t *testing.T) {
 		}, nil
 	})
 
-	client, err := h.resolveClientIDMetadataDocument(t.Context(), clientID)
+	client, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true)
 	if err != nil {
 		t.Fatalf("resolve metadata: %v", err)
 	}
@@ -498,7 +498,7 @@ func TestResolveClientIDMetadataDocumentStaleIfError(t *testing.T) {
 				return tt.failResp()
 			})
 
-			client, err := h.resolveClientIDMetadataDocument(t.Context(), clientID)
+			client, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true)
 			if err != nil {
 				t.Fatalf("initial resolve: %v", err)
 			}
@@ -513,7 +513,7 @@ func TestResolveClientIDMetadataDocumentStaleIfError(t *testing.T) {
 			h.clientMetadataCache[clientID] = entry
 			h.clientMetadataCacheLock.Unlock()
 
-			staleClient, err := h.resolveClientIDMetadataDocument(t.Context(), clientID)
+			staleClient, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true)
 			if err != nil {
 				t.Fatalf("expected stale fallback on transient error, got: %v", err)
 			}
@@ -555,7 +555,7 @@ func TestResolveClientIDMetadataDocumentPermanentErrorDoesNotUseStale(t *testing
 		}, nil
 	})
 
-	if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID); err != nil {
+	if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true); err != nil {
 		t.Fatalf("initial resolve: %v", err)
 	}
 
@@ -565,7 +565,7 @@ func TestResolveClientIDMetadataDocumentPermanentErrorDoesNotUseStale(t *testing
 	h.clientMetadataCache[clientID] = entry
 	h.clientMetadataCacheLock.Unlock()
 
-	_, err := h.resolveClientIDMetadataDocument(t.Context(), clientID)
+	_, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true)
 	oauthErr, ok := errors.AsType[oauthError](err)
 	if !ok || oauthErr.Code != ErrInvalidClient {
 		t.Fatalf("expected invalid_client on 404, got %v", err)
@@ -601,11 +601,11 @@ func TestResolveClientIDMetadataDocumentNoStoreAndColdCacheTransientError(t *tes
 		return nil, context.DeadlineExceeded
 	})
 
-	if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID); err != nil {
+	if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true); err != nil {
 		t.Fatalf("initial resolve: %v", err)
 	}
 
-	_, err := h.resolveClientIDMetadataDocument(t.Context(), clientID)
+	_, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true)
 	oauthErr, ok := errors.AsType[oauthError](err)
 	if !ok || oauthErr.Code != ErrTemporarilyUnavailable {
 		t.Fatalf("expected temporarily_unavailable when no-store fetch times out, got %v", err)
@@ -674,7 +674,7 @@ func TestResolveClientIDMetadataDocumentSSRFBlockedIsPermanent(t *testing.T) {
 		return nil, &safehttp.BlockedAddressError{}
 	})
 
-	if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID); err != nil {
+	if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true); err != nil {
 		t.Fatalf("initial resolve: %v", err)
 	}
 
@@ -684,7 +684,7 @@ func TestResolveClientIDMetadataDocumentSSRFBlockedIsPermanent(t *testing.T) {
 	h.clientMetadataCache[clientID] = entry
 	h.clientMetadataCacheLock.Unlock()
 
-	_, err := h.resolveClientIDMetadataDocument(t.Context(), clientID)
+	_, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true)
 	oauthErr, ok := errors.AsType[oauthError](err)
 	if !ok || oauthErr.Code != ErrInvalidClient {
 		t.Fatalf("expected invalid_client on SSRF-blocked fetch, got %v", err)
@@ -720,7 +720,7 @@ func TestTokenRefreshUsesStaleCIMDOnTransientFetchTimeout(t *testing.T) {
 		return nil, context.DeadlineExceeded
 	})
 
-	if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID); err != nil {
+	if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true); err != nil {
 		t.Fatalf("initial resolve: %v", err)
 	}
 
@@ -750,5 +750,64 @@ func TestTokenRefreshUsesStaleCIMDOnTransientFetchTimeout(t *testing.T) {
 	}
 	if requests != 2 {
 		t.Fatalf("expected a revalidation attempt before falling back, got %d requests", requests)
+	}
+}
+
+func TestResolveClientIDMetadataDocumentStaleFallbackScope(t *testing.T) {
+	t.Parallel()
+
+	const clientID = "https://client.example/oauth/client.json"
+	for _, tt := range []struct {
+		name       string
+		body       string
+		allowStale bool
+	}{
+		{
+			name: "authorize path never uses stale metadata",
+			body: `{
+				"client_id":"https://client.example/oauth/client.json",
+				"client_name":"Example Client",
+				"redirect_uris":["http://127.0.0.1:3000/callback"]
+			}`,
+			allowStale: false,
+		},
+		{
+			name: "private_key_jwt client never uses stale metadata",
+			body: `{
+				"client_id":"https://client.example/oauth/client.json",
+				"client_name":"Example Client",
+				"redirect_uris":["http://127.0.0.1:3000/callback"],
+				"token_endpoint_auth_method":"private_key_jwt",
+				"jwks":{"keys":[{"kty":"RSA","kid":"k","use":"sig","alg":"RS256","n":"sXchDaQebHnPiGvyDOAT4saGEUetSyo9MKLOoWFsueri23bOdgWp4Dy1WlUzewbgBHod5pcM9H95GQRV3JDXboIRROSBigeC5yjU1hGzHHyXss8UDprecbAYxknTcQkhslANGRUZmdTOQ5qTRsLAt6BTYuyvVRdhS8exSZEy_c4gs_7svlJJQ4H9_NxsiIoLwAEk7-Q3UXERGYw_75IDrGA84-lA_-Ct4eTlXHBIY2EaV7t7LjJaynVJCpkv4LKjTTAumiGUIuQhrNhZLuF_RJLqHpM2kgWFLU7-VTdL1VbC2tejvcI2BlMkEpk1BzBZI0KQB0GaDWFLN-aEAw3vRw","e":"AQAB"}]}
+			}`,
+			allowStale: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var requests int
+			h := newTestCIMDHandler(func(*http.Request) (*http.Response, error) {
+				requests++
+				if requests == 1 {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(tt.body)),
+					}, nil
+				}
+				return nil, context.DeadlineExceeded
+			})
+
+			if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, true); err != nil {
+				t.Fatalf("initial resolve: %v", err)
+			}
+
+			_, err := h.resolveClientIDMetadataDocument(t.Context(), clientID, tt.allowStale)
+			oauthErr, ok := errors.AsType[oauthError](err)
+			if !ok || oauthErr.Code != ErrTemporarilyUnavailable {
+				t.Fatalf("expected temporarily_unavailable instead of stale metadata, got %v", err)
+			}
+		})
 	}
 }

@@ -94,7 +94,7 @@ func (h *handler) token(req api.Context) (err error) {
 		return newInvalidClientErr("invalid client credentials")
 	}
 
-	client, err := h.resolveOAuthClient(req.Context(), req.Storage, clientID)
+	client, err := h.resolveClient(req.Context(), req.Storage, clientID, true)
 	if err != nil {
 		if oauthErr, ok := errors.AsType[oauthError](err); ok {
 			switch oauthErr.Code {

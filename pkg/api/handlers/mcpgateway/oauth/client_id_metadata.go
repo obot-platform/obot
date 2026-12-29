@@ -90,8 +90,15 @@ func oauthAuthRequestClientID(authRequest v1.OAuthAuthRequest) string {
 }
 
 func (h *handler) resolveOAuthClient(ctx context.Context, c kclient.Client, clientID string) (v1.OAuthClient, error) {
+	return h.resolveClient(ctx, c, clientID, false)
+}
+
+// resolveClient resolves a client_id. allowStaleMetadata lets a CIMD client fall back to its last validated document
+// when a refetch fails transiently. Only the token endpoint sets it: /authorize must check redirect_uri against a
+// fresh document.
+func (h *handler) resolveClient(ctx context.Context, c kclient.Client, clientID string, allowStaleMetadata bool) (v1.OAuthClient, error) {
 	if isClientIDMetadataDocumentURL(clientID) {
-		return h.resolveClientIDMetadataDocument(ctx, clientID)
+		return h.resolveClientIDMetadataDocument(ctx, clientID, allowStaleMetadata)
 	}
 
 	clientNamespace, clientName, ok := strings.Cut(clientID, ":")
@@ -109,7 +116,7 @@ func (h *handler) resolveOAuthClient(ctx context.Context, c kclient.Client, clie
 	return oauthClient, nil
 }
 
-func (h *handler) resolveClientIDMetadataDocument(ctx context.Context, clientID string) (v1.OAuthClient, error) {
+func (h *handler) resolveClientIDMetadataDocument(ctx context.Context, clientID string, allowStale bool) (v1.OAuthClient, error) {
 	if err := validateClientIDMetadataDocumentURL(clientID); err != nil {
 		return v1.OAuthClient{}, newOAuthError(ErrInvalidClient, err.Error(), "")
 	}
@@ -121,7 +128,8 @@ func (h *handler) resolveClientIDMetadataDocument(ctx context.Context, clientID 
 	doc, policy, err := h.fetchClientIDMetadataDocument(ctx, clientID)
 	if err != nil {
 		if _, ok := errors.AsType[*transientClientMetadataError](err); ok {
-			if client, ok := h.getStaleClientMetadata(clientID); ok {
+			// Only "none" clients: a stale inline jwks would keep accepting a key the client already removed.
+			if client, ok := h.getStaleClientMetadata(clientID); ok && allowStale && client.Spec.Manifest.TokenEndpointAuthMethod == "none" {
 				slog.Warn("Serving stale OAuth client metadata after transient fetch failure", "clientID", clientID, "error", err)
 				return client, nil
 			}
