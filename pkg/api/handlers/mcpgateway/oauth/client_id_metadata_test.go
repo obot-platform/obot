@@ -469,6 +469,18 @@ func TestResolveClientIDMetadataDocumentStaleIfError(t *testing.T) {
 			},
 			expectFetch: 2,
 		},
+		{
+			name:    "expired max-age falls back on 408",
+			headers: http.Header{"Content-Type": []string{"application/json"}, "Cache-Control": []string{"max-age=60"}},
+			failResp: func() (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusRequestTimeout,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader("request timeout")),
+				}, nil
+			},
+			expectFetch: 2,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

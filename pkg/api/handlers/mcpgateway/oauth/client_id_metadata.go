@@ -198,7 +198,7 @@ func (h *handler) fetchClientIDMetadataDocument(ctx context.Context, clientID st
 
 	if resp.StatusCode != http.StatusOK {
 		statusErr := fmt.Errorf("client metadata document returned status %d", resp.StatusCode)
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
+		if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
 			return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, &transientClientMetadataError{err: statusErr}
 		}
 		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, statusErr
