@@ -41,9 +41,9 @@ catalog serves both policy and execution.
 - **Failures** are never replayed. A request the owner certainly never
   received returns `503`, which is safe to retry, and only then does ingress
   audit it. A JSON-RPC call that may have reached the owner returns a
-  JSON-RPC error on its `id` saying it may have run, or a `500` when its body
-  is too large to read the `id`; calls safe to repeat (`initialize`, `ping`,
-  `*/list`) keep the `503`. A response cut after it started aborts the
+  JSON-RPC error on its `id` saying it may have run; calls safe to repeat
+  (`initialize`, `ping`, `*/list`) and bodies too large to read the `id` from
+  keep the `503`. A response cut after it started aborts the
   connection instead of ending cleanly.
 
 ## Rationale

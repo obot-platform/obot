@@ -27,7 +27,7 @@ func TestOwnerInterruptedResponse(t *testing.T) {
 		method   string
 		encoding string
 		captured []byte
-		// wantStatus is 0 when the caller should keep its retryable 503.
+		// wantStatus is 0 when the caller should keep its 503.
 		wantStatus int
 		// wantID is the JSON of the response id of a JSON-RPC error.
 		wantID string
@@ -84,17 +84,15 @@ func TestOwnerInterruptedResponse(t *testing.T) {
 			captured: []byte(`{"jsonrpc":"2.0","id":7,"meth`),
 		},
 		{
-			name:       "oversized body",
-			method:     http.MethodPost,
-			captured:   []byte(tooLarge)[:maxJSONRPCErrorRequestBody+1],
-			wantStatus: http.StatusInternalServerError,
+			name:     "oversized body",
+			method:   http.MethodPost,
+			captured: []byte(tooLarge)[:maxJSONRPCErrorRequestBody+1],
 		},
 		{
-			name:       "oversized once decompressed",
-			method:     http.MethodPost,
-			encoding:   "gzip",
-			captured:   gzipped(tooLarge),
-			wantStatus: http.StatusInternalServerError,
+			name:     "oversized once decompressed",
+			method:   http.MethodPost,
+			encoding: "gzip",
+			captured: gzipped(tooLarge),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -115,12 +113,6 @@ func TestOwnerInterruptedResponse(t *testing.T) {
 			}
 			if response.status != tc.wantStatus {
 				t.Errorf("status = %d, want %d", response.status, tc.wantStatus)
-			}
-			if tc.wantID == "" {
-				if !strings.Contains(string(response.body), errOwnerInterrupted.Error()) {
-					t.Errorf("body = %q, want it to say %q", response.body, errOwnerInterrupted)
-				}
-				return
 			}
 			var decoded struct {
 				ID    json.RawMessage `json:"id"`
