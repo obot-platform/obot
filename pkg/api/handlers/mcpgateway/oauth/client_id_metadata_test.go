@@ -16,6 +16,7 @@ import (
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/handlers"
+	"github.com/obot-platform/obot/pkg/safehttp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -632,5 +633,50 @@ func TestTokenReturns503OnTransientCIMDFetchTimeout(t *testing.T) {
 	}
 	if payload.Code != ErrTemporarilyUnavailable {
 		t.Fatalf("expected error code %q, got %q", ErrTemporarilyUnavailable, payload.Code)
+	}
+}
+
+func TestResolveClientIDMetadataDocumentSSRFBlockedIsPermanent(t *testing.T) {
+	t.Parallel()
+
+	const clientID = "https://client.example/oauth/client.json"
+	const validBody = `{
+		"client_id":"https://client.example/oauth/client.json",
+		"client_name":"Example Client",
+		"redirect_uris":["http://127.0.0.1:3000/callback"],
+		"scope":"profile"
+	}`
+
+	var requests int
+	h := newTestCIMDHandler(func(*http.Request) (*http.Response, error) {
+		requests++
+		if requests == 1 {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}, "Cache-Control": []string{"max-age=60"}},
+				Body:       io.NopCloser(strings.NewReader(validBody)),
+			}, nil
+		}
+		// http.Client.Do wraps this in *url.Error, as the safehttp dialer's error would be.
+		return nil, &safehttp.BlockedAddressError{}
+	})
+
+	if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID); err != nil {
+		t.Fatalf("initial resolve: %v", err)
+	}
+
+	h.clientMetadataCacheLock.Lock()
+	entry := h.clientMetadataCache[clientID]
+	entry.expiresAt = time.Now().Add(-time.Minute)
+	h.clientMetadataCache[clientID] = entry
+	h.clientMetadataCacheLock.Unlock()
+
+	_, err := h.resolveClientIDMetadataDocument(t.Context(), clientID)
+	oauthErr, ok := errors.AsType[oauthError](err)
+	if !ok || oauthErr.Code != ErrInvalidClient {
+		t.Fatalf("expected invalid_client on SSRF-blocked fetch, got %v", err)
+	}
+	if _, ok := h.getStaleClientMetadata(clientID); ok {
+		t.Fatal("expected stale metadata to be evicted after SSRF-blocked fetch")
 	}
 }

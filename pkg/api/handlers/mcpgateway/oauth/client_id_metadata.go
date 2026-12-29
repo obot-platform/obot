@@ -17,6 +17,7 @@ import (
 
 	"github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/pkg/api/handlers"
+	"github.com/obot-platform/obot/pkg/safehttp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -193,9 +194,12 @@ func (h *handler) fetchClientIDMetadataDocument(ctx context.Context, clientID st
 
 	resp, err := h.clientMetadataHTTPClient.Do(httpReq)
 	if err != nil {
-		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, &transientClientMetadataError{
-			err: fmt.Errorf("failed to fetch client metadata document: %w", err),
+		err = fmt.Errorf("failed to fetch client metadata document: %w", err)
+		// A blocked address is a property of the client_id URL, not a transient outage.
+		if _, ok := errors.AsType[*safehttp.BlockedAddressError](err); ok {
+			return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, err
 		}
+		return clientIDMetadataDocument{}, clientMetadataCachePolicy{}, &transientClientMetadataError{err: err}
 	}
 	defer resp.Body.Close()
 
