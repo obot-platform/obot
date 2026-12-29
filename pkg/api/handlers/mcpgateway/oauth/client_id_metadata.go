@@ -45,13 +45,6 @@ type clientMetadataCacheEntry struct {
 	cachedAt   time.Time
 }
 
-func (e clientMetadataCacheEntry) staleDeadline() time.Time {
-	if !e.staleUntil.IsZero() {
-		return e.staleUntil
-	}
-	return e.expiresAt
-}
-
 type clientMetadataCachePolicy struct {
 	expiresAt time.Time
 	noStore   bool
@@ -61,18 +54,18 @@ type transientClientMetadataError struct {
 	err error
 }
 
+type clientIDMetadataDocument struct {
+	types.OAuthClientManifest
+	ClientID string          `json:"client_id"`
+	JWKS     json.RawMessage `json:"jwks,omitempty"`
+}
+
 func (e *transientClientMetadataError) Error() string {
 	return e.err.Error()
 }
 
 func (e *transientClientMetadataError) Unwrap() error {
 	return e.err
-}
-
-type clientIDMetadataDocument struct {
-	types.OAuthClientManifest
-	ClientID string          `json:"client_id"`
-	JWKS     json.RawMessage `json:"jwks,omitempty"`
 }
 
 func newClientIDNativeExceptions(additional []string) map[string]struct{} {
@@ -144,7 +137,7 @@ func (h *handler) resolveClientIDMetadataDocument(ctx context.Context, clientID 
 		return v1.OAuthClient{}, newOAuthError(ErrInvalidClient, err.Error(), "")
 	}
 
-	h.cacheClientMetadataWithPolicy(clientID, client, policy)
+	h.cacheClientMetadata(clientID, client, policy)
 
 	return client, nil
 }
@@ -317,7 +310,7 @@ func (h *handler) getCachedClientMetadata(clientID string) (v1.OAuthClient, bool
 	if !entry.expiresAt.IsZero() && !now.After(entry.expiresAt) {
 		return entry.client, true
 	}
-	if now.After(entry.staleDeadline()) {
+	if now.After(entry.staleUntil) {
 		delete(h.clientMetadataCache, clientID)
 	}
 	return v1.OAuthClient{}, false
@@ -331,7 +324,7 @@ func (h *handler) getStaleClientMetadata(clientID string) (v1.OAuthClient, bool)
 	if !ok {
 		return v1.OAuthClient{}, false
 	}
-	if time.Now().After(entry.staleDeadline()) {
+	if time.Now().After(entry.staleUntil) {
 		delete(h.clientMetadataCache, clientID)
 		return v1.OAuthClient{}, false
 	}
@@ -345,14 +338,7 @@ func (h *handler) deleteCachedClientMetadata(clientID string) {
 	delete(h.clientMetadataCache, clientID)
 }
 
-func (h *handler) cacheClientMetadata(clientID string, client v1.OAuthClient, expiresAt time.Time) {
-	if expiresAt.IsZero() {
-		return
-	}
-	h.cacheClientMetadataWithPolicy(clientID, client, clientMetadataCachePolicy{expiresAt: expiresAt})
-}
-
-func (h *handler) cacheClientMetadataWithPolicy(clientID string, client v1.OAuthClient, policy clientMetadataCachePolicy) {
+func (h *handler) cacheClientMetadata(clientID string, client v1.OAuthClient, policy clientMetadataCachePolicy) {
 	if policy.noStore {
 		h.deleteCachedClientMetadata(clientID)
 		return
@@ -363,7 +349,7 @@ func (h *handler) cacheClientMetadataWithPolicy(clientID string, client v1.OAuth
 
 	now := time.Now()
 	for cachedClientID, entry := range h.clientMetadataCache {
-		if now.After(entry.staleDeadline()) {
+		if now.After(entry.staleUntil) {
 			delete(h.clientMetadataCache, cachedClientID)
 		}
 	}

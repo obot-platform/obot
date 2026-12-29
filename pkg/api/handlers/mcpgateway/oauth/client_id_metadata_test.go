@@ -23,8 +23,20 @@ import (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+type failingReadCloser struct {
+	err error
+}
+
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func (f failingReadCloser) Read([]byte) (int, error) {
+	return 0, f.err
+}
+
+func (f failingReadCloser) Close() error {
+	return nil
 }
 
 func newTestCIMDHandler(rt roundTripFunc) *handler {
@@ -374,15 +386,16 @@ func TestCacheClientMetadataEvictsOldestEntryAtLimit(t *testing.T) {
 	for i := range clientMetadataCacheMaxEntries {
 		clientID := "https://client.example/client-" + strconv.Itoa(i) + ".json"
 		h.clientMetadataCache[clientID] = clientMetadataCacheEntry{
-			client:    v1.OAuthClient{ObjectMeta: metav1.ObjectMeta{Name: clientID}},
-			expiresAt: now.Add(time.Hour),
-			cachedAt:  now.Add(time.Duration(i) * time.Second),
+			client:     v1.OAuthClient{ObjectMeta: metav1.ObjectMeta{Name: clientID}},
+			expiresAt:  now.Add(time.Hour),
+			staleUntil: now.Add(time.Hour),
+			cachedAt:   now.Add(time.Duration(i) * time.Second),
 		}
 	}
 
 	const oldestClientID = "https://client.example/client-0.json"
 	const newClientID = "https://client.example/new-client.json"
-	h.cacheClientMetadata(newClientID, v1.OAuthClient{Name: newClientID}, now.Add(time.Hour))
+	h.cacheClientMetadata(newClientID, v1.OAuthClient{Name: newClientID}, clientMetadataCachePolicy{expiresAt: now.Add(time.Hour)})
 
 	if len(h.clientMetadataCache) != clientMetadataCacheMaxEntries {
 		t.Fatalf("expected cache size %d, got %d", clientMetadataCacheMaxEntries, len(h.clientMetadataCache))
@@ -393,18 +406,6 @@ func TestCacheClientMetadataEvictsOldestEntryAtLimit(t *testing.T) {
 	if _, ok := h.clientMetadataCache[newClientID]; !ok {
 		t.Fatalf("expected new entry %q to be cached", newClientID)
 	}
-}
-
-type failingReadCloser struct {
-	err error
-}
-
-func (f failingReadCloser) Read([]byte) (int, error) {
-	return 0, f.err
-}
-
-func (f failingReadCloser) Close() error {
-	return nil
 }
 
 func TestResolveClientIDMetadataDocumentStaleIfError(t *testing.T) {
@@ -678,5 +679,64 @@ func TestResolveClientIDMetadataDocumentSSRFBlockedIsPermanent(t *testing.T) {
 	}
 	if _, ok := h.getStaleClientMetadata(clientID); ok {
 		t.Fatal("expected stale metadata to be evicted after SSRF-blocked fetch")
+	}
+}
+
+func TestTokenRefreshUsesStaleCIMDOnTransientFetchTimeout(t *testing.T) {
+	t.Parallel()
+
+	const clientID = "https://client.example/oauth/client.json"
+	const validBody = `{
+		"client_id":"https://client.example/oauth/client.json",
+		"client_name":"Example Client",
+		"redirect_uris":["http://127.0.0.1:3000/callback"],
+		"grant_types":["authorization_code","refresh_token"],
+		"scope":"profile"
+	}`
+
+	var requests int
+	h := newTestCIMDHandler(func(*http.Request) (*http.Response, error) {
+		requests++
+		if requests == 1 {
+			// No caching headers: every later request revalidates, as in #8726.
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(validBody)),
+			}, nil
+		}
+		return nil, context.DeadlineExceeded
+	})
+
+	if _, err := h.resolveClientIDMetadataDocument(t.Context(), clientID); err != nil {
+		t.Fatalf("initial resolve: %v", err)
+	}
+
+	// An empty refresh_token is rejected only after the client has been resolved,
+	// so invalid_request proves the stale copy got the request into grant handling.
+	form := url.Values{
+		"grant_type": {"refresh_token"},
+		"client_id":  {clientID},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	err := h.token(api.Context{
+		ResponseWriter: httptest.NewRecorder(),
+		Request:        req,
+	})
+	httpErr, ok := errors.AsType[*types.ErrHTTP](err)
+	if !ok {
+		t.Fatalf("expected *types.ErrHTTP, got %T (%v)", err, err)
+	}
+	var payload oauthError
+	if err := json.Unmarshal([]byte(httpErr.Message), &payload); err != nil {
+		t.Fatalf("unmarshal oauth error payload: %v", err)
+	}
+	if httpErr.Code != http.StatusBadRequest || payload.Code != ErrInvalidRequest {
+		t.Fatalf("expected 400 invalid_request from refresh handling, got %d %s", httpErr.Code, httpErr.Message)
+	}
+	if requests != 2 {
+		t.Fatalf("expected a revalidation attempt before falling back, got %d requests", requests)
 	}
 }
