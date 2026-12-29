@@ -12,37 +12,62 @@ import (
 )
 
 func TestOwnerInterruptedResponse(t *testing.T) {
-	var compressed bytes.Buffer
-	gz := gzip.NewWriter(&compressed)
-	_, _ = io.WriteString(gz, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"write"}}`)
-	_ = gz.Close()
+	gzipped := func(body string) []byte {
+		var compressed bytes.Buffer
+		gz := gzip.NewWriter(&compressed)
+		_, _ = io.WriteString(gz, body)
+		_ = gz.Close()
+		return compressed.Bytes()
+	}
+	tooLarge := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"write","arguments":{"data":"` +
+		strings.Repeat("x", maxJSONRPCErrorRequestBody) + `"}}}`
 
 	for _, tc := range []struct {
 		name     string
 		method   string
 		encoding string
 		captured []byte
-		// wantID is the JSON of the response id, or "" when no JSON-RPC response is expected.
+		// wantStatus is 0 when the caller should keep its retryable 503.
+		wantStatus int
+		// wantID is the JSON of the response id of a JSON-RPC error.
 		wantID string
 	}{
 		{
-			name:     "tools/call",
-			method:   http.MethodPost,
-			captured: []byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"write"}}`),
-			wantID:   `7`,
+			name:       "tools/call",
+			method:     http.MethodPost,
+			captured:   []byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"write"}}`),
+			wantStatus: http.StatusOK,
+			wantID:     `7`,
 		},
 		{
-			name:     "string id",
-			method:   http.MethodPost,
-			captured: []byte(`{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"write"}}`),
-			wantID:   `"a"`,
+			name:       "string id",
+			method:     http.MethodPost,
+			captured:   []byte(`{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"write"}}`),
+			wantStatus: http.StatusOK,
+			wantID:     `"a"`,
 		},
 		{
-			name:     "gzip call",
+			name:       "gzip call",
+			method:     http.MethodPost,
+			encoding:   "gzip",
+			captured:   gzipped(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"write"}}`),
+			wantStatus: http.StatusOK,
+			wantID:     `7`,
+		},
+		{
+			name:     "initialize",
 			method:   http.MethodPost,
-			encoding: "gzip",
-			captured: compressed.Bytes(),
-			wantID:   `7`,
+			captured: []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`),
+		},
+		{
+			name:     "ping",
+			method:   http.MethodPost,
+			captured: []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`),
+		},
+		{
+			name:     "tools/list",
+			method:   http.MethodPost,
+			captured: []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`),
 		},
 		{
 			name:     "notification",
@@ -59,9 +84,17 @@ func TestOwnerInterruptedResponse(t *testing.T) {
 			captured: []byte(`{"jsonrpc":"2.0","id":7,"meth`),
 		},
 		{
-			name:     "oversized body",
-			method:   http.MethodPost,
-			captured: bytes.Repeat([]byte(" "), maxJSONRPCErrorRequestBody+1),
+			name:       "oversized body",
+			method:     http.MethodPost,
+			captured:   []byte(tooLarge)[:maxJSONRPCErrorRequestBody+1],
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name:       "oversized once decompressed",
+			method:     http.MethodPost,
+			encoding:   "gzip",
+			captured:   gzipped(tooLarge),
+			wantStatus: http.StatusInternalServerError,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -71,17 +104,23 @@ func TestOwnerInterruptedResponse(t *testing.T) {
 				req.Header.Set("Content-Encoding", tc.encoding)
 			}
 			response := ownerInterruptedResponse(req, tc.captured)
-			if tc.wantID == "" {
+			if tc.wantStatus == 0 {
 				if response != nil {
-					t.Fatalf("response = %s, want none", response.body)
+					t.Fatalf("response = %d %s, want none", response.status, response.body)
 				}
 				return
 			}
 			if response == nil {
-				t.Fatal("response = nil, want a JSON-RPC error")
+				t.Fatalf("response = nil, want %d", tc.wantStatus)
 			}
-			if response.status != http.StatusOK {
-				t.Errorf("status = %d, want 200", response.status)
+			if response.status != tc.wantStatus {
+				t.Errorf("status = %d, want %d", response.status, tc.wantStatus)
+			}
+			if tc.wantID == "" {
+				if !strings.Contains(string(response.body), errOwnerInterrupted.Error()) {
+					t.Errorf("body = %q, want it to say %q", response.body, errOwnerInterrupted)
+				}
+				return
 			}
 			var decoded struct {
 				ID    json.RawMessage `json:"id"`

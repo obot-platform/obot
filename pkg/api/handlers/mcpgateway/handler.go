@@ -142,29 +142,47 @@ func mcpJSONResponse(body []byte) *mcpResponse {
 }
 
 func mcpJSONRPCErrorResponse(req *http.Request, rpcErr error) *mcpResponse {
+	call, _ := decodeMCPCall(req)
+	return jsonRPCCallErrorResponse(call, rpcErr)
+}
+
+// decodeMCPCall returns the JSON-RPC call in req's body, or nil when it holds none. tooLarge reports a body that
+// was not decoded because it exceeds maxJSONRPCErrorRequestBody.
+func decodeMCPCall(req *http.Request) (call *jsonrpc.Request, tooLarge bool) {
 	if req.Method != http.MethodPost || req.Body == nil {
-		return nil
+		return nil, false
 	}
 
 	decoded, _, err := decodeMCPHookBody(req.Body, req.Header.Get("Content-Encoding"))
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
 	defer decoded.Close()
 
 	body, err := io.ReadAll(io.LimitReader(decoded, maxJSONRPCErrorRequestBody+1))
-	if err != nil || len(body) > maxJSONRPCErrorRequestBody {
-		return nil
+	if len(body) > maxJSONRPCErrorRequestBody {
+		return nil, true
+	}
+	if err != nil {
+		return nil, false
 	}
 
 	msg, err := jsonrpc.DecodeMessage(body)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
 	call, ok := msg.(*jsonrpc.Request)
 	if !ok || call == nil || !call.IsCall() {
+		return nil, false
+	}
+	return call, false
+}
+
+// jsonRPCCallErrorResponse answers call with rpcErr on its id, or returns nil for a nil call.
+func jsonRPCCallErrorResponse(call *jsonrpc.Request, rpcErr error) *mcpResponse {
+	if call == nil {
 		return nil
 	}
 
@@ -370,7 +388,7 @@ func (h *Handler) forwardPublicVMCP(req api.Context, vmcp *v1.VMCP, instance *v1
 		"operation", operation, "vmcp_id", vmcp.Name, "instance_id", instance.Name,
 		"method", req.Method, "may_have_reached_owner", mayHaveReachedOwner)
 
-	// A call the owner may have run must not look like a 503, which clients retry. Anything else is harmless to repeat.
+	// A call the owner may have run must not look like a 503, which clients retry.
 	if mayHaveReachedOwner {
 		if response := ownerInterruptedResponse(req.Request, captured.Bytes()); response != nil {
 			response.write(req.ResponseWriter, nil)
@@ -413,13 +431,21 @@ func (c *ownerRequestCapture) Bytes() []byte {
 	return bytes.Clone(c.buf.Bytes())
 }
 
-// ownerInterruptedResponse answers a JSON-RPC call in captured, the body of req that was forwarded to an owner which
-// then went away, with an error on its id saying the call may have run. It returns nil for anything else.
-// shortcut: a call body over maxJSONRPCErrorRequestBody falls back to 503; upgrade if such calls appear in practice.
+// ownerInterruptedResponse answers captured, the body of req that was forwarded to an owner which then went away,
+// when the owner may have run it: a JSON-RPC call with an error on its id, and a body too large to read the id from
+// with a 500, which clients don't retry as they do 502, 503 and 504. It returns nil for a call that is safe to
+// repeat, which keeps the retryable 503, and for anything else.
 func ownerInterruptedResponse(req *http.Request, captured []byte) *mcpResponse {
 	replay := req.Clone(req.Context())
 	replay.Body = io.NopCloser(bytes.NewReader(captured))
-	return mcpJSONRPCErrorResponse(replay, errOwnerInterrupted)
+	call, tooLarge := decodeMCPCall(replay)
+	if tooLarge || len(captured) > maxJSONRPCErrorRequestBody {
+		return mcpTextResponse(http.StatusInternalServerError, errOwnerInterrupted.Error())
+	}
+	if call == nil || call.Method == "initialize" || call.Method == "ping" || strings.HasSuffix(call.Method, "/list") {
+		return nil
+	}
+	return jsonRPCCallErrorResponse(call, errOwnerInterrupted)
 }
 
 // Proxy serves the public MCP route. A vMCP request is forwarded to the
