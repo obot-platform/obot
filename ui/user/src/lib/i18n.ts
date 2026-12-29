@@ -8,14 +8,16 @@ export const LOCALE_NAMES: Record<Locale, string> = {
 	en: 'English',
 	ja: '日本語',
 	ko: '한국어',
-	'zh-CN': '简体中文'
+	'zh-CN': '简体中文',
+	el: 'Ελληνικά'
 };
 
 export const LOCALE_SHORTHAND: Record<Locale, string> = {
 	en: 'EN',
 	ja: 'JA',
 	ko: 'KO',
-	'zh-CN': 'ZH-CN'
+	'zh-CN': 'ZH-CN',
+	el: 'EL'
 };
 
 /** Persists the locale and reloads the page so every message re-renders in the new language. */

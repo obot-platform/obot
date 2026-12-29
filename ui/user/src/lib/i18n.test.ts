@@ -16,7 +16,7 @@ for (const [path, catalog] of Object.entries(catalogs)) {
 	byArea.set(area, { ...byArea.get(area), [locale]: messages });
 }
 
-const translatedLocales = ['ja', 'ko', 'zh-CN'];
+const translatedLocales = ['ja', 'ko', 'zh-CN', 'el'];
 const placeholders = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
 
 describe.each([...byArea.entries()])('message catalog "%s"', (_, locales) => {
