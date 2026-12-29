@@ -27,9 +27,9 @@ import (
 // MCPServer is named by a grant's MCPID.
 
 const (
-	// mcpOAuthRefreshHolders is how many shared grants a process refreshes at once, each holding one database
+	// mcpOAuthRefreshHolders is how many tokens a process refreshes at once, each holding one database
 	// connection while it does. The default pool has five.
-	mcpOAuthRefreshHolders = 2
+	mcpOAuthRefreshHolders = 3
 	// mcpOAuthRefreshRetryFirst and mcpOAuthRefreshRetryLongest bound how long a caller waits before trying again for the
 	// refresh lock that another replica holds.
 	mcpOAuthRefreshRetryFirst   = 50 * time.Millisecond

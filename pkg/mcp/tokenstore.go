@@ -13,6 +13,7 @@ import (
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/principal"
 	"golang.org/x/oauth2"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
@@ -28,6 +29,10 @@ const (
 	// lockedTokenSaveRetryFirst is the wait before the second attempt to save a user's refreshed token, doubled before
 	// each later one, so that the attempts outlast a brief database outage.
 	lockedTokenSaveRetryFirst = 50 * time.Millisecond
+	// lockedTokenProviderTimeout bounds the provider's token endpoint while a user's token is refreshed under the
+	// refresh lock. Every user's refresh shares the process's few lock holders, so one slow provider must hold one only
+	// briefly.
+	lockedTokenProviderTimeout = 5 * time.Second
 )
 
 var (
@@ -62,10 +67,14 @@ type TokenStorage interface {
 
 type globalTokenStore struct {
 	gatewayClient *gateway.Client
+	// refreshes lets callers that find the same user token expired while it is being refreshed take that refresh's
+	// result, without each taking the refresh lock and a database slot (lockedTokenRefresher).
+	refreshes singleflight.Group
 }
 
 type tokenStore struct {
 	gatewayClient         *gateway.Client
+	refreshes             *singleflight.Group
 	userID, mcpID, mcpURL string
 	// tunnelName is the route the grant is read and written for; empty is a direct connection.
 	tunnelName string
@@ -99,6 +108,7 @@ func NewGlobalTokenStore(gatewayClient *gateway.Client) GlobalTokenStore {
 func (g *globalTokenStore) ForUserAndMCP(userID, mcpID, mcpURL, tunnelName string) TokenStorage {
 	return &tokenStore{
 		gatewayClient: g.gatewayClient,
+		refreshes:     &g.refreshes,
 		mcpID:         mcpID,
 		userID:        userID,
 		mcpURL:        mcpURL,
@@ -183,6 +193,23 @@ func (t *tokenStore) forgetUnrefreshableToken(ctx context.Context, token *oauth2
 }
 
 func (r *lockedTokenRefresher) Token() (*oauth2.Token, error) {
+	t := r.store
+	if t.refreshes == nil {
+		return r.refresh()
+	}
+	token, err, _ := t.refreshes.Do(strings.Join([]string{t.userID, t.mcpID, t.mcpURL, t.tunnelName}, "\x00"), func() (any, error) {
+		return r.refresh()
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Each caller gets its own copy: oauth2.ReuseTokenSource writes to the token it is given.
+	shared := *token.(*oauth2.Token)
+	return &shared, nil
+}
+
+// refresh refreshes the token under its refresh lock, or takes the one another caller saved while this one waited.
+func (r *lockedTokenRefresher) refresh() (*oauth2.Token, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), sharedGrantRefreshTimeout)
 	defer cancel()
 
@@ -208,7 +235,7 @@ func (r *lockedTokenRefresher) Token() (*oauth2.Token, error) {
 			return errNoRefreshToken
 		}
 		conf := grantOAuthConfig(current)
-		providerCtx, cancelProvider := context.WithTimeout(ctx, sharedGrantProviderTimeout)
+		providerCtx, cancelProvider := context.WithTimeout(ctx, lockedTokenProviderTimeout)
 		refreshed, err := conf.TokenSource(withOAuthHTTPClient(providerCtx, r.httpClient), token).Token()
 		cancelProvider()
 		if err != nil {

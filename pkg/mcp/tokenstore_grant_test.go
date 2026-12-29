@@ -19,6 +19,7 @@ import (
 	gatewaydb "github.com/obot-platform/obot/pkg/gateway/db"
 	"github.com/obot-platform/obot/pkg/principal"
 	sservices "github.com/obot-platform/obot/pkg/storage/services"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
@@ -650,4 +651,46 @@ func TestUserTokenRefreshKeepsTheTokenWhenSavesFail(t *testing.T) {
 	require.Equal(t, "access-b", token.AccessToken)
 	require.EqualValues(t, 1, endpoint.refreshes.Load())
 	require.EqualValues(t, sharedGrantSaveAttempts, updates.Load())
+}
+
+// TestUserTokenRefreshWaitersShareTheResult checks that callers in one process that find a token expired while it is
+// being refreshed take the refreshing caller's result, rather than each taking the refresh lock, and a database slot,
+// only to read the token again.
+func TestUserTokenRefreshWaitersShareTheResult(t *testing.T) {
+	gateway, db := newGrantTestGatewayDB(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	// Keep the refresh in flight until every caller has asked for a token.
+	endpoint.during = func() { time.Sleep(100 * time.Millisecond) }
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	store := NewGlobalTokenStore(gateway)
+	sources := make([]oauth2.TokenSource, 20)
+	for i := range sources {
+		source, err := store.ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(endpointContext(t))
+		require.NoError(t, err)
+		sources[i] = source
+	}
+
+	var reads atomic.Int32
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:count-token-reads", func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "MCPOAuthToken" {
+			reads.Add(1)
+		}
+	}))
+
+	var wait sync.WaitGroup
+	for _, source := range sources {
+		wait.Go(func() {
+			token, err := source.Token()
+			assert.NoError(t, err)
+			if token != nil {
+				assert.Equal(t, "access-b", token.AccessToken)
+			}
+		})
+	}
+	wait.Wait()
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+	// One read under the lock, and one by the save.
+	require.EqualValues(t, 2, reads.Load(), "only the refreshing caller reads the token under the lock")
 }
