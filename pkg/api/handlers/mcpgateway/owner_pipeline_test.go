@@ -127,6 +127,32 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		upstreamHandler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(upstream.Close)
+	// Google Workspace's MCP servers speak 2026-07-28, which go-sdk serves only statelessly; records' upstream is stateful.
+	var confirmedWrites atomic.Int32
+	confirmComponent := gomcp.NewServer(&gomcp.Implementation{Name: "drive", Version: "1"}, nil)
+	// Like Google Workspace's MCP servers, confirm_write refuses a client that cannot confirm and otherwise writes
+	// only when the user accepts.
+	confirmComponent.AddTool(&gomcp.Tool{Name: "confirm_write", InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, req *gomcp.CallToolRequest) (*gomcp.CallToolResult, error) {
+		if caps := req.ClientCapabilities(); caps == nil || caps.Elicitation == nil {
+			return &gomcp.CallToolResult{Content: []gomcp.Content{&gomcp.TextContent{Text: "requires user confirmation"}}}, nil
+		}
+		if req.Params.RequestState != "confirm" {
+			return &gomcp.CallToolResult{
+				InputRequests: gomcp.InputRequestMap{"confirm": &gomcp.ElicitParams{
+					Message:         "Write the record?",
+					RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"confirm": map[string]any{"type": "boolean"}}},
+				}},
+				RequestState: "confirm",
+			}, nil
+		}
+		if answer, ok := req.Params.InputResponses["confirm"].(*gomcp.ElicitResult); !ok || answer.Action != "accept" || answer.Content["confirm"] != true {
+			return &gomcp.CallToolResult{Content: []gomcp.Content{&gomcp.TextContent{Text: "not written"}}}, nil
+		}
+		confirmedWrites.Add(1)
+		return &gomcp.CallToolResult{Content: []gomcp.Content{&gomcp.TextContent{Text: "written"}}}, nil
+	})
+	confirmUpstream := httptest.NewServer(gomcp.NewStreamableHTTPHandler(func(*http.Request) *gomcp.Server { return confirmComponent }, &gomcp.StreamableHTTPOptions{Stateless: true}))
+	t.Cleanup(confirmUpstream.Close)
 
 	resource := &v1.VMCP{
 		Name: "vmcp1fixture", Namespace: system.DefaultNamespace,
@@ -169,9 +195,35 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			},
 		},
 	}
+	confirmResource := &v1.VMCP{
+		Name: "vmcp1confirm", Namespace: system.DefaultNamespace,
+		Spec: v1.VMCPSpec{
+			UserID: userID,
+			Manifest: types.VMCPManifest{
+				DisplayName: "Drive", ToolSearch: searchEnabled,
+				Components: []types.VMCPComponent{{Name: "drive", ID: "drive", ForceSingleUser: true}},
+			},
+		},
+	}
+	confirmInstance := &v1.VMCPInstance{
+		Name: "vmcpi1confirm", Namespace: system.DefaultNamespace,
+		Spec: v1.VMCPInstanceSpec{UserID: userID, Manifest: types.VMCPInstanceManifest{VMCPID: confirmResource.Name}},
+	}
+	confirmInstance.Status.ConfigurationCheckHash = vmcpaccess.ConfigurationCheckHash(
+		vmcpaccess.EnabledComponents(caller, *confirmResource, vmcpaccess.ComponentsForInstance(*confirmResource, *confirmInstance)), "")
+	confirmBacking := &v1.MCPServer{
+		Name: "ms1drive", Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerSpec{
+			UserID: userID, VMCPInstanceID: confirmInstance.Name, VMCPComponentID: "drive",
+			Manifest: types.MCPServerManifest{
+				Runtime:      types.RuntimeRemote,
+				RemoteConfig: &types.RemoteRuntimeConfig{URL: confirmUpstream.URL},
+			},
+		},
+	}
 	storage := &vmcpInitialEventsClient{WithWatch: fake.NewClientBuilder().
 		WithScheme(scheme.Scheme).
-		WithObjects(resource, missingOAuth, instance, retiring, backing).
+		WithObjects(resource, missingOAuth, instance, retiring, backing, confirmResource, confirmInstance, confirmBacking).
 		WithStatusSubresource(&v1.MCPClientSession{}, &v1.MCPServer{}).
 		WithIndex(&v1.VMCP{}, "spec.legacySlug", func(obj kclient.Object) []string { return []string{obj.(*v1.VMCP).Spec.LegacySlug} }).
 		WithIndex(&v1.VMCPInstance{}, "spec.legacySlug", func(obj kclient.Object) []string { return []string{obj.(*v1.VMCPInstance).Spec.LegacySlug} }).
@@ -350,7 +402,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 				assert.Empty(t, req.Request.Header.Get("X-API-Key"))
 				public, err := url.Parse(cmp.Or(req.User.GetExtra()["resource"]...))
 				if assert.NoError(t, err) && !principal.ClaimsAgent(req.User) {
-					assert.Contains(t, []string{resource.Name, resource.Spec.LegacySlug, instance.Spec.LegacySlug}, strings.TrimPrefix(public.Path, "/mcp-connect/"))
+					assert.Contains(t, []string{resource.Name, resource.Spec.LegacySlug, instance.Spec.LegacySlug, confirmResource.Name}, strings.TrimPrefix(public.Path, "/mcp-connect/"))
 					assert.Equal(t, "public.example", public.Host)
 					assert.Equal(t, userID, req.User.GetUID())
 					assert.Equal(t, []string{"records-client"}, req.User.GetExtra()[principal.APIKeyNameExtra])
@@ -443,7 +495,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	require.False(t, first.tunnel.HasCompositeSession(key))
 	require.False(t, second.tunnel.HasCompositeSession(key))
 
-	newBrowserSession := func(ingress, owner *replica, connectID string) *gomcp.ClientSession {
+	newBrowserSessionWith := func(ingress, owner *replica, connectID string, options *gomcp.ClientOptions, protocolVersion string) *gomcp.ClientSession {
 		t.Helper()
 		client := &http.Client{Transport: ownerBrowserTransport(func(req *http.Request) (*http.Response, error) {
 			req = req.Clone(req.Context())
@@ -473,11 +525,15 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 			}
 			return resp, nil
 		})}
-		session, err := gomcp.NewClient(&gomcp.Implementation{Name: "browser", Version: "1"}, nil).Connect(ctx,
+		session, err := gomcp.NewClient(&gomcp.Implementation{Name: "browser", Version: "1"}, options).Connect(ctx,
 			&gomcp.StreamableClientTransport{Endpoint: ingress.URL + "/mcp-connect/" + connectID, DisableStandaloneSSE: true, HTTPClient: client},
-			&gomcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+			&gomcp.ClientSessionOptions{ProtocolVersion: protocolVersion})
 		require.NoError(t, err)
 		return session
+	}
+	newBrowserSession := func(ingress, owner *replica, connectID string) *gomcp.ClientSession {
+		t.Helper()
+		return newBrowserSessionWith(ingress, owner, connectID, nil, "2025-11-25")
 	}
 	search := func(session *gomcp.ClientSession, tool string) toolsearch.Hit {
 		t.Helper()
@@ -499,6 +555,75 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		return session.CallTool(ctx, &gomcp.CallToolParams{Name: toolsearch.CallToolName, Arguments: map[string]any{
 			"name": ref.Reference.Name, "revision": ref.Revision, "arguments": args,
 		}})
+	}
+
+	// checkConfirmation calls confirm_write as a stateless client, the way Claude Code connects, through first to the
+	// owner, second: the component's confirmation reaches the user, and the write happens only when they accept
+	// (obot-platform/obot#8703).
+	checkConfirmation := func() {
+		t.Helper()
+		confirmKey := tunnel.CompositeSessionKey(confirmInstance.Name)
+		if !second.tunnel.HasCompositeSession(confirmKey) {
+			require.NoError(t, second.tunnel.ClaimCompositeSession(ctx, ctx, confirmKey))
+		}
+		require.Eventually(t, func() bool { return first.tunnel.HasCompositeSession(confirmKey) }, 5*time.Second, 10*time.Millisecond)
+		for _, tc := range []struct {
+			name       string
+			answer     string
+			wantText   string
+			wantWrites int32
+			wantAsked  bool
+		}{
+			{
+				name:       "accept",
+				answer:     "accept",
+				wantText:   "written",
+				wantWrites: 1,
+				wantAsked:  true,
+			},
+			{
+				name:       "decline",
+				answer:     "decline",
+				wantText:   "not written",
+				wantWrites: 0,
+				wantAsked:  true,
+			},
+			{
+				name:       "no elicitation",
+				wantText:   "requires user confirmation",
+				wantWrites: 0,
+				wantAsked:  false,
+			},
+		} {
+			var asked atomic.Bool
+			options := &gomcp.ClientOptions{}
+			if tc.answer != "" {
+				options.ElicitationHandler = func(context.Context, *gomcp.ElicitRequest) (*gomcp.ElicitResult, error) {
+					asked.Store(true)
+					if tc.answer != "accept" {
+						return &gomcp.ElicitResult{Action: tc.answer}, nil
+					}
+					return &gomcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
+				}
+			}
+			before := confirmedWrites.Load()
+			session := newBrowserSessionWith(first, second, confirmResource.Name, options, "2026-07-28")
+			var (
+				result *gomcp.CallToolResult
+				err    error
+			)
+			if searchEnabled {
+				result, err = call(session, search(session, "confirm_write"), map[string]any{})
+			} else {
+				result, err = session.CallTool(ctx, &gomcp.CallToolParams{Name: "confirm_write"})
+			}
+			require.NoError(t, err, tc.name)
+			require.NoError(t, session.Close())
+			require.False(t, result.IsError, "%s: %v", tc.name, result.Content)
+			require.Equal(t, tc.wantText, result.Content[0].(*gomcp.TextContent).Text, tc.name)
+			require.Equal(t, tc.wantWrites, confirmedWrites.Load()-before, tc.name)
+			require.Equal(t, tc.wantAsked, asked.Load(), tc.name)
+		}
 	}
 
 	// checkAgent connects an agent through first to its connection's owner, second, and calls a tool there.
@@ -545,6 +670,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 		require.Equal(t, int32(1), executed.Load())
 		require.Equal(t, int32(1), second.hookCalls.Load())
 		require.Zero(t, first.hookCalls.Load())
+		checkConfirmation()
 
 		beforeIngress, beforeOwner := first.publicAuth.Load(), second.publicAuth.Load()
 		sameOriginCookie := browserRequest(http.MethodPost, "/mcp-connect/"+resource.Name+"?method=initialize", initialize, map[string]string{
@@ -594,6 +720,7 @@ func testVMCPPublicOwnerPipeline(t *testing.T, searchEnabled bool) {
 	require.Equal(t, int32(1), executed.Load())
 	require.Equal(t, int32(2), second.hookCalls.Load())
 	require.Zero(t, first.hookCalls.Load())
+	checkConfirmation()
 
 	func() {
 		second.collector.mu.Lock()
