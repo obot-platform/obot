@@ -29,10 +29,6 @@ const (
 	// lockedTokenSaveRetryFirst is the wait before the second attempt to save a user's refreshed token, doubled before
 	// each later one, so that the attempts outlast a brief database outage.
 	lockedTokenSaveRetryFirst = 50 * time.Millisecond
-	// lockedTokenProviderTimeout bounds the provider's token endpoint while a user's token is refreshed under the
-	// refresh lock. Every user's refresh shares the process's few lock holders, so one slow provider must hold one only
-	// briefly.
-	lockedTokenProviderTimeout = 5 * time.Second
 )
 
 var (
@@ -235,7 +231,7 @@ func (r *lockedTokenRefresher) refresh() (*oauth2.Token, error) {
 			return errNoRefreshToken
 		}
 		conf := grantOAuthConfig(current)
-		providerCtx, cancelProvider := context.WithTimeout(ctx, lockedTokenProviderTimeout)
+		providerCtx, cancelProvider := context.WithTimeout(ctx, sharedGrantProviderTimeout)
 		refreshed, err := conf.TokenSource(withOAuthHTTPClient(providerCtx, r.httpClient), token).Token()
 		cancelProvider()
 		if err != nil {
