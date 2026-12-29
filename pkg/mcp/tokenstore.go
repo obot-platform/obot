@@ -29,6 +29,9 @@ const (
 	// lockedTokenSaveRetryFirst is the wait before the second attempt to save a user's refreshed token, doubled before
 	// each later one, so that the attempts outlast a brief database outage.
 	lockedTokenSaveRetryFirst = 50 * time.Millisecond
+	// lockedTokenSlowLockWait is how long a user's refresh may wait for its refresh lock before it is logged, to show
+	// whether refreshes contend for the process's few lock holders.
+	lockedTokenSlowLockWait = 5 * time.Second
 )
 
 var (
@@ -210,8 +213,17 @@ func (r *lockedTokenRefresher) refresh() (*oauth2.Token, error) {
 	defer cancel()
 
 	t := r.store
-	var result *oauth2.Token
+	var (
+		result *oauth2.Token
+		start  = time.Now()
+		// tookLock reports whether the lock was taken, so that a timeout while waiting for it can be told apart.
+		tookLock bool
+	)
 	err := t.gatewayClient.WithMCPOAuthRefreshLock(ctx, t.userID, t.mcpID, func(ctx context.Context, locked *gateway.MCPOAuthRefresh) error {
+		tookLock = true
+		if waited := time.Since(start); waited > lockedTokenSlowLockWait {
+			slog.Warn("Waited long for an upstream OAuth token's refresh lock; refreshes may be contending for lock holders", "owner", t.userID, "mcpID", t.mcpID, "waited", waited)
+		}
 		current, err := locked.Token(ctx, t.mcpURL, t.tunnelName)
 		if err != nil {
 			return fmt.Errorf("failed to read the token: %w", err)
@@ -264,6 +276,9 @@ func (r *lockedTokenRefresher) refresh() (*oauth2.Token, error) {
 		result = refreshed
 		return nil
 	})
+	if err != nil && !tookLock && errors.Is(err, context.DeadlineExceeded) {
+		slog.Warn("Gave up waiting for an upstream OAuth token's refresh lock; refreshes may be contending for lock holders", "owner", t.userID, "mcpID", t.mcpID, "waited", time.Since(start))
+	}
 	if err != nil {
 		return nil, err
 	}
