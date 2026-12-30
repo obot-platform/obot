@@ -277,8 +277,10 @@ func (m *Manager) ServeCompositeRegistration(w http.ResponseWriter, r *http.Requ
 // ForwardPublicComposite sends a public request to the owner of key, carrying the
 // caller as token, a signed handoff token the owner authenticates. The client's own
 // credentials are not forwarded. Any disappearance or transport failure is returned
-// to the caller, which must surface it as 503 rather than executing against a
-// different local MMMCP.
+// to the caller, which must not execute the request against a different local MMMCP;
+// mayHaveReachedOwner tells it whether retrying is safe (see forwardPublicVMCP).
+// Once the response has started, a failure to copy the rest of it aborts the
+// handler with http.ErrAbortHandler, so the client sees a broken response.
 func (m *Manager) ForwardPublicComposite(w http.ResponseWriter, r *http.Request, key, instance, token string) (mayHaveReachedOwner bool, err error) {
 	var connected atomic.Bool
 	ctx := httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
@@ -369,10 +371,14 @@ func (m *Manager) forwardComposite(w http.ResponseWriter, r *http.Request, key, 
 		return nil
 	}
 	if isSSE {
-		_ = copyFlushed(w, response.Body)
-		return nil
+		err = copyFlushed(w, response.Body)
+	} else {
+		_, err = io.Copy(w, response.Body)
 	}
-	_, _ = io.Copy(w, response.Body)
+	if err != nil {
+		// The status is already sent: ending cleanly would make a cut response look complete, so break the connection.
+		panic(http.ErrAbortHandler)
+	}
 	return nil
 }
 
