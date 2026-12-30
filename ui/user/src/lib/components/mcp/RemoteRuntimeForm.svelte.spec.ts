@@ -150,3 +150,77 @@ it('hides read-only catalog configuration and preserves its values', async () =>
 	await expect.element(page.getByLabelText('Callback path')).toHaveValue('/custom');
 	await expect.element(page.getByLabelText('Callback path')).toBeDisabled();
 });
+
+type CatalogConfig = Record<string, unknown> & { fixedURL?: string };
+const advancedCases: {
+	name: string;
+	config: Record<string, unknown>;
+	cleared: (config: CatalogConfig) => void;
+}[] = [
+	{
+		name: 'headers',
+		config: { headers: [{ key: 'X-Key', name: 'X-Key', description: '', value: '' }] },
+		cleared: (config) => expect(config.headers).toEqual([])
+	},
+	{
+		name: 'static OAuth',
+		config: { staticOAuthRequired: true },
+		cleared: (config) => expect(config.staticOAuthRequired).toBe(false)
+	},
+	{
+		name: 'hostname',
+		config: { hostname: 'example.com' },
+		cleared: (config) => expect(config.hostname).toBeUndefined()
+	},
+	{
+		name: 'URL template',
+		config: { urlTemplate: 'https://${HOST}/mcp' },
+		cleared: (config) => expect(config.urlTemplate).toBeUndefined()
+	},
+	{
+		name: 'localhost callback',
+		config: { localhostCallbackEnabled: true, localhostCallbackPath: '/cb' },
+		cleared: (config) => {
+			expect(config.localhostCallbackEnabled).toBeUndefined();
+			expect(config.localhostCallbackPath).toBeUndefined();
+		}
+	}
+];
+
+for (const tc of advancedCases) {
+	it(`resets ${tc.name} on a catalog entry`, async () => {
+		const config = reactive<CatalogConfig>({ fixedURL: 'https://example.com/mcp', ...tc.config });
+		await render(RemoteRuntimeForm, { variant: 'catalog', config });
+		await page.getByRole('button', { name: 'Reset Default Configuration', exact: true }).click();
+		tc.cleared(config);
+		await page.getByRole('button', { name: 'Advanced Configuration', exact: true }).click();
+		await expect
+			.element(page.getByRole('button', { name: 'Hide Advanced Configuration', exact: true }))
+			.toBeVisible();
+	});
+}
+
+it('hides an empty catalog section and offers reset once a header is added', async () => {
+	await render(RemoteRuntimeForm, {
+		variant: 'catalog',
+		config: reactive({ fixedURL: 'https://example.com/mcp', headers: [] })
+	});
+	await page.getByRole('button', { name: 'Advanced Configuration', exact: true }).click();
+	await expect
+		.element(page.getByRole('button', { name: 'Hide Advanced Configuration', exact: true }))
+		.toBeVisible();
+	await page.getByRole('button', { name: 'Header', exact: true }).click();
+	await expect
+		.element(page.getByRole('button', { name: 'Reset Default Configuration', exact: true }))
+		.toBeVisible();
+});
+
+it('returns to the exact URL input after resetting hostname mode', async () => {
+	await render(RemoteRuntimeForm, {
+		variant: 'catalog',
+		config: reactive({ hostname: 'example.com' })
+	});
+	await page.getByRole('button', { name: 'Reset Default Configuration', exact: true }).click();
+	await page.getByRole('button', { name: 'Advanced Configuration', exact: true }).click();
+	await expect.element(page.getByLabelText('Exact URL', { exact: true })).toBeVisible();
+});

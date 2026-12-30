@@ -74,22 +74,22 @@
 		afterHeaders
 	}: Props = $props();
 
-	// Keep configured advanced settings visible when editing.
-	let showAdvanced = $state(
-		untrack(() =>
-			Boolean(
-				injectObotHeaders?.length ||
-				(config as RemoteCatalogConfigAdmin).hostname ||
-				(config as RemoteCatalogConfigAdmin).urlTemplate ||
-				((tunnels !== undefined || tunnelsLoading) &&
-					(config as RemoteCatalogConfigAdmin).tunnelName) ||
-				(config.headers && config.headers.length > 0) ||
-				(config as RemoteCatalogConfigAdmin).staticOAuthRequired ||
-				config.localhostCallbackEnabled
-			)
+	// Any configured advanced setting keeps the section open on load and turns "Hide" into "Reset",
+	// because the collapsed catalog view would hide it while it is still saved.
+	let hasAdvancedSettings = $derived(
+		Boolean(
+			injectObotHeaders?.length ||
+			(config as RemoteCatalogConfigAdmin).hostname ||
+			(config as RemoteCatalogConfigAdmin).urlTemplate ||
+			((tunnels !== undefined || tunnelsLoading) &&
+				(config as RemoteCatalogConfigAdmin).tunnelName) ||
+			(config.headers && config.headers.length > 0) ||
+			(config as RemoteCatalogConfigAdmin).staticOAuthRequired ||
+			config.localhostCallbackEnabled
 		)
 	);
-	let canResetAdvanced = $derived(variant === 'catalog' && !readonly);
+	let showAdvanced = $state(untrack(() => hasAdvancedSettings));
+	let canResetAdvanced = $derived(variant === 'catalog' && !readonly && hasAdvancedSettings);
 
 	// The assignment loads after the form renders, so open Advanced Configuration once there is one to show.
 	$effect(() => {
@@ -164,6 +164,22 @@
 		secretBindingSource?: string;
 	}) {
 		return Boolean(field.secretBinding) || field.secretBindingSource === 'secret';
+	}
+
+	function resetAdvanced() {
+		if (injectObotHeaders !== undefined) {
+			injectObotHeaders = [];
+		}
+		const catalogConfig = config as RemoteCatalogConfigAdmin;
+		catalogConfig.hostname = undefined;
+		catalogConfig.tunnelName = undefined;
+		catalogConfig.urlTemplate = undefined;
+		catalogConfig.localhostCallbackEnabled = undefined;
+		catalogConfig.localhostCallbackPath = undefined;
+		catalogConfig.headers = [];
+		catalogConfig.staticOAuthRequired = false;
+		catalogConfig.fixedURL = catalogConfig.fixedURL ?? '';
+		selectedType = 'fixedURL';
 	}
 </script>
 
@@ -873,20 +889,8 @@
 	type="button"
 	class="btn btn-text pl-0"
 	onclick={() => {
+		if (showAdvanced && canResetAdvanced) resetAdvanced();
 		showAdvanced = !showAdvanced;
-
-		if (!showAdvanced && canResetAdvanced) {
-			if (injectObotHeaders !== undefined) {
-				injectObotHeaders = [];
-			}
-			const catalogConfig = config as RemoteCatalogConfigAdmin;
-			catalogConfig.hostname = undefined;
-			catalogConfig.tunnelName = undefined;
-			catalogConfig.urlTemplate = undefined;
-			catalogConfig.localhostCallbackEnabled = undefined;
-			catalogConfig.localhostCallbackPath = undefined;
-			catalogConfig.fixedURL = catalogConfig.fixedURL ?? '';
-		}
 	}}
 >
 	{showAdvanced
