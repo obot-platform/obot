@@ -910,7 +910,7 @@
 <button
 	id={CATALOG_SERVER_FIELD_IDS.remoteAdvancedBtn}
 	type="button"
-	class="btn btn-text self-start pl-0"
+	class="btn btn-text self-center"
 	onclick={() => {
 		if (showAdvanced && canResetAdvanced) {
 			confirmOAuthLoss(() => {
