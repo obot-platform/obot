@@ -76,7 +76,7 @@
     "sharp": "0.35.5",
     "postcss-selector-parser": "7.1.8",
     "katex": "0.18.2",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.25",
     "domutils": "4.1.0",
     "css-what": "8.1.0",
     "parse5": "8.1.1",
