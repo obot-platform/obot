@@ -7,13 +7,13 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 	"github.com/obot-platform/obot/pkg/principal"
 	"golang.org/x/oauth2"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
@@ -26,6 +26,12 @@ const (
 	// sharedGrantSaveAttempts is how many times a refreshed grant is saved before the refresh is given up. The
 	// provider may have rotated the refresh token, so a refresh that is not saved can leave the grant unusable.
 	sharedGrantSaveAttempts = 3
+	// lockedTokenSaveRetryFirst is the wait before the second attempt to save a user's refreshed token, doubled before
+	// each later one, so that the attempts outlast a brief database outage.
+	lockedTokenSaveRetryFirst = 50 * time.Millisecond
+	// lockedTokenSlowLockWait is how long a user's refresh may wait for its refresh lock before it is logged, to show
+	// whether refreshes contend for the process's few lock holders.
+	lockedTokenSlowLockWait = 5 * time.Second
 )
 
 var (
@@ -54,32 +60,23 @@ type GlobalTokenStore interface {
 type TokenStorage interface {
 	GetTokenConfig(context.Context) (*oauth2.Config, *oauth2.Token, error)
 	SetTokenConfig(context.Context, *oauth2.Config, *oauth2.Token) error
-	RefreshTokenConfig(context.Context, *oauth2.Config, *oauth2.Token, *oauth2.Token) error
 	DeleteTokenConfig(context.Context) error
 	TokenSource(context.Context) (oauth2.TokenSource, error)
 }
 
 type globalTokenStore struct {
 	gatewayClient *gateway.Client
+	// refreshes lets callers that find the same user token expired while it is being refreshed take that refresh's
+	// result, without each taking the refresh lock and a database slot (lockedTokenRefresher).
+	refreshes singleflight.Group
 }
 
 type tokenStore struct {
 	gatewayClient         *gateway.Client
+	refreshes             *singleflight.Group
 	userID, mcpID, mcpURL string
 	// tunnelName is the route the grant is read and written for; empty is a direct connection.
 	tunnelName string
-}
-
-// storageBackedTokenSource implements the oauth2.TokenSource interface to store new tokens in the TokenStorage.
-type storageBackedTokenSource struct {
-	lock         sync.Mutex
-	tokenStorage TokenStorage
-	conf         *oauth2.Config
-	tok          *oauth2.Token
-	// Keep the original grant identity even when a refresh replaces the token response.
-	grantToken *oauth2.Token
-	// Retain rotated tokens across failed saves instead of refreshing with a consumed token.
-	source oauth2.TokenSource
 }
 
 // sharedGrantRefresher refreshes a vMCP's preconfigured OAuth grant for one connection, under the grant's refresh
@@ -90,12 +87,13 @@ type sharedGrantRefresher struct {
 	httpClient *http.Client
 }
 
-// pairTokenRefresher refreshes the upstream account a user connected through an agent (principal.DelegatedOwner),
-// which the agent may use for the user in many requests at once. As a vMCP's shared grant is (sharedGrantRefresher),
-// it is refreshed under the token's refresh lock: a caller that finds it expired takes the lock, reads the token
-// again, and uses the one another caller saved meanwhile, so that with a provider that rotates refresh tokens, a
-// caller with the old refresh token never has it refused, and never takes the refusal for the account being revoked.
-type pairTokenRefresher struct {
+// lockedTokenRefresher refreshes a user's own upstream account, or one a user connected through an agent
+// (principal.DelegatedOwner), either of which many requests and sessions may use at once. As a vMCP's shared grant is
+// (sharedGrantRefresher), it is refreshed under the token's refresh lock: a caller that finds it expired takes the
+// lock, reads the token again, and uses the one another caller saved meanwhile, so that with a provider that rotates
+// refresh tokens, a caller with the old refresh token never has it refused, and never takes the refusal for the
+// account being revoked.
+type lockedTokenRefresher struct {
 	store      *tokenStore
 	httpClient *http.Client
 }
@@ -109,6 +107,7 @@ func NewGlobalTokenStore(gatewayClient *gateway.Client) GlobalTokenStore {
 func (g *globalTokenStore) ForUserAndMCP(userID, mcpID, mcpURL, tunnelName string) TokenStorage {
 	return &tokenStore{
 		gatewayClient: g.gatewayClient,
+		refreshes:     &g.refreshes,
 		mcpID:         mcpID,
 		userID:        userID,
 		mcpURL:        mcpURL,
@@ -132,12 +131,6 @@ func (t *tokenStore) GetTokenConfig(ctx context.Context) (*oauth2.Config, *oauth
 
 	token := grantToken(mcpToken).WithExtra(map[string]any{"obot_grant_id": mcpToken.GrantID})
 	return grantOAuthConfig(mcpToken), token, nil
-}
-
-func (t *tokenStore) RefreshTokenConfig(ctx context.Context, config *oauth2.Config, previous, token *oauth2.Token) error {
-	grantID, _ := previous.Extra("obot_grant_id").(string)
-
-	return t.gatewayClient.RefreshMCPOAuthToken(ctx, t.userID, t.mcpID, t.mcpURL, t.tunnelName, grantID, config, token)
 }
 
 func (t *tokenStore) SetTokenConfig(ctx context.Context, config *oauth2.Config, token *oauth2.Token) error {
@@ -171,13 +164,10 @@ func (t *tokenStore) TokenSource(ctx context.Context) (oauth2.TokenSource, error
 	// Refreshes reuse the HTTP client the caller put in ctx with withOAuthHTTPClient, so
 	// they follow the same egress policy and network path as the rest of the connection.
 	httpClient, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
-	if _, pair := principal.ParseDelegatedOwner(t.userID); pair {
-		if httpClient == nil {
-			httpClient = strictEgressClient
-		}
-		return oauth2.ReuseTokenSource(token, &pairTokenRefresher{store: t, httpClient: httpClient}), nil
+	if httpClient == nil {
+		httpClient = strictEgressClient
 	}
-	if ExpiredWithoutRefreshToken(token) {
+	if _, pair := principal.ParseDelegatedOwner(t.userID); !pair && ExpiredWithoutRefreshToken(token) {
 		// The token expired and cannot be refreshed, so only signing in again replaces it. It is removed, and requests go
 		// without a token, so that the user is in the state of one who never signed in: the server's 401 starts the
 		// sign-in, and nothing reports the account as connected. A token source would instead fail every request before
@@ -185,7 +175,7 @@ func (t *tokenStore) TokenSource(ctx context.Context) (oauth2.TokenSource, error
 		t.forgetUnrefreshableToken(ctx, token)
 		return nil, nil
 	}
-	return newStorageBackedTokenSource(t, config, token, httpClient), nil
+	return oauth2.ReuseTokenSource(token, &lockedTokenRefresher{store: t, httpClient: httpClient}), nil
 }
 
 // forgetUnrefreshableToken removes token, a user's own token that expired with no refresh token. It is removed by its
@@ -201,16 +191,46 @@ func (t *tokenStore) forgetUnrefreshableToken(ctx context.Context, token *oauth2
 	}
 }
 
-func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
+func (r *lockedTokenRefresher) Token() (*oauth2.Token, error) {
+	t := r.store
+	if t.refreshes == nil {
+		return r.refresh()
+	}
+	token, err, _ := t.refreshes.Do(strings.Join([]string{t.userID, t.mcpID, t.mcpURL, t.tunnelName}, "\x00"), func() (any, error) {
+		return r.refresh()
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Each caller gets its own copy: oauth2.ReuseTokenSource writes to the token it is given.
+	shared := *token.(*oauth2.Token)
+	return &shared, nil
+}
+
+// refresh refreshes the token under its refresh lock, or takes the one another caller saved while this one waited.
+func (r *lockedTokenRefresher) refresh() (*oauth2.Token, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), sharedGrantRefreshTimeout)
 	defer cancel()
 
 	t := r.store
-	var result *oauth2.Token
+	var (
+		result *oauth2.Token
+		start  = time.Now()
+		// tookLock reports whether the lock was taken, so that a timeout while waiting for it can be told apart.
+		tookLock bool
+	)
 	err := t.gatewayClient.WithMCPOAuthRefreshLock(ctx, t.userID, t.mcpID, func(ctx context.Context, locked *gateway.MCPOAuthRefresh) error {
+		tookLock = true
+		if waited := time.Since(start); waited > lockedTokenSlowLockWait {
+			slog.Warn("Waited long for an upstream OAuth token's refresh lock; refreshes may be contending for lock holders", "owner", t.userID, "mcpID", t.mcpID, "waited", waited)
+		}
 		current, err := locked.Token(ctx, t.mcpURL, t.tunnelName)
 		if err != nil {
 			return fmt.Errorf("failed to read the token: %w", err)
+		}
+		if current.URL != t.mcpURL {
+			// The store's read falls back to a user's only token, which may be for another resource.
+			return fmt.Errorf("failed to read the token: %w", gorm.ErrRecordNotFound)
 		}
 		token := grantToken(current)
 		if token.Valid() {
@@ -223,17 +243,42 @@ func (r *pairTokenRefresher) Token() (*oauth2.Token, error) {
 			return errNoRefreshToken
 		}
 		conf := grantOAuthConfig(current)
-		refreshed, err := conf.TokenSource(withOAuthHTTPClient(ctx, r.httpClient), token).Token()
+		providerCtx, cancelProvider := context.WithTimeout(ctx, sharedGrantProviderTimeout)
+		refreshed, err := conf.TokenSource(withOAuthHTTPClient(providerCtx, r.httpClient), token).Token()
+		cancelProvider()
 		if err != nil {
 			// The refusal is returned as it is, so that the caller can tell a refused account (RefusedRefresh).
 			return err
 		}
-		if err := locked.Save(ctx, t.mcpURL, t.tunnelName, current.GrantID, conf, refreshed); err != nil {
+		// The provider may have rotated the refresh token, so a failed save is retried rather than refreshed again.
+		for attempt, wait := 1, lockedTokenSaveRetryFirst; ; attempt, wait = attempt+1, 2*wait {
+			err = locked.Save(ctx, t.mcpURL, t.tunnelName, current.GrantID, conf, refreshed)
+			if err == nil || errors.Is(err, gateway.ErrMCPOAuthGrantChanged) || attempt == sharedGrantSaveAttempts {
+				break
+			}
+			select {
+			case <-time.After(wait):
+				continue
+			case <-ctx.Done():
+			}
+			break
+		}
+		if errors.Is(err, gateway.ErrMCPOAuthGrantChanged) {
+			// Disconnected or connected again while this caller refreshed it: the refreshed token is never used.
 			return fmt.Errorf("failed to store token: %w", err)
+		}
+		if err != nil {
+			// The provider may have rotated the refresh token, so this caller keeps the token it got, as a vMCP's
+			// shared grant's does. fn returns nil so that a save that was written, and only failed after, such as on
+			// its change trigger, is committed rather than rolled back with the lock's transaction.
+			slog.Error("Failed to save a refreshed upstream OAuth token", "owner", t.userID, "mcpID", t.mcpID, "error", err)
 		}
 		result = refreshed
 		return nil
 	})
+	if err != nil && !tookLock && errors.Is(err, context.DeadlineExceeded) {
+		slog.Warn("Gave up waiting for an upstream OAuth token's refresh lock; refreshes may be contending for lock holders", "owner", t.userID, "mcpID", t.mcpID, "waited", time.Since(start))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -429,42 +474,4 @@ func grantOAuthConfig(token *gatewaytypes.MCPOAuthToken) *oauth2.Config {
 		conf.Scopes = strings.Split(token.Scopes, " ")
 	}
 	return conf
-}
-
-func newStorageBackedTokenSource(tokenStorage TokenStorage, conf *oauth2.Config, tok *oauth2.Token, httpClient *http.Client) oauth2.TokenSource {
-	if httpClient == nil {
-		httpClient = strictEgressClient
-	}
-
-	ctx := withOAuthHTTPClient(context.Background(), httpClient)
-
-	return oauth2.ReuseTokenSource(tok, &storageBackedTokenSource{
-		tokenStorage: tokenStorage,
-		conf:         conf,
-		tok:          tok,
-		grantToken:   tok,
-		source:       conf.TokenSource(ctx, tok),
-	})
-}
-
-func (ts *storageBackedTokenSource) Token() (*oauth2.Token, error) {
-	tok, err := ts.source.Token()
-	if err != nil {
-		return nil, err
-	}
-
-	ts.lock.Lock()
-	defer ts.lock.Unlock()
-
-	if tok.AccessToken != ts.tok.AccessToken || tok.RefreshToken != ts.tok.RefreshToken || tok.Expiry.Unix() != ts.tok.Expiry.Unix() {
-		if ts.tokenStorage != nil {
-			if err = ts.tokenStorage.RefreshTokenConfig(context.Background(), ts.conf, ts.grantToken, tok); err != nil {
-				return nil, fmt.Errorf("failed to store token: %w", err)
-			}
-		}
-
-		ts.tok = tok
-	}
-
-	return ts.tok, nil
 }

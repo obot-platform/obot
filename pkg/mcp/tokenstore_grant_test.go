@@ -19,6 +19,7 @@ import (
 	gatewaydb "github.com/obot-platform/obot/pkg/gateway/db"
 	"github.com/obot-platform/obot/pkg/principal"
 	sservices "github.com/obot-platform/obot/pkg/storage/services"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
@@ -438,15 +439,7 @@ func TestPairTokenRefreshesOnce(t *testing.T) {
 	gateway := newGrantTestGateway(t)
 	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
 	owner, mcpID := principal.DelegatedOwner{AgentID: 7, UserID: 9}.String(), "ms1vmcpi1pair-component"
-	require.NoError(t, NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").SetTokenConfig(t.Context(), &oauth2.Config{
-		ClientID: "client",
-		Endpoint: oauth2.Endpoint{TokenURL: endpoint.server.URL, AuthStyle: oauth2.AuthStyleInParams},
-	}, &oauth2.Token{
-		AccessToken:  "access-expired",
-		RefreshToken: endpoint.current,
-		TokenType:    "Bearer",
-		Expiry:       time.Now().Add(-time.Hour),
-	}))
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
 
 	results := refreshConcurrently(t, []*gatewayclient.Client{gateway}, owner, mcpID, 20)
 	require.Len(t, results, 20)
@@ -457,4 +450,247 @@ func TestPairTokenRefreshesOnce(t *testing.T) {
 	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
 	require.NoError(t, err)
 	require.Equal(t, "refresh-b", stored.RefreshToken)
+}
+
+// storeExpiredUserToken stores a token of owner, a user or a user connected through an agent, for url, whose access
+// token has expired, issued by endpoint.
+func storeExpiredUserToken(t *testing.T, gateway *gatewayclient.Client, owner, mcpID, url string, endpoint *rotatingTokenEndpoint) {
+	t.Helper()
+	require.NoError(t, NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, url, "").SetTokenConfig(t.Context(), &oauth2.Config{
+		ClientID: "client",
+		Endpoint: oauth2.Endpoint{TokenURL: endpoint.server.URL, AuthStyle: oauth2.AuthStyleInParams},
+	}, &oauth2.Token{
+		AccessToken:  "access-expired",
+		RefreshToken: endpoint.current,
+		TokenType:    "Bearer",
+		Expiry:       time.Now().Add(-time.Hour),
+	}))
+}
+
+// TestUserTokenRefreshesOnce checks that requests that find a user's own token expired at once, each with a token
+// source of its own as every proxied request has, refresh it once (#8746). With a provider that rotates refresh
+// tokens, every refresh but the first would be refused.
+func TestUserTokenRefreshesOnce(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	results := refreshConcurrently(t, []*gatewayclient.Client{gateway}, owner, mcpID, 20)
+	require.Len(t, results, 20)
+	for _, token := range results {
+		require.Equal(t, "access-b", token)
+	}
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
+	require.NoError(t, err)
+	require.Equal(t, "refresh-b", stored.RefreshToken)
+}
+
+// TestUserTokenRefreshesOnceAcrossPostgresReplicas runs TestUserTokenRefreshesOnce over two replicas, which only the
+// advisory lock serializes. Set OBOT_TEST_POSTGRES_DSN to run it.
+func TestUserTokenRefreshesOnceAcrossPostgresReplicas(t *testing.T) {
+	replicas := postgresGrantGateways(t, 2)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, replicas[0], owner, mcpID, grantTestURL, endpoint)
+
+	results := refreshConcurrently(t, replicas, owner, mcpID, 10)
+	require.Len(t, results, 20)
+	for _, token := range results {
+		require.Equal(t, "access-b", token)
+	}
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+}
+
+// TestUserTokenSourcePicksUpAnotherRefresh checks that a token source that outlives a refresh made through another,
+// as a long-lived session's does, uses the token that was saved instead of refreshing a rotated refresh token.
+func TestUserTokenSourcePicksUpAnotherRefresh(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+	store := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "")
+
+	first, err := store.TokenSource(endpointContext(t))
+	require.NoError(t, err)
+	second, err := store.TokenSource(endpointContext(t))
+	require.NoError(t, err)
+
+	token, err := second.Token()
+	require.NoError(t, err)
+	require.Equal(t, "access-b", token.AccessToken)
+	token, err = first.Token()
+	require.NoError(t, err)
+	require.Equal(t, "access-b", token.AccessToken)
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+}
+
+// TestUserTokenRefreshRefusesAnotherURL checks that the refresher neither refreshes nor uses a stored token for another
+// URL than its connection's, which the store's read falls back to when the user has only one token.
+func TestUserTokenRefreshRefusesAnotherURL(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, "https://other.example.com/mcp", endpoint)
+
+	store := &tokenStore{gatewayClient: gateway, userID: owner, mcpID: mcpID, mcpURL: grantTestURL}
+	expired := &oauth2.Token{AccessToken: "access-expired", RefreshToken: "refresh-initial", Expiry: time.Now().Add(-time.Hour)}
+	_, err := oauth2.ReuseTokenSource(expired, &lockedTokenRefresher{store: store, httpClient: http.DefaultClient}).Token()
+	require.Error(t, err)
+	require.Zero(t, endpoint.refreshes.Load())
+}
+
+// TestUserTokenRefreshAfterDisconnect checks that a token source whose token was removed meanwhile, as when the user
+// disconnects the account, fails without refreshing it.
+func TestUserTokenRefreshAfterDisconnect(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+	store := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "")
+
+	source, err := store.TokenSource(endpointContext(t))
+	require.NoError(t, err)
+	require.NoError(t, store.DeleteTokenConfig(t.Context()))
+	_, err = source.Token()
+	require.Error(t, err)
+	require.Zero(t, endpoint.refreshes.Load())
+}
+
+// TestUserTokenRefreshRetriesSave checks that a refreshed token whose save fails once is saved again, without
+// refreshing the refresh token that the provider has already rotated.
+func TestUserTokenRefreshRetriesSave(t *testing.T) {
+	gateway, db := newGrantTestGatewayDB(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	var updates atomic.Int32
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:fail-first-token-save", func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "MCPOAuthToken" && updates.Add(1) == 1 {
+			_ = tx.AddError(errors.New("temporary database error"))
+		}
+	}))
+
+	source, err := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(endpointContext(t))
+	require.NoError(t, err)
+	token, err := source.Token()
+	require.NoError(t, err)
+	require.Equal(t, "access-b", token.AccessToken)
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+	require.GreaterOrEqual(t, updates.Load(), int32(2))
+	stored, err := gateway.GetMCPOAuthToken(t.Context(), owner, mcpID, grantTestURL, "")
+	require.NoError(t, err)
+	require.Equal(t, "refresh-b", stored.RefreshToken)
+}
+
+// TestUserTokenRefreshRefusesLocalTokenEndpointWithoutClient checks that, with no HTTP client in its context, a
+// refresh uses the strict egress client, which refuses a loopback token endpoint.
+func TestUserTokenRefreshRefusesLocalTokenEndpointWithoutClient(t *testing.T) {
+	gateway := newGrantTestGateway(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	source, err := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(t.Context())
+	require.NoError(t, err)
+	_, err = source.Token()
+	require.Error(t, err)
+	require.Zero(t, endpoint.refreshes.Load())
+}
+
+// TestUserTokenRefreshOutlastsABriefSaveOutage checks that the attempts to save a refreshed token are spread out, so
+// that a database outage of a few milliseconds does not lose a refresh token the provider has already rotated.
+func TestUserTokenRefreshOutlastsABriefSaveOutage(t *testing.T) {
+	gateway, db := newGrantTestGatewayDB(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	var outageStart atomic.Int64
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:brief-token-save-outage", func(tx *gorm.DB) {
+		if tx.Statement.Schema == nil || tx.Statement.Schema.Name != "MCPOAuthToken" {
+			return
+		}
+		outageStart.CompareAndSwap(0, time.Now().UnixNano())
+		if time.Since(time.Unix(0, outageStart.Load())) < 30*time.Millisecond {
+			_ = tx.AddError(errors.New("database unavailable"))
+		}
+	}))
+
+	source, err := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(endpointContext(t))
+	require.NoError(t, err)
+	token, err := source.Token()
+	require.NoError(t, err)
+	require.Equal(t, "access-b", token.AccessToken)
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+}
+
+// TestUserTokenRefreshKeepsTheTokenWhenSavesFail checks that a refreshed token whose every save fails is still used,
+// as a vMCP's shared grant's is: the provider may have rotated the refresh token, so failing the request would only
+// leave the caller with nothing.
+func TestUserTokenRefreshKeepsTheTokenWhenSavesFail(t *testing.T) {
+	gateway, db := newGrantTestGatewayDB(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	var updates atomic.Int32
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:fail-every-token-save", func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "MCPOAuthToken" {
+			updates.Add(1)
+			_ = tx.AddError(errors.New("database unavailable"))
+		}
+	}))
+
+	source, err := NewGlobalTokenStore(gateway).ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(endpointContext(t))
+	require.NoError(t, err)
+	token, err := source.Token()
+	require.NoError(t, err)
+	require.Equal(t, "access-b", token.AccessToken)
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+	require.EqualValues(t, sharedGrantSaveAttempts, updates.Load())
+}
+
+// TestUserTokenRefreshWaitersShareTheResult checks that callers in one process that find a token expired while it is
+// being refreshed take the refreshing caller's result, rather than each taking the refresh lock, and a database slot,
+// only to read the token again.
+func TestUserTokenRefreshWaitersShareTheResult(t *testing.T) {
+	gateway, db := newGrantTestGatewayDB(t)
+	endpoint := newRotatingTokenEndpoint(t, "refresh-initial")
+	// Keep the refresh in flight until every caller has asked for a token.
+	endpoint.during = func() { time.Sleep(100 * time.Millisecond) }
+	owner, mcpID := "9", "ms1user-component"
+	storeExpiredUserToken(t, gateway, owner, mcpID, grantTestURL, endpoint)
+
+	store := NewGlobalTokenStore(gateway)
+	sources := make([]oauth2.TokenSource, 20)
+	for i := range sources {
+		source, err := store.ForUserAndMCP(owner, mcpID, grantTestURL, "").TokenSource(endpointContext(t))
+		require.NoError(t, err)
+		sources[i] = source
+	}
+
+	var reads atomic.Int32
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:count-token-reads", func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "MCPOAuthToken" {
+			reads.Add(1)
+		}
+	}))
+
+	var wait sync.WaitGroup
+	for _, source := range sources {
+		wait.Go(func() {
+			token, err := source.Token()
+			assert.NoError(t, err)
+			if token != nil {
+				assert.Equal(t, "access-b", token.AccessToken)
+			}
+		})
+	}
+	wait.Wait()
+	require.EqualValues(t, 1, endpoint.refreshes.Load())
+	// One read under the lock, and one by the save.
+	require.EqualValues(t, 2, reads.Load(), "only the refreshing caller reads the token under the lock")
 }
