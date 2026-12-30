@@ -224,3 +224,95 @@ it('returns to the exact URL input after resetting hostname mode', async () => {
 	await page.getByRole('button', { name: 'Advanced Configuration', exact: true }).click();
 	await expect.element(page.getByLabelText('Exact URL', { exact: true })).toBeVisible();
 });
+
+const staticOAuthConfig = () =>
+	reactive<CatalogConfig>({ fixedURL: 'https://example.com/mcp', staticOAuthRequired: true });
+const confirmDialog = () => page.getByRole('dialog');
+const resetButton = () =>
+	page.getByRole('button', { name: 'Reset Default Configuration', exact: true });
+const staticOAuthSwitch = () => page.getByRole('switch', { name: 'Disable Static OAuth' });
+
+it('confirms before reset discards stored OAuth credentials', async () => {
+	const config = staticOAuthConfig();
+	await render(RemoteRuntimeForm, { variant: 'catalog', config, oauthCredentialsConfigured: true });
+	await resetButton().click();
+	await expect.element(confirmDialog()).toBeVisible();
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	expect(config.staticOAuthRequired).toBe(true);
+	await expect.element(resetButton()).toBeVisible();
+
+	await resetButton().click();
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+	expect(config.staticOAuthRequired).toBe(false);
+	await expect
+		.element(page.getByRole('button', { name: 'Advanced Configuration', exact: true }))
+		.toBeVisible();
+});
+
+it('confirms before turning static OAuth off with stored credentials', async () => {
+	const config = staticOAuthConfig();
+	await render(RemoteRuntimeForm, { variant: 'catalog', config, oauthCredentialsConfigured: true });
+	await staticOAuthSwitch().click();
+	await expect.element(confirmDialog()).toBeVisible();
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	expect(config.staticOAuthRequired).toBe(true);
+	await expect.element(staticOAuthSwitch()).toBeChecked();
+
+	await staticOAuthSwitch().click();
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+	expect(config.staticOAuthRequired).toBe(false);
+});
+
+it('confirms from the static OAuth header button', async () => {
+	const config = staticOAuthConfig();
+	await render(RemoteRuntimeForm, { variant: 'catalog', config, oauthCredentialsConfigured: true });
+	await page.getByRole('button', { name: /^Static OAuth/ }).click();
+	await expect.element(confirmDialog()).toBeVisible();
+	expect(config.staticOAuthRequired).toBe(true);
+});
+
+it('does not confirm without stored credentials', async () => {
+	const config = staticOAuthConfig();
+	await render(RemoteRuntimeForm, { variant: 'catalog', config });
+	await staticOAuthSwitch().click();
+	expect(config.staticOAuthRequired).toBe(false);
+	await expect.element(confirmDialog()).not.toBeInTheDocument();
+});
+
+it('does not confirm when turning static OAuth on', async () => {
+	const config = reactive<CatalogConfig>({
+		fixedURL: 'https://example.com/mcp',
+		staticOAuthRequired: false,
+		headers: [{ key: 'X-Key', name: 'X-Key', description: '', value: '' }]
+	});
+	await render(RemoteRuntimeForm, { variant: 'catalog', config, oauthCredentialsConfigured: true });
+	await page.getByRole('switch', { name: 'Enable Static OAuth' }).click();
+	expect(config.staticOAuthRequired).toBe(true);
+	await expect.element(confirmDialog()).not.toBeInTheDocument();
+});
+
+it('hides read-only catalog configuration with stored credentials without confirming', async () => {
+	const config = staticOAuthConfig();
+	await render(RemoteRuntimeForm, {
+		variant: 'catalog',
+		readonly: true,
+		config,
+		oauthCredentialsConfigured: true
+	});
+	await page.getByRole('button', { name: 'Hide Advanced Configuration', exact: true }).click();
+	await expect.element(confirmDialog()).not.toBeInTheDocument();
+	expect(config.staticOAuthRequired).toBe(true);
+});
+
+it('keeps headers it does not display when resetting a catalog entry', async () => {
+	const headers = [{ key: 'X-Key', name: 'X-Key', description: '', value: '' }];
+	const config = reactive<CatalogConfig>({ hostname: 'example.com', headers });
+	await render(RemoteRuntimeForm, { variant: 'catalog', hideHeaders: true, config });
+	await resetButton().click();
+	expect(config.hostname).toBeUndefined();
+	expect(config.headers).toEqual(headers);
+	await page.getByRole('button', { name: 'Advanced Configuration', exact: true }).click();
+	await expect
+		.element(page.getByRole('button', { name: 'Hide Advanced Configuration', exact: true }))
+		.toBeVisible();
+});

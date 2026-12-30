@@ -39,6 +39,8 @@
 		onConfigureOAuth?: () => void;
 		canConfigureOAuthCredentials?: boolean;
 		disableStaticOAuth?: boolean;
+		// Stored static OAuth credentials are deleted when the entry is saved with static OAuth off.
+		oauthCredentialsConfigured?: boolean;
 		disableHostnameOption?: boolean;
 		secretBindingTargets?: MCPAllowedSecretBindingTarget[];
 		tunnels?: MCPTunnel[];
@@ -62,6 +64,7 @@
 		onConfigureOAuth,
 		canConfigureOAuthCredentials = true,
 		disableStaticOAuth,
+		oauthCredentialsConfigured,
 		disableHostnameOption,
 		secretBindingTargets,
 		tunnels,
@@ -83,7 +86,7 @@
 			(config as RemoteCatalogConfigAdmin).urlTemplate ||
 			((tunnels !== undefined || tunnelsLoading) &&
 				(config as RemoteCatalogConfigAdmin).tunnelName) ||
-			(config.headers && config.headers.length > 0) ||
+			(!hideHeaders && config.headers && config.headers.length > 0) ||
 			(config as RemoteCatalogConfigAdmin).staticOAuthRequired ||
 			config.localhostCallbackEnabled
 		)
@@ -166,6 +169,16 @@
 		return Boolean(field.secretBinding) || field.secretBindingSource === 'secret';
 	}
 
+	let pendingOAuthLoss = $state<() => void>();
+	// Runs action now, or after confirmation when it would turn off static OAuth that has stored credentials.
+	function confirmOAuthLoss(action: () => void) {
+		if (oauthCredentialsConfigured && (config as RemoteCatalogConfigAdmin).staticOAuthRequired) {
+			pendingOAuthLoss = action;
+		} else {
+			action();
+		}
+	}
+
 	function resetAdvanced() {
 		if (injectObotHeaders !== undefined) {
 			injectObotHeaders = [];
@@ -176,7 +189,8 @@
 		catalogConfig.urlTemplate = undefined;
 		catalogConfig.localhostCallbackEnabled = undefined;
 		catalogConfig.localhostCallbackPath = undefined;
-		catalogConfig.headers = [];
+		// Hidden headers are edited in another section, so they are not this reset's to clear.
+		if (!hideHeaders) config.headers = [];
 		catalogConfig.staticOAuthRequired = false;
 		catalogConfig.fixedURL = catalogConfig.fixedURL ?? '';
 		selectedType = 'fixedURL';
@@ -819,7 +833,11 @@
 					disabled={readonly}
 					onclick={() => {
 						if (readonly) return;
-						remoteConfig.staticOAuthRequired = !remoteConfig.staticOAuthRequired;
+						if (remoteConfig.staticOAuthRequired) {
+							confirmOAuthLoss(() => (remoteConfig.staticOAuthRequired = false));
+						} else {
+							remoteConfig.staticOAuthRequired = true;
+						}
 					}}
 				>
 					<div class="flex items-center gap-1">
@@ -845,7 +863,11 @@
 							: m.mcps_catalog_remote_remote_enable_static_oauth()}
 						checked={!!remoteConfig.staticOAuthRequired}
 						onChange={(checked) => {
-							remoteConfig.staticOAuthRequired = checked;
+							if (checked) {
+								remoteConfig.staticOAuthRequired = true;
+							} else {
+								confirmOAuthLoss(() => (remoteConfig.staticOAuthRequired = false));
+							}
 						}}
 					/>
 				</div>
@@ -889,8 +911,14 @@
 	type="button"
 	class="btn btn-text pl-0"
 	onclick={() => {
-		if (showAdvanced && canResetAdvanced) resetAdvanced();
-		showAdvanced = !showAdvanced;
+		if (showAdvanced && canResetAdvanced) {
+			confirmOAuthLoss(() => {
+				resetAdvanced();
+				showAdvanced = false;
+			});
+		} else {
+			showAdvanced = !showAdvanced;
+		}
 	}}
 >
 	{showAdvanced
@@ -899,3 +927,17 @@
 			: m.mcps_catalog_remote_hide_advanced()
 		: m.mcps_catalog_remote_remote_advanced()}
 </button>
+
+<Confirm
+	show={Boolean(pendingOAuthLoss)}
+	type="info"
+	title={m.mcps_catalog_remote_remote_oauth_credentials_loss_title()}
+	msg={m.mcps_catalog_remote_remote_oauth_credentials_loss_msg()}
+	note={m.mcps_catalog_remote_remote_oauth_credentials_loss_note()}
+	submitText={m.mcps_catalog_remote_remote_oauth_credentials_loss_confirm()}
+	onsuccess={() => {
+		pendingOAuthLoss?.();
+		pendingOAuthLoss = undefined;
+	}}
+	oncancel={() => (pendingOAuthLoss = undefined)}
+/>

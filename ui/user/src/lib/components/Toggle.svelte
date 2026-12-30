@@ -60,6 +60,8 @@
 		class={twMerge('toggle toggle-sm', classes?.input)}
 		onchange={(e) => {
 			e.preventDefault();
+			// Stay controlled: show the checked prop until the parent accepts the change, so a declined change is not left displayed.
+			e.currentTarget.checked = checked;
 			if (!disabled) {
 				onChange(!checked);
 			}
