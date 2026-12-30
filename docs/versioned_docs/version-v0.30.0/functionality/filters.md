@@ -176,8 +176,11 @@ class WebhookMessage(BaseModel):
 
 Your webhook service should respond with:
 
-- **HTTP 200**: Accept the tool call - allows execution to proceed
-- **Non-200 codes**: Reject the tool call - blocks execution and may return an error to the user
+- **2xx (200-299)**: Accept the tool call - allows execution to proceed
+- **Any other status code**: Reject the tool call - blocks execution and may return an error to the user
+- **Connection failure or other request error**: Reject the tool call
+
+Redirects are followed, so the status code of the final response determines the result.
 
 ### Example {#example}
 
