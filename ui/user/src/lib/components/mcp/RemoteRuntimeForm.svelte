@@ -77,11 +77,22 @@
 		afterHeaders
 	}: Props = $props();
 
+	let selectedType = $state<'fixedURL' | 'hostname' | 'urlTemplate'>(
+		(config as RemoteCatalogConfigAdmin).urlTemplate &&
+			(config as RemoteCatalogConfigAdmin).urlTemplate!.length > 0
+			? 'urlTemplate'
+			: (config as RemoteCatalogConfigAdmin).hostname &&
+				  (config as RemoteCatalogConfigAdmin).hostname!.length > 0
+				? 'hostname'
+				: 'fixedURL'
+	);
+
 	// Any configured advanced setting keeps the section open on load and turns "Hide" into "Reset",
 	// because the collapsed catalog view would hide it while it is still saved.
 	let hasAdvancedSettings = $derived(
 		Boolean(
 			injectObotHeaders?.length ||
+			(variant === 'catalog' && selectedType !== 'fixedURL') ||
 			(config as RemoteCatalogConfigAdmin).hostname ||
 			(config as RemoteCatalogConfigAdmin).urlTemplate ||
 			((tunnels !== undefined || tunnelsLoading) &&
@@ -135,16 +146,6 @@
 			cancelTunnelChange();
 		}
 	}
-
-	let selectedType = $state<'fixedURL' | 'hostname' | 'urlTemplate'>(
-		(config as RemoteCatalogConfigAdmin).urlTemplate &&
-			(config as RemoteCatalogConfigAdmin).urlTemplate!.length > 0
-			? 'urlTemplate'
-			: (config as RemoteCatalogConfigAdmin).hostname &&
-				  (config as RemoteCatalogConfigAdmin).hostname!.length > 0
-				? 'hostname'
-				: 'fixedURL'
-	);
 
 	let tunnelOptions = $derived.by(() => {
 		const options = (tunnels ?? []).map((tunnel) => ({

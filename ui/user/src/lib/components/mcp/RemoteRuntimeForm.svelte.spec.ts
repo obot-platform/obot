@@ -316,3 +316,15 @@ it('keeps headers it does not display when resetting a catalog entry', async () 
 		.element(page.getByRole('button', { name: 'Hide Advanced Configuration', exact: true }))
 		.toBeVisible();
 });
+
+it('offers reset instead of hide once hostname mode is chosen', async () => {
+	await render(RemoteRuntimeForm, {
+		variant: 'catalog',
+		config: reactive({ fixedURL: '' })
+	});
+	await page.getByRole('button', { name: 'Advanced Configuration', exact: true }).click();
+	await page.getByRole('combobox').click();
+	await page.getByRole('button', { name: 'Hostname', exact: true }).click();
+	await resetButton().click();
+	await expect.element(page.getByLabelText('URL', { exact: true })).toBeEnabled();
+});
