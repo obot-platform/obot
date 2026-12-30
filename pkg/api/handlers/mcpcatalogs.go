@@ -876,7 +876,7 @@ func (h *MCPCatalogHandler) GenerateToolPreviews(req api.Context) error {
 	if err := validateEntryVisibleFromScope(entry, catalogName, workspaceID); err != nil {
 		return err
 	}
-	if !dryRun && !entry.Spec.Editable {
+	if !dryRun && !entry.Spec.Editable && entry.Spec.SourceURL == "" {
 		return types.NewErrBadRequest("entry is not editable")
 	}
 
@@ -954,25 +954,37 @@ func (h *MCPCatalogHandler) GenerateToolPreviews(req api.Context) error {
 		return fmt.Errorf("failed to launch temporary instance: %w", err)
 	}
 
-	// Set the tool preview on the catalog entry
-	entry.Spec.Manifest.ToolPreview = toolPreviews
+	return persistCatalogEntryToolPreviews(req, &entry, toolPreviews, dryRun)
+}
+
+func persistCatalogEntryToolPreviews(req api.Context, entry *v1.MCPServerCatalogEntry, toolPreviews []types.MCPServerTool, dryRun bool) error {
 	if dryRun {
 		// Don't update the entry, just return the entry with the new tool set
-		return req.Write(ConvertMCPServerCatalogEntry(entry))
-	}
-
-	if err := req.Update(&entry); err != nil {
-		return fmt.Errorf("failed to update catalog entry: %w", err)
+		entry.Spec.Manifest.ToolPreview = toolPreviews
+		entry.Status.ToolPreview = nil
+		return req.Write(ConvertMCPServerCatalogEntry(*entry))
 	}
 
 	now := metav1.Now()
+	if entry.Spec.Editable {
+		// Set the tool preview on the catalog entry spec for editable entries
+		entry.Spec.Manifest.ToolPreview = toolPreviews
+		if err := req.Update(entry); err != nil {
+			return fmt.Errorf("failed to update catalog entry: %w", err)
+		}
+		entry.Status.ToolPreview = nil
+	} else {
+		// Persist generated previews in status for Git-synced entries so Spec stays untouched
+		entry.Status.ToolPreview = toolPreviews
+	}
+
 	entry.Status.ToolPreviewsLastGenerated = &now
-	if err := req.Storage.Status().Update(req.Context(), &entry); err != nil {
+	if err := req.Storage.Status().Update(req.Context(), entry); err != nil {
 		return fmt.Errorf("failed to update catalog entry: %w", err)
 	}
 
 	// Return the updated catalog entry
-	return req.Write(ConvertMCPServerCatalogEntry(entry))
+	return req.Write(ConvertMCPServerCatalogEntry(*entry))
 }
 
 func (h *MCPCatalogHandler) GenerateToolPreviewsOAuthURL(req api.Context) error {
@@ -1009,7 +1021,7 @@ func (h *MCPCatalogHandler) GenerateToolPreviewsOAuthURL(req api.Context) error 
 		return err
 	}
 
-	if !entry.Spec.Editable && !dryRun {
+	if !entry.Spec.Editable && entry.Spec.SourceURL == "" && !dryRun {
 		return types.NewErrBadRequest("entry is not editable")
 	}
 

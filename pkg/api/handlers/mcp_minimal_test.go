@@ -178,3 +178,19 @@ func minimalResponseTestEntry() v1.MCPServerCatalogEntry {
 		},
 	}
 }
+
+func TestConvertMCPServerCatalogEntryToolPreviewPrecedence(t *testing.T) {
+	statusTools := []types.MCPServerTool{{Name: "status_tool", Description: "From status"}}
+	entry := minimalResponseTestEntry()
+	entry.Status.ToolPreview = statusTools
+
+	full := convertMCPServerCatalogEntryForList(entry, "", "", false)
+	require.Equal(t, statusTools, full.Manifest.ToolPreview)
+
+	minimal := convertMCPServerCatalogEntryForList(entry, "", "", true)
+	require.Empty(t, minimal.Manifest.ToolPreview)
+
+	entry.Status.ToolPreview = nil
+	fallback := ConvertMCPServerCatalogEntry(entry)
+	require.Equal(t, entry.Spec.Manifest.ToolPreview, fallback.Manifest.ToolPreview)
+}

@@ -106,6 +106,10 @@ func (*Handler) UpdateManifestHashAndLastUpdated(req router.Request, _ router.Re
 		now := metav1.Now()
 		entry.Status.ManifestHash = currentHash
 		entry.Status.LastUpdated = &now
+		if entry.Spec.SourceURL != "" {
+			entry.Status.ToolPreview = nil
+			entry.Status.ToolPreviewsLastGenerated = nil
+		}
 		slog.Info("Updated MCP catalog entry manifest hash", "entry", entry.Name, "hash", currentHash)
 		return req.Client.Status().Update(req.Ctx, entry)
 	}

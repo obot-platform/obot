@@ -13,12 +13,14 @@ import (
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/billing"
 	"github.com/obot-platform/obot/pkg/mcp"
+	"github.com/obot-platform/obot/pkg/storage"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	storagescheme "github.com/obot-platform/obot/pkg/storage/scheme"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -697,4 +699,188 @@ func TestGenerateToolPreviewsUsesEffectiveManifest(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestGenerateToolPreviewsEditabilityGate(t *testing.T) {
+	endpoints := map[string]func(*MCPCatalogHandler, api.Context) error{
+		"tool previews": (*MCPCatalogHandler).GenerateToolPreviews,
+		"OAuth URL":     (*MCPCatalogHandler).GenerateToolPreviewsOAuthURL,
+	}
+
+	for endpoint, call := range endpoints {
+		t.Run(endpoint+"/rejects non-editable unsourced entry", func(t *testing.T) {
+			catalog := &v1.MCPCatalog{
+				ObjectMeta: metav1.ObjectMeta{Name: "catalog", Namespace: system.DefaultNamespace},
+			}
+			entry := &v1.MCPServerCatalogEntry{
+				ObjectMeta: metav1.ObjectMeta{Name: "entry0", Namespace: system.DefaultNamespace},
+				Spec: v1.MCPServerCatalogEntrySpec{
+					MCPCatalogName: "catalog",
+					Editable:       false,
+					SourceURL:      "",
+					Manifest: types.MCPServerCatalogEntryManifest{
+						Runtime: types.RuntimeUVX,
+					},
+				},
+			}
+			storageClient := storage.Client(fake.NewClientBuilder().
+				WithScheme(storagescheme.Scheme).
+				WithObjects(catalog, entry).
+				Build())
+			req, _ := catalogEntryRequest(t, storageClient, nil, http.MethodPost, "/api/mcp-catalogs/catalog/entries/entry0/generate-tool-previews", map[string]any{}, map[string]string{
+				"catalog_id": "catalog",
+				"entry_id":   "entry0",
+			})
+
+			err := call(&MCPCatalogHandler{}, req)
+			require.Error(t, err)
+			httpErr, ok := errors.AsType[*types.ErrHTTP](err)
+			require.True(t, ok, "error = %v", err)
+			require.Equal(t, http.StatusBadRequest, httpErr.Code)
+			require.Contains(t, httpErr.Message, "entry is not editable")
+		})
+	}
+
+	t.Run("OAuth URL allows Git-synced non-editable entry", func(t *testing.T) {
+		catalog := &v1.MCPCatalog{
+			ObjectMeta: metav1.ObjectMeta{Name: "catalog", Namespace: system.DefaultNamespace},
+		}
+		entry := &v1.MCPServerCatalogEntry{
+			ObjectMeta: metav1.ObjectMeta{Name: "entry0", Namespace: system.DefaultNamespace},
+			Spec: v1.MCPServerCatalogEntrySpec{
+				MCPCatalogName: "catalog",
+				Editable:       false,
+				SourceURL:      "https://github.com/example/catalog",
+				Manifest: types.MCPServerCatalogEntryManifest{
+					Runtime: types.RuntimeUVX,
+				},
+			},
+		}
+		storageClient := storage.Client(fake.NewClientBuilder().
+			WithScheme(storagescheme.Scheme).
+			WithObjects(catalog, entry).
+			Build())
+		req, recorder := catalogEntryRequest(t, storageClient, nil, http.MethodPost, "/api/mcp-catalogs/catalog/entries/entry0/generate-tool-previews/oauth-url", map[string]any{}, map[string]string{
+			"catalog_id": "catalog",
+			"entry_id":   "entry0",
+		})
+
+		err := (&MCPCatalogHandler{}).GenerateToolPreviewsOAuthURL(req)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, recorder.Code)
+	})
+}
+
+func TestPersistCatalogEntryToolPreviews(t *testing.T) {
+	generated := []types.MCPServerTool{{Name: "live_tool", Description: "Discovered live"}}
+	yamlTools := []types.MCPServerTool{{Name: "yaml_tool", Description: "From Git YAML"}}
+
+	t.Run("Git-synced entry writes status without mutating spec", func(t *testing.T) {
+		entry := &v1.MCPServerCatalogEntry{
+			ObjectMeta: metav1.ObjectMeta{Name: "entry0", Namespace: system.DefaultNamespace},
+			Spec: v1.MCPServerCatalogEntrySpec{
+				MCPCatalogName: "catalog",
+				Editable:       false,
+				SourceURL:      "https://github.com/example/catalog",
+				Manifest: types.MCPServerCatalogEntryManifest{
+					Name:        "Git Entry",
+					ToolPreview: yamlTools,
+				},
+			},
+		}
+		storageClient := storage.Client(fake.NewClientBuilder().
+			WithScheme(storagescheme.Scheme).
+			WithStatusSubresource(entry).
+			WithObjects(entry).
+			Build())
+		req, recorder := catalogEntryRequest(t, storageClient, nil, http.MethodPost, "/api/mcp-catalogs/catalog/entries/entry0/generate-tool-previews", map[string]any{}, map[string]string{
+			"catalog_id": "catalog",
+			"entry_id":   "entry0",
+		})
+
+		err := persistCatalogEntryToolPreviews(req, entry, generated, false)
+		require.NoError(t, err)
+
+		var stored v1.MCPServerCatalogEntry
+		require.NoError(t, storageClient.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &stored))
+		require.Equal(t, yamlTools, stored.Spec.Manifest.ToolPreview)
+		require.Equal(t, generated, stored.Status.ToolPreview)
+		require.NotNil(t, stored.Status.ToolPreviewsLastGenerated)
+
+		var resp types.MCPServerCatalogEntry
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+		require.Equal(t, generated, resp.Manifest.ToolPreview)
+	})
+
+	t.Run("editable entry writes spec and clears stale status preview", func(t *testing.T) {
+		entry := &v1.MCPServerCatalogEntry{
+			ObjectMeta: metav1.ObjectMeta{Name: "entry1", Namespace: system.DefaultNamespace},
+			Spec: v1.MCPServerCatalogEntrySpec{
+				MCPCatalogName: "catalog",
+				Editable:       true,
+				Manifest: types.MCPServerCatalogEntryManifest{
+					Name: "Editable Entry",
+				},
+			},
+			Status: v1.MCPServerCatalogEntryStatus{
+				ToolPreview: yamlTools,
+			},
+		}
+		storageClient := storage.Client(fake.NewClientBuilder().
+			WithScheme(storagescheme.Scheme).
+			WithStatusSubresource(entry).
+			WithObjects(entry).
+			Build())
+		req, recorder := catalogEntryRequest(t, storageClient, nil, http.MethodPost, "/api/mcp-catalogs/catalog/entries/entry1/generate-tool-previews", map[string]any{}, map[string]string{
+			"catalog_id": "catalog",
+			"entry_id":   "entry1",
+		})
+
+		err := persistCatalogEntryToolPreviews(req, entry, generated, false)
+		require.NoError(t, err)
+
+		var stored v1.MCPServerCatalogEntry
+		require.NoError(t, storageClient.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &stored))
+		require.Equal(t, generated, stored.Spec.Manifest.ToolPreview)
+		require.Nil(t, stored.Status.ToolPreview)
+		require.NotNil(t, stored.Status.ToolPreviewsLastGenerated)
+
+		var resp types.MCPServerCatalogEntry
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+		require.Equal(t, generated, resp.Manifest.ToolPreview)
+	})
+
+	t.Run("dryRun returns generated previews without persisting", func(t *testing.T) {
+		entry := &v1.MCPServerCatalogEntry{
+			ObjectMeta: metav1.ObjectMeta{Name: "entry2", Namespace: system.DefaultNamespace},
+			Spec: v1.MCPServerCatalogEntrySpec{
+				MCPCatalogName: "catalog",
+				Editable:       false,
+				SourceURL:      "https://github.com/example/catalog",
+			},
+			Status: v1.MCPServerCatalogEntryStatus{
+				ToolPreview: yamlTools,
+			},
+		}
+		storageClient := storage.Client(fake.NewClientBuilder().
+			WithScheme(storagescheme.Scheme).
+			WithStatusSubresource(entry).
+			WithObjects(entry).
+			Build())
+		req, recorder := catalogEntryRequest(t, storageClient, nil, http.MethodPost, "/api/mcp-catalogs/catalog/entries/entry2/generate-tool-previews?dryRun=true", map[string]any{}, map[string]string{
+			"catalog_id": "catalog",
+			"entry_id":   "entry2",
+		})
+
+		err := persistCatalogEntryToolPreviews(req, entry, generated, true)
+		require.NoError(t, err)
+
+		var stored v1.MCPServerCatalogEntry
+		require.NoError(t, storageClient.Get(t.Context(), kclient.ObjectKeyFromObject(entry), &stored))
+		require.Equal(t, yamlTools, stored.Status.ToolPreview)
+
+		var resp types.MCPServerCatalogEntry
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+		require.Equal(t, generated, resp.Manifest.ToolPreview)
+	})
 }
