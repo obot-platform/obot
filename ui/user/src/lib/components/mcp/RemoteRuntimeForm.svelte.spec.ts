@@ -41,7 +41,8 @@ for (const variant of ['catalog', 'server'] as const) {
 		await expect.element(page.getByText('Inject Obot headers', { exact: true })).toBeVisible();
 		await page
 			.getByRole('button', {
-				name: variant === 'catalog' ? 'Reset Default Configuration' : 'Hide Advanced Configuration',
+				name:
+					variant === 'catalog' ? 'Reset Advanced Configuration' : 'Hide Advanced Configuration',
 				exact: true
 			})
 			.click();
@@ -109,7 +110,7 @@ it('clears localhost callback settings when resetting a catalog entry', async ()
 		localhostCallbackPath: '/custom'
 	});
 	await render(RemoteRuntimeForm, { variant: 'catalog', config });
-	await page.getByRole('button', { name: 'Reset Default Configuration' }).click();
+	await page.getByRole('button', { name: 'Reset Advanced Configuration' }).click();
 	expect(config.localhostCallbackEnabled).toBeUndefined();
 	expect(config.localhostCallbackPath).toBeUndefined();
 	await page.getByRole('button', { name: 'Advanced Configuration', exact: true }).click();
@@ -191,7 +192,7 @@ for (const tc of advancedCases) {
 	it(`resets ${tc.name} on a catalog entry`, async () => {
 		const config = reactive<CatalogConfig>({ fixedURL: 'https://example.com/mcp', ...tc.config });
 		await render(RemoteRuntimeForm, { variant: 'catalog', config });
-		await page.getByRole('button', { name: 'Reset Default Configuration', exact: true }).click();
+		await page.getByRole('button', { name: 'Reset Advanced Configuration', exact: true }).click();
 		tc.cleared(config);
 		await page.getByRole('button', { name: 'Advanced Configuration', exact: true }).click();
 		await expect
@@ -211,7 +212,7 @@ it('hides an empty catalog section and offers reset once a header is added', asy
 		.toBeVisible();
 	await page.getByRole('button', { name: 'Header', exact: true }).click();
 	await expect
-		.element(page.getByRole('button', { name: 'Reset Default Configuration', exact: true }))
+		.element(page.getByRole('button', { name: 'Reset Advanced Configuration', exact: true }))
 		.toBeVisible();
 });
 
@@ -220,7 +221,7 @@ it('returns to the exact URL input after resetting hostname mode', async () => {
 		variant: 'catalog',
 		config: reactive({ hostname: 'example.com' })
 	});
-	await page.getByRole('button', { name: 'Reset Default Configuration', exact: true }).click();
+	await page.getByRole('button', { name: 'Reset Advanced Configuration', exact: true }).click();
 	await page.getByRole('button', { name: 'Advanced Configuration', exact: true }).click();
 	await expect.element(page.getByLabelText('Exact URL', { exact: true })).toBeVisible();
 });
@@ -229,7 +230,7 @@ const staticOAuthConfig = () =>
 	reactive<CatalogConfig>({ fixedURL: 'https://example.com/mcp', staticOAuthRequired: true });
 const confirmDialog = () => page.getByRole('dialog');
 const resetButton = () =>
-	page.getByRole('button', { name: 'Reset Default Configuration', exact: true });
+	page.getByRole('button', { name: 'Reset Advanced Configuration', exact: true });
 const staticOAuthSwitch = () => page.getByRole('switch', { name: 'Disable Static OAuth' });
 
 it('confirms before reset discards stored OAuth credentials', async () => {
