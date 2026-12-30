@@ -665,7 +665,9 @@ func (h *Handler) serve(req api.Context) error {
 				}
 				if pairToken && err != nil {
 					if mcp.RefusedRefresh(err) {
-						forgetRefusedPairToken(req, tokenStore, tokenOwner, tokenMCPID)
+						if !mcp.InvalidClientRefresh(err) {
+							forgetRefusedPairToken(req, tokenStore, tokenOwner, tokenMCPID)
+						}
 						vmcpID, componentID := pairComponent(req, serverConfig)
 						delegatedSetupBrokenResponse(req, pairCall, vmcpID, componentID).write(req.ResponseWriter, nil)
 						return nil
