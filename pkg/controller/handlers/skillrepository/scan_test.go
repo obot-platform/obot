@@ -286,7 +286,7 @@ func TestBuildSkillsFromRepository(t *testing.T) {
 		createSkillDir(t, root, "skill-a", "skill-a", "Skill A")
 		createSkillDir(t, root, "skill-b", "skill-b", "Skill B")
 
-		skills, err := buildSkillsFromRepository(root, repo, commitSHA, indexedAt)
+		skills, _, err := buildSkillsFromRepository(root, repo, commitSHA, indexedAt)
 		require.NoError(t, err)
 		require.Len(t, skills, 2)
 
@@ -309,7 +309,7 @@ func TestBuildSkillsFromRepository(t *testing.T) {
 		content := "---\nname: wrong-name\ndescription: mismatch\n---\n"
 		require.NoError(t, os.WriteFile(filepath.Join(badDir, "SKILL.md"), []byte(content), 0o644))
 
-		skills, err := buildSkillsFromRepository(root, repo, commitSHA, indexedAt)
+		skills, _, err := buildSkillsFromRepository(root, repo, commitSHA, indexedAt)
 		require.NoError(t, err)
 		require.Len(t, skills, 2)
 
@@ -328,7 +328,7 @@ func TestBuildSkillsFromRepository(t *testing.T) {
 	t.Run("empty repo", func(t *testing.T) {
 		root := t.TempDir()
 
-		skills, err := buildSkillsFromRepository(root, repo, commitSHA, indexedAt)
+		skills, _, err := buildSkillsFromRepository(root, repo, commitSHA, indexedAt)
 		require.NoError(t, err)
 		assert.Empty(t, skills)
 	})
@@ -495,7 +495,7 @@ func TestBuildSkillsFromRepositoryOversizedSkillDoesNotBlockOthers(t *testing.T)
 	bigContent := strings.Repeat("x", maxSkillMDBytes+1)
 	require.NoError(t, os.WriteFile(filepath.Join(bigDir, "SKILL.md"), []byte(bigContent), 0o644))
 
-	skills, err := buildSkillsFromRepository(root, repo, commitSHA, indexedAt)
+	skills, _, err := buildSkillsFromRepository(root, repo, commitSHA, indexedAt)
 	require.NoError(t, err, "oversized SKILL.md should not fail the entire repo scan")
 	require.Len(t, skills, 2)
 
