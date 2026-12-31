@@ -1223,5 +1223,8 @@
 	"mcps_catalog_tunnel_assign": "トンネルを割り当て",
 	"mcps_catalog_tunnel_manage": "トンネルを管理",
 	"mcps_entries_tunnel_required": "トンネルが必要",
-	"mcps_catalog_synced_tunnel_unavailable": "トンネルの割り当てを読み込めませんでした: {error}"
+	"mcps_catalog_synced_tunnel_unavailable": "トンネルの割り当てを読み込めませんでした: {error}",
+	"mcps_remote_only_unavailable_badge": "利用不可",
+	"mcps_sources_hosted_entries_skipped": "このソースには {count} 個のホスト型 MCP サーバーが含まれていますが、このリモート専用の Obot インスタンスでは利用できません。",
+	"mcps_remote_only_hosted_unavailable": "利用できません: Obot はリモート専用モードで実行されており、リモート MCP サーバーとガードレールフィルターのみをサポートします。"
 }

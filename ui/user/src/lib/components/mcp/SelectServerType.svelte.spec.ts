@@ -1,6 +1,7 @@
 import { Group } from '$lib/services';
-import { profile } from '$lib/stores';
+import { profile, version } from '$lib/stores';
 import { createMockProfile } from '../../../tests/helpers/pageData';
+import { getVersionResponse } from '../../../tests/mocks/data';
 import { worker } from '../../../tests/mocks/worker';
 import SelectServerType from './SelectServerType.svelte';
 import { http, HttpResponse } from 'msw';
@@ -85,4 +86,15 @@ it('selects OpenAPI only after a successful import', async () => {
 			result
 		})
 	);
+});
+
+it('goes straight to a remote server in remote-only mode', async () => {
+	profile.initialize(createMockProfile([Group.ADMIN]));
+	version.current = { ...getVersionResponse, engine: 'none' };
+	const onSelectServerType = vi.fn();
+	const { component } = await render(SelectServerType, { onSelectServerType });
+	component.open();
+	expect(onSelectServerType).toHaveBeenCalledWith('remote');
+	await expect.element(page.getByRole('button', { name: /Hosted Server/ })).not.toBeInTheDocument();
+	version.current = getVersionResponse;
 });

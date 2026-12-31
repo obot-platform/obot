@@ -1340,3 +1340,168 @@ func hostPinnedDatadogEntry(catalog *v1.MCPCatalog) *v1.MCPServerCatalogEntry {
 		},
 	}
 }
+
+func TestCatalogSyncSkipsHostedEntriesInRemoteOnlyMode(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog.yaml"), []byte(`- entryKey: remote
+  name: Remote
+  runtime: remote
+  remoteConfig: {fixedURL: "https://1.1.1.1/mcp"}
+- entryKey: hosted
+  name: Hosted
+  runtime: npx
+  npxConfig: {package: hosted}
+- type: vmcp
+  entryKey: bundle
+  displayName: Bundle
+  components:
+    - name: Hosted
+      id: hosted
+      mcpServerCatalogEntryKey: hosted
+`), 0o600))
+
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	handler.mcpBackend = mcp.RuntimeBackendNone
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+	require.Empty(t, catalog.Status.SyncErrors)
+	require.Equal(t, map[string]int{dir: 1}, catalog.Status.SkippedHostedEntries)
+
+	var entries v1.MCPServerCatalogEntryList
+	require.NoError(t, client.List(t.Context(), &entries))
+	require.Len(t, entries.Items, 1)
+	require.Equal(t, "Remote", entries.Items[0].Spec.Manifest.Name)
+	var vmcps v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &vmcps))
+	require.Empty(t, vmcps.Items)
+}
+
+func TestCatalogSyncKeepsStoredHostedEntriesInRemoteOnlyMode(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog.yaml"), []byte(`- entryKey: remote
+  name: Remote
+  runtime: remote
+  remoteConfig: {fixedURL: "https://1.1.1.1/mcp"}
+- entryKey: hosted
+  name: Hosted
+  runtime: npx
+  npxConfig: {package: hosted}
+`), 0o600))
+
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+
+	// The installation switches to remote-only mode: the hosted entry synced before stays as it is.
+	handler.mcpBackend = mcp.RuntimeBackendNone
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+	require.Empty(t, catalog.Status.SyncErrors)
+
+	var entries v1.MCPServerCatalogEntryList
+	require.NoError(t, client.List(t.Context(), &entries))
+	names := make([]string, 0, len(entries.Items))
+	for _, entry := range entries.Items {
+		require.False(t, entry.Spec.Detached, entry.Spec.Manifest.Name)
+		names = append(names, entry.Spec.Manifest.Name)
+	}
+	require.ElementsMatch(t, []string{"Remote", "Hosted"}, names)
+}
+
+func TestCatalogSyncLeavesOutVMCPsOfManualHostedEntriesInRemoteOnlyMode(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog.yaml"), []byte(`- type: vmcp
+  entryKey: bundle
+  displayName: Bundle
+  components:
+    - id: search
+      mcpServerCatalogEntryKey: obot::default-search-abcde
+`), 0o600))
+
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	entry := &v1.MCPServerCatalogEntry{
+		Name:      "default-search-abcde",
+		Namespace: catalog.Namespace,
+		Spec: v1.MCPServerCatalogEntrySpec{
+			MCPCatalogName: catalog.Name,
+			Editable:       true,
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Name:      "Search",
+				Runtime:   types.RuntimeNPX,
+				NPXConfig: &types.NPXRuntimeConfig{Package: "search"},
+			},
+		},
+	}
+	client := newCatalogFakeClient(catalog, entry)
+	handler := newParseTestHandler(t)
+	handler.mcpBackend = mcp.RuntimeBackendNone
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+	require.Empty(t, catalog.Status.SyncErrors)
+
+	var vmcps v1.VMCPList
+	require.NoError(t, client.List(t.Context(), &vmcps))
+	require.Empty(t, vmcps.Items)
+}
+
+func TestCatalogSyncReportsUnknownRuntimeInRemoteOnlyMode(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog.yaml"), []byte(`- entryKey: typo
+  name: Typo
+  runtime: http
+`), 0o600))
+
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	handler.mcpBackend = mcp.RuntimeBackendNone
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+	require.Contains(t, catalog.Status.SyncErrors[dir], "Typo")
+	require.Empty(t, catalog.Status.SkippedHostedEntries)
+}
+
+func TestCatalogSyncRemovesRemoteEntryChangedToHostedInRemoteOnlyMode(t *testing.T) {
+	dir := t.TempDir()
+	write := func(entry string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog.yaml"), []byte(entry), 0o600))
+	}
+	write(`- entryKey: search
+  name: Search
+  runtime: remote
+  remoteConfig: {fixedURL: "https://1.1.1.1/mcp"}
+`)
+
+	catalog := testCatalog()
+	catalog.Spec.SourceURLs = []string{dir}
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	client := newCatalogFakeClient(catalog)
+	handler := newParseTestHandler(t)
+	handler.mcpBackend = mcp.RuntimeBackendNone
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+
+	// Git changes the remote entry to a hosted runtime: the stored remote entry is no longer what Git defines.
+	write(`- entryKey: search
+  name: Search
+  runtime: npx
+  npxConfig: {package: search}
+`)
+	require.NoError(t, client.Get(t.Context(), kclient.ObjectKeyFromObject(catalog), catalog))
+	catalog.Annotations = map[string]string{v1.MCPCatalogSyncAnnotation: "true"}
+	require.NoError(t, handler.Sync(router.Request{Ctx: t.Context(), Client: client, Object: catalog}, &parseTestResponse{}))
+	require.Empty(t, catalog.Status.SyncErrors)
+
+	var entries v1.MCPServerCatalogEntryList
+	require.NoError(t, client.List(t.Context(), &entries))
+	require.Empty(t, entries.Items)
+}

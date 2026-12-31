@@ -35,7 +35,8 @@
 		getMcpTunnelConnectionsKey,
 		isMcpTunnelDisconnected
 	} from '$lib/services/user/mcpTunnel';
-	import { mcpServersAndEntries, mcpTunnelConnections, profile } from '$lib/stores';
+	import { mcpServerHostedUnavailable } from '$lib/services/vmcps/utils';
+	import { mcpServersAndEntries, mcpTunnelConnections, profile, version } from '$lib/stores';
 	import { formatTimeAgo } from '$lib/time';
 	import { setUrlParamAndUpdateUrl } from '$lib/url';
 	import { openUrl } from '$lib/utils';
@@ -95,6 +96,11 @@
 	let oauthStatus = $state<MCPServerOAuthCredentialStatus>();
 
 	let query = $derived(page.url.searchParams.get('query') ?? '');
+
+	// In remote-only mode, catalog entries that need a hosted server stay listed, so they can be viewed and deleted.
+	function hostedUnavailable(data: MCPCatalogEntry | MCPCatalogServer) {
+		return 'isCatalogEntry' in data && mcpServerHostedUnavailable(data, version.current.engine);
+	}
 
 	let tableData = $derived(
 		convertEntriesToTableData(
@@ -279,6 +285,7 @@
 					thead: classes?.tableHeader
 				}}
 				setRowClasses={(d) => {
+					if (hostedUnavailable(d.data)) return 'opacity-60';
 					const missingSecretBinding = 'missingKubernetesSecret' in d && d.missingKubernetesSecret;
 					return (d.data.needsUpdate && !missingSecretBinding) ||
 						deploymentsNeedingAttentionByCatalogEntry.has(d.data.id)
@@ -333,6 +340,13 @@
 									>
 										<TriangleAlert class="size-4" />
 									</span>
+								{/if}
+								{#if hostedUnavailable(d.data)}
+									<span
+										class="badge badge-xs badge-warning badge-soft"
+										use:tooltip={{ text: m.mcps_remote_only_hosted_unavailable() }}
+										>{m.mcps_remote_only_unavailable_badge()}</span
+									>
 								{/if}
 								{#if d.status.toLowerCase() === 'deployed'}
 									<span class="badge badge-xs badge-secondary">{m.mcps_servers_deployed()}</span>

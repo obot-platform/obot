@@ -36,6 +36,7 @@ const (
 	runtimeBackendDocker          = "docker"
 	RuntimeBackendKubernetes      = "kubernetes"
 	runtimeBackendKubernetesShort = "k8s"
+	RuntimeBackendNone            = "none"
 )
 
 var (
@@ -96,6 +97,9 @@ func IsKubernetesBackend(backend string) bool {
 }
 
 func (e *ErrNotSupportedByBackend) Error() string {
+	if e.Backend == RuntimeBackendNone {
+		return fmt.Sprintf("%s is unavailable: Obot is running in remote-only mode (MCP runtime backend %q), which supports only remote MCP servers", e.Feature, e.Backend)
+	}
 	return fmt.Sprintf("feature %s is not supported by %s backend", e.Feature, e.Backend)
 }
 

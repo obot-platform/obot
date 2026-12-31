@@ -17,12 +17,13 @@
 		filterMcpServersByCategories,
 		matchesQuery,
 		MCP_SERVER_SORT_OPTIONS,
+		mcpServerHostedUnavailable,
 		mcpServerNeedsStaticOAuthConfiguration,
 		sortMcpServers,
 		type McpServerSortBy
 	} from '$lib/services/vmcps/utils';
 	import { averageRowHeight, buildRowOffsets, visibleRange } from '$lib/services/vmcps/virtualList';
-	import { mcpServersAndEntries, responsive } from '$lib/stores';
+	import { mcpServersAndEntries, responsive, version } from '$lib/stores';
 	import McpServerIcon from './McpServerIcon.svelte';
 	import McpServersSettings from './McpServersSettings.svelte';
 	import {
@@ -284,9 +285,11 @@
 					{#each visibleEntries as entry (entry.id)}
 						<div
 							class="pb-1 w-full"
-							use:tooltip={mcpServerNeedsStaticOAuthConfiguration(entry)
-								? { text: staticOAuthHelp, placement: 'left' }
-								: undefined}
+							use:tooltip={mcpServerHostedUnavailable(entry, version.current.engine)
+								? { text: m.mcps_remote_only_hosted_unavailable(), placement: 'left' }
+								: mcpServerNeedsStaticOAuthConfiguration(entry)
+									? { text: staticOAuthHelp, placement: 'left' }
+									: undefined}
 							{@attach measureRow(entry.id)}
 						>
 							{#if responsive.isMobile}
@@ -346,15 +349,16 @@
 
 {#snippet mobileServerCard(entry: MCPCatalogEntry)}
 	{@const needsConfiguration = mcpServerNeedsStaticOAuthConfiguration(entry)}
+	{@const blocked = needsConfiguration || mcpServerHostedUnavailable(entry, version.current.engine)}
 	<button
 		id={`mcp-server-card-${entry.id}`}
 		type="button"
 		class={twMerge(
 			'w-full bg-base-100 dark:bg-base-200 flex cursor-pointer items-center rounded-lg border border-base-300 dark:border-base-400 transition-[transform,box-shadow,opacity] duration-150 select-none',
 			'hover:bg-base-300 dark:hover:bg-base-100 border-base-300 dark:border-base-400',
-			needsConfiguration && 'cursor-not-allowed hover:bg-base-100 dark:hover:bg-base-200'
+			blocked && 'cursor-not-allowed hover:bg-base-100 dark:hover:bg-base-200'
 		)}
-		disabled={needsConfiguration}
+		disabled={blocked}
 		aria-label={needsConfiguration
 			? m.vmcps_requires_admin_configuration_named({
 					name: entry.manifest.name ?? m.vmcps_mcp_server_lower()
@@ -372,10 +376,7 @@
 				</div>
 			{/if}
 			<div class="relative shrink-0">
-				<McpServerIcon
-					icon={entry.manifest.icon}
-					classes={{ root: needsConfiguration ? 'opacity-50' : '' }}
-				/>
+				<McpServerIcon icon={entry.manifest.icon} classes={{ root: blocked ? 'opacity-50' : '' }} />
 				{#if needsConfiguration}
 					<span
 						class="absolute -bottom-1 -right-1 rounded-full bg-base-100 dark:bg-base-200"
@@ -385,7 +386,7 @@
 					</span>
 				{/if}
 			</div>
-			<div class={twMerge('flex flex-col gap-0.5 text-left', needsConfiguration && 'opacity-50')}>
+			<div class={twMerge('flex flex-col gap-0.5 text-left', blocked && 'opacity-50')}>
 				<p class="line-clamp-1 text-xs font-medium">
 					{entry.manifest.name}
 					{#each entry.manifest.metadata?.categories?.split(',') as category (category)}
@@ -408,6 +409,7 @@
 
 {#snippet serverCard(entry: MCPCatalogEntry)}
 	{@const needsConfiguration = mcpServerNeedsStaticOAuthConfiguration(entry)}
+	{@const blocked = needsConfiguration || mcpServerHostedUnavailable(entry, version.current.engine)}
 	{@const dragging = drag.isDragging(entry)}
 	{@const previewTools = (entry.manifest.toolPreview ?? []).slice(0, 3)}
 	{#snippet previewPopover()}
@@ -462,15 +464,15 @@
 			'hover:bg-base-300 dark:hover:bg-base-100 border-base-300 dark:border-base-400',
 			dragging && 'cursor-grabbing opacity-30',
 			drag.disabled && 'cursor-default',
-			needsConfiguration && 'cursor-not-allowed hover:bg-base-100 dark:hover:bg-base-200'
+			blocked && 'cursor-not-allowed hover:bg-base-100 dark:hover:bg-base-200'
 		)}
-		disabled={needsConfiguration}
+		disabled={blocked}
 		aria-label={needsConfiguration
 			? m.vmcps_requires_admin_configuration_named({
 					name: entry.manifest.name ?? m.vmcps_mcp_server_lower()
 				})
 			: m.vmcps_view_details_or_drag_named({ name: entry.manifest.name ?? m.vmcps_server_lower() })}
-		use:tooltip={dragging || needsConfiguration
+		use:tooltip={dragging || blocked
 			? undefined
 			: (entry.manifest.toolPreview?.length ?? 0) > 0
 				? {
@@ -486,7 +488,7 @@
 			drag.activate(entry);
 		}}
 	>
-		<div class={twMerge('shrink-0 pl-3', needsConfiguration && 'opacity-50')}>
+		<div class={twMerge('shrink-0 pl-3', blocked && 'opacity-50')}>
 			<GripVertical class="size-3" />
 		</div>
 		<div class="flex gap-2 grow h-full px-3 py-2 items-center relative">
@@ -499,10 +501,7 @@
 				</div>
 			{/if}
 			<div class="relative shrink-0">
-				<McpServerIcon
-					icon={entry.manifest.icon}
-					classes={{ root: needsConfiguration ? 'opacity-50' : '' }}
-				/>
+				<McpServerIcon icon={entry.manifest.icon} classes={{ root: blocked ? 'opacity-50' : '' }} />
 				{#if needsConfiguration}
 					<span
 						class="absolute -bottom-1 -right-1 rounded-full bg-base-100 dark:bg-base-200"
@@ -512,7 +511,7 @@
 					</span>
 				{/if}
 			</div>
-			<div class={twMerge('flex flex-col gap-0.5 text-left', needsConfiguration && 'opacity-50')}>
+			<div class={twMerge('flex flex-col gap-0.5 text-left', blocked && 'opacity-50')}>
 				<p class="line-clamp-1 text-xs font-medium">
 					{entry.manifest.name}
 					{#each entry.manifest.metadata?.categories?.split(',') as category (category)}

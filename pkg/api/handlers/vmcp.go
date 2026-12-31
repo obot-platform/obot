@@ -658,6 +658,17 @@ func (h *VMCPHandler) loadComponentSnapshots(req api.Context, manifest *types.VM
 				continue
 			}
 		}
+		if refresh {
+			if err := mcp.ErrHostedRuntimeUnavailable(h.mcpBackend, effective.Runtime); err != nil {
+				err := types.NewErrBadRequest("component %q: %v", entry.Name, err)
+				if previous == nil || blocked == nil {
+					return err
+				}
+				// Keep the serving snapshot of a component added before the switch to remote-only mode.
+				blocked[component.ID] = err
+				continue
+			}
+		}
 		if !refresh {
 			component.MCPCatalogID = previous.MCPCatalogID
 			component.CatalogEntry = previous.CatalogEntry

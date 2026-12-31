@@ -105,6 +105,15 @@ export function vmcpNeedsCatalogSync(vmcp: VMCP): boolean {
 	);
 }
 
+// mcpServerHostedUnavailable reports whether entry needs a hosted server that the runtime backend engine cannot run:
+// the "none" backend runs no workloads.
+export function mcpServerHostedUnavailable(
+	entry: MCPCatalogEntry,
+	engine: string | undefined
+): boolean {
+	return engine === 'none' && !['remote', 'vmcp', 'builtin'].includes(entry.manifest.runtime);
+}
+
 export function mcpServerNeedsStaticOAuthConfiguration(entry: MCPCatalogEntry): boolean {
 	return Boolean(
 		entry.manifest.runtime === 'remote' &&

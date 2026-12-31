@@ -1223,5 +1223,8 @@
 	"mcps_catalog_tunnel_assign": "分配隧道",
 	"mcps_catalog_tunnel_manage": "管理隧道",
 	"mcps_entries_tunnel_required": "需要隧道",
-	"mcps_catalog_synced_tunnel_unavailable": "无法加载隧道分配：{error}"
+	"mcps_catalog_synced_tunnel_unavailable": "无法加载隧道分配：{error}",
+	"mcps_remote_only_unavailable_badge": "不可用",
+	"mcps_sources_hosted_entries_skipped": "此源包含 {count} 个托管 MCP 服务器，在此仅远程 Obot 实例中不可用。",
+	"mcps_remote_only_hosted_unavailable": "不可用：Obot 正在以仅远程模式运行，仅支持远程 MCP 服务器和护栏过滤器。"
 }

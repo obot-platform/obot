@@ -1,7 +1,8 @@
-import { mcpServersAndEntries } from '$lib/stores';
+import { mcpServersAndEntries, version } from '$lib/stores';
 import { openUrl } from '$lib/utils';
 import { createMCPCatalogEntry } from '../../tests/helpers/mcp';
 import { preparePageData } from '../../tests/helpers/pageData';
+import { getVersionResponse } from '../../tests/mocks/data';
 import EntriesView from './EntriesView.svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
@@ -110,5 +111,28 @@ describe('tunnel-required entries', () => {
 			.getByText('Tunnel required');
 		await expect.element(badge).toBeVisible();
 		await expect.element(badge).not.toHaveClass('badge-warning');
+	});
+});
+
+describe('remote-only mode', () => {
+	it('marks hosted entries unavailable but keeps them openable', async () => {
+		const remote = createMCPCatalogEntry({
+			id: 'remote-entry',
+			name: 'Remote Entry',
+			runtime: 'remote'
+		});
+		await renderEntriesView(false, [catalogEntry, remote]);
+		version.current = { ...getVersionResponse, engine: 'none' };
+
+		const hostedRow = page.getByRole('row').filter({ hasText: 'Catalog Entry' });
+		await expect.element(hostedRow.getByText('Unavailable', { exact: true })).toBeVisible();
+		const remoteRow = page.getByRole('row').filter({ hasText: 'Remote Entry' });
+		await expect
+			.element(remoteRow.getByText('Unavailable', { exact: true }))
+			.not.toBeInTheDocument();
+
+		await hostedRow.getByText('Unavailable', { exact: true }).click({ noWaitAfter: true });
+		expect(openUrl).toHaveBeenCalledWith('/mcp-servers/c/catalog-entry', false);
+		version.current = getVersionResponse;
 	});
 });

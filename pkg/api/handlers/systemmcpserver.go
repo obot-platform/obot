@@ -76,6 +76,12 @@ func (h *SystemMCPServerHandler) Create(req api.Context) error {
 	if err := mcp.ValidateSystemMCPServerManifest(req.Context(), manifest, validationOptions(h.mcpSessionManager.RemoteMCPURLValidationConfig())); err != nil {
 		return types.NewErrBadRequest("validation failed: %v", err)
 	}
+	// A disabled server is never deployed, so it may keep a hosted runtime, for example after a switch to remote-only mode.
+	if manifest.Enabled == nil || *manifest.Enabled {
+		if err := mcp.ErrHostedRuntimeUnavailable(h.mcpSessionManager.MCPRuntimeBackend(), manifest.Runtime); err != nil {
+			return types.NewErrBadRequest("validation failed: %v", err)
+		}
+	}
 
 	systemServer := v1.SystemMCPServer{
 		GenerateName: system.SystemMCPServerPrefix,
@@ -102,6 +108,12 @@ func (h *SystemMCPServerHandler) Update(req api.Context) error {
 	// Validate manifest
 	if err := mcp.ValidateSystemMCPServerManifest(req.Context(), manifest, validationOptions(h.mcpSessionManager.RemoteMCPURLValidationConfig())); err != nil {
 		return types.NewErrBadRequest("validation failed: %v", err)
+	}
+	// A disabled server is never deployed, so it may keep a hosted runtime, for example after a switch to remote-only mode.
+	if manifest.Enabled == nil || *manifest.Enabled {
+		if err := mcp.ErrHostedRuntimeUnavailable(h.mcpSessionManager.MCPRuntimeBackend(), manifest.Runtime); err != nil {
+			return types.NewErrBadRequest("validation failed: %v", err)
+		}
 	}
 
 	var systemServer v1.SystemMCPServer
