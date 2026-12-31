@@ -1,0 +1,5 @@
+{
+	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"chat_copied": "Αντιγράφηκε!",
+	"chat_enable": "Ενεργοποίηση"
+}
