@@ -39,6 +39,8 @@
 		onConfigureOAuth?: () => void;
 		canConfigureOAuthCredentials?: boolean;
 		disableStaticOAuth?: boolean;
+		// Stored static OAuth credentials are deleted when the entry is saved with static OAuth off.
+		oauthCredentialsConfigured?: boolean;
 		disableHostnameOption?: boolean;
 		secretBindingTargets?: MCPAllowedSecretBindingTarget[];
 		tunnels?: MCPTunnel[];
@@ -62,6 +64,7 @@
 		onConfigureOAuth,
 		canConfigureOAuthCredentials = true,
 		disableStaticOAuth,
+		oauthCredentialsConfigured,
 		disableHostnameOption,
 		secretBindingTargets,
 		tunnels,
@@ -74,22 +77,33 @@
 		afterHeaders
 	}: Props = $props();
 
-	// Keep configured advanced settings visible when editing.
-	let showAdvanced = $state(
-		untrack(() =>
-			Boolean(
-				injectObotHeaders?.length ||
-				(config as RemoteCatalogConfigAdmin).hostname ||
-				(config as RemoteCatalogConfigAdmin).urlTemplate ||
-				((tunnels !== undefined || tunnelsLoading) &&
-					(config as RemoteCatalogConfigAdmin).tunnelName) ||
-				(config.headers && config.headers.length > 0) ||
-				(config as RemoteCatalogConfigAdmin).staticOAuthRequired ||
-				config.localhostCallbackEnabled
-			)
+	let selectedType = $state<'fixedURL' | 'hostname' | 'urlTemplate'>(
+		(config as RemoteCatalogConfigAdmin).urlTemplate &&
+			(config as RemoteCatalogConfigAdmin).urlTemplate!.length > 0
+			? 'urlTemplate'
+			: (config as RemoteCatalogConfigAdmin).hostname &&
+				  (config as RemoteCatalogConfigAdmin).hostname!.length > 0
+				? 'hostname'
+				: 'fixedURL'
+	);
+
+	// Any configured advanced setting keeps the section open on load and turns "Hide" into "Reset",
+	// because the collapsed catalog view would hide it while it is still saved.
+	let hasAdvancedSettings = $derived(
+		Boolean(
+			injectObotHeaders?.length ||
+			(variant === 'catalog' && selectedType !== 'fixedURL') ||
+			(config as RemoteCatalogConfigAdmin).hostname ||
+			(config as RemoteCatalogConfigAdmin).urlTemplate ||
+			((tunnels !== undefined || tunnelsLoading) &&
+				(config as RemoteCatalogConfigAdmin).tunnelName) ||
+			(!hideHeaders && config.headers && config.headers.length > 0) ||
+			(config as RemoteCatalogConfigAdmin).staticOAuthRequired ||
+			config.localhostCallbackEnabled
 		)
 	);
-	let canResetAdvanced = $derived(variant === 'catalog' && !readonly);
+	let showAdvanced = $state(untrack(() => hasAdvancedSettings));
+	let canResetAdvanced = $derived(variant === 'catalog' && !readonly && hasAdvancedSettings);
 
 	// The assignment loads after the form renders, so open Advanced Configuration once there is one to show.
 	$effect(() => {
@@ -133,16 +147,6 @@
 		}
 	}
 
-	let selectedType = $state<'fixedURL' | 'hostname' | 'urlTemplate'>(
-		(config as RemoteCatalogConfigAdmin).urlTemplate &&
-			(config as RemoteCatalogConfigAdmin).urlTemplate!.length > 0
-			? 'urlTemplate'
-			: (config as RemoteCatalogConfigAdmin).hostname &&
-				  (config as RemoteCatalogConfigAdmin).hostname!.length > 0
-				? 'hostname'
-				: 'fixedURL'
-	);
-
 	let tunnelOptions = $derived.by(() => {
 		const options = (tunnels ?? []).map((tunnel) => ({
 			id: tunnel.id,
@@ -164,6 +168,33 @@
 		secretBindingSource?: string;
 	}) {
 		return Boolean(field.secretBinding) || field.secretBindingSource === 'secret';
+	}
+
+	let pendingOAuthLoss = $state<() => void>();
+	// Runs action now, or after confirmation when it would turn off static OAuth that has stored credentials.
+	function confirmOAuthLoss(action: () => void) {
+		if (oauthCredentialsConfigured && (config as RemoteCatalogConfigAdmin).staticOAuthRequired) {
+			pendingOAuthLoss = action;
+		} else {
+			action();
+		}
+	}
+
+	function resetAdvanced() {
+		if (injectObotHeaders !== undefined) {
+			injectObotHeaders = [];
+		}
+		const catalogConfig = config as RemoteCatalogConfigAdmin;
+		catalogConfig.hostname = undefined;
+		catalogConfig.tunnelName = undefined;
+		catalogConfig.urlTemplate = undefined;
+		catalogConfig.localhostCallbackEnabled = undefined;
+		catalogConfig.localhostCallbackPath = undefined;
+		// Hidden headers are edited in another section, so they are not this reset's to clear.
+		if (!hideHeaders) config.headers = [];
+		catalogConfig.staticOAuthRequired = false;
+		catalogConfig.fixedURL = catalogConfig.fixedURL ?? '';
+		selectedType = 'fixedURL';
 	}
 </script>
 
@@ -803,7 +834,11 @@
 					disabled={readonly}
 					onclick={() => {
 						if (readonly) return;
-						remoteConfig.staticOAuthRequired = !remoteConfig.staticOAuthRequired;
+						if (remoteConfig.staticOAuthRequired) {
+							confirmOAuthLoss(() => (remoteConfig.staticOAuthRequired = false));
+						} else {
+							remoteConfig.staticOAuthRequired = true;
+						}
 					}}
 				>
 					<div class="flex items-center gap-1">
@@ -829,7 +864,11 @@
 							: m.mcps_catalog_remote_remote_enable_static_oauth()}
 						checked={!!remoteConfig.staticOAuthRequired}
 						onChange={(checked) => {
-							remoteConfig.staticOAuthRequired = checked;
+							if (checked) {
+								remoteConfig.staticOAuthRequired = true;
+							} else {
+								confirmOAuthLoss(() => (remoteConfig.staticOAuthRequired = false));
+							}
 						}}
 					/>
 				</div>
@@ -871,27 +910,35 @@
 <button
 	id={CATALOG_SERVER_FIELD_IDS.remoteAdvancedBtn}
 	type="button"
-	class="btn btn-text pl-0"
+	class="btn btn-text self-center"
 	onclick={() => {
-		showAdvanced = !showAdvanced;
-
-		if (!showAdvanced && canResetAdvanced) {
-			if (injectObotHeaders !== undefined) {
-				injectObotHeaders = [];
-			}
-			const catalogConfig = config as RemoteCatalogConfigAdmin;
-			catalogConfig.hostname = undefined;
-			catalogConfig.tunnelName = undefined;
-			catalogConfig.urlTemplate = undefined;
-			catalogConfig.localhostCallbackEnabled = undefined;
-			catalogConfig.localhostCallbackPath = undefined;
-			catalogConfig.fixedURL = catalogConfig.fixedURL ?? '';
+		if (showAdvanced && canResetAdvanced) {
+			confirmOAuthLoss(() => {
+				resetAdvanced();
+				showAdvanced = false;
+			});
+		} else {
+			showAdvanced = !showAdvanced;
 		}
 	}}
 >
 	{showAdvanced
 		? canResetAdvanced
-			? m.mcps_catalog_remote_remote_reset_default()
+			? m.mcps_catalog_remote_reset_advanced()
 			: m.mcps_catalog_remote_hide_advanced()
 		: m.mcps_catalog_remote_remote_advanced()}
 </button>
+
+<Confirm
+	show={Boolean(pendingOAuthLoss)}
+	type="info"
+	title={m.mcps_catalog_remote_remote_oauth_credentials_loss_title()}
+	msg={m.mcps_catalog_remote_remote_oauth_credentials_loss_msg()}
+	note={m.mcps_catalog_remote_remote_oauth_credentials_loss_note()}
+	submitText={m.mcps_catalog_remote_remote_oauth_credentials_loss_confirm()}
+	onsuccess={() => {
+		pendingOAuthLoss?.();
+		pendingOAuthLoss = undefined;
+	}}
+	oncancel={() => (pendingOAuthLoss = undefined)}
+/>

@@ -150,6 +150,7 @@
 				isNewEntry={ctx.isNewEntry}
 				onConfigureOAuth={ctx.onConfigureOAuth}
 				canConfigureOAuthCredentials={ctx.canConfigureOAuthCredentials}
+				oauthCredentialsConfigured={ctx.oauthCredentialsConfigured}
 			/>
 		{/if}
 	</div>

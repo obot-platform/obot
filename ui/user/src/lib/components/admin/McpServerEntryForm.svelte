@@ -266,13 +266,13 @@
 			entry.manifest?.runtime === 'remote' &&
 			entry.manifest?.remoteConfig?.staticOAuthRequired
 	);
-	let requiresStaticOauth = $derived(
-		hasStaticOauth &&
-			!(
-				staticOauthStatus?.configured ??
-				(entry && 'isCatalogEntry' in entry ? entry.oauthCredentialConfigured : false)
-			)
+	let oauthCredentialsConfigured = $derived(
+		Boolean(
+			staticOauthStatus?.configured ??
+			(entry && 'isCatalogEntry' in entry ? entry.oauthCredentialConfigured : false)
+		)
 	);
+	let requiresStaticOauth = $derived(hasStaticOauth && !oauthCredentialsConfigured);
 	let previewToolsOverride = $state<MCPCatalogEntryServerManifest['toolPreview']>();
 
 	const tabs = $derived.by(() => {
@@ -950,6 +950,7 @@
 			hideTitle={Boolean(entry)}
 			onConfigureOAuth={handleConfigureOAuth}
 			{canConfigureOAuthCredentials}
+			{oauthCredentialsConfigured}
 			{syncedTunnel}
 		>
 			{#snippet readonlyMessage()}

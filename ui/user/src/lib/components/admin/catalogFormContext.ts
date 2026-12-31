@@ -38,6 +38,7 @@ export type CatalogFormContext = {
 	secretBoundHeaders: MCPCatalogEntryFieldManifest[];
 	onConfigureOAuth?: () => void;
 	canConfigureOAuthCredentials: boolean;
+	oauthCredentialsConfigured: boolean;
 	isNewEntry: boolean;
 	hasDuplicateConfigKeys: () => boolean;
 	handleRuntimeChange: (runtime: Runtime) => void;

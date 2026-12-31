@@ -62,6 +62,7 @@
 		readonlyMessage?: Snippet;
 		onConfigureOAuth?: () => void;
 		canConfigureOAuthCredentials?: boolean;
+		oauthCredentialsConfigured?: boolean;
 		syncedTunnel?: SyncedTunnelAssignment;
 	}
 
@@ -77,6 +78,7 @@
 		readonlyMessage,
 		onConfigureOAuth,
 		canConfigureOAuthCredentials = true,
+		oauthCredentialsConfigured = false,
 		syncedTunnel
 	}: Props = $props();
 	function getType(entry?: MCPCatalogEntry | MCPCatalogServer) {
@@ -888,6 +890,9 @@
 		},
 		get canConfigureOAuthCredentials() {
 			return canConfigureOAuthCredentials;
+		},
+		get oauthCredentialsConfigured() {
+			return oauthCredentialsConfigured;
 		},
 		get isNewEntry() {
 			return !entry;
