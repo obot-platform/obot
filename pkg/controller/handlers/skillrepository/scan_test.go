@@ -173,6 +173,19 @@ func TestBuildSkill(t *testing.T) {
 		assert.Equal(t, "default", skill.Namespace)
 	})
 
+	t.Run("non-ASCII description within the character limit is valid", func(t *testing.T) {
+		parent := t.TempDir()
+		// 600 characters but 1800 bytes in UTF-8. The spec limit is 1024 characters.
+		description := strings.Repeat("日本語の説明", 100)
+		dir := createSkillDir(t, parent, "jp-skill", "jp-skill", description)
+
+		skill, err := buildSkill(dir, "jp-skill", repo, commitSHA, indexedAt)
+		require.NoError(t, err)
+		assert.True(t, skill.Status.Valid, skill.Status.ValidationError)
+		assert.Empty(t, skill.Status.ValidationError)
+		assert.Equal(t, description, skill.Spec.Description)
+	})
+
 	t.Run("missing name uses dir basename", func(t *testing.T) {
 		parent := t.TempDir()
 		dir := filepath.Join(parent, "fallback-dir")

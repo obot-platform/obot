@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -55,12 +56,14 @@ func ValidateName(name string) error {
 }
 
 // ValidateDescription checks that a description is non-empty and at most 1024 characters.
+// Characters are counted as Unicode code points, not bytes, so a description written in a
+// language outside ASCII gets the same limit as an English one.
 func ValidateDescription(description string) error {
 	if description == "" {
 		return fmt.Errorf("description must not be empty")
 	}
-	if len(description) > 1024 {
-		return fmt.Errorf("description must be at most 1024 characters, got %d", len(description))
+	if n := utf8.RuneCountInString(description); n > 1024 {
+		return fmt.Errorf("description must be at most 1024 characters, got %d", n)
 	}
 	return nil
 }
@@ -74,8 +77,8 @@ func ValidateFrontmatter(fm Frontmatter) error {
 	if err := ValidateDescription(fm.Description); err != nil {
 		errs = append(errs, fmt.Errorf("invalid description: %w", err))
 	}
-	if fm.Compatibility != "" && len(fm.Compatibility) > 500 {
-		errs = append(errs, fmt.Errorf("compatibility must be at most 500 characters, got %d", len(fm.Compatibility)))
+	if n := utf8.RuneCountInString(fm.Compatibility); n > 500 {
+		errs = append(errs, fmt.Errorf("compatibility must be at most 500 characters, got %d", n))
 	}
 	return errors.Join(errs...)
 }
