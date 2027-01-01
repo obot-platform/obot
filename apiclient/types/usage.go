@@ -65,6 +65,8 @@ type TokenUsageStats struct {
 	// spent the most.
 	TopModelsByRequests []TokenUsageStatsModel `json:"topModelsByRequests"`
 	TopModelsBySpend    []TokenUsageStatsModel `json:"topModelsBySpend"`
+	// ModelCount is how many distinct models served requests, including those not in the top lists.
+	ModelCount int `json:"modelCount"`
 }
 
 // TokenUsageStatsTotals counts requests and their usage.

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"archive/zip"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -122,6 +123,33 @@ func (h *SkillHandler) List(req api.Context) error {
 	}
 
 	return req.Write(types.SkillList{Items: filtered})
+}
+
+// Stats counts the skills List would return without its limit, so a summary needn't page through them.
+func (h *SkillHandler) Stats(req api.Context) error {
+	items, err := h.listAccessibleSkills(req, "")
+	if err != nil {
+		return err
+	}
+
+	includeInvalid := allSkillsRequested(req)
+	var stats types.SkillStats
+	sources := map[string]struct{}{}
+	for _, item := range items {
+		if item.DeletionTimestamp != nil || (!item.Status.Valid && !includeInvalid) {
+			continue
+		}
+		stats.Skills++
+		if source := cmp.Or(item.Spec.RepoURL, item.Spec.RepoID); source != "" {
+			sources[source] = struct{}{}
+		}
+		if !item.Status.Valid || item.Status.ValidationError != "" {
+			stats.Invalid++
+		}
+	}
+	stats.Sources = len(sources)
+
+	return req.Write(stats)
 }
 
 func (h *SkillHandler) Get(req api.Context) error {

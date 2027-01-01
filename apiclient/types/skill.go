@@ -25,3 +25,13 @@ type SkillManifest struct {
 }
 
 type SkillList List[Skill]
+
+// SkillStats counts the skills a caller can see. Unlike SkillList, it is not cut to a page.
+type SkillStats struct {
+	// Skills is how many skills the caller can see.
+	Skills int `json:"skills"`
+	// Sources is how many distinct repositories those skills come from.
+	Sources int `json:"sources"`
+	// Invalid is how many of those skills failed validation. Only ?all=true lists invalid skills.
+	Invalid int `json:"invalid"`
+}

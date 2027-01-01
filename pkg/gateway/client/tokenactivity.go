@@ -281,6 +281,7 @@ func (c *Client) TokenUsageStats(ctx context.Context, opts TokenUsageStatsOption
 	for _, m := range models {
 		all = append(all, types2.TokenUsageStatsModel{Model: m.Model, Provider: mainProvider(m.Model, modelProviders), TokenUsageStatsTotals: m.totals()})
 	}
+	stats.ModelCount = len(all)
 	top := func(compare func(a, b types2.TokenUsageStatsModel) int) []types2.TokenUsageStatsModel {
 		sorted := slices.Clone(all)
 		slices.SortFunc(sorted, func(a, b types2.TokenUsageStatsModel) int {
