@@ -821,22 +821,19 @@ func TestOAuthAuthorizationURLConsent(t *testing.T) {
 			expectedResource:   resourceURL,
 		},
 		{
-			name:               "other provider",
-			authorizationURL:   "https://auth.example.com/authorize",
-			expectedAccessType: "offline",
-			expectedResource:   resourceURL,
+			name:             "other provider",
+			authorizationURL: "https://auth.example.com/authorize",
+			expectedResource: resourceURL,
 		},
 		{
-			name:               "Google lookalike",
-			authorizationURL:   "https://accounts.google.com.example.com/authorize",
-			expectedAccessType: "offline",
-			expectedResource:   resourceURL,
+			name:             "Google lookalike",
+			authorizationURL: "https://accounts.google.com.example.com/authorize",
+			expectedResource: resourceURL,
 		},
 		{
-			name:               "Google subdomain",
-			authorizationURL:   "https://other.accounts.google.com/authorize",
-			expectedAccessType: "offline",
-			expectedResource:   resourceURL,
+			name:             "Google subdomain",
+			authorizationURL: "https://other.accounts.google.com/authorize",
+			expectedResource: resourceURL,
 		},
 		{
 			name:             "Zoho",
@@ -844,9 +841,13 @@ func TestOAuthAuthorizationURLConsent(t *testing.T) {
 			expectedResource: resourceURL,
 		},
 		{
-			name:               "Entra",
-			authorizationURL:   "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize",
-			expectedAccessType: "offline",
+			name:             "Klaviyo",
+			authorizationURL: "https://mcp.klaviyo.com/oauth/authorize",
+			expectedResource: resourceURL,
+		},
+		{
+			name:             "Entra",
+			authorizationURL: "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize",
 		},
 	}
 
