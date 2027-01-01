@@ -2,6 +2,7 @@ package safehttp
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,6 +36,7 @@ type (
 	checkingTransport struct {
 		base        http.RoundTripper
 		dialer      *safeDialer
+		shared      *SharedTransport
 		headers     http.Header
 		tokenSource oauth2.TokenSource
 		// proxyFor returns the proxy a request goes through, if any.
@@ -55,6 +58,10 @@ type (
 		dialer *safeDialer
 		// proxyFor returns the proxy a request goes through, if any.
 		proxyFor func(*url.URL) (*url.URL, error)
+		// pinned holds the transports for requests pinned to a checked address (see
+		// checkingTransport.pinProxyRequest), one per destination.
+		pinnedMu sync.Mutex
+		pinned   map[string]*http.Transport
 	}
 
 	safeDialer struct {
@@ -123,6 +130,7 @@ func (s *SharedTransport) RoundTripper(headers http.Header, tokenSource oauth2.T
 	return checkingTransport{
 		base:        s.base,
 		dialer:      s.dialer,
+		shared:      s,
 		proxyFor:    s.proxyFor,
 		headers:     headers.Clone(),
 		tokenSource: tokenSource,
@@ -132,6 +140,42 @@ func (s *SharedTransport) RoundTripper(headers http.Header, tokenSource oauth2.T
 // CloseIdleConnections closes the pool's idle connections.
 func (s *SharedTransport) CloseIdleConnections() {
 	s.base.CloseIdleConnections()
+	s.pinnedMu.Lock()
+	defer s.pinnedMu.Unlock()
+	for _, transport := range s.pinned {
+		transport.CloseIdleConnections()
+	}
+}
+
+// pinnedTransport returns the transport for requests to scheme://host:port that go through proxy
+// pinned to a checked address (see checkingTransport.pinProxyRequest): a clone of the shared
+// transport that always uses proxy, since the rewritten request URL names the checked IP rather
+// than the destination the proxy was chosen for, and that verifies certificates for host, since
+// the URL no longer carries it. Connections pool per destination, as the shared transport's pool
+// per address.
+func (s *SharedTransport) pinnedTransport(scheme, host, port string, proxy *url.URL) *http.Transport {
+	key := scheme + "://" + net.JoinHostPort(host, port)
+
+	s.pinnedMu.Lock()
+	defer s.pinnedMu.Unlock()
+	if transport, ok := s.pinned[key]; ok {
+		return transport
+	}
+
+	transport := s.base.Clone()
+	transport.Proxy = http.ProxyURL(proxy)
+	tlsConfig := transport.TLSClientConfig.Clone()
+	if tlsConfig == nil {
+		tlsConfig = &tls.Config{}
+	}
+	tlsConfig.ServerName = host
+	transport.TLSClientConfig = tlsConfig
+
+	if s.pinned == nil {
+		s.pinned = make(map[string]*http.Transport)
+	}
+	s.pinned[key] = transport
+	return transport
 }
 
 // ValidateURL applies the same address policy used when making HTTP requests.
@@ -166,14 +210,20 @@ func newSafeDialer(options Options) *safeDialer {
 }
 
 func (t checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
 	if host := req.URL.Hostname(); host != "" && !t.dialerChecks(req.URL) {
-		if _, err := t.dialer.checkHost(req.Context(), host, portForURL(req.URL)); err != nil {
+		ips, err := t.dialer.checkHost(req.Context(), host, portForURL(req.URL))
+		if err != nil {
 			// Behind a proxy, the local resolver may not know hosts the proxy can reach. A
 			// host that resolves locally is still checked.
 			var blocked *BlockedAddressError
 			if errors.As(err, &blocked) || net.ParseIP(host) != nil || !t.viaProxy(req.URL) {
 				return nil, err
 			}
+		} else if pinned, pinnedBase, ok := t.pinProxyRequest(req, host, ips); ok {
+			// The request goes through a proxy: pin it to a checked address, so the proxy
+			// cannot resolve the host to an address the policy blocks.
+			req, base = pinned, pinnedBase
 		}
 	}
 
@@ -197,7 +247,42 @@ func (t checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		}
 	}
 
-	return t.base.RoundTrip(req)
+	return base.RoundTrip(req)
+}
+
+// pinProxyRequest rewrites an HTTPS request that goes through a proxy so the proxy is told to
+// connect to one of the addresses checkHost has just verified for its host, instead of resolving
+// the host itself: a proxy that resolves the host can land on an address the policy blocks,
+// through DNS rebinding between the two lookups or split-horizon DNS at the proxy. The original
+// host stays in the request's Host header and in the name the returned transport verifies the
+// certificate against. ok is false when the request needs no pinning: it does not go through a
+// proxy, its host is already an IP address (which a proxy cannot re-resolve), the round tripper
+// has no shared transport behind it, or the proxy is an HTTPS proxy, whose own TLS handshake
+// would take the destination's name from the same TLS configuration the pinning sets.
+//
+// Plain HTTP requests are not pinned: net/http builds a proxied request's absolute URI from its
+// Host header, so the proxy would still resolve the host, unless the request also sent the
+// checked IP as its Host header, which origins that route or check by Host would reject. They
+// keep the pre-flight check above, and no more.
+func (t checkingTransport) pinProxyRequest(req *http.Request, host string, ips []net.IP) (*http.Request, http.RoundTripper, bool) {
+	if req.URL.Scheme != "https" {
+		return nil, nil, false
+	}
+	if t.shared == nil || t.proxyFor == nil || net.ParseIP(host) != nil || len(ips) == 0 {
+		return nil, nil, false
+	}
+	proxy, err := t.proxyFor(req.URL)
+	if err != nil || proxy == nil || proxy.Scheme == "https" {
+		return nil, nil, false
+	}
+	pinned := req.Clone(req.Context())
+	if pinned.Host == "" {
+		pinned.Host = req.URL.Host
+	}
+	u := *req.URL
+	u.Host = net.JoinHostPort(ips[0].String(), portForURL(req.URL))
+	pinned.URL = &u
+	return pinned, t.shared.pinnedTransport(req.URL.Scheme, host, portForURL(req.URL), proxy), true
 }
 
 // dialerChecks reports whether the dialer checks u's destination itself: the request goes straight to it, and
@@ -223,10 +308,21 @@ func sameOriginAsInitialRequest(req *http.Request, target *url.URL) bool {
 	for initial.Response != nil && initial.Response.Request != nil {
 		initial = initial.Response.Request
 	}
-	return initial.URL != nil &&
-		strings.EqualFold(initial.URL.Scheme, target.Scheme) &&
-		strings.EqualFold(initial.URL.Hostname(), target.Hostname()) &&
-		portForURL(initial.URL) == portForURL(target)
+	if initial.URL == nil {
+		return false
+	}
+	initialHost, initialPort := initial.URL.Hostname(), portForURL(initial.URL)
+	if initial.Host != "" {
+		// A request pinned to a checked address (see pinProxyRequest) names the checked IP in
+		// its URL and keeps the destination it is really for in Host.
+		initialHost = initial.Host
+		if host, port, err := net.SplitHostPort(initial.Host); err == nil {
+			initialHost, initialPort = host, port
+		}
+	}
+	return strings.EqualFold(initial.URL.Scheme, target.Scheme) &&
+		strings.EqualFold(initialHost, target.Hostname()) &&
+		initialPort == portForURL(target)
 }
 
 func (d *safeDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {

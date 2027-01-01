@@ -2,8 +2,10 @@ package safehttp
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -462,5 +464,120 @@ func TestClientUsesLoopbackProxyForAllowedDestinations(t *testing.T) {
 	}
 	if len(proxied) != 2 {
 		t.Fatalf("a blocked request reached the proxy: %v", proxied)
+	}
+}
+
+// stubLookup makes the client's dialer resolve service.example.test to a public address, so the
+// test can watch what the client tells the proxy to connect to.
+func stubLookup(t *testing.T, client *http.Client) {
+	t.Helper()
+	transport := client.Transport.(checkingTransport)
+	transport.dialer.lookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		if host != "service.example.test" {
+			t.Errorf("lookup of %q, want only service.example.test", host)
+		}
+		return []net.IPAddr{{IP: net.IPv4(93, 184, 216, 34)}}, nil
+	}
+}
+
+func TestClientSendsHTTPRequestThroughProxyByName(t *testing.T) {
+	type seenRequest struct {
+		url  string
+		host string
+	}
+	var seen []seenRequest
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, seenRequest{
+			url:  r.URL.String(),
+			host: r.Host,
+		})
+		_, _ = io.WriteString(w, "via proxy")
+	}))
+	defer proxy.Close()
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("HTTPS_PROXY", "")
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("http_proxy", "")
+	t.Setenv("https_proxy", "")
+	t.Setenv("no_proxy", "")
+
+	client := NewClient(Options{BlockLoopback: true, BlockPrivateIP: true, BlockLinkLocal: true, Timeout: 5 * time.Second})
+	stubLookup(t, client)
+
+	resp, err := client.Get("http://service.example.test:8080/x")
+	if err != nil {
+		t.Fatalf("GET through the proxy: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	// A plain HTTP request cannot be pinned to the checked address without also sending that
+	// address as its Host header (see pinProxyRequest), so the proxy still gets the host name,
+	// after the pre-flight check has verified it resolves to an allowed address.
+	want := seenRequest{
+		url:  "http://service.example.test:8080/x",
+		host: "service.example.test:8080",
+	}
+	if len(seen) != 1 || seen[0] != want {
+		t.Fatalf("proxy saw %v, want [%v]", seen, want)
+	}
+}
+
+func TestClientPinsCheckedAddressThroughProxyHTTPS(t *testing.T) {
+	type seenConnect struct {
+		authority  string
+		serverName string
+	}
+	seen := make(chan seenConnect, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			t.Errorf("proxy got method %s, want CONNECT", r.Method)
+			return
+		}
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("proxy handler cannot hijack the connection")
+			return
+		}
+		conn, _, err := hijacker.Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		defer conn.Close()
+		_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		// The server has no certificate, so the handshake fails on the client once it has
+		// sent the name it verifies: that name is what this test records.
+		tlsConn := tls.Server(conn, &tls.Config{
+			GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+				seen <- seenConnect{
+					authority:  r.Host,
+					serverName: hello.ServerName,
+				}
+				return nil, nil
+			},
+		})
+		_ = tlsConn.Handshake()
+	}))
+	defer proxy.Close()
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("http_proxy", "")
+	t.Setenv("https_proxy", "")
+	t.Setenv("no_proxy", "")
+
+	client := NewClient(Options{BlockLoopback: true, BlockPrivateIP: true, BlockLinkLocal: true, Timeout: 5 * time.Second})
+	stubLookup(t, client)
+
+	if _, err := client.Get("https://service.example.test:8443/x"); err == nil {
+		t.Fatal("expected the TLS handshake through the proxy to fail")
+	}
+	got := <-seen
+	want := seenConnect{
+		authority:  "93.184.216.34:8443",
+		serverName: "service.example.test",
+	}
+	if got != want {
+		t.Fatalf("proxy saw %+v, want %+v", got, want)
 	}
 }
