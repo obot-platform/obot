@@ -192,6 +192,38 @@ func (t *tokenStore) forgetUnrefreshableToken(ctx context.Context, token *oauth2
 }
 
 func (r *lockedTokenRefresher) Token() (*oauth2.Token, error) {
+	token, err := r.sharedToken()
+	if err != nil {
+		if _, pair := principal.ParseDelegatedOwner(r.store.userID); pair {
+			// A delegated token's refusal is returned as it is: its callers tell invalid_client (InvalidClientRefresh)
+			// from invalid_grant, and none of them goes through go-sdk's transport.
+			return nil, err
+		}
+		return nil, invalidClientAsInvalidGrant(err)
+	}
+	return token, nil
+}
+
+// invalidClientAsInvalidGrant maps a provider's invalid_client refusal of a refresh to invalid_grant. go-sdk's
+// streamable transport only falls through to an unauthenticated request (and 401 -> Authorize) when the token source
+// returns invalid_grant. The stored token is not deleted, so a transient invalid_client leaves the existing refresh
+// token intact until a new sign-in succeeds or the provider recovers. Other errors are returned as they are.
+func invalidClientAsInvalidGrant(err error) error {
+	retrieveErr, ok := errors.AsType[*oauth2.RetrieveError](err)
+	if !ok || retrieveErr.ErrorCode != "invalid_client" {
+		return err
+	}
+	mapped := *retrieveErr
+	mapped.ErrorCode = "invalid_grant"
+	if mapped.ErrorDescription == "" {
+		mapped.ErrorDescription = "invalid_client"
+	} else if !strings.Contains(mapped.ErrorDescription, "invalid_client") {
+		mapped.ErrorDescription = "invalid_client: " + mapped.ErrorDescription
+	}
+	return &mapped
+}
+
+func (r *lockedTokenRefresher) sharedToken() (*oauth2.Token, error) {
 	t := r.store
 	if t.refreshes == nil {
 		return r.refresh()
@@ -361,7 +393,9 @@ func (r *sharedGrantRefresher) Token() (*oauth2.Token, error) {
 		cancelProvider()
 		if err != nil {
 			if RefusedRefresh(err) {
-				r.invalidate(locked, current, "the provider refused to refresh the grant (invalid_grant)")
+				if !InvalidClientRefresh(err) {
+					r.invalidate(locked, current, "the provider refused to refresh the grant (invalid_grant)")
+				}
 				refused = ErrOAuthGrantInvalid
 				return nil
 			}
@@ -413,15 +447,24 @@ func (r *sharedGrantRefresher) invalidate(locked *gateway.MCPOAuthRefresh, grant
 	}
 }
 
-// RefusedRefresh reports whether err is the provider refusing to refresh a token with invalid_grant: the account was
-// revoked, or the refresh token expired. It is also true when the token expired with no refresh token. Only authorizing
-// the account again fixes it.
+// InvalidClientRefresh reports whether err is the provider refusing to refresh a token with invalid_client.
+// Unlike invalid_grant, invalid_client can be transient (for example, when an authorization server fails to fetch
+// a client metadata document), so callers should ask the user or administrator to authorize again without deleting
+// or permanently invalidating the stored token.
+func InvalidClientRefresh(err error) bool {
+	retrieveErr, ok := errors.AsType[*oauth2.RetrieveError](err)
+	return ok && retrieveErr.ErrorCode == "invalid_client"
+}
+
+// RefusedRefresh reports whether err is the provider refusing to refresh a token with invalid_grant or invalid_client,
+// or the token expired with no refresh token. Only authorizing the account again (or a transient invalid_client
+// clearing on its own) fixes it.
 func RefusedRefresh(err error) bool {
 	if errors.Is(err, errNoRefreshToken) {
 		return true
 	}
 	retrieveErr, ok := errors.AsType[*oauth2.RetrieveError](err)
-	return ok && retrieveErr.ErrorCode == "invalid_grant"
+	return ok && (retrieveErr.ErrorCode == "invalid_grant" || retrieveErr.ErrorCode == "invalid_client")
 }
 
 // refreshFailure describes a failed refresh without the provider's response body or any token.
