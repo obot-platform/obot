@@ -78,6 +78,7 @@
 		type?: LaunchServerType;
 		initialOpenAPIImport?: OpenAPIImportDraft;
 		readonly?: boolean;
+		canPopulateToolPreview?: boolean;
 		disableAddFromTools?: boolean;
 		disableAddFromToolsLabel?: string;
 		onAddFromTools?: () => void;
@@ -103,6 +104,7 @@
 		type,
 		initialOpenAPIImport,
 		readonly: readonlyProp,
+		canPopulateToolPreview: canPopulateToolPreviewProp,
 		disableAddFromTools,
 		disableAddFromToolsLabel,
 		onAddFromTools,
@@ -121,6 +123,9 @@
 
 	let entry = $state(untrack(() => initialEntry));
 	let readonly = $derived(readonlyProp || entry?.manifest.runtime === 'builtin');
+	let canPopulateToolPreview = $derived(
+		(canPopulateToolPreviewProp ?? !readonlyProp) && entry?.manifest.runtime !== 'builtin'
+	);
 	let lastSyncedInitialEntry: MCPCatalogEntry | MCPCatalogServer | undefined = undefined;
 
 	$effect(() => {
@@ -251,14 +256,16 @@
 		return !(displayed && isOwnSingleUserServer(displayed, profile.current?.id));
 	});
 	let showRegenerateToolsButton = $derived(
-		entry &&
+		canPopulateToolPreview &&
+			!connectOnly &&
+			entry &&
 			!server &&
-			entry.manifest?.toolPreview &&
+			Boolean(entry.manifest?.toolPreview?.length) &&
 			'toolPreviewsLastGenerated' in entry &&
-			'lastUpdated' in entry &&
-			entry.toolPreviewsLastGenerated &&
-			entry.lastUpdated &&
-			new Date(entry.toolPreviewsLastGenerated) < new Date(entry.lastUpdated)
+			(!entry.toolPreviewsLastGenerated ||
+				('lastUpdated' in entry &&
+					Boolean(entry.lastUpdated) &&
+					new Date(entry.toolPreviewsLastGenerated) < new Date(entry.lastUpdated)))
 	);
 	let hasStaticOauth = $derived(
 		entry &&
@@ -1243,14 +1250,14 @@
 							class="mt-12 flex w-lg max-w-full flex-col items-center gap-4 self-center text-center"
 						>
 							<Wrench class="text-muted-content size-24 opacity-50" />
-							{#if !entry || (entry && (readonly || server || deploymentToDisplayTools || connectOnly))}
+							{#if !entry || (entry && (!canPopulateToolPreview || server || deploymentToDisplayTools || connectOnly))}
 								<h4 class="text-muted-content text-lg font-semibold">
 									{m.mcps_catalog_no_tools()}
 								</h4>
 								<p class="text-muted-content text-sm font-light">
 									{m.mcps_catalog_no_tools_available()}
 								</p>
-							{:else if !readonly && !connectOnly}
+							{:else if canPopulateToolPreview && !connectOnly}
 								<h4 class="text-muted-content text-lg font-semibold">
 									{m.mcps_catalog_no_tools()}
 								</h4>

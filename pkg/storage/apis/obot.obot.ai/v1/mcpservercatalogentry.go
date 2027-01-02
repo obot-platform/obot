@@ -56,6 +56,8 @@ type MCPServerCatalogEntryStatus struct {
 	LastUpdated *metav1.Time `json:"lastUpdated,omitempty"`
 	// ToolPreviewsLastGenerated is the timestamp when the tool previews were last generated for this catalog entry.
 	ToolPreviewsLastGenerated *metav1.Time `json:"toolPreviewsLastGenerated,omitempty"`
+	// ToolPreview holds tool previews generated for non-editable (e.g. Git-synced) catalog entries without mutating Spec.
+	ToolPreview []types.MCPServerTool `json:"toolPreview,omitempty"`
 	// ManifestHash is a SHA256 hash of the catalog entry configuration used to detect changes.
 	ManifestHash string `json:"manifestHash,omitempty"`
 	// NeedsUpdate indicates whether this composite catalog entry's component snapshots have drifted from their sources.
@@ -112,6 +114,15 @@ func (in *MCPServerCatalogEntry) GetColumns() [][]string {
 		{"MCP Catalog", "Spec.MCPCatalogName"},
 		{"Created", "{{ago .CreationTimestamp}}"},
 	}
+}
+
+// EffectiveToolPreview returns the observed Status.ToolPreview for non-editable
+// (e.g. Git-synced) entries when present, falling back to Spec.Manifest.ToolPreview.
+func (in MCPServerCatalogEntry) EffectiveToolPreview() []types.MCPServerTool {
+	if !in.Spec.Editable && len(in.Status.ToolPreview) > 0 {
+		return in.Status.ToolPreview
+	}
+	return in.Spec.Manifest.ToolPreview
 }
 
 func (in *MCPServerCatalogEntry) Has(field string) bool {

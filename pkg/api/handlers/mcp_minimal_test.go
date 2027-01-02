@@ -178,3 +178,99 @@ func minimalResponseTestEntry() v1.MCPServerCatalogEntry {
 		},
 	}
 }
+
+func TestConvertMCPServerCatalogEntryToolPreviewPrecedence(t *testing.T) {
+	statusTools := []types.MCPServerTool{{Name: "status_tool", Description: "From status"}}
+	entry := minimalResponseTestEntry()
+	entry.Status.ToolPreview = statusTools
+
+	full := convertMCPServerCatalogEntryForList(entry, "", "", false)
+	require.Equal(t, statusTools, full.Manifest.ToolPreview)
+
+	minimal := convertMCPServerCatalogEntryForList(entry, "", "", true)
+	require.Empty(t, minimal.Manifest.ToolPreview)
+
+	// Editable entries (including those whose ownership was accepted) ignore stale status previews.
+	editable := entry
+	editable.Spec.Editable = true
+	editableResp := ConvertMCPServerCatalogEntry(editable)
+	require.Equal(t, entry.Spec.Manifest.ToolPreview, editableResp.Manifest.ToolPreview)
+
+	entry.Status.ToolPreview = nil
+	fallback := ConvertMCPServerCatalogEntry(entry)
+	require.Equal(t, entry.Spec.Manifest.ToolPreview, fallback.Manifest.ToolPreview)
+}
+
+func TestServerEnrichmentUsesStatusToolPreview(t *testing.T) {
+	statusTools := []types.MCPServerTool{{Name: "live_tool", Description: "Observed live"}}
+	entry := minimalResponseTestEntry()
+	entry.Spec.SourceURL = "https://github.com/example/catalog"
+	entry.Status.ToolPreview = statusTools
+
+	server := v1.MCPServer{
+		Name:      "multi-server",
+		Namespace: system.DefaultNamespace,
+		Spec: v1.MCPServerSpec{
+			MCPCatalogID:              system.DefaultCatalog,
+			MCPServerCatalogEntryName: entry.Name,
+			Manifest: types.MCPServerManifest{
+				Name:    "Multi Server",
+				Runtime: types.RuntimeRemote,
+				RemoteConfig: &types.RemoteRuntimeConfig{
+					URL: "https://example.com/mcp",
+				},
+			},
+		},
+	}
+
+	storageClient := storage.Client(fake.NewClientBuilder().
+		WithScheme(storagescheme.Scheme).
+		WithObjects(&entry, &server).
+		Build())
+	gatewayClient := newHandlerTestGateway(t)
+	adminUser := &kuser.DefaultInfo{
+		Name:   "admin",
+		UID:    "admin",
+		Groups: types.RoleAdmin.Groups(),
+	}
+
+	t.Run("ListServersFromAllSources", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/api/all-mcps/servers?all=true", nil)
+		recorder := httptest.NewRecorder()
+
+		err := (&MCPHandler{serverURL: "https://example.com"}).ListServersFromAllSources(api.Context{
+			Request:        request,
+			ResponseWriter: recorder,
+			Storage:        storageClient,
+			GatewayClient:  gatewayClient,
+			User:           adminUser,
+		})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, recorder.Code)
+
+		var response types.MCPServerList
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+		require.Len(t, response.Items, 1)
+		require.Equal(t, statusTools, response.Items[0].MCPServerManifest.ToolPreview)
+	})
+
+	t.Run("GetServerFromAllSources", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/api/all-mcps/servers/"+server.Name, nil)
+		request.SetPathValue("mcp_server_id", server.Name)
+		recorder := httptest.NewRecorder()
+
+		err := (&MCPHandler{serverURL: "https://example.com"}).GetServerFromAllSources(api.Context{
+			Request:        request,
+			ResponseWriter: recorder,
+			Storage:        storageClient,
+			GatewayClient:  gatewayClient,
+			User:           adminUser,
+		})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, recorder.Code)
+
+		var response types.MCPServer
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+		require.Equal(t, statusTools, response.MCPServerManifest.ToolPreview)
+	})
+}

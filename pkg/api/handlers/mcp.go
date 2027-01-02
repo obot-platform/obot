@@ -212,6 +212,7 @@ func ConvertMCPServerCatalogEntryWithWorkspace(entry v1.MCPServerCatalogEntry, p
 	// Add extracted env vars directly to the entry
 	operations.AddExtractedEnvVarsToCatalogEntryManifest(&entry.Spec.Manifest)
 	entry.Spec.Manifest.OpenAPIConfig = operations.WithoutOpenAPISchema(entry.Spec.Manifest.OpenAPIConfig)
+	entry.Spec.Manifest.ToolPreview = entry.EffectiveToolPreview()
 
 	return types.MCPServerCatalogEntry{
 		Metadata:                  MetadataFrom(&entry),
@@ -233,6 +234,7 @@ func ConvertMCPServerCatalogEntryWithWorkspace(entry v1.MCPServerCatalogEntry, p
 func convertMCPServerCatalogEntryForList(entry v1.MCPServerCatalogEntry, powerUserWorkspaceID, powerUserID string, minimal bool) types.MCPServerCatalogEntry {
 	if minimal {
 		minimizeMCPServerCatalogEntryManifest(&entry.Spec.Manifest)
+		entry.Status.ToolPreview = nil
 	}
 	return ConvertMCPServerCatalogEntryWithWorkspace(entry, powerUserWorkspaceID, powerUserID)
 }
@@ -1070,7 +1072,7 @@ func (m *MCPHandler) ListServersFromAllSources(req api.Context) error {
 		if server.Spec.MCPServerCatalogEntryName != "" {
 			entry := catalogEntryMap[server.Spec.MCPServerCatalogEntryName]
 			// Add tool preview from catalog entry to server manifest
-			server.Spec.Manifest.ToolPreview = entry.Spec.Manifest.ToolPreview
+			server.Spec.Manifest.ToolPreview = entry.EffectiveToolPreview()
 		}
 
 		if err := mcp.RefreshSecretBindingStatus(req.Context(), req.LocalK8sClient, req.ObotNamespace, &server, m.secretBindingAllowedLabel); err != nil {
@@ -1110,8 +1112,8 @@ func (m *MCPHandler) GetServerFromAllSources(req api.Context) error {
 		var entry v1.MCPServerCatalogEntry
 		if err := req.Get(&entry, server.Spec.MCPServerCatalogEntryName); err == nil {
 			// Add tool preview from catalog entry to server manifest
-			if entry.Spec.Manifest.ToolPreview != nil {
-				server.Spec.Manifest.ToolPreview = entry.Spec.Manifest.ToolPreview
+			if toolPreview := entry.EffectiveToolPreview(); toolPreview != nil {
+				server.Spec.Manifest.ToolPreview = toolPreview
 			}
 		}
 		// Don't fail if catalog entry is missing, just continue without preview

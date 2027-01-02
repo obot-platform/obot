@@ -360,6 +360,56 @@ func TestGetCatalogEntry(t *testing.T) {
 	require.Empty(t, got.Tools)
 }
 
+func TestGetCatalogEntryStatusToolPreviewPrecedence(t *testing.T) {
+	storage := fake.NewClientBuilder().
+		WithScheme(scheme.Scheme).
+		WithObjects(
+			&v1.MCPServerCatalogEntry{
+				Name: "git-entry", Namespace: system.DefaultNamespace,
+				Spec: v1.MCPServerCatalogEntrySpec{
+					MCPCatalogName: system.DefaultCatalog,
+					SourceURL:      "https://git.example/catalog",
+					Editable:       false,
+					Manifest: types.MCPServerCatalogEntryManifest{
+						Name:    "Git Entry",
+						Runtime: types.RuntimeRemote,
+					},
+				},
+				Status: v1.MCPServerCatalogEntryStatus{
+					ToolPreview: []types.MCPServerTool{{Name: "live_tool", Description: "Observed"}},
+				},
+			},
+			&v1.MCPServerCatalogEntry{
+				Name: "owned-entry", Namespace: system.DefaultNamespace,
+				Spec: v1.MCPServerCatalogEntrySpec{
+					MCPCatalogName: system.DefaultCatalog,
+					Editable:       true,
+					Manifest: types.MCPServerCatalogEntryManifest{
+						Name:        "Owned Entry",
+						Runtime:     types.RuntimeRemote,
+						ToolPreview: []types.MCPServerTool{{Name: "spec_tool", Description: "From spec"}},
+					},
+				},
+				Status: v1.MCPServerCatalogEntryStatus{
+					ToolPreview: []types.MCPServerTool{{Name: "stale_status_tool", Description: "Stale"}},
+				},
+			},
+		).Build()
+	caller := &user.DefaultInfo{Extra: map[string][]string{"obot_groups": types.RoleOwner.Groups()}}
+	req := WithRequestAccess(httptest.NewRequest(http.MethodPost, "/", nil), caller, storage, nil, nil)
+
+	_, got, err := getCatalogEntry(req.Context(), nil, getInput{ID: "git-entry"})
+	require.NoError(t, err)
+	require.True(t, got.ToolPreviewAvailable)
+	require.Equal(t, []toolSummary{{Name: "live_tool", Description: "Observed"}}, got.Tools)
+	require.Nil(t, got.Manifest.ToolPreview)
+
+	_, got, err = getCatalogEntry(req.Context(), nil, getInput{ID: "owned-entry"})
+	require.NoError(t, err)
+	require.True(t, got.ToolPreviewAvailable)
+	require.Equal(t, []toolSummary{{Name: "spec_tool", Description: "From spec"}}, got.Tools)
+}
+
 func (fakeUsers) Users(context.Context, gatewaytypes.UserQuery) ([]gatewaytypes.User, error) {
 	disabledAt := time.Now()
 	return []gatewaytypes.User{
