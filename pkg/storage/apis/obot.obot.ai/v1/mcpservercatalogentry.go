@@ -116,6 +116,15 @@ func (in *MCPServerCatalogEntry) GetColumns() [][]string {
 	}
 }
 
+// EffectiveToolPreview returns the observed Status.ToolPreview for non-editable
+// (e.g. Git-synced) entries when present, falling back to Spec.Manifest.ToolPreview.
+func (in MCPServerCatalogEntry) EffectiveToolPreview() []types.MCPServerTool {
+	if !in.Spec.Editable && len(in.Status.ToolPreview) > 0 {
+		return in.Status.ToolPreview
+	}
+	return in.Spec.Manifest.ToolPreview
+}
+
 func (in *MCPServerCatalogEntry) Has(field string) bool {
 	return slices.Contains(in.FieldNames(), field)
 }

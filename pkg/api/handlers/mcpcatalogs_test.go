@@ -20,7 +20,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -710,10 +709,12 @@ func TestGenerateToolPreviewsEditabilityGate(t *testing.T) {
 	for endpoint, call := range endpoints {
 		t.Run(endpoint+"/rejects non-editable unsourced entry", func(t *testing.T) {
 			catalog := &v1.MCPCatalog{
-				ObjectMeta: metav1.ObjectMeta{Name: "catalog", Namespace: system.DefaultNamespace},
+				Name:      "catalog",
+				Namespace: system.DefaultNamespace,
 			}
 			entry := &v1.MCPServerCatalogEntry{
-				ObjectMeta: metav1.ObjectMeta{Name: "entry0", Namespace: system.DefaultNamespace},
+				Name:      "entry0",
+				Namespace: system.DefaultNamespace,
 				Spec: v1.MCPServerCatalogEntrySpec{
 					MCPCatalogName: "catalog",
 					Editable:       false,
@@ -741,12 +742,45 @@ func TestGenerateToolPreviewsEditabilityGate(t *testing.T) {
 		})
 	}
 
-	t.Run("OAuth URL allows Git-synced non-editable entry", func(t *testing.T) {
+	t.Run("tool previews allows Git-synced non-editable entry", func(t *testing.T) {
 		catalog := &v1.MCPCatalog{
-			ObjectMeta: metav1.ObjectMeta{Name: "catalog", Namespace: system.DefaultNamespace},
+			Name:      "catalog",
+			Namespace: system.DefaultNamespace,
 		}
 		entry := &v1.MCPServerCatalogEntry{
-			ObjectMeta: metav1.ObjectMeta{Name: "entry0", Namespace: system.DefaultNamespace},
+			Name:      "entry0",
+			Namespace: system.DefaultNamespace,
+			Spec: v1.MCPServerCatalogEntrySpec{
+				MCPCatalogName: "catalog",
+				Editable:       false,
+				SourceURL:      "https://github.com/example/catalog",
+				Manifest: types.MCPServerCatalogEntryManifest{
+					Runtime: types.RuntimeBuiltin,
+				},
+			},
+		}
+		storageClient := storage.Client(fake.NewClientBuilder().
+			WithScheme(storagescheme.Scheme).
+			WithObjects(catalog, entry).
+			Build())
+		req, recorder := catalogEntryRequest(t, storageClient, nil, http.MethodPost, "/api/mcp-catalogs/catalog/entries/entry0/generate-tool-previews", map[string]any{}, map[string]string{
+			"catalog_id": "catalog",
+			"entry_id":   "entry0",
+		})
+
+		err := (&MCPCatalogHandler{}).GenerateToolPreviews(req)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, recorder.Code)
+	})
+
+	t.Run("OAuth URL allows Git-synced non-editable entry", func(t *testing.T) {
+		catalog := &v1.MCPCatalog{
+			Name:      "catalog",
+			Namespace: system.DefaultNamespace,
+		}
+		entry := &v1.MCPServerCatalogEntry{
+			Name:      "entry0",
+			Namespace: system.DefaultNamespace,
 			Spec: v1.MCPServerCatalogEntrySpec{
 				MCPCatalogName: "catalog",
 				Editable:       false,
@@ -777,7 +811,8 @@ func TestPersistCatalogEntryToolPreviews(t *testing.T) {
 
 	t.Run("Git-synced entry writes status without mutating spec", func(t *testing.T) {
 		entry := &v1.MCPServerCatalogEntry{
-			ObjectMeta: metav1.ObjectMeta{Name: "entry0", Namespace: system.DefaultNamespace},
+			Name:      "entry0",
+			Namespace: system.DefaultNamespace,
 			Spec: v1.MCPServerCatalogEntrySpec{
 				MCPCatalogName: "catalog",
 				Editable:       false,
@@ -814,7 +849,8 @@ func TestPersistCatalogEntryToolPreviews(t *testing.T) {
 
 	t.Run("editable entry writes spec and clears stale status preview", func(t *testing.T) {
 		entry := &v1.MCPServerCatalogEntry{
-			ObjectMeta: metav1.ObjectMeta{Name: "entry1", Namespace: system.DefaultNamespace},
+			Name:      "entry1",
+			Namespace: system.DefaultNamespace,
 			Spec: v1.MCPServerCatalogEntrySpec{
 				MCPCatalogName: "catalog",
 				Editable:       true,
@@ -852,7 +888,8 @@ func TestPersistCatalogEntryToolPreviews(t *testing.T) {
 
 	t.Run("dryRun returns generated previews without persisting", func(t *testing.T) {
 		entry := &v1.MCPServerCatalogEntry{
-			ObjectMeta: metav1.ObjectMeta{Name: "entry2", Namespace: system.DefaultNamespace},
+			Name:      "entry2",
+			Namespace: system.DefaultNamespace,
 			Spec: v1.MCPServerCatalogEntrySpec{
 				MCPCatalogName: "catalog",
 				Editable:       false,

@@ -32,6 +32,7 @@ import (
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
 	"github.com/obot-platform/obot/pkg/tunnel"
+	"github.com/obot-platform/obot/pkg/utils"
 	"github.com/obot-platform/obot/pkg/version"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -251,6 +252,9 @@ func (h *Handler) Sync(req router.Request, resp router.Response) error {
 	if err != nil {
 		return fmt.Errorf("failed to clear superseded tunnel assignments: %w", err)
 	}
+	if err := clearStaleToolPreviews(req.Ctx, req.Client, toAdd); err != nil {
+		return fmt.Errorf("failed to clear stale tool previews: %w", err)
+	}
 
 	if err := req.Client.Status().Update(req.Ctx, mcpCatalog); err != nil {
 		return fmt.Errorf("failed to update catalog status: %w", err)
@@ -451,6 +455,67 @@ func filterConflictingCatalogEntries(ctx context.Context, c kclient.Client, name
 	}
 
 	return result, errsBySourceURL, nil
+}
+
+type toolPreviewConnectionKey struct {
+	Runtime             types.Runtime
+	UVXConfig           *types.UVXRuntimeConfig
+	NPXConfig           *types.NPXRuntimeConfig
+	ContainerizedConfig *types.ContainerizedRuntimeConfig
+	RemoteConfig        *types.RemoteCatalogConfig
+	OpenAPIConfig       *types.OpenAPIRuntimeConfig
+	Config              []types.MCPConfig
+	InjectObotHeaders   []types.ObotHeader
+}
+
+func toolPreviewConnectionChanged(oldManifest, newManifest types.MCPServerCatalogEntryManifest) bool {
+	return utils.Digest(toolPreviewConnectionKey{
+		Runtime:             oldManifest.Runtime,
+		UVXConfig:           oldManifest.UVXConfig,
+		NPXConfig:           oldManifest.NPXConfig,
+		ContainerizedConfig: oldManifest.ContainerizedConfig,
+		RemoteConfig:        oldManifest.RemoteConfig,
+		OpenAPIConfig:       oldManifest.OpenAPIConfig,
+		Config:              oldManifest.Config,
+		InjectObotHeaders:   oldManifest.InjectObotHeaders,
+	}) != utils.Digest(toolPreviewConnectionKey{
+		Runtime:             newManifest.Runtime,
+		UVXConfig:           newManifest.UVXConfig,
+		NPXConfig:           newManifest.NPXConfig,
+		ContainerizedConfig: newManifest.ContainerizedConfig,
+		RemoteConfig:        newManifest.RemoteConfig,
+		OpenAPIConfig:       newManifest.OpenAPIConfig,
+		Config:              newManifest.Config,
+		InjectObotHeaders:   newManifest.InjectObotHeaders,
+	})
+}
+
+func clearStaleToolPreviews(ctx context.Context, c kclient.Client, objs []kclient.Object) error {
+	for _, obj := range objs {
+		desired, ok := obj.(*v1.MCPServerCatalogEntry)
+		if !ok {
+			continue
+		}
+		var existing v1.MCPServerCatalogEntry
+		if err := c.Get(ctx, kclient.ObjectKeyFromObject(desired), &existing); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return err
+		}
+		if len(existing.Status.ToolPreview) == 0 && existing.Status.ToolPreviewsLastGenerated == nil {
+			continue
+		}
+		if !toolPreviewConnectionChanged(existing.Spec.Manifest, desired.Spec.Manifest) {
+			continue
+		}
+		existing.Status.ToolPreview = nil
+		existing.Status.ToolPreviewsLastGenerated = nil
+		if err := c.Status().Update(ctx, &existing); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // clearSupersededTunnelAssignments clears the saved tunnel assignment of every stored entry that the entries about to be

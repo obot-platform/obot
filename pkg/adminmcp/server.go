@@ -383,6 +383,7 @@ func getCatalogEntry(ctx context.Context, _ *mcp.CallToolRequest, in getInput) (
 	m.Config = slices.Clone(m.Config)
 	operations.AddExtractedEnvVarsToCatalogEntryManifest(&m)
 	m.OpenAPIConfig = operations.WithoutOpenAPISchema(m.OpenAPIConfig)
+	m.ToolPreview = item.EffectiveToolPreview()
 	details := catalogEntryDetails{
 		ID:                        item.Name,
 		CatalogID:                 item.Spec.MCPCatalogName,

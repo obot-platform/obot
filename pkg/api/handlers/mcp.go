@@ -208,18 +208,11 @@ func ConvertMCPServerCatalogEntry(entry v1.MCPServerCatalogEntry) types.MCPServe
 	return ConvertMCPServerCatalogEntryWithWorkspace(entry, "", "")
 }
 
-func effectiveToolPreview(entry v1.MCPServerCatalogEntry) []types.MCPServerTool {
-	if len(entry.Status.ToolPreview) > 0 {
-		return entry.Status.ToolPreview
-	}
-	return entry.Spec.Manifest.ToolPreview
-}
-
 func ConvertMCPServerCatalogEntryWithWorkspace(entry v1.MCPServerCatalogEntry, powerUserWorkspaceID, powerUserID string) types.MCPServerCatalogEntry {
 	// Add extracted env vars directly to the entry
 	operations.AddExtractedEnvVarsToCatalogEntryManifest(&entry.Spec.Manifest)
 	entry.Spec.Manifest.OpenAPIConfig = operations.WithoutOpenAPISchema(entry.Spec.Manifest.OpenAPIConfig)
-	entry.Spec.Manifest.ToolPreview = effectiveToolPreview(entry)
+	entry.Spec.Manifest.ToolPreview = entry.EffectiveToolPreview()
 
 	return types.MCPServerCatalogEntry{
 		Metadata:                  MetadataFrom(&entry),
@@ -1079,7 +1072,7 @@ func (m *MCPHandler) ListServersFromAllSources(req api.Context) error {
 		if server.Spec.MCPServerCatalogEntryName != "" {
 			entry := catalogEntryMap[server.Spec.MCPServerCatalogEntryName]
 			// Add tool preview from catalog entry to server manifest
-			server.Spec.Manifest.ToolPreview = effectiveToolPreview(entry)
+			server.Spec.Manifest.ToolPreview = entry.EffectiveToolPreview()
 		}
 
 		if err := mcp.RefreshSecretBindingStatus(req.Context(), req.LocalK8sClient, req.ObotNamespace, &server, m.secretBindingAllowedLabel); err != nil {
@@ -1119,7 +1112,7 @@ func (m *MCPHandler) GetServerFromAllSources(req api.Context) error {
 		var entry v1.MCPServerCatalogEntry
 		if err := req.Get(&entry, server.Spec.MCPServerCatalogEntryName); err == nil {
 			// Add tool preview from catalog entry to server manifest
-			if toolPreview := effectiveToolPreview(entry); toolPreview != nil {
+			if toolPreview := entry.EffectiveToolPreview(); toolPreview != nil {
 				server.Spec.Manifest.ToolPreview = toolPreview
 			}
 		}

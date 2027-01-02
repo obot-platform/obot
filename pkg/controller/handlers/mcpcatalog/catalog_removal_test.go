@@ -380,7 +380,7 @@ func newCatalogFakeClient(objects ...kclient.Object) kclient.WithWatch {
 	restMapper.Add(v1.SchemeGroupVersion.WithKind("VMCP"), meta.RESTScopeNamespace)
 	return fake.NewClientBuilder().
 		WithScheme(scheme.Scheme).
-		WithStatusSubresource(&v1.MCPCatalog{}, &v1.SystemMCPCatalog{}).
+		WithStatusSubresource(&v1.MCPCatalog{}, &v1.MCPServerCatalogEntry{}, &v1.SystemMCPCatalog{}).
 		WithRESTMapper(restMapper).
 		WithIndex(&v1.MCPServerCatalogEntry{}, "spec.mcpCatalogName", func(obj kclient.Object) []string {
 			entry := obj.(*v1.MCPServerCatalogEntry)

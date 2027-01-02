@@ -260,12 +260,12 @@
 			!connectOnly &&
 			entry &&
 			!server &&
-			entry.manifest?.toolPreview &&
+			Boolean(entry.manifest?.toolPreview?.length) &&
 			'toolPreviewsLastGenerated' in entry &&
-			'lastUpdated' in entry &&
-			entry.toolPreviewsLastGenerated &&
-			entry.lastUpdated &&
-			new Date(entry.toolPreviewsLastGenerated) < new Date(entry.lastUpdated)
+			(!entry.toolPreviewsLastGenerated ||
+				('lastUpdated' in entry &&
+					Boolean(entry.lastUpdated) &&
+					new Date(entry.toolPreviewsLastGenerated) < new Date(entry.lastUpdated)))
 	);
 	let hasStaticOauth = $derived(
 		entry &&

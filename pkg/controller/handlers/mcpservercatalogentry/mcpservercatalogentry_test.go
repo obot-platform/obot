@@ -528,64 +528,36 @@ func TestRemoveOAuthCredentialsOnDeletedEntry(t *testing.T) {
 	}
 }
 
-func TestUpdateManifestHashAndLastUpdatedClearsSourcedToolPreview(t *testing.T) {
+func TestUpdateManifestHashAndLastUpdatedPreservesSourcedToolPreview(t *testing.T) {
 	generatedAt := metav1.Now()
 	statusTools := []types.MCPServerTool{{Name: "cached_tool"}}
 
-	t.Run("sourced entry clears stale status tool preview on manifest change", func(t *testing.T) {
-		entry := &v1.MCPServerCatalogEntry{
-			ObjectMeta: metav1.ObjectMeta{Name: "git-entry", Namespace: "default"},
-			Spec: v1.MCPServerCatalogEntrySpec{
-				SourceURL: "https://github.com/example/catalog",
-				Manifest: types.MCPServerCatalogEntryManifest{
-					Name:    "Updated Entry",
-					Runtime: types.RuntimeRemote,
-				},
+	entry := &v1.MCPServerCatalogEntry{
+		Name:      "git-entry",
+		Namespace: "default",
+		Spec: v1.MCPServerCatalogEntrySpec{
+			SourceURL: "https://github.com/example/catalog",
+			Manifest: types.MCPServerCatalogEntryManifest{
+				Name:    "Updated Entry",
+				Runtime: types.RuntimeRemote,
 			},
-			Status: v1.MCPServerCatalogEntryStatus{
-				ManifestHash:              "stale-hash",
-				ToolPreview:               statusTools,
-				ToolPreviewsLastGenerated: &generatedAt,
-			},
-		}
-		client := newFakeClient(entry)
-		err := (&Handler{}).UpdateManifestHashAndLastUpdated(router.Request{
-			Client:    client,
-			Ctx:       t.Context(),
-			Object:    entry,
-			Namespace: entry.Namespace,
-			Name:      entry.Name,
-		}, nil)
-		require.NoError(t, err)
-		assert.Nil(t, entry.Status.ToolPreview)
-		assert.Nil(t, entry.Status.ToolPreviewsLastGenerated)
-		assert.NotEqual(t, "stale-hash", entry.Status.ManifestHash)
-	})
-
-	t.Run("editable unsourced entry preserves ToolPreviewsLastGenerated on manifest change", func(t *testing.T) {
-		entry := &v1.MCPServerCatalogEntry{
-			ObjectMeta: metav1.ObjectMeta{Name: "ui-entry", Namespace: "default"},
-			Spec: v1.MCPServerCatalogEntrySpec{
-				Editable: true,
-				Manifest: types.MCPServerCatalogEntryManifest{
-					Name:    "Updated UI Entry",
-					Runtime: types.RuntimeRemote,
-				},
-			},
-			Status: v1.MCPServerCatalogEntryStatus{
-				ManifestHash:              "stale-hash",
-				ToolPreviewsLastGenerated: &generatedAt,
-			},
-		}
-		client := newFakeClient(entry)
-		err := (&Handler{}).UpdateManifestHashAndLastUpdated(router.Request{
-			Client:    client,
-			Ctx:       t.Context(),
-			Object:    entry,
-			Namespace: entry.Namespace,
-			Name:      entry.Name,
-		}, nil)
-		require.NoError(t, err)
-		assert.NotNil(t, entry.Status.ToolPreviewsLastGenerated)
-	})
+		},
+		Status: v1.MCPServerCatalogEntryStatus{
+			ManifestHash:              "stale-hash",
+			ToolPreview:               statusTools,
+			ToolPreviewsLastGenerated: &generatedAt,
+		},
+	}
+	client := newFakeClient(entry)
+	err := (&Handler{}).UpdateManifestHashAndLastUpdated(router.Request{
+		Client:    client,
+		Ctx:       t.Context(),
+		Object:    entry,
+		Namespace: entry.Namespace,
+		Name:      entry.Name,
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, statusTools, entry.Status.ToolPreview)
+	assert.NotNil(t, entry.Status.ToolPreviewsLastGenerated)
+	assert.NotEqual(t, "stale-hash", entry.Status.ManifestHash)
 }
